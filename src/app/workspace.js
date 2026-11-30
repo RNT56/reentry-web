@@ -202,16 +202,7 @@ export function startWorkspace() {
       document.querySelector("#workspace-content")?.focus();
       return;
     }
-    let url = link.getAttribute("href");
-    const page = link.dataset.page;
-    if (
-      page &&
-      model.page !== page &&
-      workspacePaths[page] &&
-      page !== "journal"
-    )
-      url = workspacePaths[page];
-    go(url);
+    go(link.getAttribute("href"));
   });
   const queue = createSaveQueue({
     write: (state, revision) =>
@@ -461,6 +452,7 @@ export function startWorkspace() {
       if (h.demo && !model.quotes[h.symbol])
         model.quotes[h.symbol] = { price: 150, time: Date.now() / 1000 };
     const markup = workspaceView(model, {
+      workspacePaths,
       current,
       quoteInput,
       quoteLabel,
@@ -526,12 +518,6 @@ export function startWorkspace() {
       });
     associateLabels($("#app"));
     bindLogos();
-    document.querySelectorAll("button[data-page]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          navigate(b.dataset.page);
-        }),
-    );
     document.querySelectorAll("[data-holding]").forEach(
       (b) =>
         (b.onclick = () => {

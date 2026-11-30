@@ -21,12 +21,15 @@ await build({
   external: ["/fonts/*"],
 });
 await build({
-  entryPoints: ["src/features/journal/reader.js"],
+  entryPoints: {
+    journal: "src/features/journal/reader.js",
+    "journal-cover": "src/features/journal/cover.js",
+  },
   bundle: true,
   minify: true,
   format: "esm",
   target: ["es2022"],
-  outfile: "dist/public/journal.js",
+  outdir: "dist/public",
 });
 await copyFile("src/index.html", "dist/public/index.html");
 await cp("public", "dist/public", { recursive: true });

@@ -50,6 +50,8 @@ test("journal index renders actual published content and escapes public fields",
       },
     ],
   });
+  assert.match(html, /src="\/journal-cover\.js"/);
+  assert.doesNotMatch(html, /src="\/journal\.js"|geist-mono\.woff2/);
   assert.match(html, /Published excerpt/);
   assert.match(html, /&lt;img onerror=alert\(1\)&gt;/);
   assert.match(html, /href="\/journal\/a-thesis\?v=1"/);

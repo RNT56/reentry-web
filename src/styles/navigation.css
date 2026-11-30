@@ -33,16 +33,6 @@ html {
   border-color: #ffffff0a;
   border-radius: 11px;
 }
-.app-header .nav button {
-  min-height: 38px;
-  border-radius: 7px;
-  padding-inline: 17px;
-}
-.app-header .nav button.active {
-  background: #b9f68b0d;
-  color: #d8f3c7;
-  box-shadow: 0 0 0 1px #b9f68b0e inset;
-}
 .app-header .header-right {
   gap: 14px;
 }
@@ -129,9 +119,6 @@ html {
   .app-header {
     gap: 16px;
   }
-  .app-header .nav button {
-    padding-inline: 13px;
-  }
   .app-header .account-username {
     font-size: 0;
     max-width: 40px;
@@ -209,15 +196,6 @@ html {
       0 1px 0 #ffffff05 inset;
     backdrop-filter: blur(22px);
     -webkit-backdrop-filter: blur(22px);
-  }
-  .app-header .nav button {
-    min-width: 0;
-    min-height: 44px;
-    padding: 8px 4px;
-    border-radius: 10px;
-    font-size: 12px;
-    flex: 1;
-    gap: 5px;
   }
   .workspace-main {
     padding-bottom: calc(100px + env(safe-area-inset-bottom, 0px));

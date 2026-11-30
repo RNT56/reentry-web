@@ -139,31 +139,6 @@ input[type="date"] {
   border-radius: 12px;
   background: #151817;
 }
-.nav button {
-  font-size: 12px;
-  padding: 10px 19px;
-  border-radius: 8px;
-  color: #929c95;
-  font-weight: 500;
-  display: flex;
-  align-items: center;
-  gap: 7px;
-}
-.nav button.active {
-  color: #eff6eb;
-  background: #262e27;
-  box-shadow: 0 1px 3px #0003;
-}
-.nav button:hover {
-  color: #edf7e6;
-}
-.nav-count {
-  font-size: 9px;
-  border-radius: 4px;
-  padding: 1px 4px;
-  background: #b9f68b1c;
-  color: #c4e7ab;
-}
 .header-right {
   display: flex;
   align-items: center;

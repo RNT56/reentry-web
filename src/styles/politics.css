@@ -918,9 +918,6 @@
       65px 115px 110px 30px;
     gap: 9px;
   }
-  .app-header .nav button {
-    padding-inline: 11px;
-  }
 }
 @media (max-width: 850px) {
   .capitol-workspace {

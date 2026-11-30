@@ -80,9 +80,6 @@
     height: 76px;
     padding: 0 22px;
   }
-  .nav button {
-    padding: 9px 13px;
-  }
   .brand {
     font-size: 21px;
   }
@@ -210,12 +207,6 @@
     justify-content: center;
     padding: 3px;
     background: #151a16;
-  }
-  .nav button {
-    flex: 1;
-    justify-content: center;
-    padding: 9px 12px;
-    font-size: 11px;
   }
   main {
     padding: 0 18px 14px;

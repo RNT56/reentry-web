@@ -1,13 +1,8 @@
-import { bindEditionLogos } from "./edition-list.js";
+import "./cover.js";
 import { mountChartFullscreen } from "../../shared/chart-fullscreen.js";
 import { icon } from "../../shared/icons.js";
-import { installReadingMotion } from "./reading-motion.js";
 import { installArticleMedia } from "../../shared/article-media-runtime.js";
-import { installTooltips } from "../../shared/tooltips.js";
-installTooltips();
 installArticleMedia();
-
-installReadingMotion();
 
 // srcdoc inherits the workspace URL, so preview passage links need local scrolling.
 document.addEventListener("click", (event) => {
@@ -158,4 +153,3 @@ document
           "Sharing unavailable";
     }
   });
-bindEditionLogos(document);
