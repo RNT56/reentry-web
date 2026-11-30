@@ -891,10 +891,6 @@ html:has(> body.journal-experience) {
 .journal-table tr:last-child td {
   border-bottom: 0;
 }
-.journal-stream-word {
-  display: inline-block;
-  transform-origin: 50% 100%;
-}
 .journal-prose ::selection {
   background: #b5db8f38;
   color: #f1f8e9;
@@ -955,10 +951,5 @@ html:has(> body.journal-experience) {
   .journal-prose {
     background: white;
     color: black;
-  }
-  .journal-stream-word {
-    opacity: 1 !important;
-    transform: none !important;
-    filter: none !important;
   }
 }

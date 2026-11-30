@@ -1,3 +1,4 @@
+import { workspaceURL } from "../../app/router.js";
 import { recordSale, recordBuyback } from "../../domain/trades.js";
 import { $, money, number, esc, uid, today } from "../../shared/format.js";
 import { icon, monogram, modal, close, toast } from "../../shared/ui.js";
@@ -32,15 +33,58 @@ export function createActivity(model, services) {
         delete model.scenario[h.id];
         save();
         close();
-        navigate("activity");
+        navigate("activity", null, { sale: model.state.sales[0].id });
         toast("Sale recorded. Your buyback targets are now fixed.");
       } catch (err) {
         $("#sale-error").textContent = err.message;
       }
     };
   }
-  function activity() {
-    return `${model.state.sales.length ? '<section id="buyback-chart" class="buyback-chart"></section>' : ""}<section class="panel">${model.state.sales.length ? model.state.sales.map((s) => `<article class="history-item"><div class="row"><div class="history-identity">${monogram(s)}<div><strong>${esc(s.name)}</strong> <span class="small">${esc(s.symbol)}</span> ${s.demo ? '<span class="demo-tag">Demo</span>' : ""}<p style="margin:4px 0">${number(s.q)} shares sold · ${esc(s.date)} · ${esc(s.broker)}</p></div></div><span class="trade-state">${s.status === "complete" ? "Complete" : "Open"}</span></div><p>${money(s.cash)} cash after tax · ${money(s.price)} sale price</p>${s.status === "complete" ? `<p class="positive">Bought ${number(s.rebuyQty)} shares at ${money(s.rebuyPrice)}. Cash remaining: ${money(s.leftover)}.</p>` : `<div class="history-targets">${[0, 5, 10, ...(![0, 5, 10].includes(s.targetGain) && Number.isFinite(s.targetGain) ? [s.targetGain] : [])].map((g) => `<span>${g === 0 ? "Same shares" : "+" + g + "% shares"}<b>${money(target(s, g, model.state.settings.whole).price)}</b></span>`).join("")}</div><button class="secondary" data-rebuy="${esc(s.id)}">Record buyback ${icon("arrow")}</button>`}</article>`).join("") : `<div class="empty"><div class="large-icon">${icon("arrow")}</div><h2>No buybacks yet.</h2></div>`}</section>`;
+  function saleQuote(sale) {
+    const quote = model.quotes[sale.symbol];
+    if (sale.demo) return "Illustrative demo plan";
+    if (!quote?.time || !Number.isFinite(quote.price) || quote.error)
+      return "Awaiting comparable EUR quote";
+    const limit = target(
+      sale,
+      sale.targetGain ?? 0,
+      model.state.settings.whole,
+    ).price;
+    const date = new Date(quote.time * 1000);
+    const reading =
+      date.toISOString().slice(0, 10) < sale.date
+        ? "Before sale"
+        : quote.price <= limit
+          ? "At or below target"
+          : "Above target";
+    return reading + " · " + money(quote.price) + " · " + date.toLocaleString();
+  }
+  function holdingForSale(sale) {
+    return model.state.holdings.find(
+      (h) =>
+        h.symbol === sale.symbol &&
+        h.broker === sale.broker &&
+        !!h.demo === !!sale.demo,
+    );
+  }
+  function receipt(sale) {
+    const h = holdingForSale(sale);
+    const fill = sale.rebuyDate ? " · " + esc(sale.rebuyDate) : "";
+    return `<p class="positive">Bought ${number(sale.rebuyQty)} shares at ${money(sale.rebuyPrice)}${fill}</p><p class="small">Cash remaining ${money(sale.leftover)}${Number.isFinite(sale.rebuyFee) ? " · Buyback fee " + money(sale.rebuyFee) : ""}</p>${h ? `<a class="link" href="${esc(workspaceURL("portfolio", { asset: h.id }))}">View holding ${icon("arrowRight")}</a>` : ""}`;
+  }
+  function saleRecord(s) {
+    return `<article class="history-item" data-sale-id="${esc(s.id)}"><div class="row"><div class="history-identity">${monogram(s)}<div><strong><a href="${esc(workspaceURL("activity", { sale: s.id }))}">${esc(s.name)}</a></strong> <span class="small">${esc(s.symbol)}</span> ${s.demo ? '<span class="demo-tag">Demo</span>' : ""}<p style="margin:4px 0">${number(s.q)} shares sold · ${esc(s.date)} · ${esc(s.broker)}</p></div></div><span class="trade-state">${s.status === "complete" ? "Complete" : "Open"}</span></div><p>${money(s.cash)} cash after tax · ${money(s.price)} sale price</p>${s.status === "complete" ? receipt(s) : `<p class="sale-quote" data-sale-quote="${esc(s.id)}">${esc(saleQuote(s))}</p><div class="history-targets">${[0, 5, 10, ...(![0, 5, 10].includes(s.targetGain) && Number.isFinite(s.targetGain) ? [s.targetGain] : [])].map((g) => `<span>${g === 0 ? "Same shares" : "+" + g + "% shares"}<b>${money(target(s, g, model.state.settings.whole).price)}</b></span>`).join("")}</div><button class="secondary" data-rebuy="${esc(s.id)}">Record buyback ${icon("arrow")}</button>`}</article>`;
+  }
+  function activity(saleId) {
+    const { sales } = model.state;
+    if (!sales.length)
+      return `<section class="panel"><div class="empty"><div class="large-icon">${icon("arrow")}</div><h2>No recorded sales yet</h2><a class="link" href="#/portfolio">Open holdings ${icon("arrowRight")}</a></div></section>`;
+    const selected =
+      sales.find((s) => s.id === saleId) ||
+      sales.find((s) => s.status === "waiting") ||
+      sales[0];
+    const other = sales.filter((s) => s.id !== selected.id);
+    return `<div class="buyback-board"><section class="buyback-record panel">${saleRecord(selected)}</section><section id="buyback-chart" class="buyback-chart"></section>${other.length ? `<section class="buyback-other panel">${other.map(saleRecord).join("")}</section>` : ""}</div>`;
   }
   function rebuy(id) {
     const s = model.state.sales.find((s) => s.id === id);
@@ -67,9 +111,18 @@ export function createActivity(model, services) {
       save();
       close();
       render();
-      toast("Buyback complete. Your portfolio has been updated.");
+      const holding = holdingForSale(s);
+      toast(
+        "Buyback recorded.",
+        holding
+          ? {
+              actionLabel: "View holding",
+              onAction: () => navigate("portfolio", holding.id),
+            }
+          : {},
+      );
     };
   }
 
-  return { record, rebuy, activity };
+  return { record, rebuy, activity, saleQuote };
 }

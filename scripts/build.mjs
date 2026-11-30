@@ -8,7 +8,9 @@ await build({
   minify: true,
   format: "esm",
   target: ["es2022"],
-  outfile: "dist/public/app.js",
+  outdir: "dist/public",
+  splitting: true,
+  chunkNames: "chunks/[name]-[hash]",
   legalComments: "eof",
 });
 await build({

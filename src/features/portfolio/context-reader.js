@@ -20,6 +20,32 @@ export function contextDestination(symbol, section, entry = "") {
   });
 }
 
+/** Load article formatting and the reader UI only when a reader is opened. */
+export function openContextReader(options) {
+  let cancelled = false;
+  let panel;
+  import("./context-drawer.js")
+    .then(({ openAssetContextDrawer }) => {
+      if (!cancelled) panel = openAssetContextDrawer(options);
+    })
+    .catch(() => {
+      if (!cancelled)
+        location.assign(
+          contextDestination(
+            options.asset.symbol,
+            options.section,
+            options.entry,
+          ),
+        );
+    });
+  return {
+    destroy() {
+      cancelled = true;
+      panel?.destroy();
+    },
+  };
+}
+
 /** Each navigation owns its request. Late results cannot replace a newer tab or asset. */
 export function createContextReader(symbol, { read = request } = {}) {
   let controller,

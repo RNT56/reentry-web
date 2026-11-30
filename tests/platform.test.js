@@ -401,6 +401,8 @@ test("trade commands are atomic, retain FIFO lots and reject duplicate or unaffo
   };
   assert.throws(() => recordBuyback(sale, { ...input, quantity: 500 }));
   const done = recordBuyback(sale, input);
+  assert.equal(done.sales[0].rebuyDate, input.date);
+  assert.equal(done.sales[0].rebuyFee, input.fee);
   assert.equal(done.sales[0].status, "complete");
   assert.equal(sale.sales[0].status, "waiting");
   assert.equal(done.holdings[0].lots.length, 2);

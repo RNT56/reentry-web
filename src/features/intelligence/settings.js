@@ -28,7 +28,7 @@ export function mountAISettings(root) {
   function render() {
     const p = info.preferences,
       s = info.spending;
-    root.innerHTML = `<div class="section-line"><h2>Intelligence</h2><span class="small">${esc(s.month)}</span></div><div class="ai-settings-grid"><section class="panel ai-budget"><span class="eyebrow">USAGE / USD</span><div class="budget-display"><div><strong>${usd(s.spent)}</strong></div></div><div class="budget-breakdown"><span>Held <b>${usd(s.held)}</b></span><span>Limit <b>${usd(p.monthlyLimit)}</b></span><span>Available <b>${usd(Math.max(0, p.monthlyLimit - s.spent - s.held))}</b></span></div></section><section class="panel ai-connections"><h3>Connections</h3>${[
+    root.innerHTML = `<div class="section-line"><h2>Private AI</h2><span class="small">${esc(s.month)}</span></div><div class="ai-settings-grid"><section class="panel ai-budget"><span class="eyebrow">Settled spend · USD</span><div class="budget-display"><div><strong>${usd(s.spent)}</strong></div></div><div class="budget-breakdown"><span>Held <b>${usd(s.held)}</b></span><span>Limit <b>${usd(p.monthlyLimit)}</b></span><span>Available <b>${usd(Math.max(0, p.monthlyLimit - s.spent - s.held))}</b></span></div></section><section class="panel ai-connections"><h3>Connections</h3>${[
       "gemini",
       "anthropic",
     ]

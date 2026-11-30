@@ -132,7 +132,11 @@ export async function registerAuth(app, db, config) {
     reply.setCookie(cookieName, t, { ...options, maxAge: 30 * 86400 });
   }
   function userResult(user) {
-    return { id: user.id || user.user_id, username: user.username };
+    return {
+      id: user.id || user.user_id,
+      username: user.username,
+      ...(app.isWorkspaceAuthor?.(user.username) ? { author: true } : {}),
+    };
   }
   const authLimit = { rateLimit: { max: 12, timeWindow: "15 minutes" } };
   const registerLimit = { rateLimit: { max: 5, timeWindow: "1 hour" } };

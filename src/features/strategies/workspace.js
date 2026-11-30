@@ -55,7 +55,7 @@ export function structureChart(
   const projection = wave.active
     ? `<line x1="${right}" x2="${right}" y1="24" y2="${height - 35}" stroke="#bf9ef0" stroke-dasharray="3 7" opacity=".3"/><rect x="${right + 8}" y="${y(targets[1])}" width="${Math.max(1, width - right - 28)}" height="${y(targets[0]) - y(targets[1])}" fill="#bf9ef0" opacity=".07"/>${targets.map((v, i) => `<path d="M${right} ${y(points.at(-1).price)} L${width - 40} ${y(v)}" stroke="#bf9ef0" fill="none" stroke-dasharray="5 5"/><text x="${width - 40}" y="${y(v) - 8}" text-anchor="end">${i ? "1.618×" : "1×"} · ${esc(money(v))}</text>`).join("")}`
     : "";
-  return `<section class="strategy-structure"><div class="section-line"><h3>Asset structure</h3><div class="structure-expand-host"><span>${esc(d.currency)}</span></div></div><div class="strategy-structure-body"><div class="structure-legend"><span>Price</span><span>Power fit</span><span>Confirmed pivots</span>${wave.active ? "<span>Wave 3 · conditional</span>" : ""}</div><svg viewBox="0 0 ${width} ${height}" class="structure-chart" role="img" aria-label="Observed asset prices, descriptive window power fit and confirmed high low pivots${wave.active ? ", with conditional wave three levels" : ""}"><defs>${priceInk.defs}</defs><path d="M20 35H${width - 20} M20 ${height / 2}H${width - 20} M20 ${height - 35}H${width - 20}" stroke="currentColor" opacity=".09"/>${priceInk.markup}<path class="structure-fit-line chart-line-reveal" d="${fit.linePath}" fill="none" stroke="#eeb884" stroke-width="1.3" stroke-dasharray="6 5" vector-effect="non-scaling-stroke"/>${markers}${projection}<text x="20" y="20">${esc(money(high))}</text><text x="20" y="${height - 10}">${esc(money(low))}</text></svg><div class="strategy-dates"><span>${date(first)}</span><span>${date(last)}${wave.active ? " / conditional extensions" : ""}</span></div><div class="structure-source">${esc(d.source)} · ${esc(d.symbol)} · ${points.length} samples</div></div></section>`;
+  return `<section class="strategy-structure"><div class="section-line"><h3>Asset structure</h3><div class="structure-expand-host"><span>${esc(d.currency)}</span></div></div><div class="strategy-structure-body"><div class="structure-legend"><span>Price</span><span>Power fit</span><span>Confirmed pivots</span>${wave.active ? "<span>Conditional targets</span>" : ""}</div><svg viewBox="0 0 ${width} ${height}" class="structure-chart" role="img" aria-label="Observed asset prices, descriptive window power fit and confirmed high low pivots${wave.active ? ", with conditional wave three levels" : ""}"><defs>${priceInk.defs}</defs><path d="M20 35H${width - 20} M20 ${height / 2}H${width - 20} M20 ${height - 35}H${width - 20}" stroke="currentColor" opacity=".09"/>${priceInk.markup}<path class="structure-fit-line chart-line-reveal" d="${fit.linePath}" fill="none" stroke="#eeb884" stroke-width="1.3" stroke-dasharray="6 5" vector-effect="non-scaling-stroke"/>${markers}${projection}<text x="20" y="20">${esc(money(high))}</text><text x="20" y="${height - 10}">${esc(money(low))}</text></svg><div class="strategy-dates"><span>${date(first)}</span><span>${date(last)}${wave.active ? " / conditional extensions" : ""}</span></div><div class="structure-source">${esc(d.source)} · ${esc(d.symbol)} · ${points.length} samples</div></div></section>`;
 }
 export function strategyCurveInk(
   data,
@@ -101,19 +101,46 @@ export function strategyCurveInk(
 }
 export function mountStrategies(
   root,
-  { symbol, currency = "EUR", ownerId } = {},
+  {
+    symbol,
+    currency = "EUR",
+    ownerId,
+    initial = {},
+    onSelection = () => {},
+  } = {},
 ) {
   let disposed = false,
     epoch = 0,
     current = null,
-    selected = 0,
+    selected =
+      Number.isInteger(Number(initial.strategy)) &&
+      Number(initial.strategy) >= 0
+        ? Number(initial.strategy)
+        : 0,
     comparison = null,
     structure = null,
     currencyRefresh = null;
   const controls = `<form class="strategy-controls"><label>Capital<input name="capital" type="number" min="100" max="10000000" value="10000" step="100"></label><label>Order fee<input name="fee" type="number" min="0" max="1000" value="1" step="0.1"></label><label>Spread · bp<input name="bps" type="number" min="0" max="500" value="0"></label><label>Currency<select name="currency"><option ${currency === "EUR" ? "selected" : ""}>EUR</option><option ${currency === "USD" ? "selected" : ""}>USD</option></select></label><button class="secondary">Compare ${icon("arrow")}</button></form>`;
-  root.innerHTML = `<section class="strategy-workspace"><div class="section-line"><h2>Strategies</h2></div><details class="strategy-parameters"><summary>Parameters <span class="strategy-parameters-summary">10,000 ${esc(currency)}</span></summary>${controls}</details><div class="strategy-output" aria-live="polite" aria-busy="true">${loadingSurface("strategies")}</div></section>`;
+  root.innerHTML = `<section class="strategy-workspace"><div class="section-line"><h2>Historical comparison</h2><span class="small" data-comparison-period></span></div><details class="strategy-parameters"><summary>Parameters <span class="strategy-parameters-summary">10,000 ${esc(currency)}</span></summary>${controls}</details><div class="strategy-output" aria-live="polite" aria-busy="true">${loadingSurface("strategies")}</div></section>`;
   const output = root.querySelector(".strategy-output"),
     form = root.querySelector("form");
+  for (const key of ["capital", "fee", "bps"]) {
+    const field = form.elements.namedItem(key);
+    if (initial[key] == null || initial[key] === "") continue;
+    field.value = initial[key];
+    if (field.value === "" || !field.validity.valid)
+      field.value = field.defaultValue;
+  }
+  function rememberSelection() {
+    const { capital, fee, bps, currency } = current;
+    onSelection({
+      strategy: selected || null,
+      capital: capital === 10000 ? null : capital,
+      fee: fee === 1 ? null : fee,
+      bps: bps || null,
+      currency: current.requestedCurrency || currency,
+    });
+  }
   function changeCurrency(value) {
     if (currencyRefresh && form.elements.currency.value === value)
       return currencyRefresh;
@@ -142,6 +169,14 @@ export function mountStrategies(
         primary: i === selected,
       }));
     const s = d.strategies[selected];
+    const formatDate = (stamp) =>
+      new Date(stamp * 1000).toLocaleDateString(undefined, {
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+      });
+    root.querySelector("[data-comparison-period]").textContent =
+      formatDate(d.start) + " – " + formatDate(d.end);
     const assetPrice = (n) =>
       new Intl.NumberFormat("de-DE", {
         style: "currency",
@@ -182,7 +217,7 @@ export function mountStrategies(
             current.wave.active
               ? current.wave.projected.map((price, i) => ({
                   id: "wave-" + i,
-                  label: "Wave 3 · " + (i ? "1.618×" : "1×"),
+                  label: "Conditional · " + (i ? "1.618×" : "1×"),
                   price,
                   color: "#bf9ef0",
                 }))
@@ -234,6 +269,7 @@ export function mountStrategies(
       (b) =>
         (b.onclick = () => {
           selected = Number(b.dataset.strategy);
+          rememberSelection();
           render();
           output
             .querySelector(`[data-strategy="${selected}"]`)
@@ -259,6 +295,8 @@ export function mountStrategies(
       if (!disposed && id === epoch) {
         output.setAttribute("aria-busy", "false");
         current = data;
+        if (!current.strategies[selected]) selected = 0;
+        rememberSelection();
         root.querySelector(".strategy-parameters-summary").textContent =
           new Intl.NumberFormat("de-DE", {
             style: "currency",
@@ -279,7 +317,10 @@ export function mountStrategies(
             form.after(notice);
           }
           notice.textContent = e.message;
-        } else output.textContent = e.message;
+        } else {
+          output.innerHTML = `<p role="alert">${esc(e.message)}</p><button class="secondary" data-compare-retry>Retry comparison</button>`;
+          output.querySelector("[data-compare-retry]").onclick = load;
+        }
       }
     } finally {
       if (!disposed && id === epoch)
@@ -298,7 +339,9 @@ export function mountStrategies(
       .load()
       .then(() => {
         if (disposed) return;
-        form.elements.currency.value = saved.get(1).state.currency;
+        form.elements.currency.value = ["EUR", "USD"].includes(initial.currency)
+          ? initial.currency
+          : saved.get(1).state.currency;
         return load();
       })
       .catch((e) => {

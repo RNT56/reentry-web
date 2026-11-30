@@ -1,3 +1,4 @@
+import { scrollBehavior } from "../../shared/motion.js";
 import { mountAssetContextDock } from "../portfolio/context-dock.js";
 import {
   watchlistBar,
@@ -22,14 +23,14 @@ import { mountAIAnalysis } from "../charts/ai-analysis.js";
 import { mountSourceMonitor, monitorMatches } from "./source-monitor.js";
 import { editPrivateScenario } from "./scenario-editor.js";
 import { mountStrategies } from "../strategies/workspace.js";
-import { mountAdmin } from "../admin/workspace.js";
-import { createStudio } from "./studio.js";
+import { workspaceURL } from "../../app/router.js";
 import {
   sourcePanelMarkup,
   replaceSourcePanel,
   sourceCollectionBusy,
 } from "./source-panel.js";
 import {
+  usd,
   when,
   empty,
   loading,
@@ -59,9 +60,7 @@ export async function flushResearchOrders(ownerId) {
       "Research order is not synced. Open Research to retry before signing out.",
     );
 }
-export const intelligenceView = () =>
-  '<section class="intelligence-page" id="intelligence"></section>';
-export function mountIntelligence(root, { model, navigate }) {
+export function mountIntelligence(root, { model, go, writeContext, ready }) {
   let contextDock = null,
     contextSymbol = null;
   const memory =
@@ -73,8 +72,9 @@ export function mountIntelligence(root, { model, navigate }) {
     watchlists = [],
     jobs = [],
     sets = [],
-    journal = [],
     sources = [],
+    evidenceSymbol = null,
+    sourceIssue = false,
     coverage = [],
     collection = null,
     sourcePoll,
@@ -93,9 +93,7 @@ export function mountIntelligence(root, { model, navigate }) {
     contextualAsset = null,
     renderedAssets = "",
     renderedWatchlists = "",
-    studio = null,
     strategies = null,
-    admin = null,
     poll,
     searchTimer,
     searchEpoch = 0,
@@ -137,33 +135,47 @@ export function mountIntelligence(root, { model, navigate }) {
     assets.find((a) => a.symbol === memory.symbol) ||
     (contextualAsset?.symbol === memory.symbol ? contextualAsset : null);
   const live = () => alive && root.isConnected;
-  const canLeave = () => {
-    if (studio?.isDirty()) {
-      toast("Save the article draft before leaving the studio.");
-      return false;
-    }
-    return chart?.canLeave?.() !== false;
-  };
-  function destroyChildren(keepChart = false, keepScenario = null) {
+  const canLeave = () => chart?.canLeave?.() !== false;
+  const choice = () =>
+    memory.tab === "research" && memory.view === "chart" ? "chart" : memory.tab;
+  function routeValues() {
+    return {
+      symbol: memory.symbol,
+      tab: memory.tab === "research" ? null : memory.tab,
+      view:
+        memory.tab === "research" && memory.view === "chart" ? "chart" : null,
+      list: memory.watchlistId,
+      ...(memory.tab === "strategies" ? memory.comparison : {}),
+      scenario: memory.tab === "scenarios" ? memory.focusSetId : null,
+      branch: memory.aiEventKey,
+      analysis: memory.aiJobId,
+      job: memory.jobId,
+      monitor: memory.monitorJobId,
+      change: memory.monitorChange,
+    };
+  }
+  function destroyChildren(
+    keepChart = false,
+    keepScenario = null,
+    keepMonitor = false,
+  ) {
     scenarioFullscreens.forEach((entry) => {
       if (entry !== keepScenario) entry.fullscreen.destroy();
     });
     scenarioFullscreens = keepScenario ? [keepScenario] : [];
     strategies?.destroy();
     strategies = null;
-    admin?.destroy();
-    admin = null;
-    if (!keepChart) {
+    if (!keepMonitor) {
       sourceMonitor?.destroy();
       sourceMonitor = null;
+    }
+    if (!keepChart) {
       aiAnalysis?.destroy();
       aiAnalysis = null;
       chart?.destroy();
       chart = null;
       chartSymbol = null;
     }
-    studio?.destroy();
-    studio = null;
   }
   function assetChips() {
     return assets
@@ -452,6 +464,10 @@ export function mountIntelligence(root, { model, navigate }) {
   }
   function clearAssetSelection(symbol) {
     memory.symbol = symbol;
+    memory.entrySymbol = null;
+    evidenceSymbol = null;
+    sourceIssue = false;
+    contextualAsset = null;
     memory.jobId =
       memory.aiJobId =
       memory.aiEventKey =
@@ -465,6 +481,7 @@ export function mountIntelligence(root, { model, navigate }) {
     job = null;
     sourceSignals = null;
     sourceConnections = [];
+    sourceSnapshot = null;
   }
   async function refreshAssetList({ canonical = false } = {}) {
     const generation = ++assetListGeneration,
@@ -640,7 +657,6 @@ export function mountIntelligence(root, { model, navigate }) {
       requestAssets(),
       request("/api/research/jobs"),
       request("/api/scenarios"),
-      request("/api/public/journal"),
     ]);
     if (!live() || generation !== loadGeneration || mutation !== assetMutation)
       return;
@@ -651,6 +667,7 @@ export function mountIntelligence(root, { model, navigate }) {
     );
     sets = data[3].sets;
     if (
+      memory.entrySymbol &&
       memory.entrySymbol === memory.symbol &&
       !assets.some((a) => a.symbol === memory.symbol)
     ) {
@@ -674,17 +691,17 @@ export function mountIntelligence(root, { model, navigate }) {
       if (!live() || generation !== loadGeneration) return;
       if (linkedSet.symbol === memory.symbol) sets.push(linkedSet);
     }
-    journal = data[4].articles;
     if (!active()) memory.symbol = assets[0]?.symbol || null;
     await loadAsset();
     if (live()) {
       render();
+      ready();
       if (memory.entryPending) {
         memory.entryPending = false;
         const target =
           memory.tab === "scenarios" && memory.focusSetId
             ? root.querySelector(
-                `[data-scenario-set="${CSS.escape(memory.focusSetId)}"]`,
+                `[data-scenario-set="${CSS.escape(memory.focusSetId)}"]${memory.aiEventKey ? ` [data-scenario-key="${CSS.escape(memory.aiEventKey)}"]` : ""}`,
               )
             : memory.jobId
               ? root.querySelector(".brief-panel")
@@ -693,7 +710,9 @@ export function mountIntelligence(root, { model, navigate }) {
       }
     }
   }
+  const needsEvidence = () => ["research", "scenarios"].includes(choice());
   async function loadAsset() {
+    if (!needsEvidence()) return;
     if (!active()) {
       sources = [];
       coverage = [];
@@ -709,7 +728,7 @@ export function mountIntelligence(root, { model, navigate }) {
       const [data, monitored] = await Promise.all([
         request(
           "/api/research/sources?" + new URLSearchParams({ symbol: selected }),
-        ),
+        ).catch(() => null),
         request(
           "/api/source-monitor?" + new URLSearchParams({ symbol: selected }),
         ).catch(() => null),
@@ -732,7 +751,16 @@ export function mountIntelligence(root, { model, navigate }) {
         generation !== sourceGeneration
       )
         return;
-      applySources(data);
+      if (data) applySources(data);
+      else {
+        if (evidenceSymbol !== selected) {
+          sources = [];
+          coverage = [];
+          collection = null;
+        }
+        sourceIssue = true;
+      }
+      evidenceSymbol = selected;
       sourceSignals = monitored?.latest || null;
       sourceConnections = monitored?.signals || [];
       sourceSnapshot = monitored;
@@ -742,6 +770,7 @@ export function mountIntelligence(root, { model, navigate }) {
     }
   }
   function applySources(data) {
+    sourceIssue = false;
     sources = data.sources || [];
     collection = data.collection || null;
     coverage = collection?.coverage || data.coverage || [];
@@ -754,10 +783,12 @@ export function mountIntelligence(root, { model, navigate }) {
       coverage,
       collection,
       connectors: info.connectors,
+      unavailable: sourceIssue,
+      loading: evidenceSymbol !== memory.symbol,
     });
   }
   async function refreshSources() {
-    if (!live() || !active() || assetLoads || memory.tab !== "research") return;
+    if (!live() || !active() || assetLoads || choice() !== "research") return;
     const selected = memory.symbol,
       generation = ++sourceGeneration;
     sourceRequest?.abort();
@@ -774,12 +805,20 @@ export function mountIntelligence(root, { model, navigate }) {
         !live() ||
         selected !== memory.symbol ||
         generation !== sourceGeneration ||
-        memory.tab !== "research"
+        choice() !== "research"
       )
         return;
-      const previous = JSON.stringify({ sources, collection, coverage });
+      const previous = JSON.stringify({
+        sources,
+        collection,
+        coverage,
+        sourceIssue,
+      });
       applySources(data);
-      if (previous !== JSON.stringify({ sources, collection, coverage })) {
+      if (
+        previous !==
+        JSON.stringify({ sources, collection, coverage, sourceIssue })
+      ) {
         const metrics = root.querySelector("[data-research-metrics]");
         const markup = metricsPanel();
         if (metrics && metrics.innerHTML !== markup) metrics.innerHTML = markup;
@@ -855,41 +894,51 @@ export function mountIntelligence(root, { model, navigate }) {
       )}<span class="small">SEC-reported periods · not normalized TTM</span></section>`;
   }
   function research() {
-    if (!active())
-      return empty(
-        "Select an asset",
-        "",
-        `<button class="primary" data-focus-search>Find an asset ${icon("arrow")}</button>`,
-      );
+    if (!active()) return empty("Choose a listing to start researching", "");
     const a = active(),
       pending = jobs.find(
         (j) =>
           j.symbol === a.symbol && ["queued", "running"].includes(j.status),
       );
-    return `<section class="research-command"><div class="row">${monogram(a)}<div><h2>${esc(a.name)}</h2><span class="small">${esc(a.symbol)}</span></div></div></section><div id="research-chart" class="research-chart"></div><section class="research-actions"><div class="research-controls"><label class="automation-control"><span>Auto brief</span><select id="research-schedule" aria-label="Automatic research frequency"><option value="0" ${!a.automatic ? "selected" : ""}>Off</option>${[
-      [6, "Every 6 hours"],
-      [24, "Daily"],
-      [168, "Weekly"],
-    ]
-      .map(
-        ([h, l]) =>
-          `<option value="${h}" ${a.automatic && a.interval_hours === h ? "selected" : ""}>${l}</option>`,
-      )
-      .join(
-        "",
-      )}</select></label><button class="primary" data-run ${pending ? "disabled" : ""}>${icon("sparkles")}${pending ? (pending.status === "running" ? "Researching…" : "Queued…") : "Run research"}</button></div></section>${a.automatic ? `<div class="automation-note small">${info.preferences.enabled ? "Next automatic brief: " + esc(when(a.next_run)) : "Automation paused · enable AI in settings"}</div>` : ""}${pending ? `<div class="job-progress" role="status"><i></i><span>${pending.status === "running" ? "Researching…" : "Queued"}</span>${pending.status === "queued" ? `<button class="link" data-cancel-job="${esc(pending.id)}">Cancel</button>` : ""}</div>` : ""}<section id="source-monitor"></section><div data-research-metrics>${metricsPanel()}</div><div class="research-main ${job ? "has-brief" : ""}">${resultPanel()}${sourcePanel()}</div><details class="run-history"><summary>Research history · ${jobs.filter((j) => j.symbol === a.symbol).length}</summary>${jobs
-      .filter((j) => j.symbol === a.symbol)
-      .slice(0, 20)
-      .map(
-        (j) =>
-          `<button class="run-row" data-job="${esc(j.id)}"><span>${esc(j.kind)}<small>${esc(when(j.created_at))}</small></span><span>${esc(j.status)} ${icon("arrow")}</span></button>`,
-      )
-      .join("")}</details>`;
+    if (memory.view === "chart")
+      return '<div id="research-chart" class="research-chart"></div>';
+    const monitor = '<section id="source-monitor"></section>';
+    const relevantChange =
+      memory.monitorJobId ||
+      (sourceSnapshot?.latest?.changeCount && !sourceSnapshot.latest.readAt) ||
+      sourceSnapshot?.jobs?.some((j) =>
+        ["queued", "running"].includes(j.status),
+      );
+    return `${relevantChange ? monitor : ""}${resultPanel()}${sourcePanel()}${relevantChange ? "" : monitor}<div data-research-metrics>${metricsPanel()}</div>
+      <details class="brief-settings" ${pending || a.automatic ? "open" : ""}><summary class="disclosure-summary">Research briefs <span>${pending ? esc(pending.status) : a.automatic ? "Scheduled" : "On demand"}</span></summary>
+      <p class="small">${esc(info.preferences.model)} · sources for ${esc(a.symbol)} · run limit ${usd(info.preferences.runLimit)} · available ${usd(Math.max(0, info.preferences.monthlyLimit - info.spending.spent - info.spending.held))}</p><section class="research-actions"><div class="research-controls"><label class="automation-control"><span>Auto brief</span><select id="research-schedule" aria-label="Automatic research frequency"><option value="0" ${!a.automatic ? "selected" : ""}>Off</option>${[
+        [6, "Every 6 hours"],
+        [24, "Daily"],
+        [168, "Weekly"],
+      ]
+        .map(
+          ([h, l]) =>
+            `<option value="${h}" ${a.automatic && a.interval_hours === h ? "selected" : ""}>${l}</option>`,
+        )
+        .join(
+          "",
+        )}</select></label><button class="primary" data-run ${pending ? "disabled" : ""}>${icon("sparkles")}${pending ? (pending.status === "running" ? "Researching…" : "Queued…") : "Run research"}</button></div></section>${a.automatic ? `<div class="automation-note small">${info.preferences.enabled ? "Next automatic brief: " + esc(when(a.next_run)) : "Automation paused · enable AI in settings"}</div>` : ""}${pending ? `<div class="job-progress" role="status"><i></i><span>${pending.status === "running" ? "Researching…" : "Queued"}</span>${pending.status === "queued" ? `<button class="link" data-cancel-job="${esc(pending.id)}">Cancel</button>` : ""}</div>` : ""}</details><details class="run-history"><summary>Research history · ${jobs.filter((j) => j.symbol === a.symbol).length}</summary>${jobs
+        .filter((j) => j.symbol === a.symbol)
+        .slice(0, 20)
+        .map(
+          (j) =>
+            `<button class="run-row" data-job="${esc(j.id)}"><span>${esc(j.kind)}<small>${esc(when(j.created_at))}</small></span><span>${esc(j.status)} ${icon("arrow")}</span></button>`,
+        )
+        .join("")}</details>`;
   }
   function scenarios() {
-    const visible = sets.filter(
-      (s) => !memory.symbol || s.symbol === memory.symbol,
-    );
+    const visible = sets
+      .filter((s) => !memory.symbol || s.symbol === memory.symbol)
+      .sort(
+        (a, b) =>
+          Number(b.id === memory.focusSetId) -
+          Number(a.id === memory.focusSetId),
+      );
     return visible.length
       ? `<div class="section-line"><div><span class="eyebrow"></span><h2>Scenarios</h2></div></div>${visible
           .map(
@@ -910,7 +959,7 @@ export function mountIntelligence(root, { model, navigate }) {
       : empty(
           "No scenarios",
           "",
-          `<button class="secondary" data-tab="journal">Explore the journal ${icon("arrow")}</button>`,
+          `<a class="secondary" href="#/journal">Explore the journal ${icon("arrow")}</a>`,
         );
   }
   function mountScenarioFullscreens() {
@@ -960,9 +1009,6 @@ export function mountIntelligence(root, { model, navigate }) {
       );
       scenarioFullscreens.push({ panel, fullscreen });
     }
-  }
-  function journalView() {
-    return `<div class="section-line"><div><span class="eyebrow">RNT</span><h2>Journal</h2></div><a class="link" href="/journal" target="_blank" rel="noopener">Open public journal ${icon("arrow")}</a></div>${journal.length ? `<div class="public-articles">${journal.map((a) => `<article class="journal-public-card"><span class="eyebrow">${esc(a.symbol)} / EDITION ${a.revision}</span><h2>${esc(a.title)}</h2><p>${esc(a.excerpt)}</p><div class="actions"><a class="link" href="/journal/${esc(a.slug)}" target="_blank" rel="noopener">Read article ${icon("arrow")}</a><button class="secondary small-button" data-fork="${esc(a.slug)}" data-revision="${a.revision}">Copy scenarios privately</button></div><small>${esc(when(a.publishedAt))} · RNT</small></article>`).join("")}</div>` : empty("No published articles", "")}`;
   }
   function render() {
     if (!live()) return;
@@ -1016,39 +1062,38 @@ export function mountIntelligence(root, { model, navigate }) {
       contextSymbol = null;
     }
     const retainedChart =
-      memory.tab === "research" && chartSymbol === memory.symbol
+      choice() === "chart" && chartSymbol === memory.symbol
         ? root.querySelector("#research-chart")
         : null;
-    const retainedMonitor = retainedChart
-      ? root.querySelector("#source-monitor")
-      : null;
+    const retainedMonitor =
+      choice() === "research" && root.dataset.renderedSymbol === memory.symbol
+        ? root.querySelector("#source-monitor")
+        : null;
     const focusedChartField =
       retainedChart?.contains(document.activeElement) ||
       retainedMonitor?.contains(document.activeElement)
         ? document.activeElement
         : null;
-    destroyChildren(!!retainedChart, retainedScenario);
-    const markup = `<header class="workbench-heading"><h1>${memory.tab === "studio" ? "Studio" : memory.tab === "admin" ? "Owner" : memory.tab === "journal" ? "Journal" : "Research"}</h1><button class="link" data-ai-settings>Models ${icon("arrow")}</button></header><div class="research-dock"><nav class="intelligence-tabs" aria-label="Intelligence navigation">${[
-      ["research", "Overview"],
-      ["strategies", "Strategies"],
+    destroyChildren(!!retainedChart, retainedScenario, !!retainedMonitor);
+    const selectedView = choice();
+    const asset = active();
+    const pickerLabel = asset
+      ? esc(asset.name || asset.symbol)
+      : "Choose an asset";
+    const views = [
+      ["research", "Evidence"],
+      ["chart", "Chart"],
       ["scenarios", "Scenarios"],
-      ["journal", "Journal"],
-      ...(info.author
-        ? [
-            ["studio", "Studio"],
-            ["admin", "Owner"],
-          ]
-        : []),
-    ]
-      .map(
-        ([id, label]) =>
-          `<button data-tab="${id}" aria-current="${memory.tab === id ? "page" : "false"}">${label}</button>`,
-      )
-      .join(
-        "",
-      )}</nav></div>${["journal", "studio", "admin"].includes(memory.tab) ? "" : watchlistBar(watchlists, memory.watchlistId, memory.symbol)}<div class="research-asset-bar" ${["journal", "studio", "admin"].includes(memory.tab) ? "hidden" : ""}><div class="research-assets">${assetChips()}</div><span class="research-order-state"><span data-research-order-state role="status">${esc(orderStatus)}</span><button type="button" data-research-order-retry ${!orderUnsynced ? "hidden" : ""}>Retry</button></span><div class="research-search"><input id="research-search" type="search" autocomplete="off" placeholder="Find an asset" aria-label="Search assets to research"><div id="research-search-results" class="research-search-results" role="list"></div></div></div><div id="intelligence-content">${memory.tab === "research" ? research() : memory.tab === "scenarios" ? scenarios() : memory.tab === "journal" ? journalView() : memory.tab === "strategies" ? (active() ? '<div id="strategy-workspace"></div>' : empty("Select an asset", "", `<button class="link" data-focus-search>Find asset ${icon("arrow")}</button>`)) : memory.tab === "admin" && info.author ? '<div id="owner-workspace"></div>' : '<div id="author-studio"></div>'}</div><div class="intelligence-footer"><button class="link" data-export-research>Export my research ${icon("download")}</button></div>`;
+      ["strategies", "Strategies"],
+    ];
+    const markup = `<header class="workspace-heading"><h1>Research</h1></header>
+      <details class="research-picker" ${asset ? "" : "open"}><summary><span class="research-selected-asset"><span data-picker-mark aria-hidden="true">${asset ? monogram(asset) : ""}</span><span class="research-selected-name"><b data-picker-name>${pickerLabel}</b><small data-picker-symbol>${esc([asset?.symbol, asset?.exchange].filter(Boolean).join(" · "))}</small></span></span><span>Change asset ${icon("chevron")}</span></summary>
+      ${watchlistBar(watchlists, memory.watchlistId, memory.symbol)}<div class="research-asset-bar"><div class="research-assets">${assetChips()}</div><span class="research-order-state"><span data-research-order-state role="status">${esc(orderStatus)}</span><button type="button" data-research-order-retry ${!orderUnsynced ? "hidden" : ""}>Retry</button></span><div class="research-search"><input id="research-search" type="search" autocomplete="off" placeholder="Find an asset" aria-label="Search assets to research"><div id="research-search-results" class="research-search-results" role="list"></div></div></div></details>
+      <nav class="intelligence-tabs section-nav" aria-label="Research views">${views.map(([id, label]) => `<button data-tab="${id}" aria-current="${selectedView === id ? "page" : "false"}">${label}</button>`).join("")}</nav>
+      <div id="intelligence-content">${memory.tab === "scenarios" ? scenarios() : memory.tab === "strategies" && asset ? '<div id="strategy-workspace"></div>' : research()}</div>
+      <div class="intelligence-footer"><button class="link" data-export-research>Export my research ${icon("download")}</button></div>`;
     const keepShell =
-      root.dataset.renderedTab === memory.tab &&
+      root.dataset.renderedTab === selectedView &&
       root.querySelector("#intelligence-content");
     if (keepShell) {
       const template = document.createElement("template");
@@ -1057,6 +1102,20 @@ export function mountIntelligence(root, { model, navigate }) {
         template.content.querySelector("#intelligence-content"),
       );
       patchAssetChips();
+      root.querySelector("[data-picker-name]").textContent =
+        asset?.name || asset?.symbol || "Choose an asset";
+      root.querySelector("[data-picker-symbol]").textContent = [
+        asset?.symbol,
+        asset?.exchange,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      if (root.dataset.renderedSymbol !== (memory.symbol || "")) {
+        root.querySelector("[data-picker-mark]").innerHTML = asset
+          ? monogram(asset)
+          : "";
+        root.querySelector(".research-picker").open = !asset;
+      }
     } else root.innerHTML = markup;
     if (keepShell && root.dataset.renderedSymbol !== memory.symbol) {
       const search = root.querySelector("#research-search");
@@ -1066,31 +1125,31 @@ export function mountIntelligence(root, { model, navigate }) {
     if (contextAsset) {
       const dock = retainedContext || document.createElement("nav");
       dock.setAttribute("data-research-context", "");
-      root.querySelector("#intelligence-content").prepend(dock);
+      root.querySelector("#intelligence-content").append(dock);
       if (!retainedContext)
         contextDock = mountAssetContextDock(dock, contextAsset);
       contextSymbol = contextAsset.symbol;
     }
     renderedAssets = JSON.stringify(assets);
     renderedWatchlists = watchlistSignature();
-    root.dataset.renderedTab = memory.tab;
+    writeContext("explore", routeValues(), {
+      replace: !root.dataset.renderedTab,
+    });
+    root.dataset.renderedTab = selectedView;
     root.dataset.renderedSymbol = memory.symbol || "";
     bindWatchlistSelect();
     if (memory.tab === "strategies" && active())
       strategies = mountStrategies(root.querySelector("#strategy-workspace"), {
         symbol: memory.symbol,
         currency: "EUR",
+        initial: memory.comparison,
+        onSelection: (comparison) => {
+          memory.comparison = comparison;
+          writeContext("explore", routeValues(), { replace: true });
+        },
         ownerId: model.currentUser.id || model.currentUser.username,
       });
-    if (memory.tab === "admin" && info.author)
-      admin = mountAdmin(root.querySelector("#owner-workspace"), {
-        navigate,
-        onStudio: () => {
-          memory.tab = "studio";
-          render();
-        },
-      });
-    if (memory.tab === "research" && active()) {
+    if (choice() === "chart" && active()) {
       if (retainedChart) {
         root.querySelector("#research-chart").replaceWith(retainedChart);
         chart.refreshFullscreen?.();
@@ -1123,12 +1182,13 @@ export function mountIntelligence(root, { model, navigate }) {
           onLayer: (layer) => chart?.setAILayer(layer),
           initialJobId: memory.aiJobId,
           initialEventKey: memory.aiEventKey,
-          onSettings: () => navigate("settings"),
+          onSettings: () => go("#/settings?section=ai"),
           onComplete: () => {
             if (live())
-              root
-                .querySelector(".ta-heading")
-                ?.scrollIntoView({ block: "start", behavior: "smooth" });
+              root.querySelector(".ta-heading")?.scrollIntoView({
+                block: "start",
+                behavior: scrollBehavior(),
+              });
           },
           onScenario: async ({ setId, eventKey, jobId }) => {
             const selectedSymbol = memory.symbol,
@@ -1156,7 +1216,10 @@ export function mountIntelligence(root, { model, navigate }) {
               render();
               root
                 .querySelector(`[data-scenario-set="${CSS.escape(setId)}"]`)
-                ?.scrollIntoView({ block: "start", behavior: "smooth" });
+                ?.scrollIntoView({
+                  block: "start",
+                  behavior: scrollBehavior(),
+                });
             } catch (e) {
               toast(e.message);
             }
@@ -1164,7 +1227,7 @@ export function mountIntelligence(root, { model, navigate }) {
         });
       }
     }
-    if (memory.tab === "research" && active()) {
+    if (choice() === "research" && active()) {
       if (retainedMonitor)
         root.querySelector("#source-monitor").replaceWith(retainedMonitor);
       else {
@@ -1176,7 +1239,7 @@ export function mountIntelligence(root, { model, navigate }) {
             initialData: sourceSnapshot,
             initialJobId: memory.monitorJobId,
             initialChange: memory.monitorChange ?? null,
-            onSettings: () => navigate("settings"),
+            onSettings: () => go("#/settings?section=ai"),
             onTree: openSourceTree,
             onVerify: async ({
               setId,
@@ -1255,20 +1318,6 @@ export function mountIntelligence(root, { model, navigate }) {
         canvas.scrollLeft = scenarioViewport.left;
       }
     }
-    if (memory.tab === "studio" && info.author)
-      studio = createStudio({
-        root: root.querySelector("#author-studio"),
-        onMapped: async (id) => {
-          memory.jobId = id;
-          memory.tab = "research";
-          const detail = await request("/api/research/jobs/" + id);
-          memory.symbol = detail.symbol;
-          await load();
-        },
-        refreshJournal: async () => {
-          journal = (await request("/api/public/journal")).articles;
-        },
-      });
     associateLabels(root);
     bindLogos();
     mountAssetReorder();
@@ -1329,7 +1378,12 @@ export function mountIntelligence(root, { model, navigate }) {
           );
         });
   }
-  async function openSourceTree({ setId, eventKey }) {
+  async function openSourceTree({ setId, eventKey, jobId, changeIndex }) {
+    if (jobId) {
+      memory.monitorJobId = jobId;
+      memory.monitorChange = changeIndex;
+      writeContext("explore", routeValues(), { replace: true });
+    }
     const selectedSymbol = memory.symbol,
       operation = ++navigationEpoch;
     try {
@@ -1350,7 +1404,7 @@ export function mountIntelligence(root, { model, navigate }) {
       render();
       root
         .querySelector(`[data-scenario-set="${CSS.escape(setId)}"]`)
-        ?.scrollIntoView({ block: "start", behavior: "smooth" });
+        ?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
     } catch (e) {
       if (live()) toast(e.message);
     }
@@ -1486,24 +1540,34 @@ export function mountIntelligence(root, { model, navigate }) {
     if (b.dataset.tab) {
       if (!canLeave()) return;
       navigationEpoch++;
-      const wasScrolled = window.scrollY > root.offsetTop;
-      memory.tab = b.dataset.tab;
+      memory.tab = b.dataset.tab === "chart" ? "research" : b.dataset.tab;
+      memory.view = b.dataset.tab === "chart" ? "chart" : "evidence";
+      memory.aiEventKey =
+        memory.aiJobId =
+        memory.monitorJobId =
+        memory.monitorChange =
+        memory.focusSetId =
+        memory.jobId =
+          null;
       render();
-      if (wasScrolled)
-        root
-          .querySelector("#intelligence-content")
-          .scrollIntoView({ block: "start", behavior: "instant" });
-    }
-    if (b.hasAttribute("data-ai-settings")) {
-      if (canLeave()) {
-        navigate("settings");
-        document
-          .querySelector("#ai-settings")
-          ?.scrollIntoView({ block: "start" });
+      if (needsEvidence() && active() && evidenceSymbol !== memory.symbol) {
+        const operation = navigationEpoch;
+        loadAsset()
+          .then(() => {
+            if (live() && navigationEpoch === operation) render();
+          })
+          .catch((error) => {
+            if (live() && navigationEpoch === operation) toast(error.message);
+          });
       }
+      root
+        .querySelector(`[data-tab="${CSS.escape(b.dataset.tab)}"]`)
+        ?.focus({ preventScroll: true });
     }
-    if (b.hasAttribute("data-focus-search"))
+    if (b.hasAttribute("data-focus-search")) {
+      root.querySelector(".research-picker").open = true;
       root.querySelector("#research-search").focus();
+    }
     if (b.hasAttribute("data-research-order-retry")) {
       retryOrderSync().catch((error) => toast(error.message));
       return;
@@ -1562,6 +1626,7 @@ export function mountIntelligence(root, { model, navigate }) {
         const content = root.querySelector("#intelligence-content");
         content.inert = true;
         content.setAttribute("aria-busy", "true");
+        memory.focusSetId = null;
         memory.symbol = b.dataset.researchAsset;
         memory.jobId = null;
         memory.aiJobId = null;
@@ -1596,6 +1661,7 @@ export function mountIntelligence(root, { model, navigate }) {
           }
         }
       });
+    if (b.hasAttribute("data-retry-sources")) action(b, refreshSources);
     if (b.hasAttribute("data-collect"))
       action(b, async () => {
         if (assetLoads) return;
@@ -1629,6 +1695,7 @@ export function mountIntelligence(root, { model, navigate }) {
     if (b.dataset.job)
       action(b, async () => {
         memory.jobId = b.dataset.job;
+        memory.view = "evidence";
         job = await request("/api/research/jobs/" + b.dataset.job);
         render();
       });
@@ -1672,58 +1739,34 @@ export function mountIntelligence(root, { model, navigate }) {
     if (b.dataset.reviseSet)
       editPrivateScenario(
         sets.find((s) => s.id === b.dataset.reviseSet),
-        async () => {
+        async (id) => {
           sets = (await request("/api/scenarios")).sets;
+          memory.focusSetId = id;
           render();
           toast("Private revision saved.");
         },
       );
-    if (b.dataset.aiChart)
-      action(b, () =>
-        withMembershipChange(async () => {
-          const selectedSymbol = b.dataset.aiSymbol,
-            operation = ++navigationEpoch;
-          if (!assets.some((a) => a.symbol === selectedSymbol)) {
-            await orderDrain;
-            if (!live() || operation !== navigationEpoch) return;
-            await request(
-              "/api/research/assets/" + encodeURIComponent(selectedSymbol),
-              "PUT",
-              {
-                name: selectedSymbol,
-                automatic: false,
-                intervalHours: 24,
-              },
-            );
-            hiddenAssets.delete(selectedSymbol);
-            assetMutation++;
-            const response = await requestAssets();
-            if (!live() || operation !== navigationEpoch) return;
-            adoptAssets(response);
-          }
-          if (!live() || operation !== navigationEpoch) return;
-          memory.symbol = selectedSymbol;
-          memory.aiJobId = b.dataset.aiChart;
-          memory.aiEventKey = b.dataset.eventKey || null;
-          memory.jobId = null;
-          await loadAsset();
-          if (!live() || operation !== navigationEpoch) return;
-          memory.tab = "research";
-          render();
-          root
-            .querySelector("#research-chart")
-            ?.scrollIntoView({ block: "start", behavior: "smooth" });
+    if (b.dataset.aiChart) {
+      go(
+        workspaceURL("explore", {
+          symbol: b.dataset.aiSymbol,
+          view: "chart",
+          analysis: b.dataset.aiChart,
+          branch: b.dataset.eventKey,
         }),
       );
+      return;
+    }
     if (b.dataset.monitorOpen) {
       navigationEpoch++;
       memory.monitorJobId = b.dataset.monitorOpen;
       memory.monitorChange = Number(b.dataset.monitorChange);
+      memory.view = "evidence";
       memory.tab = "research";
       render();
       root
         .querySelector("#source-monitor")
-        ?.scrollIntoView({ block: "start", behavior: "smooth" });
+        ?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
     }
     if (b.dataset.checkSet)
       action(b, async () => {
@@ -1750,26 +1793,10 @@ export function mountIntelligence(root, { model, navigate }) {
         sets = (await request("/api/scenarios")).sets;
         render();
       });
-    if (b.dataset.fork)
-      action(b, async () => {
-        await request(
-          "/api/public/journal/" + b.dataset.fork + "/fork",
-          "POST",
-          { revision: Number(b.dataset.revision) },
-        );
-        memory.tab = "scenarios";
-        memory.symbol = null;
-        sets = (await request("/api/scenarios")).sets;
-        render();
-        toast("Independent private scenario copy created.");
-      });
-    if (b.hasAttribute("data-apply-map"))
-      action(b, async () => {
-        const mapped = job;
-        memory.tab = "studio";
-        render();
-        await studio.apply(mapped);
-      });
+    if (b.hasAttribute("data-apply-map") && model.currentUser.author && job) {
+      model.pendingMap = job;
+      go(workspaceURL("studio", { draft: job.article?.id }));
+    }
     if (b.hasAttribute("data-export-research"))
       action(b, async () =>
         download(
@@ -1792,7 +1819,7 @@ export function mountIntelligence(root, { model, navigate }) {
     if (
       !live() ||
       document.hidden ||
-      memory.tab !== "research" ||
+      choice() !== "research" ||
       !active() ||
       sourceRequest ||
       assetLoads ||
@@ -1810,7 +1837,7 @@ export function mountIntelligence(root, { model, navigate }) {
     if (
       !live() ||
       document.hidden ||
-      memory.tab !== "research" ||
+      choice() !== "research" ||
       !jobs.some((j) => ["queued", "running"].includes(j.status))
     )
       return;
@@ -1824,7 +1851,7 @@ export function mountIntelligence(root, { model, navigate }) {
         !root.querySelector("#research-search")?.value
       ) {
         await loadAsset();
-        if (memory.tab === "research" && live()) {
+        if (choice() === "research" && live()) {
           info = await request("/api/intelligence");
           sets = (await request("/api/scenarios")).sets;
           render();

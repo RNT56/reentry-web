@@ -6,7 +6,10 @@ import { target } from "../../domain/reentry.js";
 import { esc } from "../../shared/format.js";
 import { monogram, bindLogos } from "../../shared/ui.js";
 
-export function mountBuybackChart(root, { ownerId, sales, whole, quotes }) {
+export function mountBuybackChart(
+  root,
+  { ownerId, sales, whole, quotes, saleId, onAssetChange },
+) {
   const assets = [...new Set(sales.map((s) => s.symbol))].map(
     (symbol) =>
       sales.find((s) => s.symbol === symbol && !s.demo) ||
@@ -15,7 +18,9 @@ export function mountBuybackChart(root, { ownerId, sales, whole, quotes }) {
   let chart = null,
     context = null,
     selected =
-      sales.find((s) => s.status === "waiting")?.symbol || assets[0]?.symbol;
+      sales.find((s) => s.id === saleId)?.symbol ||
+      sales.find((s) => s.status === "waiting")?.symbol ||
+      assets[0]?.symbol;
   root.innerHTML =
     '<div class="buyback-chart-assets" role="group" aria-label="Buyback chart asset"></div><div class="buyback-history"></div><nav data-buyback-context></nav>';
   const tabs = root.querySelector(".buyback-chart-assets");
@@ -80,8 +85,14 @@ export function mountBuybackChart(root, { ownerId, sales, whole, quotes }) {
   }
   tabs.onclick = (event) => {
     const button = event.target.closest("[data-buyback-asset]");
-    if (button && button.dataset.buybackAsset !== selected)
-      select(button.dataset.buybackAsset);
+    if (!button || button.dataset.buybackAsset === selected) return;
+    const symbol = button.dataset.buybackAsset;
+    if (onAssetChange) {
+      const sale =
+        sales.find((s) => s.symbol === symbol && s.status === "waiting") ||
+        sales.find((s) => s.symbol === symbol);
+      onAssetChange(sale);
+    } else select(symbol);
   };
   if (selected) select(selected);
   return {

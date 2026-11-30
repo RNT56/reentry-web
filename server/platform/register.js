@@ -31,6 +31,7 @@ export function registerPlatform(app, db, market, options = {}) {
     authorName = String(
       options.authorName || process.env.AUTHOR_PUBLIC_NAME || "RNT",
     ).slice(0, 80);
+  app.decorate("isWorkspaceAuthor", isAuthor);
   const macro = options.macro || createMacroService();
   const politics =
     options.politics ||

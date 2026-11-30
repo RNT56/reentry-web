@@ -334,6 +334,29 @@ test("Political scopes use only the signed-in account, paginate deterministicall
       "/api/politics?days=0&offset=50&version=fixture",
     )
   ).json();
+  const target = page.rows.at(-1);
+  const focused = (
+    await f.request(
+      f.a,
+      "GET",
+      "/api/politics?days=0&filing=" + encodeURIComponent(target.id),
+    )
+  ).json();
+  assert.equal(focused.offset, 50);
+  assert.deepEqual(focused.rows, page.rows);
+  const otherTicker = target.ticker === "NVDA" ? "AAPL" : "NVDA";
+  const excluded = (
+    await f.request(
+      f.a,
+      "GET",
+      "/api/politics?ticker=" +
+        otherTicker +
+        "&filing=" +
+        encodeURIComponent(target.id),
+    )
+  ).json();
+  assert.equal(excluded.offset, 0);
+  assert.ok(excluded.rows.every((row) => row.ticker === otherTicker));
   assert.equal(page.rows.length, 5);
   assert.equal(page.nextOffset, null);
   assert.equal(new Set([...all.rows, ...page.rows].map((r) => r.id)).size, 55);

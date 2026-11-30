@@ -9,6 +9,23 @@ const numberSelector =
 const reduced = () =>
   typeof matchMedia === "function" &&
   matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const scrollBehavior = () => (reduced() ? "instant" : "smooth");
+
+export function moveNavigationSelection(from, marker) {
+  if (!from || !marker?.animate || reduced()) return;
+  const to = marker.getBoundingClientRect();
+  if (!to.width || !from.width || Math.abs(from.top - to.top) > 4) return;
+  const dx = from.left - to.left;
+  if (Math.abs(dx) < 1) return;
+  marker.animate(
+    [
+      { transform: `translateX(${dx}px) scaleX(${from.width / to.width})` },
+      { transform: "none" },
+    ],
+    { duration: 190, easing: "cubic-bezier(.2,.72,.24,1)" },
+  );
+}
+
 function acknowledge(element) {
   if (
     !element?.isConnected ||
@@ -22,13 +39,10 @@ function acknowledge(element) {
   // Hovered charts can change every frame; keep the readout crisp during a fast scrub.
   if (previous && now - previous.at < 90) return;
   previous?.animation?.cancel();
-  const animation = element.animate(
-    [
-      { opacity: 0.56, transform: "translateY(2px)" },
-      { opacity: 1, transform: "translateY(0)" },
-    ],
-    { duration: 180, easing: "cubic-bezier(.2,.65,.3,1)" },
-  );
+  const animation = element.animate([{ opacity: 0.83 }, { opacity: 1 }], {
+    duration: 180,
+    easing: "cubic-bezier(.2,.65,.3,1)",
+  });
   running.set(element, { animation, at: now });
 }
 export function setAnimatedText(element, value, { animate = true } = {}) {
@@ -58,7 +72,7 @@ export function revealChart(element) {
         { strokeDasharray: "1", strokeDashoffset: "1", opacity: 0.25 },
         { strokeDasharray: "1", strokeDashoffset: "0", opacity: 1 },
       ],
-      { duration: 520, easing: "cubic-bezier(.2,.65,.3,1)" },
+      { duration: 180, easing: "cubic-bezier(.2,.65,.3,1)" },
     );
   }
 }

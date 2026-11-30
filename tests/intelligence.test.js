@@ -603,6 +603,28 @@ test("publication is explicit, versioned, XSS-safe and independent of user forks
   assert.ok(fork.id);
   const privateSet = (await cb("/api/scenarios")).body.sets[0];
   assert.equal(privateSet.provenance.kind, "public-fork");
+  assert.deepEqual(privateSet.provenance.sources, pub.sources);
+  assert.equal(privateSet.provenance.passages[0].key, branch.eventKey);
+  assert.match(privateSet.provenance.passages[0].anchor, /^passage-\d+$/);
+  const resumed = await cb(publicUrl + "/fork", "POST", {
+    revision: draft.revision,
+    resume: true,
+  });
+  assert.equal(resumed.body.id, fork.id);
+  db.prepare(
+    "UPDATE scenario_sets SET provenance=json_remove(provenance,'$.passages','$.sources') WHERE id=?",
+  ).run(fork.id);
+  const legacy = await cb(publicUrl + "/fork", "POST", {
+    revision: draft.revision,
+    resume: true,
+  });
+  assert.equal(legacy.body.id, fork.id);
+  const restored = await cb("/api/scenarios/" + fork.id);
+  assert.deepEqual(restored.body.provenance, privateSet.provenance);
+  assert.match(
+    html,
+    /href="\/#\/journal\?article=[^"]+&amp;edition=\d+&amp;branch=/,
+  );
   assert.equal(
     (
       await ca("/api/scenarios/" + fork.id + "/events", "POST", {

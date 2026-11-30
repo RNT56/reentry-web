@@ -82,7 +82,7 @@ export function formatArticle(body = "") {
   const tokens = markdown.parse(String(body), {}),
     blocks = [],
     sections = [];
-  let block;
+  let block, openingParagraph;
   for (const token of tokens) {
     if (
       token.level === 0 &&
@@ -102,6 +102,7 @@ export function formatArticle(body = "") {
         level: Number(token.tag.slice(1)) || 0,
       };
       blocks.push(block);
+      if (token.type === "paragraph_open") openingParagraph ??= block;
       if (block.heading) sections.push(block);
     }
     if (token.type === "heading_close" && token.tag === "h1") token.tag = "h2";
@@ -121,8 +122,19 @@ export function formatArticle(body = "") {
   const wordCount = plainText.trim()
     ? plainText.trim().split(/\s+/u).length
     : 0;
+  const premise = normalized(
+    openingParagraph?.text || blocks.find((b) => !b.heading && b.text)?.text,
+  );
+  const excerpt =
+    premise.length <= 180
+      ? premise
+      : premise
+          .slice(0, 180)
+          .replace(/\s+\S*$/, "")
+          .trimEnd() + "…";
   return {
     html: markdown.renderer.render(tokens, markdown.options, {}),
+    excerpt,
     blocks,
     sections,
     plainText,

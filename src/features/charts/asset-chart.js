@@ -66,7 +66,7 @@ export function mountAssetChart(
     hover = 0;
   root.classList.add("asset-chart");
   root.classList.toggle("has-reference-space", reserveReferences);
-  root.innerHTML = `<div class="asset-chart-heading">${readout ? '<div class="asset-readout"><strong data-asset-price data-number>—</strong><span data-asset-change data-number></span></div>' : '<span class="asset-chart-title">' + esc(label) + "</span>"}<span class="asset-expand"></span></div>${accessory ? `<div class="asset-chart-accessory">${accessory}</div>` : ""}<div class="asset-plot ta-plot" tabindex="0" role="slider" aria-label="${esc(label)} chart. Drag in any direction to pan; pinch or scroll to zoom. Drag axes to scale; double-click to reset. Shift and arrows pan, plus and minus zoom, zero fits the view." aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><div class="asset-chart-empty loading-surface">Loading…</div></div><div class="asset-reference-legend"></div><div class="asset-chart-controls">${
+  root.innerHTML = `<div class="asset-chart-heading">${readout ? '<div class="asset-readout"><div class="asset-price-line"><strong data-asset-price data-number>—</strong><small data-asset-unit></small></div><div class="asset-observation"><span data-asset-change data-number></span><span data-asset-date></span></div></div>' : '<span class="asset-chart-title">' + esc(label) + "</span>"}<span class="asset-expand"></span></div>${accessory ? `<div class="asset-chart-accessory">${accessory}</div>` : ""}<div class="asset-plot ta-plot" tabindex="0" role="slider" aria-label="${esc(label)} chart. Drag in any direction to pan; pinch or scroll to zoom. Drag axes to scale; double-click to reset. Shift and arrows pan, plus and minus zoom, zero fits the view." aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><div class="asset-chart-empty loading-surface">Loading…</div></div><div class="asset-reference-legend"></div><div class="asset-chart-controls">${
     ranges
       ? `<div class="asset-ranges" role="group" aria-label="Chart time range">${Object.entries(
           rangeOptions,
@@ -77,7 +77,7 @@ export function mountAssetChart(
           )
           .join("")}</div>`
       : ""
-  }<div class="asset-navigation" role="group" aria-label="Chart navigation"><button data-asset-zoom="out" aria-label="Zoom chart out">${icon("minus")}</button><button data-asset-fit title="Reset both axes">Fit</button><button data-asset-zoom="in" aria-label="Zoom chart in">${icon("plus")}</button>${candles ? '<button data-asset-type aria-label="Candlestick chart" aria-pressed="false">Candles</button>' : ""}<button data-asset-log aria-pressed="false" ${linearOnly ? "hidden" : ""}>Log</button>${currencyControl ? '<button data-asset-currency aria-label="Switch chart currency">EUR</button>' : ""}</div>${history ? historyBrowserMarkup : ""}<button class="asset-sync" data-asset-sync aria-live="polite" title="All chart changes saved">Saved</button></div><div class="asset-sync-review" hidden><button data-view-latest>Use latest view</button><button data-view-mine>Keep my view</button></div><div class="asset-chart-caption"><span data-asset-source></span><span data-asset-date></span></div>`;
+  }<div class="asset-navigation" role="group" aria-label="Chart navigation"><button data-asset-zoom="out" aria-label="Zoom chart out">${icon("minus")}</button><button data-asset-fit title="Reset both axes">Fit</button><button data-asset-zoom="in" aria-label="Zoom chart in">${icon("plus")}</button>${candles ? '<button data-asset-type aria-label="Candlestick chart" aria-pressed="false">Candles</button>' : ""}<button data-asset-log aria-pressed="false" ${linearOnly ? "hidden" : ""}>Log</button>${currencyControl ? '<button data-asset-currency aria-label="Switch chart currency">EUR</button>' : ""}</div>${history ? historyBrowserMarkup : ""}<button class="asset-sync" data-asset-sync aria-live="polite" title="All chart changes saved">Saved</button></div><div class="asset-sync-review" hidden><button data-view-latest>Use latest view</button><button data-view-mine>Keep my view</button></div><div class="asset-chart-caption"><span data-asset-source></span>${readout ? "" : "<span data-asset-date></span>"}</div>`;
   const plot = root.querySelector(".asset-plot"),
     status = root.querySelector("[data-asset-sync]");
   const live = () => !disposed && root.isConnected;
@@ -177,8 +177,11 @@ export function mountAssetChart(
         root.querySelector("[data-asset-price]"),
         number(p.price),
       );
+      const changeLabel = root.querySelector("[data-asset-change]");
+      changeLabel.dataset.direction =
+        change < 0 ? "down" : change > 0 ? "up" : "flat";
       setAnimatedText(
-        root.querySelector("[data-asset-change]"),
+        changeLabel,
         `${change >= 0 ? "+" : ""}${number(change)} · ${first ? ((100 * change) / first).toFixed(2) : "—"}%`,
       );
     }
@@ -256,6 +259,16 @@ export function mountAssetChart(
     ]
       .filter(Boolean)
       .join(" · ");
+    if (readout) {
+      root.querySelector("[data-asset-unit]").textContent = data.points.length
+        ? data.currency || ""
+        : "";
+      if (!data.points.length) {
+        root.querySelector("[data-asset-price]").textContent = "—";
+        root.querySelector("[data-asset-change]").textContent = "";
+        root.querySelector("[data-asset-date]").textContent = "";
+      }
+    }
     select(geometry?.visibleTo ?? data.points.length - 1);
     chrome();
     queueMicrotask(() => historyBrowser?.update());

@@ -10,8 +10,10 @@ export function sourcePanelMarkup({
   coverage = [],
   collection = null,
   connectors = [],
+  unavailable = false,
+  loading = false,
 }) {
-  const busy = sourceCollectionBusy(collection);
+  const busy = loading || sourceCollectionBusy(collection);
   const status = busy
     ? sources.length
       ? "Refreshing"
@@ -30,7 +32,7 @@ export function sourcePanelMarkup({
   const available = coverage.filter(
     (c) => c.status === "available" && c.count > 0,
   );
-  return `<section class="panel source-panel" aria-label="Asset sources"><div class="section-line source-heading"><div><h3>Sources <span class="source-total">${sources.length || ""}</span></h3><span class="source-collection-state ${busy ? "is-refreshing" : ""}" role="status" ${collection?.updatedAt ? `title="${esc(when(collection.updatedAt))}"` : ""}>${esc(status)}</span></div><div class="source-actions"><button class="link" data-collect aria-label="Refresh asset sources" ${collection?.status === "collecting" ? "disabled" : ""}>Refresh ${icon("refresh")}</button><button class="link" data-add-source>${icon("plus")} Add text</button></div></div>${available.length ? `<div class="source-coverage" aria-label="Source providers">${available.map((c) => `<span title="${esc(c.label || connectorName(c.connector))}">${esc(c.connector.toUpperCase())}<b>${c.count}</b></span>`).join("")}</div>` : ""}${sources.length ? `<div class="source-list">${sources.slice(0, 12).map(row).join("")}</div>${sources.length > 12 ? `<details class="source-archive"><summary>More sources <span>${sources.length - 12}</span></summary><div class="source-list">${sources.slice(12).map(row).join("")}</div></details>` : ""}` : `<div class="source-empty" ${busy ? 'aria-busy="true"' : ""}>${busy ? "<i></i><i></i><i></i>" : "<span>No sources yet</span>"}</div>`}</section>`;
+  return `<section class="panel source-panel" aria-label="Asset sources"><div class="section-line source-heading"><div><h3>Sources <span class="source-total">${sources.length || ""}</span></h3><span class="source-collection-state ${busy ? "is-refreshing" : ""}" role="status" ${collection?.updatedAt ? `title="${esc(when(collection.updatedAt))}"` : ""}>${esc(status)}</span></div><div class="source-actions"><button class="link" data-collect aria-label="Refresh asset sources" ${collection?.status === "collecting" ? "disabled" : ""}>Refresh sources ${icon("refresh")}</button><button class="link" data-add-source>${icon("plus")} Add text</button></div></div>${unavailable ? '<p class="source-read-error" role="status">Sources unavailable <button class="link" data-retry-sources>Retry</button></p>' : ""}${available.length ? `<div class="source-coverage" aria-label="Source providers">${available.map((c) => `<span title="${esc(c.label || connectorName(c.connector))}">${esc(c.connector.toUpperCase())}<b>${c.count}</b></span>`).join("")}</div>` : ""}${sources.length ? `<div class="source-list">${sources.slice(0, 12).map(row).join("")}</div>${sources.length > 12 ? `<details class="source-archive"><summary>More sources <span>${sources.length - 12}</span></summary><div class="source-list">${sources.slice(12).map(row).join("")}</div></details>` : ""}` : unavailable ? "" : `<div class="source-empty" ${busy ? 'aria-busy="true"' : ""}>${busy ? "<i></i><i></i><i></i>" : "<span>No sources yet</span>"}</div>`}</section>`;
 }
 
 export function replaceSourcePanel(current, markup) {

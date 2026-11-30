@@ -88,6 +88,8 @@ export function recordBuyback(state, input) {
     status: "complete",
     rebuyQty: quantity,
     rebuyPrice: price,
+    rebuyDate: input.date,
+    rebuyFee: fee,
     leftover: sale.cash - cost,
   });
   return validatePortfolio(next);

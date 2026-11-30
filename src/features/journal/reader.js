@@ -1,4 +1,4 @@
-import { installSurfaceMotion } from "../../shared/surface-motion.js";
+import { bindEditionLogos } from "./edition-list.js";
 import { mountChartFullscreen } from "../../shared/chart-fullscreen.js";
 import { icon } from "../../shared/icons.js";
 import { installReadingMotion } from "./reading-motion.js";
@@ -7,18 +7,7 @@ import { installTooltips } from "../../shared/tooltips.js";
 installTooltips();
 installArticleMedia();
 
-const readingMotion = installReadingMotion();
-let surfaceMotion;
-function syncSurfaceMotion() {
-  surfaceMotion?.destroy();
-  surfaceMotion = readingMotion.reduced() ? null : installSurfaceMotion();
-}
-syncSurfaceMotion();
-addEventListener("reentry:reading-motion", syncSurfaceMotion);
-matchMedia("(prefers-reduced-motion: reduce)").addEventListener(
-  "change",
-  syncSurfaceMotion,
-);
+installReadingMotion();
 
 // srcdoc inherits the workspace URL, so preview passage links need local scrolling.
 document.addEventListener("click", (event) => {
@@ -30,6 +19,27 @@ document.addEventListener("click", (event) => {
   target.scrollIntoView({ block: "start", behavior: "instant" });
   queueReading();
 });
+
+// Keep the public sentence and its mapped condition connected in both directions.
+for (const link of document.querySelectorAll(".journal-passage-link")) {
+  const passage = document.getElementById(link.hash.slice(1));
+  const branch = link.closest(".journal-scenario");
+  if (!passage || !branch) continue;
+  let group = passage.nextElementSibling;
+  if (!group?.classList.contains("passage-conditions")) {
+    group = document.createElement("nav");
+    group.className = "passage-conditions";
+    group.setAttribute("aria-label", "Conditions mapped to this passage");
+    passage.after(group);
+  }
+  const anchor = document.createElement("a");
+  anchor.href = "#" + branch.id;
+  anchor.textContent = branch.querySelector("h3").textContent;
+  const label = document.createElement("span");
+  label.textContent = "Mapped condition";
+  anchor.prepend(label);
+  group.append(anchor);
+}
 
 for (const map of document.querySelectorAll(".journal-map")) {
   map.style.setProperty(
@@ -148,13 +158,4 @@ document
           "Sharing unavailable";
     }
   });
-document.querySelectorAll(".journal-asset img").forEach((img) => {
-  img.addEventListener(
-    "error",
-    () => {
-      img.hidden = true;
-    },
-    { once: true },
-  );
-  if (img.complete && !img.naturalWidth) img.hidden = true;
-});
+bindEditionLogos(document);

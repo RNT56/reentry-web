@@ -5,7 +5,7 @@ export const featureHelp = Object.freeze({
   Buybacks:
     "Track recorded sales and the price ceiling for buying back your target quantity after fees and estimated tax.",
   Research:
-    "Asset evidence, private scenario trees and your journal. Select an asset to keep its research together.",
+    "Review sources, price charts, private scenarios and strategy comparisons for a listing.",
   Markets:
     "Market benchmarks and macroeconomic series. Each series retains its source and observation date.",
   Capitol:
@@ -15,7 +15,7 @@ export const featureHelp = Object.freeze({
   Journal:
     "Published articles with their asset links, sources and conditional scenario maps.",
   Strategies:
-    "Group portfolio positions and connect them with the conditions behind your investment decisions.",
+    "Compare historical strategies with equal starting capital and explicit trading costs.",
   Scenarios:
     "Conditional paths with a time horizon, price range and invalidation. A branch changes state when its condition is verified.",
   "Primary asset":
@@ -169,7 +169,7 @@ export function installTooltips() {
     focusMode = false;
   const excluded = (el) =>
     el.closest(
-      '.writing-prose,.journal-prose,.writing-proposal-text,[contenteditable="true"],.signal-tooltip',
+      '.app-header,.workspace-heading,.section-nav,.filer-views,.workspace-tools,.writing-prose,.journal-prose,.writing-proposal-text,[contenteditable="true"],.signal-tooltip',
     );
   const selector =
     "h1,h2,h3,label,summary,button,a,th,[title],.metric-label,.stat-label,.capitol-stats span,.settlement span,.position-context span,.summary-item > span,.stat > span,.target-choice > label";

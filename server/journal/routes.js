@@ -13,6 +13,7 @@ import { publicDocument } from "./public.js";
 import {
   formatArticle,
   articleContainsPassage,
+  articlePassageAnchor,
 } from "../../src/domain/article-format.js";
 import {
   articleAssets,
@@ -83,7 +84,7 @@ export function registerJournalRoutes(
         symbol: a.symbol,
         assets: articleAssets(db, a.edition_id, a.symbol, true),
         title: a.title,
-        excerpt: formatArticle(a.body).plainText.slice(0, 180),
+        excerpt: formatArticle(a.body).excerpt,
         publishedAt: a.published_at,
         author: a.author,
         revision: a.revision,
@@ -497,21 +498,46 @@ export function registerJournalRoutes(
   app.post("/api/public/journal/:slug/fork", auth, async (req) => {
     const a = published(req.params.slug, req.body?.revision),
       user = req.auth.user_id;
+    let existing;
+    if (req.body?.resume === true) {
+      existing = db
+        .prepare(
+          `SELECT id,provenance FROM scenario_sets WHERE user_id=?
+        AND json_extract(provenance,'$.kind')='public-fork'
+        AND json_extract(provenance,'$.slug')=? AND json_extract(provenance,'$.revision')=?
+        ORDER BY created_at DESC LIMIT 1`,
+        )
+        .get(user, a.slug, a.revision);
+      if (existing && Array.isArray(JSON.parse(existing.provenance).passages))
+        return { id: existing.id };
+    }
     if (
+      !existing &&
       db
         .prepare("SELECT COUNT(*) AS n FROM scenario_sets WHERE user_id=?")
         .get(user).n >= 500
     )
       throw fail("Scenario limit reached.");
     const branches = validateBranches(a.scenario.branches);
-    return {
-      id: createSet(db, user, a.symbol, a.title, branches, {
-        kind: "public-fork",
-        slug: a.slug,
-        revision: a.revision,
-        author: a.author,
-      }),
+    const formatted = formatArticle(a.body);
+    const provenance = {
+      kind: "public-fork",
+      slug: a.slug,
+      revision: a.revision,
+      author: a.author,
+      sources: a.sources,
+      passages: branches.map((branch) => ({
+        key: branch.eventKey,
+        anchor: articlePassageAnchor(a.body, branch.passage, formatted),
+      })),
     };
+    if (existing) {
+      db.prepare(
+        "UPDATE scenario_sets SET provenance=? WHERE id=? AND user_id=?",
+      ).run(JSON.stringify(provenance), existing.id, user);
+      return { id: existing.id };
+    }
+    return { id: createSet(db, user, a.symbol, a.title, branches, provenance) };
   });
   app.get("/journal", async (req, reply) =>
     reply

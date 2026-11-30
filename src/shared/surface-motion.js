@@ -1,59 +1,10 @@
 /* Content stays visible without JavaScript. Motion is a short-lived enhancement,
    never layout state: no permanent opacity, transforms, or scroll listeners. */
 export const surfaceMotionSelector = [
-  ".portfolio-total",
-  ".overview-secondary > div",
-  ".holding-shell",
-  ".planner .panel-head",
-  ".sale-price-field",
-  ".position-context",
-  ".ceiling",
-  ".settlement",
-  ".result-empty",
-  ".history-item",
-  ".welcome h1",
-  ".welcome-actions",
-  ".page-title h1",
-  ".workbench-heading h1",
-  ".brief-summary",
-  ".sentiment-block",
-  ".claim",
-  ".source-panel > .section-line",
-  ".source-row",
-  ".fundamentals-strip > div",
-  ".run-row",
+  ".edition-review",
   ".research-empty",
-  ".scenario-root",
-  ".scenario-node",
-  ".strategy-score",
-  ".strategy-metrics > div",
-  ".strategy-lenses > section",
-  ".strategy-method",
-  ".journal-public-card",
-  ".studio-item",
-  ".article-heading-fields",
-  ".macro-heading h1",
-  ".macro-focus",
-  ".macro-row",
-  ".settings-card",
-  ".ai-budget",
-  ".ai-connections",
-  ".ai-controls",
-  ".owner-heading",
-  ".owner-census > div",
-  ".owner-section",
-  ".journal-cover-meta",
-  ".journal-cover-signature",
-  ".journal-story-meta",
-  ".journal-story-rule",
-  ".journal-entry-row",
-  ".journal-prose > p",
-  ".journal-prose > h2",
-  ".journal-section-heading",
-  ".journal-scenario",
-  ".journal-source-list > a",
-  ".journal-return",
-  "[data-surface-reveal]",
+  ".owner-error",
+  ".job-progress",
 ].join(",");
 const excluded =
   '.chart-fullscreen,.reorder-is-active,.reorder-is-dragging,nav,.app-header,.research-dock,.mobile-target-dock,.loading-surface,[aria-busy="true"],[hidden],[data-motion-static],.ta-plot,.ta-toolbar,.ta-active-row,.ta-tool-drawer,.price-history,.strategy-curve,.structure-chart,.macro-chart,.ai-analysis,.ai-analysis-detail,.select-menu,[role="dialog"]';
@@ -146,7 +97,7 @@ export function installSurfaceMotion(root = document) {
       return;
     cancel(state);
     const reading = element.matches(".journal-prose > p,.journal-prose > h2");
-    const distance = reading ? 5 : 8;
+    const distance = reading ? 0 : 3;
     const frames = entering
       ? [
           {
@@ -158,7 +109,7 @@ export function installSurfaceMotion(root = document) {
       : [{ opacity: 1 }, { opacity: 0.72 }];
     try {
       const animation = element.animate(frames, {
-        duration: entering ? (state.entered ? 300 : 430) : 140,
+        duration: entering ? 160 : 140,
         delay: entering ? delay : 0,
         easing: entering ? "cubic-bezier(.16,.72,.24,1)" : "ease-out",
         // No fill: offscreen exits and aborted animations always restore real ink.

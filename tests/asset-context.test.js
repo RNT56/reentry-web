@@ -9,7 +9,12 @@ import {
   assetContextList,
   registerAssetContextRoutes,
 } from "../server/intelligence/asset-context.js";
-import { assetRoute, applyAssetRoute, parseRoute } from "../src/app/router.js";
+import {
+  assetRoute,
+  applyAssetRoute,
+  parseRoute,
+  workspaceURL,
+} from "../src/app/router.js";
 
 function fixture(t) {
   const db = openStore(":memory:");
@@ -155,6 +160,53 @@ test("context deep links preserve the portfolio selection and open exact researc
   });
   applyAssetRoute(model, "#/politics?symbol=%3Cscript%3E");
   assert.equal(model.politics.ticker, "AAPL");
+});
+
+test("workspace addresses restore editions, focused source changes and filer estimates", () => {
+  for (const [legacy, page] of [
+    ["journal", "journal"],
+    ["studio", "studio"],
+    ["admin", "owner"],
+  ])
+    assert.equal(parseRoute("#/explore?tab=" + legacy).page, page);
+  assert.equal(
+    workspaceURL("journal", {
+      article: "release",
+      edition: 2,
+      branch: "A & B",
+    }),
+    "#/journal?article=release&edition=2&branch=A+%26+B",
+  );
+  const model = {};
+  applyAssetRoute(
+    model,
+    workspaceURL("explore", {
+      symbol: "SAP.DE",
+      monitor: "review-3",
+      change: 0,
+    }),
+  );
+  assert.equal(model.intelligence.monitorJobId, "review-3");
+  assert.equal(model.intelligence.monitorChange, 0);
+  applyAssetRoute(model, "#/explore?change=unrelated");
+  assert.equal(model.intelligence.monitorChange, null);
+  applyAssetRoute(
+    model,
+    workspaceURL("politics", {
+      filing: "row-9",
+      member: "member-2",
+      view: "returns",
+      band: "high",
+      days: 30,
+      side: "buy",
+    }),
+  );
+  assert.equal(model.politics.filing, "row-9");
+  assert.equal(model.politics.member, "member-2");
+  assert.equal(model.politics.view, "returns");
+  assert.equal(model.politics.band, "high");
+  assert.equal(model.politics.days, 30);
+  assert.equal(model.politics.side, "buy");
 });
 
 test("context lists paginate exact assets, preserve privacy and validate all page parameters", async (t) => {

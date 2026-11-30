@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { publicDocument } from "../server/journal/public.js";
+import { formatArticle } from "../src/domain/article-format.js";
+
 const branch = {
   title: "Range",
   low: 20,
@@ -50,6 +52,40 @@ test("journal index renders actual published content and escapes public fields",
   });
   assert.match(html, /Published excerpt/);
   assert.match(html, /&lt;img onerror=alert\(1\)&gt;/);
-  assert.match(html, /href="\/journal\/a-thesis"/);
+  assert.match(html, /href="\/journal\/a-thesis\?v=1"/);
+  assert.match(html, /edition-lead/);
   assert.doesNotMatch(html, /concept-tag|research-empty|Private AI enabled/);
+});
+
+test("the cover leads with one published essay and links every title to its edition", () => {
+  const html = publicDocument({
+    authorName: "RNT",
+    articles: [
+      { ...article, title: "Latest thesis", revision: 3 },
+      { ...article, slug: "earlier-thesis", title: "Earlier thesis" },
+    ],
+  });
+  assert.equal((html.match(/edition-lead/g) || []).length, 1);
+  assert.equal((html.match(/<h2>Latest thesis<\/h2>/g) || []).length, 1);
+  assert.ok(html.indexOf("Latest thesis") < html.indexOf("Earlier thesis"));
+  assert.match(html, /href="\/journal\/a-thesis\?v=3"/);
+  assert.match(html, /href="\/journal\/earlier-thesis\?v=1"/);
+  const empty = publicDocument({ authorName: "RNT" });
+  assert.match(empty, /No published editions yet/);
+  assert.doesNotMatch(empty, /edition-lead|Coming next/);
+});
+
+test("the publication premise uses the opening prose and ends on a word boundary", () => {
+  const lead = "A dated observation supplies the missing evidence.";
+  assert.equal(
+    formatArticle("## Opening\n\n" + lead + "\n\nNext paragraph.").excerpt,
+    lead,
+  );
+  assert.equal(formatArticle("## Heading only").excerpt, "");
+  const long = "The observation needs independent verification. "
+    .repeat(6)
+    .trimEnd();
+  const excerpt = formatArticle(long).excerpt;
+  assert.ok(excerpt.endsWith("…"));
+  assert.ok(long.startsWith(excerpt.slice(0, -1) + " "));
 });

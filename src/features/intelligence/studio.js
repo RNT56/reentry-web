@@ -8,7 +8,14 @@ import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { icon, modal, close, toast, associateLabels } from "../../shared/ui.js";
 import { action, empty, when } from "./shared.js";
-export function createStudio({ root, onMapped, refreshJournal }) {
+export function createStudio({
+  root,
+  onMapped,
+  refreshJournal,
+  initialId,
+  onSelect = () => {},
+  ready = () => {},
+}) {
   let draft = null,
     dirty = false,
     saving = false,
@@ -22,7 +29,7 @@ export function createStudio({ root, onMapped, refreshJournal }) {
     assistant,
     preview,
     mediaComposer,
-    assistOpen = true;
+    assistOpen = false;
   const warn = (e) => {
     if (dirty || saving || deleting) {
       e.preventDefault();
@@ -82,7 +89,7 @@ export function createStudio({ root, onMapped, refreshJournal }) {
     assetPicker?.destroy();
     writer = null;
     assistant = null;
-    root.innerHTML = `<div class="studio-layout"><aside class="studio-list"><span class="eyebrow">RNT / AUTHOR STUDIO</span><h2>Articles</h2><button class="secondary" data-new-article>${icon("plus")} New article</button>${items.map((a) => `<div class="studio-card"><button type="button" class="studio-item ${draft?.id === a.id ? "selected" : ""} ${a.canDelete ? "deletable" : ""}" data-edit-article="${esc(a.id)}"><span class="eyebrow">${esc(a.symbol)} / ${a.publishedRevision ? "Published" : a.canDelete ? "Draft" : "Unpublished"}</span><b>${esc(a.title)}</b><small>${esc(when(a.updatedAt))}</small></button>${a.canDelete ? `<button type="button" class="studio-delete" data-delete-article="${esc(a.id)}" aria-label="Delete draft: ${esc(a.title)}" title="Delete draft">${icon("close")}</button>` : ""}</div>`).join("")}</aside><div class="studio-workbench ${assistOpen ? "" : "assistant-hidden"}"><div class="studio-editor">${draft ? `<form id="article-form"><div class="section-line"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span><span id="draft-status" class="small">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span></div><div class="form-row article-heading-fields">${field("Title", "article-title", draft.title, "text", 'maxlength="200" required')}</div>${articleAssetsMarkup("studio")}<div class="editor-toolbar"><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview ${icon("arrow")}</button><button type="button" class="secondary" data-toggle-writing aria-pressed="${assistOpen}">${icon("sparkles")} Writing partner</button><button type="button" class="secondary" data-map-article>${icon("sparkles")} Map with AI</button><button type="button" class="secondary" data-publish>Publish ${icon("arrow")}</button>${draft.publishedRevision ? `<a class="link" href="/journal/${esc(draft.slug)}" target="_blank" rel="noopener">View live ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button>` : ""}</div>${writingEditorMarkup(draft.body)}<details class="editor-scenarios" ${draft.branches.length ? "open" : ""}><summary>Scenario map · ${draft.branches.length} ${draft.branches.length === 1 ? "branch" : "branches"}</summary><div id="branch-editor">${branchesHTML(draft.branches)}</div><button class="secondary" type="button" data-add-branch>${icon("plus")} Map selected passage</button></details><details class="editor-sources"><summary>Public source links · ${draft.sources.length}</summary><div id="source-editor">${draft.sources.map((s) => `<div class="form-row" data-source-row>${field("Source title", "source-title", s.title, "text", 'maxlength="300"')}${field("HTTPS link", "source-url", s.url, "url", 'maxlength="2000"')}</div>`).join("")}</div><button class="secondary" type="button" data-add-public-source>${icon("plus")} Source link</button></details></form>` : empty("New article", "", `<button class="primary" data-new-article>Write an article ${icon("arrow")}</button>`)}</div>${draft ? '<aside class="writing-assistant" aria-label="AI writing partner"></aside>' : ""}</div></div>`;
+    root.innerHTML = `<div class="studio-layout"><details class="studio-list" ${draft ? "" : "open"}><summary class="disclosure-summary">Articles <span>${items.length}</span></summary><div class="draft-index"><button class="secondary" data-new-article>${icon("plus")} New article</button>${items.map((a) => `<div class="studio-card"><button type="button" class="studio-item ${draft?.id === a.id ? "selected" : ""} ${a.canDelete ? "deletable" : ""}" data-edit-article="${esc(a.id)}"><span class="eyebrow">${esc(a.symbol)} / ${a.publishedRevision ? "Published" : a.canDelete ? "Draft" : "Unpublished"}</span><b>${esc(a.title)}</b><small>${esc(when(a.updatedAt))}</small></button>${a.canDelete ? `<button type="button" class="studio-delete" data-delete-article="${esc(a.id)}" aria-label="Delete draft: ${esc(a.title)}" title="Delete draft">${icon("close")}</button>` : ""}</div>`).join("")}</div></details><div class="studio-workbench ${assistOpen ? "" : "assistant-hidden"}"><div class="studio-editor">${draft ? `<form id="article-form"><div class="section-line"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span><span id="draft-status" class="small">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span></div><div class="article-heading-fields"><label class="sr-only" for="draft-title">Article title</label><textarea id="draft-title" name="article-title" rows="2" maxlength="200" required>${esc(draft.title)}</textarea></div><div class="editor-toolbar"><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview ${icon("arrow")}</button><button type="button" class="secondary" data-toggle-writing aria-pressed="${assistOpen}">${icon("sparkles")} Writing partner</button><button type="button" class="secondary" data-publish>Publish ${icon("arrow")}</button>${draft.publishedRevision ? `<details class="edition-actions"><summary class="disclosure-summary">Edition ${draft.publishedRevision}</summary><a class="link" href="/journal/${esc(draft.slug)}?v=${draft.publishedRevision}" target="_blank" rel="noopener">View published edition ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button></details>` : ""}</div>${writingEditorMarkup(draft.body)}<details class="studio-listings"><summary class="disclosure-summary">Article listings · ${esc(draft.symbol)}</summary>${articleAssetsMarkup("studio")}</details><details class="editor-scenarios"><summary>Scenario map · ${draft.branches.length} ${draft.branches.length === 1 ? "branch" : "branches"}</summary><button type="button" class="secondary" data-map-article>${icon("sparkles")} Map with AI</button><div id="branch-editor">${branchesHTML(draft.branches)}</div><button class="secondary" type="button" data-add-branch>${icon("plus")} Map selected passage</button></details><details class="editor-sources"><summary>Public source links · ${draft.sources.length}</summary><div id="source-editor">${draft.sources.map((s) => `<div class="form-row" data-source-row>${field("Source title", "source-title", s.title, "text", 'maxlength="300"')}${field("HTTPS link", "source-url", s.url, "url", 'maxlength="2000"')}</div>`).join("")}</div><button class="secondary" type="button" data-add-public-source>${icon("plus")} Source link</button></details></form>` : empty("New article", "", `<button class="primary" data-new-article>Write an article ${icon("arrow")}</button>`)}</div>${draft ? '<aside class="writing-assistant" aria-label="AI writing partner"></aside>' : ""}</div></div>`;
     associateLabels(root);
     const form = root.querySelector("#article-form");
     if (form) {
@@ -124,19 +131,26 @@ export function createStudio({ root, onMapped, refreshJournal }) {
           });
         },
       });
-      assistant = createWritingAssistant(
-        root.querySelector(".writing-assistant"),
-        {
-          getDraft: read,
-          validate: () => assetPicker.validate(),
-          getWriter: () => writer,
-          canEdit: () => !saving && !deleting,
-          onTitle: (title) => {
-            form.elements.namedItem("article-title").value = title;
-            markDirty();
+      function startAssistant() {
+        if (assistant) return;
+        assistant = createWritingAssistant(
+          root.querySelector(".writing-assistant"),
+          {
+            getDraft: read,
+            validate: () => assetPicker.validate(),
+            getWriter: () => writer,
+            canEdit: () => !saving && !deleting,
+            onTitle: (title) => {
+              form.elements.namedItem("article-title").value = title;
+              markDirty();
+            },
           },
-        },
-      );
+        );
+      }
+      root
+        .querySelector("[data-toggle-writing]")
+        .addEventListener("click", startAssistant, { once: true });
+      if (assistOpen) startAssistant();
       form.oninput = (event) => {
         if (!event.target.closest(".writing-surface,.article-assets"))
           markDirty();
@@ -197,13 +211,26 @@ export function createStudio({ root, onMapped, refreshJournal }) {
     const version = ++loadVersion;
     try {
       const list = (await request("/api/journal")).articles;
-      const selected = id ? await request("/api/journal/" + id) : draft;
+      const selectedId = id || draft?.id || list[0]?.id;
+      const selected = selectedId
+        ? await request("/api/journal/" + encodeURIComponent(selectedId))
+        : null;
       if (destroyed || version !== loadVersion) return;
+      const initial = !items.length;
       items = list;
       draft = selected;
+      onSelect(draft?.id, initial);
       editor();
+      ready();
     } catch (e) {
-      if (!destroyed && version === loadVersion) toast(e.message);
+      if (!destroyed && version === loadVersion) {
+        toast(e.message);
+        if (!root.querySelector("#article-form")) {
+          root.innerHTML =
+            '<p role="alert">Draft unavailable.</p><button class="secondary" data-retry-drafts>Open article list</button>';
+          root.querySelector("[data-retry-drafts]").onclick = () => load();
+        }
+      }
     }
   }
   async function removeDraft(button) {
@@ -230,6 +257,7 @@ export function createStudio({ root, onMapped, refreshJournal }) {
       items = items.filter((a) => a.id !== id);
       if (selected) {
         draft = null;
+        onSelect(null, true);
         dirty = false;
         editor();
       } else {
@@ -354,6 +382,8 @@ export function createStudio({ root, onMapped, refreshJournal }) {
       });
       dirty = true;
       editor();
+      root.querySelector(".editor-scenarios").open = true;
+      root.querySelector("[data-branch-index]:last-child input")?.focus();
     }
     if (b.dataset.removeBranch !== undefined) {
       draft = read();
@@ -405,7 +435,7 @@ export function createStudio({ root, onMapped, refreshJournal }) {
         toast("Article removed from public view.");
       });
   };
-  load();
+  load(initialId);
   return {
     isDirty: () => dirty || saving || deleting,
     async apply(job) {

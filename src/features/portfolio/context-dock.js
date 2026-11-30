@@ -1,7 +1,10 @@
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
-import { contextSections, contextDestination } from "./context-reader.js";
-import { openAssetContextDrawer } from "./context-drawer.js";
+import {
+  contextSections,
+  contextDestination,
+  openContextReader,
+} from "./context-reader.js";
 
 /** On-demand readers: no background requests and no navigation of the chart. */
 export function mountAssetContextDock(root, asset) {
@@ -29,7 +32,7 @@ export function mountAssetContextDock(root, asset) {
       return;
     event.preventDefault();
     drawer?.destroy();
-    drawer = openAssetContextDrawer({
+    drawer = openContextReader({
       asset,
       section: link.dataset.contextSection,
       onClose: () => {

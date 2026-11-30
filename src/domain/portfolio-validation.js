@@ -99,6 +99,12 @@ export function validatePortfolio(s) {
     if (sale.isin && !/^[A-Z]{2}[A-Z0-9]{9}\d$/.test(sale.isin)) fail();
     for (const k of ["cash", "q", "price", "tax", "buyFee"])
       if (!num(sale[k], k === "q" || k === "price" ? 1e-8 : 0)) fail();
+    if (
+      sale.rebuyDate != null &&
+      (!date(sale.rebuyDate) || sale.rebuyDate < sale.date)
+    )
+      fail();
+    if (sale.rebuyFee != null && !num(sale.rebuyFee, 0)) fail();
     if (sale.status === "complete")
       for (const k of ["rebuyQty", "rebuyPrice", "leftover"])
         if (!num(sale[k], k === "leftover" ? -0.001 : 1e-8)) fail();

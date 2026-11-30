@@ -283,7 +283,7 @@ test("only completely offscreen content gets a soft exit and later re-entry", ()
     assert.equal(h.surfaces[0].animations.at(-1).frames.at(-1).opacity, 0.72);
     h.advance();
     h.enter([h.surfaces[0]]);
-    assert.equal(h.surfaces[0].animations.at(-1).options.duration, 300);
+    assert.ok(h.surfaces[0].animations.at(-1).options.duration <= 200);
   } finally {
     h.controller.destroy();
   }

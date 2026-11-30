@@ -176,7 +176,12 @@ export function registerPoliticalRoutes(
     if (q.member && data.aliases?.[q.member]) q.member = data.aliases[q.member];
     const rows = filterDisclosures(data.rows, q, symbols),
       summary = summarizeDisclosures(rows);
-    const offset = Number(q.offset || 0);
+    const focus =
+      typeof q.filing === "string" && q.filing.length <= 200 && !q.offset
+        ? rows.findIndex((row) => row.id === q.filing)
+        : -1;
+    const offset =
+      focus >= 0 ? Math.floor(focus / 50) * 50 : Number(q.offset || 0);
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 500000)
       throw fail("Invalid page.");
     const member = q.member
@@ -186,6 +191,7 @@ export function registerPoliticalRoutes(
       : null;
     return {
       rows: rows.slice(offset, offset + 50),
+      offset,
       nextOffset: offset + 50 < rows.length ? offset + 50 : null,
       summary: {
         ...summary,

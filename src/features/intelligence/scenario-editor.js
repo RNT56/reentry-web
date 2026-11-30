@@ -24,16 +24,20 @@ export function editPrivateScenario(set, onSaved) {
             currency: v("currency"),
             horizonDays: Number(v("horizonDays")),
             invalidation: v("invalidation"),
-            passage: "",
+            passage: set.branches[i].passage || "",
           };
         },
       );
-      await request("/api/scenarios/" + set.id + "/revise", "POST", {
-        title: form.elements.namedItem("set-title").value,
-        branches,
-      });
+      const revision = await request(
+        "/api/scenarios/" + set.id + "/revise",
+        "POST",
+        {
+          title: form.elements.namedItem("set-title").value,
+          branches,
+        },
+      );
       close();
-      await onSaved();
+      await onSaved(revision.id);
     });
   };
 }

@@ -1,16 +1,19 @@
 import { mountAssetContext } from "../features/portfolio/asset-context.js";
-import { mountPolitics } from "../features/politics/workspace.js";
-import { installMotion, setAnimatedText } from "../shared/motion.js";
+import {
+  installMotion,
+  setAnimatedText,
+  moveNavigationSelection,
+} from "../shared/motion.js";
 import { mountReorder } from "../shared/reorder.js";
 import { mountViewport } from "../shared/viewport.js";
-import {
-  mountIntelligence,
-  flushResearchOrders,
-} from "../features/intelligence/workspace.js";
-import { mountMacro } from "../features/macro/workspace.js";
-import { mountAISettings } from "../features/intelligence/settings.js";
 import { createSaveQueue } from "../shared/save-queue.js";
-import { parseRoute, routeURL, applyAssetRoute } from "./router.js";
+import {
+  parseRoute,
+  routeURL,
+  routeParams,
+  workspaceURL,
+  applyAssetRoute,
+} from "./router.js";
 import { createWorkspaceModel } from "./model.js";
 import { workspaceView } from "./view.js";
 import { emptyPortfolio } from "../domain/portfolio.js";
@@ -25,7 +28,7 @@ import {
   bindLogos,
 } from "../shared/ui.js";
 import { request } from "../shared/http.js";
-import { showAuth, openPasskeys } from "../features/identity/session.js";
+import { showAuth } from "../features/identity/session.js";
 import { mountPriceChart } from "../features/charts/price-chart.js";
 import {
   setChartWorkspaceOwner,
@@ -59,7 +62,7 @@ export function startWorkspace() {
     navigate,
     current,
   });
-  const { record, rebuy, activity } = createActivity(model, {
+  const { record, rebuy, activity, saleQuote } = createActivity(model, {
     save,
     render,
     current,
@@ -76,9 +79,140 @@ export function startWorkspace() {
     buybackChart = null,
     holdingReorder = null,
     intelligence = null,
-    aiSettings = null,
-    politics = null,
-    macro = null;
+    researchModule = null,
+    secondary = null,
+    edition = 0,
+    syncTimer,
+    activeHash = "",
+    workspacePaths = {};
+  function canLeave() {
+    return (
+      intelligence?.canLeave() !== false && secondary?.canLeave?.() !== false
+    );
+  }
+  function remember(hash) {
+    activeHash = hash;
+    const { page } = parseRoute(hash);
+    workspacePaths[page] = hash;
+    try {
+      sessionStorage.setItem("reentry:last:" + model.currentUser.id, hash);
+    } catch {
+      /* Private browsing. */
+    }
+  }
+  function savePosition() {
+    if (activeHash !== location.hash) return;
+    const filing = routeParams(activeHash).get("filing");
+    const row =
+      filing &&
+      document.querySelector(`[data-disclosure="${CSS.escape(filing)}"]`);
+    history.replaceState(
+      {
+        ...history.state,
+        reentryY: window.scrollY,
+        rowTop: row ? row.getBoundingClientRect().top : null,
+      },
+      "",
+    );
+  }
+  function writeContext(page, values, { replace = false } = {}) {
+    if (!model.currentUser || page !== model.page) return;
+    const url = workspaceURL(page, values);
+    if (url !== location.hash) {
+      savePosition();
+      if (replace) history.replaceState(history.state, "", url);
+      else
+        history.pushState(
+          { ...history.state, reentryY: window.scrollY },
+          "",
+          url,
+        );
+    }
+    remember(url);
+  }
+  function showRoute(url, resume = false) {
+    const before = model.page;
+    const oldSelection = document
+      .querySelector(".nav-selection")
+      ?.getBoundingClientRect();
+    const { page, selected } = parseRoute(url);
+    model.page = page;
+    if (selected !== null) model.selected = selected;
+    applyAssetRoute(model, url);
+    remember(url);
+    const withinPortfolio = before === "portfolio" && page === "portfolio";
+    render({ assetSwitch: withinPortfolio });
+    if (before !== page)
+      moveNavigationSelection(
+        oldSelection,
+        document.querySelector(".nav-selection"),
+      );
+    if (!withinPortfolio) {
+      document
+        .querySelector("#workspace-content")
+        ?.focus({ preventScroll: true });
+      window.scrollTo({
+        top: resume ? history.state?.reentryY || 0 : 0,
+        behavior: "instant",
+      });
+    }
+  }
+  function go(url) {
+    if (!canLeave() || url === activeHash) return;
+    savePosition();
+    const fromRecord =
+      model.page === "politics" && routeParams(activeHash).has("filing")
+        ? {
+            hash: activeHash,
+            y: window.scrollY,
+            rowTop: history.state?.rowTop,
+            filingFocus: history.state?.filingFocus,
+          }
+        : history.state?.fromRecord;
+    const destination = parseRoute(url).page;
+    let nextState = null;
+    if (destination === "politics" && fromRecord) nextState = { fromRecord };
+    if (destination === "settings") {
+      const settingsFrom =
+        model.page === "settings"
+          ? history.state?.settingsFrom
+          : routeParams(url).get("section") === "ai" &&
+              ["explore", "studio", "owner"].includes(model.page)
+            ? activeHash
+            : null;
+      if (settingsFrom) nextState = { settingsFrom };
+    }
+    history.pushState(nextState, "", url);
+    showRoute(url);
+  }
+  document.addEventListener("click", (event) => {
+    if (
+      event.defaultPrevented ||
+      event.button ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    const link = event.target.closest('a[href^="#/"],a.workspace-skip');
+    if (!link || !model.currentUser || link.target === "_blank") return;
+    event.preventDefault();
+    if (link.matches(".workspace-skip")) {
+      document.querySelector("#workspace-content")?.focus();
+      return;
+    }
+    let url = link.getAttribute("href");
+    const page = link.dataset.page;
+    if (
+      page &&
+      model.page !== page &&
+      workspacePaths[page] &&
+      page !== "journal"
+    )
+      url = workspacePaths[page];
+    go(url);
+  });
   const queue = createSaveQueue({
     write: (state, revision) =>
       request("/api/portfolio", "PUT", { state, revision }),
@@ -104,36 +238,27 @@ export function startWorkspace() {
   window.addEventListener("online", () => queue.flush());
   window.addEventListener("hashchange", () => {
     if (!model.currentUser) return;
-    if (intelligence && !intelligence.canLeave()) {
-      history.replaceState(null, "", routeURL(model.page, model.selected));
+    if (!canLeave()) {
+      history.pushState(null, "", activeHash);
       return;
     }
-    const previousPage = model.page;
-    const route = parseRoute(location.hash);
-    model.page = route.page;
-    if (route.selected !== null) model.selected = route.selected;
-    applyAssetRoute(model, location.hash);
-    render({
-      assetSwitch: previousPage === "portfolio" && model.page === "portfolio",
-    });
-    if (previousPage !== model.page)
-      window.scrollTo({ top: 0, behavior: "instant" });
+    showRoute(location.hash, true);
   });
-  function navigate(page, selected = model.selected) {
-    if (intelligence && !intelligence.canLeave()) return;
-    const pageChanged = model.page !== page;
-    model.page = page;
-    model.selected = selected;
-    const url = routeURL(page, selected);
-    if (location.hash !== url) history.pushState(null, "", url);
-    render({ assetSwitch: !pageChanged && page === "portfolio" });
-    if (pageChanged) window.scrollTo({ top: 0, behavior: "instant" });
+  function navigate(page, selected = model.selected, values) {
+    const url = values ? workspaceURL(page, values) : routeURL(page, selected);
+    if (url === activeHash && canLeave()) render();
+    else go(url);
   }
   function syncLabel(text) {
+    clearTimeout(syncTimer);
     const b = $("#sync-status");
     if (b) {
       b.textContent = text;
       b.classList.toggle("sync-error", !!queue.status.saveProblem);
+      if (text === "Synced")
+        syncTimer = setTimeout(() => {
+          if (b.isConnected) b.textContent = "";
+        }, 1600);
     }
   }
   async function signedIn(user, newAccount = false) {
@@ -141,6 +266,9 @@ export function startWorkspace() {
     model.busy = false;
     model.intelligence = null;
     model.currentUser = user;
+    workspacePaths = {};
+    model.politics = null;
+    model.pendingMap = null;
     setChartWorkspaceOwner(user.id || user.username);
     try {
       const p = await request("/api/portfolio");
@@ -150,11 +278,25 @@ export function startWorkspace() {
       model.quotes = {};
       model.selected = null;
       model.percent = 5;
-      Object.assign(model, parseRoute(location.hash));
-      applyAssetRoute(model, location.hash);
+      let start = location.hash;
+      if (!start && !newAccount) {
+        try {
+          start = sessionStorage.getItem("reentry:last:" + user.id);
+        } catch {
+          /* Optional resume. */
+        }
+      }
+      start = start?.startsWith("#/") ? start : "#/portfolio";
+      if (location.hash !== start) history.replaceState(null, "", start);
+      Object.assign(model, parseRoute(start));
+      applyAssetRoute(model, start);
+      remember(start);
       render();
-      if (model.state.holdings.length) refresh();
-      if (newAccount) openPasskeys({ modal, close, toast });
+      if (
+        model.state.holdings.length ||
+        model.state.sales.some((s) => s.status === "waiting")
+      )
+        refresh();
     } catch (e) {
       model.currentUser = null;
       destroyPlannerFullscreen();
@@ -182,9 +324,9 @@ export function startWorkspace() {
     }
   }
   async function logout(all) {
-    if (intelligence && !intelligence.canLeave()) return;
+    if (!canLeave()) return;
     try {
-      await flushResearchOrders(
+      await researchModule?.flushResearchOrders(
         model.currentUser.id || model.currentUser.username,
       );
     } catch {
@@ -208,6 +350,11 @@ export function startWorkspace() {
       await request("/api/auth/" + (all ? "logout-all" : "logout"), "POST", {});
       refreshEpoch++;
       model.busy = false;
+      secondary?.destroy?.();
+      intelligence?.destroy();
+      secondary = intelligence = null;
+      edition++;
+      history.replaceState(null, "", location.pathname);
       model.currentUser = null;
       destroyPlannerFullscreen();
       holdingReorder?.destroy();
@@ -289,14 +436,11 @@ export function startWorkspace() {
     buybackChart = null;
     holdingReorder?.destroy();
     holdingReorder = null;
-    politics?.destroy();
-    politics = null;
-    macro?.destroy();
-    macro = null;
+    secondary?.destroy?.();
+    secondary = null;
+    const version = ++edition;
     intelligence?.destroy();
     intelligence = null;
-    aiSettings?.destroy();
-    aiSettings = null;
     const previousSelected = model.selected;
     if (model.page === "portfolio") model.selected = current()?.id || null;
     if (
@@ -304,8 +448,12 @@ export function startWorkspace() {
       model.page === "portfolio" &&
       model.selected !== previousSelected &&
       parseRoute(location.hash).selected === previousSelected
-    )
-      history.replaceState(null, "", routeURL(model.page, model.selected));
+    ) {
+      const params = routeParams(location.hash);
+      if (model.selected) params.set("asset", model.selected);
+      else params.delete("asset");
+      writeContext("portfolio", Object.fromEntries(params), { replace: true });
+    }
     priceChart?.destroy();
     priceChart = null;
     if (!model.currentUser) return;
@@ -316,6 +464,7 @@ export function startWorkspace() {
       current,
       quoteInput,
       quoteLabel,
+      planning: routeParams(location.hash).get("view") === "plan",
       activity,
       settings,
       sync: queue.status,
@@ -333,8 +482,20 @@ export function startWorkspace() {
         button.setAttribute("aria-pressed", String(selected));
       });
     } else $("#app").innerHTML = markup;
+    document.title =
+      {
+        portfolio: "Portfolio",
+        activity: "Buybacks",
+        explore: "Research",
+        markets: "Markets",
+        politics: "Capitol",
+        journal: "Journal",
+        studio: "Studio",
+        owner: "Owner",
+        settings: "Account",
+      }[model.page] + " · Reentry";
     const h = current();
-    if (model.page === "portfolio" && h)
+    if (model.page === "portfolio" && h && $("#asset-context"))
       assetContext = mountAssetContext($("#asset-context"), {
         symbol: h.symbol,
         name: h.name,
@@ -346,16 +507,26 @@ export function startWorkspace() {
         {},
         { ownerId: model.currentUser.id || model.currentUser.username },
       );
+    if (model.page === "portfolio" && h && !$("#sellqty")) refreshReadouts();
     if (model.page === "activity" && model.state.sales.length)
       buybackChart = mountBuybackChart($("#buyback-chart"), {
         ownerId: model.currentUser.id || model.currentUser.username,
         sales: model.state.sales,
+        saleId: routeParams(location.hash).get("sale"),
+        onAssetChange: (sale) => {
+          navigate("activity", null, { sale: sale.id });
+          const tab = document.querySelector(
+            '.buyback-chart-assets [aria-pressed="true"]',
+          );
+          tab?.focus({ preventScroll: true });
+          tab?.scrollIntoView({ block: "nearest", behavior: "instant" });
+        },
         whole: model.state.settings.whole,
         quotes: model.quotes,
       });
     associateLabels($("#app"));
     bindLogos();
-    document.querySelectorAll("[data-page]").forEach(
+    document.querySelectorAll("button[data-page]").forEach(
       (b) =>
         (b.onclick = () => {
           navigate(b.dataset.page);
@@ -364,12 +535,28 @@ export function startWorkspace() {
     document.querySelectorAll("[data-holding]").forEach(
       (b) =>
         (b.onclick = () => {
+          const selector = document.querySelector(".holdings-toggle");
+          const compact =
+            selector?.getAttribute("aria-expanded") === "true" &&
+            selector.offsetWidth > 0;
+          if (compact) selector.setAttribute("aria-expanded", "false");
           navigate("portfolio", b.dataset.holding);
+          if (compact) selector.focus({ preventScroll: true });
         }),
     );
     document.querySelectorAll("[data-remove-holding]").forEach((button) => {
       button.onclick = () => removeHolding(button.dataset.removeHolding);
     });
+    const chooseHolding = document.querySelector(".holdings-toggle");
+    if (chooseHolding)
+      chooseHolding.onclick = () => {
+        const open = chooseHolding.getAttribute("aria-expanded") !== "true";
+        chooseHolding.setAttribute("aria-expanded", String(open));
+        if (open)
+          document
+            .querySelector(".holdings-list [aria-pressed=true]")
+            ?.focus({ preventScroll: true });
+      };
     const holdingList = document.querySelector(".holdings-list");
     if (holdingList)
       holdingReorder = mountReorder(holdingList, {
@@ -440,14 +627,99 @@ export function startWorkspace() {
       };
       update();
     }
-    if (model.page === "explore")
-      intelligence = mountIntelligence($("#intelligence"), { model, navigate });
-    if (model.page === "markets") macro = mountMacro($("#macro-workspace"));
-    if (model.page === "politics")
-      politics = mountPolitics($("#capitol-workspace"), { model, navigate });
-    if (model.page === "settings") {
-      bindSettings();
-      aiSettings = mountAISettings($("#ai-settings"));
+    const params = routeParams(location.hash);
+    const initialY = history.state?.reentryY;
+    const ready = () => {
+      if (edition === version && initialY > 0 && window.scrollY === 0)
+        window.scrollTo({ top: initialY, behavior: "instant" });
+    };
+    async function mountDestination() {
+      const live = () => edition === version;
+      const shared = { model, navigate, go, writeContext, params, ready };
+      if (model.page === "explore") {
+        researchModule = await import("../features/intelligence/workspace.js");
+        if (live())
+          intelligence = researchModule.mountIntelligence(
+            $("#intelligence"),
+            shared,
+          );
+      } else if (model.page === "markets") {
+        const { mountMacro } = await import("../features/macro/workspace.js");
+        if (live()) secondary = mountMacro($("#macro-workspace"), shared);
+      } else if (model.page === "politics") {
+        const { mountPolitics } = await import(
+          "../features/politics/workspace.js"
+        );
+        if (live()) secondary = mountPolitics($("#capitol-workspace"), shared);
+      } else if (model.page === "journal") {
+        const { mountJournal } = await import(
+          "../features/journal/workspace.js"
+        );
+        if (live()) secondary = mountJournal($("#journal-workspace"), shared);
+      } else if (model.page === "studio" && model.currentUser.author) {
+        const { createStudio } = await import(
+          "../features/intelligence/studio.js"
+        );
+        if (!live()) return;
+        const editor = createStudio({
+          root: $("#author-studio"),
+          initialId: params.get("draft"),
+          onSelect: (draft, replace) =>
+            writeContext("studio", { draft }, { replace }),
+          onMapped: async (id) => {
+            const job = await request(
+              "/api/research/jobs/" + encodeURIComponent(id),
+            );
+            if (live())
+              go(workspaceURL("explore", { symbol: job.symbol, job: id }));
+          },
+          refreshJournal: () => {},
+          ready,
+        });
+        secondary = {
+          destroy: editor.destroy,
+          canLeave: () => {
+            if (!editor.isDirty()) return true;
+            toast("Save the article draft before leaving Studio.");
+            return false;
+          },
+        };
+        if (model.pendingMap) {
+          const job = model.pendingMap;
+          model.pendingMap = null;
+          await editor.apply(job);
+        }
+      } else if (model.page === "owner" && model.currentUser.author) {
+        const { mountAdmin } = await import("../features/admin/workspace.js");
+        if (live())
+          secondary = mountAdmin($("#owner-workspace"), {
+            onStudio: () => go("#/studio"),
+            navigate: () => go("#/settings?section=ai"),
+          });
+      } else if (model.page === "settings") {
+        bindSettings();
+        if ($("#ai-settings")) {
+          const { mountAISettings } = await import(
+            "../features/intelligence/settings.js"
+          );
+          if (live()) secondary = mountAISettings($("#ai-settings"));
+        }
+      }
+    }
+    mountDestination().catch((error) => {
+      if (edition !== version) return;
+      toast(error.message, { actionLabel: "Retry", onAction: render });
+    });
+    if (model.page === "activity") {
+      const saleId = params.get("sale");
+      if (saleId)
+        requestAnimationFrame(() => {
+          const row = document.querySelector(
+            `[data-sale-id="${CSS.escape(saleId)}"]`,
+          );
+          if (row && row.getBoundingClientRect().top > window.innerHeight / 2)
+            row.scrollIntoView({ block: "start", behavior: "instant" });
+        });
     }
     if (model.page === "activity")
       document
@@ -476,6 +748,17 @@ export function startWorkspace() {
   }
   // Quotes update retained readouts instead of replacing the active workspace and inputs.
   function refreshReadouts() {
+    if (model.page === "activity") {
+      for (const sale of model.state.sales.filter(
+        (s) => s.status === "waiting",
+      )) {
+        const reading = document.querySelector(
+          `[data-sale-quote="${CSS.escape(sale.id)}"]`,
+        );
+        if (reading) reading.textContent = saleQuote(sale);
+      }
+      return;
+    }
     if (model.page !== "portfolio" || !$("[data-portfolio-value]")) return;
     const holdings = model.state.holdings;
     const totalBasis = holdings.reduce((sum, h) => sum + basis(h), 0);
@@ -489,8 +772,10 @@ export function startWorkspace() {
     );
     setAnimatedText(
       $("[data-portfolio-value]"),
-      full ? money(totalValue) : "—",
+      valued.length ? money(totalValue) : "—",
     );
+    $("[data-value-label]").textContent =
+      valued.length && !full ? "Priced subtotal" : "Portfolio value";
     setAnimatedText($("[data-portfolio-invested]"), money(totalBasis));
     const unrealized = $("[data-portfolio-unrealized]");
     setAnimatedText(unrealized, full ? money(totalValue - totalBasis) : "—");
@@ -504,13 +789,13 @@ export function startWorkspace() {
     );
     setAnimatedText(
       $("[data-portfolio-status]"),
-      holdings.some((h) => h.demo)
-        ? "Includes demo data"
-        : full
-          ? "Latest available prices"
-          : holdings.length
-            ? "Waiting for quotes"
-            : "Start with your first holding",
+      holdings.length
+        ? valued.length +
+            " of " +
+            holdings.length +
+            " holdings priced" +
+            (holdings.some((h) => h.demo) ? " · includes demo" : "")
+        : "No holdings yet",
       { animate: false },
     );
     for (const button of document.querySelectorAll("[data-holding]")) {
@@ -523,7 +808,26 @@ export function startWorkspace() {
     }
     const h = current(),
       quote = h && model.quotes[h.symbol];
-    if (!h || !$("#sellprice")) return;
+    if (!h) return;
+    if (!$("#sellprice")) {
+      setAnimatedText(
+        $("[data-position-price]"),
+        quote?.price ? money(quote.price) : "—",
+        { animate: false },
+      );
+      const source = $("[data-position-source]");
+      if (source)
+        source.textContent = h.demo
+          ? "Illustrative demo price"
+          : quote?.error ||
+            (quote?.time
+              ? (quote.source || "Quote") +
+                " · " +
+                new Date(quote.time * 1000).toLocaleString()
+              : "Awaiting EUR quote");
+      priceChart?.setLevels({ buyIn: basis(h) / qty(h), quote });
+      return;
+    }
     const priceInput = $("#sellprice");
     const quoteAvailable = Number.isFinite(quote?.price);
     if (
@@ -574,7 +878,12 @@ export function startWorkspace() {
     refreshReadouts();
     const symbols = [
       ...new Set(
-        portfolio.holdings.filter((h) => !h.demo).map((h) => h.symbol),
+        [
+          ...portfolio.holdings,
+          ...portfolio.sales.filter((s) => s.status === "waiting"),
+        ]
+          .filter((h) => !h.demo)
+          .map((h) => h.symbol),
       ),
     ];
     let next = 0;
@@ -623,9 +932,10 @@ export function startWorkspace() {
     if (
       model.currentUser &&
       !document.hidden &&
-      model.page === "portfolio" &&
+      ["portfolio", "activity"].includes(model.page) &&
       !$("#modal").open &&
-      model.state.holdings.length
+      (model.state.holdings.length ||
+        model.state.sales.some((s) => s.status === "waiting"))
     )
       refresh();
   }, 300000);

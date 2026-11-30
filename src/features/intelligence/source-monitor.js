@@ -519,7 +519,13 @@ export function mountSourceMonitor(
       });
     else if (b.dataset.smTreeOpen !== undefined) {
       const m = matches().find((x) => x.index === Number(b.dataset.smTreeOpen));
-      if (m) onTree({ setId: m.setId, eventKey: m.eventKey, jobId: detail.id });
+      if (m)
+        onTree({
+          setId: m.setId,
+          eventKey: m.eventKey,
+          jobId: detail.id,
+          changeIndex: m.changeIndex,
+        });
     } else if (b.dataset.smVerify !== undefined) {
       const m = matches().find((x) => x.index === Number(b.dataset.smVerify));
       if (m)

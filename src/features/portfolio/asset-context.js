@@ -2,8 +2,7 @@ import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
 import { assetRoute } from "../../app/router.js";
-import { contextEntryFromURL } from "./context-reader.js";
-import { openAssetContextDrawer } from "./context-drawer.js";
+import { contextEntryFromURL, openContextReader } from "./context-reader.js";
 
 const date = (value) =>
   value
@@ -168,7 +167,7 @@ export function mountAssetContext(root, { symbol, name = symbol }) {
     const section = card.dataset.context;
     const entry = contextEntryFromURL(anchor.href, section, location.href);
     drawer?.destroy();
-    drawer = openAssetContextDrawer({
+    drawer = openContextReader({
       asset: { symbol, name },
       section,
       entry,
