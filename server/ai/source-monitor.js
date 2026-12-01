@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { id, fail, transaction } from "../platform/util.js";
 import { researchAsset } from "../intelligence/portfolio-sources.js";
 import { preferences, spending } from "./billing.js";
-import { priceFor, reservationFor, MAX_INPUT } from "./catalog.js";
+import { reservationFor, MAX_INPUT } from "./catalog.js";
+import { modelPrice } from "./model-discovery.js";
 import {
   sourceMonitorSchema,
   makeSourceMonitorPrompt,
@@ -81,7 +82,7 @@ export function createSourceMonitor({
         .get(user, p.provider)
     )
       throw fail("Connect your own provider key first.", 409);
-    priceFor(p.model, now());
+    modelPrice(db, user, p.provider, p.model, now());
     if (
       queue &&
       db
@@ -109,8 +110,9 @@ export function createSourceMonitor({
       .prepare("SELECT 1 FROM ai_credentials WHERE user_id=? AND provider=?")
       .get(user, p.provider);
     let pricesValid = true;
+    let modelLabel;
     try {
-      priceFor(p.model, now());
+      modelLabel = modelPrice(db, user, p.provider, p.model, now()).label;
     } catch {
       pricesValid = false;
     }
@@ -132,6 +134,7 @@ export function createSourceMonitor({
       paused: !!paused(),
       provider: p.provider,
       model: p.model,
+      modelLabel,
       monthlyLimit: p.monthly_limit,
       runLimit: p.run_limit,
       available: Math.max(0, p.monthly_limit - totals.spent - totals.held),
@@ -357,7 +360,10 @@ export function createSourceMonitor({
   }
   function budget(user, prompt, model, approved) {
     const p = preferences(db, user),
-      maximum = reservationFor(prompt + schemaInput, priceFor(model, now())),
+      maximum = reservationFor(
+        prompt + schemaInput,
+        modelPrice(db, user, p.provider, model, now()),
+      ),
       totals = spending(db, user, now());
     if (
       maximum > p.run_limit ||

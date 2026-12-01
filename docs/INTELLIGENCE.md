@@ -1,4 +1,4 @@
-Current model IDs, rates and defaults: [model catalog](MODELS.md). Owner controls: [admin operations](ADMIN.md). Market data: [macro sources](MACRO.md). Strategy methods: [comparisons](STRATEGIES.md). Private evidence changes: [source monitoring](SOURCE_MONITORING.md).
+See [provider model discovery](MODELS.md), [admin operations](ADMIN.md), [macro sources](MACRO.md), [strategy comparisons](STRATEGIES.md), and [source monitoring](SOURCE_MONITORING.md).
 
 # Intelligence: operation and boundaries
 
@@ -48,7 +48,7 @@ Studio offers a rich text editor and an editable Markdown source view. Both use 
 
 **Preview** renders the current unsaved draft through the published-article template in a private desktop or mobile viewport. It does not save, publish, create an edition or expose a public URL. Incomplete mappings and source rows are omitted with a visible warning. Preview pages are marked noindex and use the author-only, no-store API.
 
-The writing partner uses the author's configured Gemini or Claude model, credentials, consent and existing spending limits. Articles, paragraphs, theories, theses, assumptions, scenarios, rewrites, grammar checks and structure reviews are editable prompt presets. Switching presets preserves edits within the current editor session; Reset restores only the selected prompt. Custom prompts are also supported. Return as independently chooses drafted text or corrections and advice. The default direction requests one central idea, separate competing theses, explicit assumptions and no em dashes. Voice and target length can be adjusted for each task.
+The writing partner uses the author's configured text model, credentials, consent and spending limits. Articles, paragraphs, theories, theses, assumptions, scenarios, rewrites, grammar checks and structure reviews are editable prompt presets. Switching presets preserves edits within the current editor session; Reset restores only the selected prompt. Custom prompts are also supported. Return as independently chooses drafted text or corrections and advice. The default direction requests one central idea, separate competing theses, explicit assumptions and no em dashes. Voice and target length can be adjusted for each task.
 
 Picking an asset automatically attaches stored knowledge for that exact listing and the selected related listings. Context includes the author's notes, collected sources, completed research, private scenario maps and observations, saved chart annotations, related articles and the stored recent public disclosure feed. Private data stays scoped to the author. Prior AI interpretations, author assumptions, published analysis and source evidence retain distinct labels, dates and provenance. Historical disclosure archive shards are not expanded. Context is read-only and bounded to 36,000 excerpt characters, prioritizing the primary asset while covering available categories. The panel shows included and available record counts, omissions and shortened excerpts. It never includes provider credentials, another user's private research or holding quantities and cost bases.
 
@@ -84,7 +84,7 @@ Job snapshots preserve the exact selected evidence, provenance, collection times
 
 ## AI provider contract
 
-`createProviders()` supports an explicit priced allowlist of Gemini and Claude models using their direct APIs. Provider keys are encrypted with AES-256-GCM, random nonces, and authenticated data bound to the owning user and provider. Read endpoints return only a fingerprint and update time. Keys and prompts are not logged. Restoring the database and master key restores access; rotating a provider key does not delete its historical usage ledger.
+Reentry discovers text models using the direct Gemini, Claude and OpenAI APIs and the connected account's key. Provider keys are encrypted with AES-256-GCM, random nonces, and authenticated data bound to the owning user and provider. Read endpoints expose the available model catalog and only the credential fingerprint and update time. Keys and prompts are omitted from logs. Key rotation refreshes the account's catalog and retains its historical usage ledger.
 
 Requests use fixed HTTPS destinations, no redirects, an 8,192-token output ceiling, a bounded prompt and a 90-second provider deadline. No billable search tools, batch mode, paid cache creation or provider-selected arbitrary model names are requested. Structured JSON is checked again locally for sizes, types, ranges, dates, exact article passages and valid source references. Unknown model routing or unrecognized token/tool accounting retains a reservation for manual reconciliation instead of assigning a misleading zero cost.
 
@@ -94,7 +94,7 @@ Current API contracts/prices were checked on 2026-11-14:
 - [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing), [structured outputs](https://platform.claude.com/docs/en/build-with-claude/structured-outputs), [Messages API](https://platform.claude.com/docs/en/api/messages/create), API version `2026-10-21`.
 - [SEC APIs](https://www.sec.gov/search-filings/edgar-application-programming-interfaces), [GDELT DOC API](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/).
 
-The catalog encodes the announced 2027-01-01 Gemini Flash price change and Claude Haiku’s input-size tier. It refuses new requests after 2027-02-12 until an operator reviews and updates the catalog. Add a model through `server/ai/catalog.js`, its provider contract tests, and a reviewed price source; never accept an arbitrary client-supplied model with guessed pricing. BYOC credentials may need paid-tier access or provider-specific model permissions. Google’s free-tier data-use policy is disclosed before enabling AI.
+Discovered model rates come from [Models.dev](https://models.dev/). Reentry retains reviewed rates for legacy selections and applies published context tiers when settling usage. A successful discovery restricts calls to models available to that key. Newly discovered models without current rate data are unavailable for dispatch. BYOC credentials may need paid-tier access or provider-specific model permissions.
 
 ## Cost ledger and job lifecycle
 

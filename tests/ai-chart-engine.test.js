@@ -101,6 +101,9 @@ async function setup(t, { result, generate, history } = {}) {
     disableRateLimit: true,
     marketService: market,
     platform: {
+      modelDiscoveryFetch: async () => {
+        throw Error("Offline fixture");
+      },
       masterKey: randomBytes(32).toString("base64"),
       workerEnabled: true,
       startWorker: false,

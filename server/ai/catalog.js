@@ -1,6 +1,7 @@
 // USD per million tokens. Confirmed against linked provider documentation, 2026-11-14.
 // No web-search tools, batch mode, paid caches or provider auto-routing are requested.
 export const PRICING_VERSION = "2026-11-14";
+export const textProviders = Object.freeze(["gemini", "anthropic", "openai"]);
 const expires = Date.parse("2027-02-12T00:00:00Z");
 const legacyModels = [
   {
@@ -181,17 +182,21 @@ export function costFor(usage, price) {
       usage.cached * price.cached +
       usage.write5m * (price.write5m || 0) +
       usage.write1h * (price.write1h || 0) +
+      (usage.write30m || 0) * (price.write30m || 0) +
+      (usage.write12h || 0) * (price.write12h || 0) +
       (usage.imageOutput || 0) * (price.imageOutput || 0),
   );
 }
 export const MAX_OUTPUT = 8192;
 export const MAX_INPUT = 75000;
+export const reservationInputRate = (price) =>
+  Math.max(price.input, price.write30m || 0);
 export function reservationFor(prompt, price) {
   const inputBound = Buffer.byteLength(prompt, "utf8") + 12000;
   if (inputBound > MAX_INPUT)
     throw Error("Research input exceeds the safe context budget.");
   return Math.ceil(
-    inputBound * price.input +
+    inputBound * reservationInputRate(price) +
       (price.maxOutput || MAX_OUTPUT) *
         Math.max(price.output, price.imageOutput || 0),
   );

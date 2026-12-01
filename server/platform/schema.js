@@ -83,6 +83,13 @@ export const platformMigrations = [
       CREATE TABLE ai_media_preferences(user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,image_model TEXT NOT NULL DEFAULT 'gemini-3.1-flash-image',run_limit INTEGER NOT NULL DEFAULT 500000);
     `,
   },
+  {
+    version: 11,
+    sql: `
+      ALTER TABLE ai_preferences ADD COLUMN model_catalogued INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE ai_model_catalogs(user_id TEXT NOT NULL, provider TEXT NOT NULL, models TEXT, refreshed_at INTEGER, attempted_at INTEGER NOT NULL, error TEXT, PRIMARY KEY(user_id,provider), FOREIGN KEY(user_id,provider) REFERENCES ai_credentials(user_id,provider) ON DELETE CASCADE);
+    `,
+  },
 ];
 export function migratePlatform(db) {
   db.exec(
