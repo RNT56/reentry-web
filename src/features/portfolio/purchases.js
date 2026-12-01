@@ -18,7 +18,7 @@ import { request } from "../../shared/http.js";
 import { depotChoices } from "../../domain/depots.js";
 
 export function createPurchases(model, services) {
-  const { save, render, refresh, current, navigate } = services;
+  const { save, render, refresh, current, showUpdatedPortfolio } = services;
   function purchase(existing) {
     let chosen = existing ? assetInfo(existing) : null,
       entryMode = "shares",
@@ -237,7 +237,7 @@ export function createPurchases(model, services) {
         model.selected = h.id;
         save();
         close();
-        navigate("portfolio", model.selected);
+        showUpdatedPortfolio(model.selected);
         refresh();
         toast("Purchase added.");
       } catch (err) {
@@ -344,7 +344,7 @@ export function createPurchases(model, services) {
             ?.id || null;
       save();
       close();
-      navigate("portfolio", model.selected);
+      showUpdatedPortfolio(model.selected);
       document
         .querySelector(`[data-holding="${CSS.escape(model.selected || "")}"]`)
         ?.focus({ preventScroll: true });

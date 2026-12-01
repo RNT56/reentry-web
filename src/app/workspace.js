@@ -59,8 +59,9 @@ export function startWorkspace() {
     save,
     render,
     refresh,
-    navigate,
     current,
+    showUpdatedPortfolio: (selected) =>
+      go(routeURL("portfolio", selected), { holdingsChanged: true }),
   });
   const { record, rebuy, activity, saleQuote } = createActivity(model, {
     save,
@@ -130,7 +131,7 @@ export function startWorkspace() {
     }
     remember(url);
   }
-  function showRoute(url, resume = false) {
+  function showRoute(url, { resume = false, holdingsChanged = false } = {}) {
     const before = model.page;
     const oldSelection = document
       .querySelector(".nav-selection")
@@ -141,7 +142,7 @@ export function startWorkspace() {
     applyAssetRoute(model, url);
     remember(url);
     const withinPortfolio = before === "portfolio" && page === "portfolio";
-    render({ assetSwitch: withinPortfolio });
+    render({ assetSwitch: withinPortfolio && !holdingsChanged });
     if (before !== page)
       moveNavigationSelection(
         oldSelection,
@@ -157,8 +158,12 @@ export function startWorkspace() {
       });
     }
   }
-  function go(url) {
-    if (!canLeave() || url === activeHash) return;
+  function go(url, { holdingsChanged = false } = {}) {
+    if (!canLeave()) return;
+    if (url === activeHash) {
+      if (holdingsChanged) render();
+      return;
+    }
     savePosition();
     const fromRecord =
       model.page === "politics" && routeParams(activeHash).has("filing")
@@ -183,7 +188,7 @@ export function startWorkspace() {
       if (settingsFrom) nextState = { settingsFrom };
     }
     history.pushState(nextState, "", url);
-    showRoute(url);
+    showRoute(url, { holdingsChanged });
   }
   document.addEventListener("click", (event) => {
     if (
@@ -233,7 +238,7 @@ export function startWorkspace() {
       history.pushState(null, "", activeHash);
       return;
     }
-    showRoute(location.hash, true);
+    showRoute(location.hash, { resume: true });
   });
   function navigate(page, selected = model.selected, values) {
     const url = values ? workspaceURL(page, values) : routeURL(page, selected);
