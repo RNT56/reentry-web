@@ -30,6 +30,9 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Build the production image
+        if: github.event_name == 'pull_request'
+        run: docker build .
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
