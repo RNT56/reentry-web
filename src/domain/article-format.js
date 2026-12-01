@@ -173,3 +173,64 @@ export function articlePassageAnchor(
     )?.id || null
   );
 }
+
+// Token line ranges preserve ordinary code examples, even when they contain fences.
+export function articleMarkdown(body, origin) {
+  const source = String(body).replace(/\r\n?/g, "\n");
+  const lines = source.split("\n");
+  const blocks = markdown
+    .parse(source, {})
+    .filter((t) => t.type === "fence" && t.info.trim() === "reentry-media");
+  for (const token of blocks.reverse()) {
+    let media;
+    try {
+      media = validateMedia(JSON.parse(token.content));
+    } catch {
+      continue;
+    }
+    const parts = [
+      "### " + (media.title || "Figure"),
+      media.caption,
+      [media.asOf, media.basis, media.unit].filter(Boolean).join(" · "),
+    ].filter(Boolean);
+    if (media.rows) {
+      const row = (cells) =>
+        "| " +
+        cells
+          .map((c) =>
+            String(c ?? "")
+              .replaceAll("|", "\\|")
+              .replaceAll("\n", " "),
+          )
+          .join(" | ") +
+        " |";
+      parts.push(
+        [
+          row(media.columns),
+          row(media.columns.map(() => "---")),
+          ...media.rows.map(row),
+        ].join("\n"),
+      );
+    }
+    if (media.nodes)
+      parts.push(
+        media.nodes
+          .map((n) => "- " + [n.label, n.detail].filter(Boolean).join(" — "))
+          .join("\n"),
+      );
+    if (media.type === "image")
+      parts.push(
+        (media.alt || "Image") +
+          ": " +
+          origin +
+          "/journal-media/" +
+          media.fileId,
+      );
+    if (media.type === "youtube")
+      parts.push("Video: https://www.youtube.com/watch?v=" + media.videoId);
+    if (media.sources.length)
+      parts.push(media.sources.map((s) => s.title + ": " + s.url).join("\n"));
+    lines.splice(token.map[0], token.map[1] - token.map[0], parts.join("\n\n"));
+  }
+  return lines.join("\n");
+}

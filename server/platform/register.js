@@ -77,6 +77,7 @@ export function registerPlatform(app, db, market, options = {}) {
       options.workerEnabled ?? process.env.ENABLE_BACKGROUND_JOBS === "true",
   });
   const services = {
+    origin: options.origin,
     db,
     vault,
     connectors,

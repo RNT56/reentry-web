@@ -1,3 +1,4 @@
+import { registerDiscovery } from "./discovery.js";
 import {
   id,
   fail,
@@ -27,7 +28,16 @@ import { registerMediaRoutes } from "./media-routes.js";
 import { validateArticleMedia, snapshotArticleMedia } from "./media-store.js";
 export function registerJournalRoutes(
   app,
-  { db, engine, isAuthor, authorName, market, connectors, commons },
+  {
+    db,
+    engine,
+    isAuthor,
+    authorName,
+    market,
+    connectors,
+    commons,
+    origin = "http://localhost:4173",
+  },
 ) {
   const auth = { preHandler: app.requireUser };
   const author = {
@@ -73,12 +83,12 @@ export function registerJournalRoutes(
     canDelete: canDelete(a),
     updatedAt: a.updated_at,
   });
-  function listings(asset) {
+  function listings(asset, offset = 0, limit = 100) {
     return db
       .prepare(
-        `SELECT a.slug,r.id AS edition_id,r.symbol,r.title,r.body,r.published_at,r.author,r.revision FROM articles a JOIN article_revisions r ON r.article_id=a.id AND r.revision=a.published_revision ${asset ? "WHERE " + publishedAssetFilter : ""} ORDER BY r.published_at DESC LIMIT 100`,
+        `SELECT a.slug,r.id AS edition_id,r.symbol,r.title,r.body,r.published_at,r.author,r.revision FROM articles a JOIN article_revisions r ON r.article_id=a.id AND r.revision=a.published_revision ${asset ? "WHERE " + publishedAssetFilter : ""} ORDER BY r.published_at DESC,a.slug LIMIT ? OFFSET ?`,
       )
-      .all(...(asset ? [symbol(asset), symbol(asset)] : []))
+      .all(...(asset ? [symbol(asset), symbol(asset)] : []), limit, offset)
       .map((a) => ({
         slug: a.slug,
         symbol: a.symbol,
@@ -114,6 +124,7 @@ export function registerJournalRoutes(
     // An explicit public projection. No account IDs, private job IDs, keys or prompts.
     return {
       slug: a.slug,
+      currentRevision: a.published_revision,
       symbol: r.symbol,
       assets: articleAssets(db, r.id, r.symbol, true),
       title: r.title,
@@ -539,14 +550,26 @@ export function registerJournalRoutes(
     }
     return { id: createSet(db, user, a.symbol, a.title, branches, provenance) };
   });
-  app.get("/journal", async (req, reply) =>
-    reply
+  registerDiscovery(app, { db, origin, authorName, published });
+  app.get("/journal", async (req, reply) => {
+    const page = integer(Number(req.query.page ?? 1), 1, 100000);
+    const articles = listings(req.query.symbol, (page - 1) * 100, 101);
+    if (page > 1 && !articles.length)
+      throw fail("Journal page not found.", 404);
+    return reply
       .type("text/html; charset=utf-8")
       .header("Cache-Control", "no-cache")
       .send(
-        publicDocument({ articles: listings(req.query.symbol), authorName }),
-      ),
-  );
+        publicDocument({
+          articles: articles.slice(0, 100),
+          authorName,
+          origin,
+          filtered: req.query.symbol,
+          page,
+          hasNext: articles.length > 100,
+        }),
+      );
+  });
   app.get("/journal/:slug", async (req, reply) =>
     reply
       .type("text/html; charset=utf-8")
@@ -555,6 +578,7 @@ export function registerJournalRoutes(
         publicDocument({
           article: published(req.params.slug, req.query.v),
           authorName,
+          origin,
         }),
       ),
   );

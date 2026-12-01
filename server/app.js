@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { pageMetadata } from "./journal/discovery.js";
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
@@ -89,6 +91,8 @@ export async function createApp(options = {}) {
   });
   app.addHook("onRequest", async (req, reply) => {
     if (req.url.startsWith("/api/")) reply.header("Cache-Control", "no-store");
+    if (req.url.startsWith("/api/") || req.url.split("?")[0] === "/healthz")
+      reply.header("X-Robots-Tag", "noindex");
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
       if (
         req.headers.origin !== origin ||
@@ -117,7 +121,7 @@ export async function createApp(options = {}) {
   app.addHook("onClose", async () => {
     if (!options.db) db.close();
   });
-  registerPlatform(app, db, market, { ...options.platform, controls });
+  registerPlatform(app, db, market, { ...options.platform, controls, origin });
   app.get("/healthz", async () => {
     db.prepare("SELECT 1").get();
     return { ok: true, revision: process.env.REENTRY_REVISION || null };
@@ -128,6 +132,34 @@ export async function createApp(options = {}) {
       path.dirname(fileURLToPath(import.meta.url)),
       "../dist/public",
     );
+  const homeTitle = "Reentry · Investment research and portfolio workspace";
+  const homeDescription =
+    "Read equity research, examine the assumptions behind share valuations and follow market disclosures. Sign in to manage your portfolio and private scenarios.";
+  let homeHTML;
+  app.get("/", async (_req, reply) => {
+    if (!homeHTML) {
+      const template = await readFile(path.join(root, "index.html"), "utf8");
+      const metadata = pageMetadata({
+        origin,
+        path: "/",
+        title: homeTitle,
+        description: homeDescription,
+        graph: {
+          "@type": "WebSite",
+          name: "Reentry",
+          url: origin + "/",
+          description: homeDescription,
+          inLanguage: "en",
+        },
+      });
+      homeHTML = template.replace("<!-- public metadata -->", () => metadata);
+    }
+    return reply
+      .type("text/html; charset=utf-8")
+      .header("Cache-Control", "no-cache")
+      .send(homeHTML);
+  });
+  app.get("/index.html", (_req, reply) => reply.redirect("/", 301));
   await app.register(serveStatic, { root, maxAge: 0, index: "index.html" });
   app.setErrorHandler((err, req, reply) => {
     const status = err.statusCode || 500;

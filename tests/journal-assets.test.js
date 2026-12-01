@@ -303,3 +303,57 @@ test("autocomplete aborts superseded searches and ignores late results or destro
   assert.equal(results.length, count);
   assert.ok(pending[2].signal.aborted);
 });
+
+test("discovery follows the published edition through draft edits, new editions and withdrawal", async (t) => {
+  const f = await fixture(t),
+    path = await f.create(),
+    draft = (await f.call(path)).json();
+  const slug = draft.slug,
+    article = "/journal/" + slug,
+    md = article + "/markdown";
+  const indexes = ["/sitemap.xml", "/llms.txt", "/journal/feed.xml"];
+  const read = (p) => f.call(p, "GET", undefined, null);
+  for (const p of indexes) assert.ok(!(await read(p)).body.includes(slug));
+  assert.equal((await read(md)).statusCode, 404);
+  assert.equal(
+    (await f.call(path + "/publish", "POST", { revision: 1, reviewed: true }))
+      .statusCode,
+    200,
+  );
+  const updated = (
+    await f.call(path, "PUT", {
+      ...draft,
+      title: "Revised public title",
+      body: "A later body with revised analysis.",
+    })
+  ).json();
+  for (const p of indexes) {
+    const r = await read(p);
+    assert.equal(r.statusCode, 200);
+    assert.ok(r.body.includes(slug));
+    assert.ok(!r.body.includes(updated.title));
+  }
+  assert.ok((await read(md)).body.includes(draft.body));
+  assert.equal(
+    (
+      await f.call(path + "/publish", "POST", {
+        revision: updated.revision,
+        reviewed: true,
+      })
+    ).statusCode,
+    200,
+  );
+  assert.ok((await read(md)).body.includes(updated.body));
+  const historical = await read(article + "?v=1");
+  assert.ok(historical.body.includes('content="noindex,follow"'));
+  assert.ok((await read(md + "?v=1")).body.includes(draft.body));
+  const current = (await read(article)).body;
+  const graph = JSON.parse(
+    current.match(/<script type="application\/ld\+json">([^]*?)<\/script>/)[1],
+  );
+  assert.equal(graph.headline, updated.title);
+  assert.equal(graph.url, "http://localhost:4173" + article);
+  assert.equal((await f.call(path + "/publication", "DELETE")).statusCode, 200);
+  for (const p of indexes) assert.ok(!(await read(p)).body.includes(slug));
+  assert.equal((await read(md + "?v=1")).statusCode, 404);
+});

@@ -7,11 +7,12 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <meta name="theme-color" content="#101212" />
-    <title>Reentry · Investment workspace</title>
+    <title>Reentry · Investment research and portfolio workspace</title>
     <meta
       name="description"
-      content="Research assets, follow markets and public disclosures, read the Journal and manage your portfolio."
+      content="Read equity research, examine the assumptions behind share valuations and follow market disclosures. Sign in to manage your portfolio and private scenarios."
     />
+    <!-- public metadata -->
     <link rel="icon" href="/favicon.svg?v=wave" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -44,7 +45,24 @@
     <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <div id="app"></div>
+    <div id="app">
+      <main class="auth-shell">
+        <section class="auth-card">
+          <h1>Reentry</h1>
+          <p>
+            Read equity research, examine the assumptions behind share
+            valuations and follow market disclosures.
+          </p>
+          <a href="/journal">Read the investment journal</a>
+          <noscript
+            ><p>
+              Enable JavaScript to sign in to your portfolio and private
+              research workspace.
+            </p></noscript
+          >
+        </section>
+      </main>
+    </div>
     <dialog id="modal"></dialog>
     <div id="toast" role="status"></div>
     <script type="module" src="/app.js"></script>
