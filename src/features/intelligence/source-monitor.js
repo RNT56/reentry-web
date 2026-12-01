@@ -1,5 +1,6 @@
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
+import { providerLabel } from "../../shared/ai-providers.js";
 import { icon } from "../../shared/ui.js";
 import { usd, when, sourceLinks } from "./shared.js";
 
@@ -11,16 +12,6 @@ const signalLabels = {
   invalidates: "Invalidates",
   context: "Context",
 };
-const modelName = (value = "") =>
-  ({
-    "gemini-4-hydrogen": "Hydrogen",
-    "gemini-4-argon": "Argon",
-    "gemini-4-carbon": "Carbon",
-    "claude-sonnet-5-5": "Sonnet 5.5",
-    "claude-opus-5-5": "Opus 5.5",
-    "claude-fable-5-2": "Fable 5.2",
-    "claude-haiku-5-5": "Haiku 5.5",
-  })[value] || value;
 const detailSources = (detail) =>
   detail?.snapshot?.sources || detail?.sources || [];
 const previousSources = (detail) => {
@@ -230,7 +221,7 @@ export function mountSourceMonitor(
             : job?.status === "failed" || job?.status === "cancelled"
               ? `<div class="sm-error"><span>${job.status === "cancelled" ? "Cancelled" : "Analysis paused"}</span><p>${esc(detail?.error || job.error || "")}</p>${runCost ? `<small data-number>${esc(runCost)}</small>` : ""}</div>`
               : "";
-    const markup = `<header class="sm-heading"><div><span class="sm-heading-mark" aria-hidden="true">${icon("layers")}</span><h3>What changed</h3>${unreviewed ? '<i class="sm-unread" aria-label="Unread changes"></i>' : ""}<span class="sm-count">${latest ? changes().length : ""}</span></div><div class="sm-heading-actions"><button class="sm-watch-settings" data-sm-config ${!loaded ? "disabled" : ""} aria-label="Configure watched trees" aria-expanded="${configure}">${icon("sliders")}</button><label class="sm-watch"><span>Watch sources</span><input data-sm-watch type="checkbox" ${watch ? "checked" : ""} ${!loaded || busy || unknown || (!watch && !ready()) ? "disabled" : ""}></label><button class="sm-analyze" data-sm-compose ${!loaded || busy ? "disabled" : ""}>${compose ? "Close" : "Analyze"}${icon(compose ? "close" : "arrow")}</button></div></header><div class="sm-state"><span>${blocked}${blocked ? "" : quote && compose ? "" : esc(status)}${pendingLatest?.id && pendingLatest.id !== selectedId ? `<button class="link sm-new-latest" data-sm-latest>New changes ${icon("arrow")}</button>` : ""}</span><span>${displayedModel.model ? `${displayedModel.provider === "anthropic" ? "Claude" : "Gemini"} · ${esc(modelName(displayedModel.model))}` : ""}</span></div>${controls}${composeMarkup}${history}${changeMarkup}${latest ? `<footer class="sm-footer"><span>${esc(when(detail.finishedAt || detail.createdAt))}${runCost ? ` · ${esc(runCost)}` : ""}</span>${!read ? '<button class="link" data-sm-read>Mark read</button>' : '<span class="sm-read-state">Read</span>'}</footer>` : ""}${error ? `<div class="sm-error-notice" role="status"><span>${esc(error)}</span><button class="link" data-sm-refresh>Refresh</button></div>` : ""}${!loaded ? '<div class="sm-load" role="status" aria-label="Loading source intelligence"></div>' : ""}`;
+    const markup = `<header class="sm-heading"><div><span class="sm-heading-mark" aria-hidden="true">${icon("layers")}</span><h3>What changed</h3>${unreviewed ? '<i class="sm-unread" aria-label="Unread changes"></i>' : ""}<span class="sm-count">${latest ? changes().length : ""}</span></div><div class="sm-heading-actions"><button class="sm-watch-settings" data-sm-config ${!loaded ? "disabled" : ""} aria-label="Configure watched trees" aria-expanded="${configure}">${icon("sliders")}</button><label class="sm-watch"><span>Watch sources</span><input data-sm-watch type="checkbox" ${watch ? "checked" : ""} ${!loaded || busy || unknown || (!watch && !ready()) ? "disabled" : ""}></label><button class="sm-analyze" data-sm-compose ${!loaded || busy ? "disabled" : ""}>${compose ? "Close" : "Analyze"}${icon(compose ? "close" : "arrow")}</button></div></header><div class="sm-state"><span>${blocked}${blocked ? "" : quote && compose ? "" : esc(status)}${pendingLatest?.id && pendingLatest.id !== selectedId ? `<button class="link sm-new-latest" data-sm-latest>New changes ${icon("arrow")}</button>` : ""}</span><span>${displayedModel.model ? `${providerLabel(displayedModel.provider)} · ${esc(displayedModel.modelLabel || (displayedModel.model === p.model ? p.modelLabel : "") || displayedModel.model)}` : ""}</span></div>${controls}${composeMarkup}${history}${changeMarkup}${latest ? `<footer class="sm-footer"><span>${esc(when(detail.finishedAt || detail.createdAt))}${runCost ? ` · ${esc(runCost)}` : ""}</span>${!read ? '<button class="link" data-sm-read>Mark read</button>' : '<span class="sm-read-state">Read</span>'}</footer>` : ""}${error ? `<div class="sm-error-notice" role="status"><span>${esc(error)}</span><button class="link" data-sm-refresh>Refresh</button></div>` : ""}${!loaded ? '<div class="sm-load" role="status" aria-label="Loading source intelligence"></div>' : ""}`;
     if (markup === lastMarkup) return;
     const focused = root.contains(document.activeElement)
       ? document.activeElement

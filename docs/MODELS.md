@@ -1,17 +1,9 @@
-# Provider catalog
+# Provider model discovery
 
-Verified 14 November 2026 against first-party documentation. Default Gemini model: Hydrogen. Default Claude model: Sonnet 5.5. Gemini 3 models are excluded from selection and dispatch. Existing stored Gemini preferences resolve to Hydrogen at read time; startup does not rewrite existing account data or historical ledgers.
+Open **Account → AI & spending** and connect a Gemini, Claude, or OpenAI API key. Reentry queries that provider with the account's own key and lists compatible text models newest first. The same settings apply to the owner account. **Refresh models** checks for changes, and opening settings refreshes catalogs checked more than an hour ago.
 
-| API ID | Input / output / cached input, USD per million tokens |
-|---|---|
-| gemini-4-hydrogen | 1.50 / 7.50 / 0.075 |
-| gemini-4-argon | 2 / 10 / 0.10 through November 30; 4 / 20 / 0.20 from December 1 |
-| gemini-4-carbon | 2 / 10 / 0.10 through November 30; 4 / 20 / 0.20 from December 1 |
-| claude-sonnet-5-5 | 2 / 10 / 0.10 |
-| claude-opus-5-5 | 4 / 20 / 0.20 |
-| claude-fable-5-2 | 8 / 40 / 0.20 |
-| claude-haiku-5-5 | 0.10 / 0.50 / 0.01 up to 100K input; higher-context tier retained in catalog |
+The picker uses provider capabilities and public model metadata to filter for text output and structured JSON. A model becomes selectable when Reentry has published token rates for it. If access to the saved model changes, choose another model in settings. Existing model choices and the historical usage ledger survive a restart.
 
-Claude cache writes are separately priced. Every request reserves its bounded input and output cost before dispatch. Expensive models may require a larger explicitly selected per-run cap. Gemini uses low thinking for compact structured briefs and an 8,192-token combined output ceiling. Provider usage includes billed reasoning. Actual paid provider calls require an account key and were not made during development.
+Reentry reserves the bounded input and output cost before dispatch, including applicable cache writes. Rates are list-price estimates. A model with a higher output rate may require a higher explicitly selected per-run cap. Separate Studio image settings apply to image generation.
 
-Sources: [Google pricing](https://aistudio.google.com/docs/pricing), [Hydrogen API migration](https://aistudio.google.com/docs/whats-new-gemini-4-hydrogen), [Google model IDs](https://aistudio.google.com/docs/models), [Claude pricing](https://platform.claude.com/docs/en/about-claude/pricing), [Claude model overview](https://platform.claude.com/docs/en/models/overview).
+Provider references for [Gemini models](https://aistudio.google.com/api-reference/models), [Claude models](https://platform.claude.com/docs/en/api/models/list), and [OpenAI models](https://developers.openai.com/api/reference/resources/models/methods/list). Public capability and rate metadata comes from [Models.dev](https://models.dev/).

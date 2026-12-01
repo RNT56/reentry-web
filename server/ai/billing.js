@@ -5,6 +5,7 @@ import {
   costFor,
   effectiveModel,
 } from "./catalog.js";
+import { modelPrice } from "./model-discovery.js";
 export const monthStart = (now = Date.now()) => {
   const d = new Date(now);
   return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
@@ -29,7 +30,12 @@ export function preferences(db, user) {
   const stored = db
     .prepare("SELECT * FROM ai_preferences WHERE user_id=?")
     .get(user);
-  return { ...stored, model: effectiveModel(stored.provider, stored.model) };
+  return {
+    ...stored,
+    model: stored.model_catalogued
+      ? stored.model
+      : effectiveModel(stored.provider, stored.model),
+  };
 }
 export function reserve(
   db,
@@ -42,7 +48,7 @@ export function reserve(
     const p = preferences(db, job.user_id);
     if (!p.enabled || !p.consent_at)
       throw fail("Enable AI and approve data sharing in AI settings.", 409);
-    const pricing = priceFor(job.model, now),
+    const pricing = modelPrice(db, job.user_id, job.provider, job.model, now),
       reserved = reservationFor(prompt + additionalInput, pricing),
       totals = spending(db, job.user_id, now);
     if (
@@ -71,9 +77,15 @@ export function settle(db, job, response, pricing) {
     response.usage.input +
     response.usage.cached +
     response.usage.write5m +
-    response.usage.write1h;
-  const priced =
-    totalInput > 100000 ? priceFor(job.model, Date.now(), totalInput) : pricing;
+    response.usage.write1h +
+    (response.usage.write30m || 0) +
+    (response.usage.write12h || 0);
+  const tier = pricing.tiers?.findLast(({ above }) => totalInput > above);
+  const priced = tier
+    ? { ...pricing, ...tier }
+    : !pricing.tiers && totalInput > 100000
+      ? priceFor(job.model, Date.now(), totalInput)
+      : pricing;
   db.prepare(
     "UPDATE ai_ledger SET usage=?,request_id=?,response_model=? WHERE job_id=? AND state='reserved'",
   ).run(
@@ -86,7 +98,9 @@ export function settle(db, job, response, pricing) {
   if (
     response.responseModel !== job.model &&
     !new RegExp(
-      "^" + job.model.replaceAll(".", "\\.") + "-(?:[0-9]{3}|[0-9]{8})$",
+      "^" +
+        job.model.replaceAll(".", "\\.") +
+        "-(?:[0-9]{3}|[0-9]{8}|[0-9]{4}-[0-9]{2}-[0-9]{2})$",
     ).test(response.responseModel)
   )
     throw fail(

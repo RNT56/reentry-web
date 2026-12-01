@@ -273,6 +273,9 @@ async function fixture(t) {
       }),
     },
     platform: {
+      modelDiscoveryFetch: async () => {
+        throw Error("Offline fixture");
+      },
       masterKey: randomBytes(32).toString("base64"),
       authorUsernames: "author,other",
       workerEnabled: true,

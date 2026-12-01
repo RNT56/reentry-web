@@ -1,5 +1,5 @@
 import { preferences, spending } from "./billing.js";
-import { priceFor } from "./catalog.js";
+import { modelPrice } from "./model-discovery.js";
 import { fail, symbol, text } from "../platform/util.js";
 
 export function registerChartAnalysisRoutes(
@@ -19,8 +19,9 @@ export function registerChartAnalysisRoutes(
         .prepare("SELECT 1 FROM ai_credentials WHERE user_id=? AND provider=?")
         .get(user, p.provider);
     let pricesValid = true;
+    let modelLabel;
     try {
-      priceFor(p.model);
+      modelLabel = modelPrice(db, user, p.provider, p.model).label;
     } catch {
       pricesValid = false;
     }
@@ -42,6 +43,7 @@ export function registerChartAnalysisRoutes(
       paused: !!controls?.get().aiPaused,
       provider: p.provider,
       model: p.model,
+      modelLabel,
       monthlyLimit: p.monthly_limit,
       runLimit: p.run_limit,
       available: Math.max(0, p.monthly_limit - totals.spent - totals.held),

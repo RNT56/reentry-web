@@ -132,6 +132,9 @@ async function fixture(t, overrides = {}, ownsStore = false) {
     disableRateLimit: true,
     marketService: market,
     platform: {
+      modelDiscoveryFetch: async () => {
+        throw Error("Offline fixture");
+      },
       masterKey: randomBytes(32).toString("base64"),
       workerEnabled: true,
       startWorker: false,

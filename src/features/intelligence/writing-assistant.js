@@ -88,7 +88,7 @@ export function createWritingAssistant(
       const info = await request("/api/intelligence");
       if (!live()) return;
       const p = info.preferences,
-        model = info.models.find((m) => m.id === p.model);
+        model = info.activeModel;
       const ready =
         info.workerEnabled &&
         info.vaultAvailable &&

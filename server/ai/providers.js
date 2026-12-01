@@ -1,5 +1,5 @@
 import { resultSchema } from "./contract.js";
-import { MAX_OUTPUT, models, imageModels } from "./catalog.js";
+import { MAX_OUTPUT, models, imageModels, textProviders } from "./catalog.js";
 // Errors intentionally contain no upstream body, request headers or prompt.
 export class ProviderError extends Error {
   constructor(message, uncertain = true) {
@@ -8,7 +8,7 @@ export class ProviderError extends Error {
     this.uncertain = uncertain;
   }
 }
-async function boundedJSON(response, maximum = 2 * 1024 * 1024) {
+export async function boundedJSON(response, maximum = 2 * 1024 * 1024) {
   const reader = response.body.getReader();
   let size = 0;
   const chunks = [];
@@ -73,6 +73,35 @@ export function claudeUsage(u) {
     reasoning: count(u.output_tokens_details?.thinking_tokens ?? 0),
   };
 }
+export function openaiUsage(u) {
+  if (!u) throw new ProviderError("Provider did not return usage.");
+  const prompt = count(u.input_tokens),
+    output = count(u.output_tokens),
+    details = u.input_tokens_details,
+    cached = count(details?.cached_tokens ?? 0),
+    writes = count(details?.cache_write_tokens ?? 0),
+    byLifetime = details?.cache_write_tokens_details,
+    write30m = count(byLifetime?.ttl_30m_tokens ?? (byLifetime ? 0 : writes)),
+    write12h = count(byLifetime?.ttl_12h_tokens ?? 0),
+    reasoning = count(u.output_tokens_details?.reasoning_tokens ?? 0);
+  if (
+    cached + writes > prompt ||
+    writes !== write30m + write12h ||
+    reasoning > output ||
+    count(u.total_tokens) !== prompt + output
+  )
+    throw new ProviderError("Unrecognized provider token accounting.");
+  return {
+    input: prompt - cached - writes,
+    output,
+    cached,
+    reasoning,
+    write5m: 0,
+    write1h: 0,
+    write30m,
+    write12h,
+  };
+}
 export function createProviders({ fetcher = fetch } = {}) {
   return async function generate({
     provider,
@@ -82,21 +111,30 @@ export function createProviders({ fetcher = fetch } = {}) {
     signal,
     schema = resultSchema,
     imageConfig,
+    pricing,
   }) {
     const imageModel = imageModels.find(
       (m) => m.id === model && m.provider === provider,
     );
+    const reviewed = models.find(
+      (m) => m.id === model && m.provider === provider,
+    );
     if (
-      ![...models, ...imageModels].some(
-        (m) => m.id === model && m.provider === provider,
-      )
+      !textProviders.includes(provider) ||
+      (!reviewed &&
+        !imageModel &&
+        (pricing?.id !== model || pricing?.provider !== provider))
     )
       throw new ProviderError("Unsupported model or provider.", false);
     let response;
-    const gemini = provider === "gemini";
+    const gemini = provider === "gemini",
+      openai = provider === "openai";
+    const maxOutput = pricing?.maxOutput ?? MAX_OUTPUT;
     const url = gemini
       ? `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`
-      : "https://api.anthropic.com/v1/messages";
+      : openai
+        ? "https://api.openai.com/v1/responses"
+        : "https://api.anthropic.com/v1/messages";
     const body = gemini
       ? {
           contents: [{ role: "user", parts: [{ text: prompt }] }],
@@ -110,20 +148,39 @@ export function createProviders({ fetcher = fetch } = {}) {
                 },
               }
             : {
-                maxOutputTokens: MAX_OUTPUT,
-                thinkingConfig: { thinkingLevel: "low" },
+                maxOutputTokens: maxOutput,
+                ...((pricing?.lowThinking ?? !!reviewed) && {
+                  thinkingConfig: { thinkingLevel: "low" },
+                }),
                 responseMimeType: "application/json",
                 responseJsonSchema: schema,
               },
         }
-      : {
-          model,
-          max_tokens: MAX_OUTPUT,
-          messages: [{ role: "user", content: prompt }],
-          output_config: {
-            format: { type: "json_schema", schema },
-          },
-        };
+      : openai
+        ? {
+            model,
+            input: prompt,
+            store: false,
+            service_tier: "default",
+            max_output_tokens: maxOutput,
+            ...(pricing?.lowThinking && { reasoning: { effort: "low" } }),
+            text: {
+              format: {
+                type: "json_schema",
+                name: "reentry_result",
+                strict: true,
+                schema,
+              },
+            },
+          }
+        : {
+            model,
+            max_tokens: maxOutput,
+            messages: [{ role: "user", content: prompt }],
+            output_config: {
+              format: { type: "json_schema", schema },
+            },
+          };
     try {
       response = await fetcher(url, {
         method: "POST",
@@ -134,7 +191,7 @@ export function createProviders({ fetcher = fetch } = {}) {
             ? { "x-goog-api-key": key }
             : {
                 Authorization: "Bearer " + key,
-                "anthropic-version": "2026-10-21",
+                ...(!openai && { "anthropic-version": "2026-10-21" }),
               }),
         },
         body: JSON.stringify(body),
@@ -173,9 +230,15 @@ export function createProviders({ fetcher = fetch } = {}) {
         "Provider response was incomplete; usage is unconfirmed.",
       );
     }
+    if (openai && data.service_tier && data.service_tier !== "default")
+      throw new ProviderError(
+        "The provider used an unpriced service tier. Usage needs reconciliation.",
+      );
     const usage = gemini
       ? geminiUsage(data.usageMetadata)
-      : claudeUsage(data.usage);
+      : openai
+        ? openaiUsage(data.usage)
+        : claudeUsage(data.usage);
     let images;
     if (imageModel) {
       if (usage.cached)
@@ -209,17 +272,28 @@ export function createProviders({ fetcher = fetch } = {}) {
             .filter((p) => !p.thought)
             .map((p) => p.text || "")
             .join("")
-        : (data.content || [])
-            .filter((c) => c.type === "text")
-            .map((c) => c.text)
-            .join(""),
+        : openai
+          ? (data.output || [])
+              .filter((item) => item.type === "message")
+              .flatMap((item) => item.content || [])
+              .filter((part) => part.type === "output_text")
+              .map((part) => part.text)
+              .join("")
+          : (data.content || [])
+              .filter((c) => c.type === "text")
+              .map((c) => c.text)
+              .join(""),
       complete: gemini
         ? data.candidates?.[0]?.finishReason === "STOP"
-        : data.stop_reason === "end_turn",
+        : openai
+          ? data.status === "completed"
+          : data.stop_reason === "end_turn",
       requestId: String(
         gemini
           ? data.responseId || ""
-          : response.headers.get("request-id") || data.id || "",
+          : response.headers.get(openai ? "x-request-id" : "request-id") ||
+              data.id ||
+              "",
       ).slice(0, 200),
       responseModel: String(data.modelVersion || data.model || model).slice(
         0,

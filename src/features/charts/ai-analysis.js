@@ -1,5 +1,6 @@
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
+import { providerLabel } from "../../shared/ai-providers.js";
 import { icon } from "../../shared/ui.js";
 import { usd, when } from "../intelligence/shared.js";
 
@@ -9,7 +10,6 @@ const formatPrice = (value) =>
   new Intl.NumberFormat("de-DE", {
     maximumFractionDigits: Math.abs(value) < 1 ? 6 : 2,
   }).format(value);
-const providerLabel = (value) => (value === "anthropic" ? "Claude" : "Gemini");
 // A displayed maximum rounds up to a cent; it must never understate approval.
 const maxUSD = (value) => usd(Math.ceil((value || 0) / 10000) * 10000);
 const chartGlyph = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 20V12M10 20V8M16 20V4" stroke="currentColor" stroke-width="1.3" opacity=".4"/><path d="m3 14 6-3 5 2 7-9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -115,15 +115,7 @@ export function mountAIAnalysis(
       currency) === context().currency;
   const configured = () => !!prefs().ready;
   const modelLabel = (id = "") =>
-    ({
-      "gemini-4-hydrogen": "Hydrogen",
-      "gemini-4-carbon": "Carbon",
-      "gemini-4-argon": "Argon",
-      "claude-sonnet-5-5": "Sonnet 5.5",
-      "claude-opus-5-5": "Opus 5.5",
-      "claude-fable-5-2": "Fable 5.2",
-      "claude-haiku-5-5": "Haiku 5.5",
-    })[id] || id;
+    id === prefs().model ? prefs().modelLabel || id : id;
   const modelName = () => modelLabel(prefs().model);
   const setupLabel = () => {
     const p = prefs();

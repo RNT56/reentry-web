@@ -1,6 +1,6 @@
 import { statfsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { models, priceFor, PRICING_VERSION } from "../ai/catalog.js";
+import { accountModels } from "../ai/model-discovery.js";
 import { fail, transaction, audit } from "../platform/util.js";
 export function registerAdminRoutes(
   app,
@@ -16,7 +16,7 @@ export function registerAdminRoutes(
   };
   const count = (table) =>
     db.prepare(`SELECT COUNT(*) n FROM ${table}`).get().n;
-  app.get("/api/admin", auth, async () => {
+  app.get("/api/admin", auth, async (req) => {
     const jobs = Object.fromEntries(
       db
         .prepare("SELECT status,COUNT(*) n FROM ai_jobs GROUP BY status")
@@ -67,14 +67,8 @@ export function registerAdminRoutes(
       },
       connectors: connectors.status(),
       pricing: {
-        version: PRICING_VERSION,
-        models: models.map((m) => {
-          try {
-            return { ...priceFor(m.id), valid: true };
-          } catch {
-            return { id: m.id, label: m.label, valid: false };
-          }
-        }),
+        version: "Connected model rates",
+        models: accountModels(db, req.auth.user_id),
       },
       activity: db
         .prepare(

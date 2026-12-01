@@ -11,6 +11,7 @@ import { registerChartWorkspaceRoutes } from "../chart-workspaces/routes.js";
 import { migratePlatform } from "./schema.js";
 import { createVault } from "../ai/vault.js";
 import { createProviders } from "../ai/providers.js";
+import { createModelDiscovery } from "../ai/model-discovery.js";
 import { createConnectors } from "../intelligence/connectors.js";
 import { createEngine } from "../ai/engine.js";
 import { registerAIRoutes } from "../ai/routes.js";
@@ -53,6 +54,11 @@ export function registerPlatform(app, db, market, options = {}) {
   const vault = options.vault || createVault(options.masterKey),
     connectors =
       options.connectors || createConnectors({ market, macro, politics });
+  const modelDiscovery = createModelDiscovery({
+    db,
+    vault,
+    fetcher: options.modelDiscoveryFetch,
+  });
   const portfolioSources = createPortfolioSources({
     db,
     connectors,
@@ -66,6 +72,7 @@ export function registerPlatform(app, db, market, options = {}) {
     market,
     paused: () => options.controls?.get().aiPaused || false,
     generate: options.generate || createProviders(),
+    modelDiscovery,
     enabled:
       options.workerEnabled ?? process.env.ENABLE_BACKGROUND_JOBS === "true",
   });
@@ -76,6 +83,7 @@ export function registerPlatform(app, db, market, options = {}) {
     market,
     engine,
     portfolioSources,
+    modelDiscovery,
     isAuthor,
     authorName,
     controls: options.controls,

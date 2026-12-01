@@ -8,12 +8,8 @@ import {
   writingSchema,
   validateWritingResult,
 } from "./writing-contract.js";
-import {
-  effectiveModel,
-  priceFor,
-  reservationFor,
-  imageModels,
-} from "./catalog.js";
+import { effectiveModel, reservationFor } from "./catalog.js";
+import { modelPrice, readModelCatalog } from "./model-discovery.js";
 import {
   prepareMedia,
   validateMediaResult,
@@ -43,6 +39,7 @@ export function createEngine({
   db,
   vault,
   generate,
+  modelDiscovery,
   connectors,
   market,
   enabled = false,
@@ -94,7 +91,10 @@ export function createEngine({
   }
   function chartBudget(user, prompt, model, approved) {
     const p = preferences(db, user),
-      maximum = reservationFor(prompt + chartSchemaInput, priceFor(model)),
+      maximum = reservationFor(
+        prompt + chartSchemaInput,
+        modelPrice(db, user, p.provider, model),
+      ),
       totals = spending(db, user);
     if (
       maximum > p.run_limit ||
@@ -294,7 +294,7 @@ export function createEngine({
     try {
       maximum = reservationFor(
         prompt + JSON.stringify(writingSchema),
-        priceFor(model),
+        modelPrice(db, user, p.provider, model),
       );
     } catch (error) {
       throw fail(error.message, 409);
@@ -332,18 +332,19 @@ export function createEngine({
     const input = prepareMedia(db, user, article, value),
       p = preferences(db, user),
       mp = mediaPreferences(user);
-    const model = input.task === "image" ? mp.image_model : p.model;
+    const model = input.task === "image" ? mp.image_model : p.model,
+      provider = input.task === "image" ? "gemini" : p.provider;
     const maximum = reservationFor(
       input.renderedPrompt +
         (input.task === "image" ? "" : JSON.stringify(mediaSchema)),
-      priceFor(model),
+      modelPrice(db, user, provider, model),
     );
     return {
       input,
       prompt: input.renderedPrompt,
       contextHash: input.contextHash,
       model,
-      provider: input.task === "image" ? "gemini" : p.provider,
+      provider,
       maximum,
       runLimit:
         input.task === "image"
@@ -497,11 +498,17 @@ export function createEngine({
     let dispatched = false;
     try {
       if (paused()) throw fail("AI is paused by the owner.", 503);
+      const catalog = readModelCatalog(db, job.user_id, job.provider);
+      if (catalog && job.kind !== "studio-image")
+        await modelDiscovery?.refresh(job.user_id, job.provider);
+      const p = preferences(db, job.user_id);
       const resolvedModel =
-        job.kind === "studio-image" &&
-        imageModels.some((m) => m.id === job.model)
-          ? job.model
-          : effectiveModel(job.provider, job.model);
+        job.provider === "gemini" &&
+        ["gemini-3.5-flash-lite", "gemini-3.8-flash"].includes(job.model) &&
+        !p.model_catalogued &&
+        !catalog?.models
+          ? effectiveModel(job.provider, job.model)
+          : job.model;
       if (
         [
           "chart-analysis",
@@ -617,7 +624,7 @@ export function createEngine({
         if (mediaJob) {
           const cost = reservationFor(
             prompt + (imageJob ? "" : JSON.stringify(mediaSchema)),
-            priceFor(job.model),
+            modelPrice(db, job.user_id, job.provider, job.model),
           );
           if (
             cost > input.approvedMaximum ||
@@ -684,6 +691,7 @@ export function createEngine({
       const response = await generate({
         provider: job.provider,
         model: job.model,
+        pricing,
         key,
         prompt,
         ...(mediaJob
@@ -829,6 +837,8 @@ export function createEngine({
     if (stopped || running) return;
     running = (async () => {
       recover();
+      if (!paused()) await modelDiscovery?.refreshDueWatches();
+      if (stopped) return;
       if (!paused()) {
         sourceMonitor.schedule();
         const now = Date.now();
