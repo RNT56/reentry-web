@@ -412,11 +412,11 @@ function chart(m) {
       if (m.chart === "bar") {
         const width = (step * 0.8) / (m.columns.length - 1),
           left = x(i) - step * 0.4 + width * (c - 1);
-        svg += `<rect x="${left}" y="${Math.min(y(0), y(v))}" width="${Math.max(1, width - 2)}" height="${Math.max(1, Math.abs(y(0) - y(v)))}" rx="2" fill="${colors[c - 1]}" data-tooltip="${hint}" tabindex="0" aria-label="${hint}"/>`;
+        svg += `<rect x="${left}" y="${Math.min(y(0), y(v))}" width="${Math.max(1, width - 2)}" height="${Math.max(1, Math.abs(y(0) - y(v)))}" rx="2" fill="${colors[c - 1]}" data-tooltip="${hint}" tabindex="0" role="img" aria-label="${hint}"/>`;
       } else {
         path += `${previous ? "L" : "M"}${x(i)},${y(v)} `;
         previous = true;
-        svg += `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${colors[c - 1]}" data-tooltip="${hint}" tabindex="0" aria-label="${hint}"/>`;
+        svg += `<circle cx="${x(i)}" cy="${y(v)}" r="4" fill="${colors[c - 1]}" data-tooltip="${hint}" tabindex="0" role="img" aria-label="${hint}"/>`;
       }
     });
     if (path)
@@ -430,7 +430,7 @@ function chart(m) {
     )
     .join(
       "",
-    )}<small>${escape(m.transform === "index" ? "First value = 100" : m.transform === "change" ? "Change from first value · %" : m.unit)}</small></div><svg class="media-chart" viewBox="0 0 840 340" role="img" aria-label="${escape(m.title || "Data chart")}">${svg}</svg>`;
+    )}<small>${escape(m.transform === "index" ? "First value = 100" : m.transform === "change" ? "Change from first value · %" : m.unit)}</small></div><svg class="media-chart" viewBox="0 0 840 340" role="group" aria-label="${escape(m.title || "Data chart")}">${svg}</svg>`;
 }
 export function mediaText(m) {
   return [

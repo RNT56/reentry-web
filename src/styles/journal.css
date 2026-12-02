@@ -631,11 +631,9 @@ html:has(> body.journal-experience) {
   }
   @keyframes journal-arrive {
     from {
-      opacity: 0;
       transform: translateY(16px);
     }
     to {
-      opacity: 1;
       transform: none;
     }
   }
