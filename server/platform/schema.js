@@ -90,6 +90,13 @@ export const platformMigrations = [
       CREATE TABLE ai_model_catalogs(user_id TEXT NOT NULL, provider TEXT NOT NULL, models TEXT, refreshed_at INTEGER, attempted_at INTEGER NOT NULL, error TEXT, PRIMARY KEY(user_id,provider), FOREIGN KEY(user_id,provider) REFERENCES ai_credentials(user_id,provider) ON DELETE CASCADE);
     `,
   },
+  {
+    version: 12,
+    sql: `
+      CREATE TABLE IF NOT EXISTS journal_draft_topics(id TEXT PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE, topics TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS journal_edition_topics(id TEXT PRIMARY KEY REFERENCES article_revisions(id) ON DELETE CASCADE, topics TEXT NOT NULL);
+    `,
+  },
 ];
 export function migratePlatform(db) {
   db.exec(

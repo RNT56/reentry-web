@@ -58,6 +58,9 @@ async function fixture(t) {
       username: req.headers.authorization,
     };
   });
+  app.decorate("readSession", async (req) =>
+    req.headers.authorization ? { user_id: req.headers.authorization } : null,
+  );
   const mapped = [];
   registerJournalRoutes(app, {
     db,
@@ -356,4 +359,181 @@ test("discovery follows the published edition through draft edits, new editions 
   assert.equal((await f.call(path + "/publication", "DELETE")).statusCode, 200);
   for (const p of indexes) assert.ok(!(await read(p)).body.includes(slug));
   assert.equal((await read(md + "?v=1")).statusCode, 404);
+});
+
+test("Journal search ranks visible editions, snapshots editorial categories and refreshes after withdrawal", async (t) => {
+  const f = await fixture(t);
+  const publish = async (title, prose, categories) => {
+    const url = await f.create();
+    const draft = (await f.call(url)).json();
+    const saved = await f.call(url, "PUT", {
+      ...draft,
+      title,
+      body: prose,
+      categories,
+    });
+    assert.equal(saved.statusCode, 200, saved.body);
+    const r = await f.call(url + "/publish", "POST", {
+      revision: saved.json().revision,
+      reviewed: true,
+    });
+    assert.equal(r.statusCode, 200, r.body);
+    return { url, draft: saved.json() };
+  };
+  const header = await publish(
+    "Factory yields",
+    "Cash collection is steady across the quarter.",
+    ["capital"],
+  );
+  const bodyHit = await publish(
+    "Margin update",
+    "Gross margin depends on factory yields and customer mix.",
+    ["semiconductors"],
+  );
+  const query = async (q) => (await f.call("/api/public/journal?" + q)).json();
+  const results = await query("q=factory+yield");
+  assert.deepEqual(
+    results.articles.map((a) => a.slug),
+    [header.draft.slug, bodyHit.draft.slug],
+  );
+  assert.equal(results.facets.capital, 1);
+  assert.equal((await query("q=corporation&category=capital")).total, 1);
+  assert.equal((await query("q=made-up-name")).total, 0);
+  assert.equal((await query("q=customer&category=semiconductors")).total, 1);
+  await f.call(header.url, "PUT", {
+    ...header.draft,
+    title: "Unreleased",
+    body: "Hidden lexicon",
+    categories: ["macro"],
+  });
+  assert.equal((await query("q=lexicon")).total, 0);
+  assert.equal((await query("category=macro")).total, 0);
+  assert.equal((await query("category=capital")).total, 1);
+  assert.equal((await f.call("/journal?category=bad")).statusCode, 400);
+  const categoryPage = await f.call("/journal?category=capital");
+  assert.match(
+    categoryPage.body,
+    /rel="canonical" href="http:\/\/localhost:4173\/journal\?category=capital"/,
+  );
+  assert.match(categoryPage.body, /content="index,follow/);
+  assert.match(
+    (await f.call("/sitemap.xml")).body,
+    /journal\?category=capital/,
+  );
+  const html = await f.call("/journal?q=factory&category=capital");
+  assert.match(html.body, /name="robots" content="noindex/);
+  assert.match(html.body, /aria-label="Journal categories"/);
+  assert.doesNotMatch(html.body, /Margin update/);
+  await f.call(header.url + "/publication", "DELETE");
+  assert.equal((await query("q=factory")).total, 1);
+  assert.equal((await query("category=capital")).total, 0);
+});
+
+test("Journal holdings are account-scoped, match related listings and exclude demo positions", async (t) => {
+  const f = await fixture(t);
+  const url = await f.create([intel, { ...nvidia, isin: "US67066G1040" }]),
+    draft = (await f.call(url)).json();
+  const r = await f.call(url + "/publish", "POST", {
+    revision: draft.revision,
+    reviewed: true,
+  });
+  assert.equal(r.statusCode, 200, r.body);
+  const save = f.db.prepare(
+    "INSERT OR REPLACE INTO portfolios(user_id,data,revision) VALUES(?,?,1)",
+  );
+  save.run(
+    "author",
+    JSON.stringify({ holdings: [{ symbol: "nvda" }, { symbol: "NVDA" }] }),
+  );
+  save.run(
+    "other",
+    JSON.stringify({
+      holdings: [{ symbol: "NVD.DE" }, { symbol: "INTC", demo: true }],
+    }),
+  );
+  const privateURL = "/api/journal-reader/archive?portfolio=1";
+  assert.equal((await f.call(privateURL)).json().total, 1);
+  assert.equal(
+    (await f.call(privateURL, "GET", undefined, "other")).json().total,
+    0,
+  );
+  assert.equal(
+    (await f.call(privateURL, "GET", undefined, null)).statusCode,
+    401,
+  );
+  assert.equal(
+    (await f.call("/api/public/journal?portfolio=1")).json().total,
+    0,
+  );
+  save.run(
+    "other",
+    JSON.stringify({ holdings: [{ symbol: "NVD.DE", isin: "US67066G1040" }] }),
+  );
+  assert.equal(
+    (await f.call(privateURL, "GET", undefined, "other")).json().total,
+    1,
+  );
+  const signed = await f.call("/journal/" + draft.slug);
+  assert.match(signed.body, /NVDA chart/);
+  assert.match(signed.body, /symbol=INTC&amp;view=evidence/);
+  assert.match(signed.headers["cache-control"], /private, no-store/);
+  const publicPage = await f.call(
+    "/journal/" + draft.slug,
+    "GET",
+    undefined,
+    null,
+  );
+  assert.doesNotMatch(publicPage.body, /Asset charts and analysis/);
+  const archive = await f.call("/journal?portfolio=1");
+  assert.match(archive.body, /1 article · My holdings/);
+  assert.match(archive.headers.vary, /Cookie/);
+  assert.doesNotMatch(archive.body, /holdings":|user_id/);
+  const guest = await f.call("/journal?portfolio=1", "GET", undefined, null);
+  assert.match(guest.body, /Sign in to browse your holdings/);
+  assert.doesNotMatch(guest.body, /One thesis/);
+});
+
+test("Journal filters and sort apply to the entire archive before pagination", async (t) => {
+  const f = await fixture(t);
+  for (let i = 0; i < 14; i++) {
+    const url = await f.create([intel]);
+    const d = (await f.call(url)).json();
+    const saved = (
+      await f.call(url, "PUT", {
+        ...d,
+        title: "Factory " + String(i).padStart(2, "0"),
+        categories: ["capital"],
+      })
+    ).json();
+    const published = await f.call(url + "/publish", "POST", {
+      revision: saved.revision,
+      reviewed: true,
+    });
+    assert.equal(published.statusCode, 200, published.body);
+    f.db
+      .prepare("UPDATE article_revisions SET published_at=? WHERE article_id=?")
+      .run(1000 + i, d.id);
+  }
+  const filters = "?q=factory&category=capital&symbol=INTC&sort=oldest";
+  const first = (await f.call("/api/journal-reader/archive" + filters)).json();
+  const next = (
+    await f.call("/api/journal-reader/archive" + filters + "&page=2")
+  ).json();
+  assert.equal(first.pages, 2);
+  assert.equal(first.articles.length, 12);
+  assert.equal(first.articles[0].title, "Factory 00");
+  assert.equal(next.total, 14);
+  assert.deepEqual(
+    next.articles.map((a) => a.title),
+    ["Factory 12", "Factory 13"],
+  );
+  const page = await f.call("/journal" + filters);
+  assert.match(
+    page.body,
+    /rel="next" href="\/journal\?q=factory&amp;symbol=INTC&amp;category=capital&amp;sort=oldest&amp;page=2"/,
+  );
+  assert.equal(
+    (await f.call("/journal" + filters + "&page=3")).statusCode,
+    404,
+  );
 });

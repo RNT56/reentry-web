@@ -1,3 +1,5 @@
+import { archiveURL } from "../../src/features/journal/archive-view.js";
+import { journalTopics } from "../../src/domain/journal-topics.js";
 import { articleMarkdown as markdownBody } from "../../src/domain/article-format.js";
 import { esc } from "../../src/shared/format.js";
 import { editionPath } from "../../src/features/journal/edition-list.js";
@@ -59,11 +61,12 @@ export function journalMetadata({
   description,
   archived,
   filtered,
+  category,
   page = 1,
 }) {
   const path = article
     ? editionPath(article.slug, archived ? article.revision : null)
-    : "/journal" + (page > 1 ? "?page=" + page : "");
+    : archiveURL(filtered ? {} : { category, page });
   const url = origin + path;
   const person = (name) => ({
     "@type": "Person",
@@ -82,6 +85,7 @@ export function journalMetadata({
         url,
         mainEntityOfPage: url,
         headline: article.title,
+        articleSection: article.categories?.map((id) => journalTopics[id]),
         description,
         inLanguage: "en",
         author: person(article.author),
@@ -134,7 +138,10 @@ export function journalMetadata({
   });
 }
 
-export function registerDiscovery(app, { db, origin, authorName, published }) {
+export function registerDiscovery(
+  app,
+  { db, origin, authorName, published, categories },
+) {
   // Read only the edition currently selected for publication, never working-copy fields.
   const editions =
     db.prepare(`SELECT a.slug, r.title, r.published_at, r.symbol, r.revision
@@ -153,6 +160,9 @@ export function registerDiscovery(app, { db, origin, authorName, published }) {
       { loc: origin + "/" },
       { loc: origin + "/journal" },
       { loc: origin + "/journal/about" },
+      ...categories().map((category) => ({
+        loc: origin + archiveURL({ category }),
+      })),
       ...editions
         .all(-1)
         .map((a) => ({ loc: url(a), date: iso(a.published_at) })),
@@ -223,6 +233,13 @@ export function registerDiscovery(app, { db, origin, authorName, published }) {
       `- [RSS](${origin}/journal/feed.xml): Recent public editions.`,
       `- [Sitemap](${origin}/sitemap.xml): Canonical reading URLs.`,
       `- [Journal JSON](${origin}/api/public/journal): Publication dates, tickers and revision numbers.`,
+      "",
+      "## Categories",
+      "",
+      ...categories().map(
+        (category) =>
+          `- [${journalTopics[category]}](${origin}${archiveURL({ category })})`,
+      ),
       "",
       "## Recent research",
       "",

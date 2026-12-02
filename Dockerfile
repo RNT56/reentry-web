@@ -16,7 +16,7 @@ COPY --from=build --chown=node:node /app/dist/public ./dist/public
 COPY --chown=node:node server ./server
 COPY --chown=node:node src/app/router.js ./src/app/router.js
 COPY --chown=node:node src/domain ./src/domain
-COPY --chown=node:node src/features/journal/edition-list.js ./src/features/journal/edition-list.js
+COPY --chown=node:node src/features/journal/edition-list.js src/features/journal/archive-view.js ./src/features/journal/
 COPY --chown=node:node src/shared ./src/shared
 COPY --chown=node:node scripts/backup.mjs ./scripts/backup.mjs
 RUN node --input-type=module -e "await import('./server/app.js')"

@@ -140,6 +140,7 @@ export async function registerAuth(app, db, config) {
   }
   const authLimit = { rateLimit: { max: 12, timeWindow: "15 minutes" } };
   const registerLimit = { rateLimit: { max: 5, timeWindow: "1 hour" } };
+  app.decorate("readSession", session);
   app.decorate("requireUser", requireUser);
   app.get("/api/auth/me", async (req) => {
     const u = await session(req);

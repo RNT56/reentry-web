@@ -1,3 +1,5 @@
+import { assetRoute } from "../../app/router.js";
+import { journalTopics } from "../../domain/journal-topics.js";
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
 
@@ -24,13 +26,24 @@ export function editionPath(slug, revision) {
   return revision == null ? path : path + "?v=" + encodeURIComponent(revision);
 }
 
-export function editionList(articles, authorName) {
+export function chartAndAnalysis(symbol) {
+  return `<a href="/${esc(assetRoute("explore", symbol, { view: "chart" }))}" aria-label="${esc(symbol)} chart">Chart ${icon("arrowUpRight")}</a><a href="/${esc(assetRoute("explore", symbol, { view: "evidence" }))}" aria-label="${esc(symbol)} research and analysis">Analysis ${icon("arrowUpRight")}</a>`;
+}
+
+export function editionList(
+  articles,
+  authorName,
+  { lead = true, signedIn = false } = {},
+) {
   if (!articles.length)
     return '<p class="journal-index-empty">No published editions yet.</p>';
   return `<div class="edition-list">${articles
     .map((a, index) => {
       const author = a.author || authorName;
-      return `<a class="journal-entry-row journal-public-card${index === 0 ? " edition-lead" : ""}" href="${esc(editionPath(a.slug, a.revision))}"><div class="journal-entry-copy"><div class="journal-entry-meta">${a.publishedAt != null ? `<time datetime="${new Date(a.publishedAt).toISOString()}">${editionDate(a.publishedAt)}</time>` : ""}${author ? `<span>${esc(author)}</span>` : ""}${a.revision != null ? `<span>Edition ${esc(a.revision)}</span>` : ""}</div><h2>${esc(a.title)}</h2>${a.excerpt ? `<p>${esc(a.excerpt)}</p>` : ""}<div class="edition-assets">${assetMarks(a)}</div></div><span class="journal-entry-arrow" aria-hidden="true">${icon("arrow")}</span></a>`;
+      const card = `<a class="journal-entry-row journal-public-card${lead && index === 0 ? " edition-lead" : ""}" href="${esc(editionPath(a.slug, a.revision))}"><div class="journal-entry-copy"><div class="journal-entry-meta">${a.categories?.length ? `<span class="journal-entry-category">${a.categories.map((k) => esc(journalTopics[k])).join(" · ")}</span>` : ""}${a.publishedAt != null ? `<time datetime="${new Date(a.publishedAt).toISOString()}">${editionDate(a.publishedAt)}</time>` : ""}${author ? `<span>${esc(author)}</span>` : ""}${a.revision != null ? `<span>Edition ${esc(a.revision)}${a.minutes ? ` · ${esc(a.minutes)} min read` : ""}</span>` : ""}</div><h2>${esc(a.title)}</h2>${a.excerpt ? `<p>${esc(a.excerpt)}</p>` : ""}<div class="edition-assets">${assetMarks(a)}</div></div><span class="journal-entry-arrow" aria-hidden="true">${icon("arrow")}</span></a>`;
+      return signedIn
+        ? `<div class="journal-archive-entry">${card}<nav class="journal-entry-actions" aria-label="${esc(a.symbol)} workspace"><strong>${esc(a.symbol)}</strong>${chartAndAnalysis(a.symbol)}</nav></div>`
+        : card;
     })
     .join("")}</div>`;
 }

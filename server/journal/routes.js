@@ -1,3 +1,12 @@
+import {
+  archiveFilters,
+  createJournalArchive,
+  saveTopics,
+  topicsFor,
+  validateTopics,
+} from "./archive.js";
+import { suggestedTopics } from "../../src/domain/journal-topics.js";
+import { portfolioAssets } from "../intelligence/portfolio-sources.js";
 import { registerDiscovery } from "./discovery.js";
 import {
   id,
@@ -20,7 +29,6 @@ import {
   articleAssets,
   saveArticleAssets,
   validateArticleAssets,
-  publishedAssetFilter,
 } from "./assets.js";
 import { writingRequest } from "../ai/writing-contract.js";
 import { collectWritingContext } from "../ai/writing-context.js";
@@ -80,25 +88,37 @@ export function registerJournalRoutes(
     sources: JSON.parse(a.sources),
     revision: a.revision,
     publishedRevision: a.published_revision,
+    categories: topicsFor(db, a.id),
     canDelete: canDelete(a),
     updatedAt: a.updated_at,
   });
-  function listings(asset, offset = 0, limit = 100) {
-    return db
-      .prepare(
-        `SELECT a.slug,r.id AS edition_id,r.symbol,r.title,r.body,r.published_at,r.author,r.revision FROM articles a JOIN article_revisions r ON r.article_id=a.id AND r.revision=a.published_revision ${asset ? "WHERE " + publishedAssetFilter : ""} ORDER BY r.published_at DESC,a.slug LIMIT ? OFFSET ?`,
+  const archive = createJournalArchive(db);
+  function editionTopics(a, manual) {
+    return manual.length
+      ? manual
+      : suggestedTopics({ ...a, sections: formatArticle(a.body).sections });
+  }
+  function browse(query, user, pageSize) {
+    const filters = archiveFilters(query);
+    const holdings =
+      filters.portfolio && user
+        ? new Set(
+            portfolioAssets(db, user.user_id).flatMap((a) =>
+              a.isin ? [a.symbol, "isin:" + a.isin] : [a.symbol],
+            ),
+          )
+        : undefined;
+    return { ...archive.search(filters, { holdings, pageSize }), authorName };
+  }
+  function readingResponse(reply, session, personal = false) {
+    return reply
+      .type("text/html; charset=utf-8")
+      .header("Vary", "Cookie")
+      .header(
+        "Cache-Control",
+        session || personal ? "private, no-store" : "no-cache",
       )
-      .all(...(asset ? [symbol(asset), symbol(asset)] : []), limit, offset)
-      .map((a) => ({
-        slug: a.slug,
-        symbol: a.symbol,
-        assets: articleAssets(db, a.edition_id, a.symbol, true),
-        title: a.title,
-        excerpt: formatArticle(a.body).excerpt,
-        publishedAt: a.published_at,
-        author: a.author,
-        revision: a.revision,
-      }));
+      .header("Referrer-Policy", "same-origin");
   }
   function published(slug, version) {
     const a = db
@@ -125,6 +145,7 @@ export function registerJournalRoutes(
     return {
       slug: a.slug,
       currentRevision: a.published_revision,
+      categories: editionTopics(r, topicsFor(db, r.id, true)),
       symbol: r.symbol,
       assets: articleAssets(db, r.id, r.symbol, true),
       title: r.title,
@@ -191,6 +212,8 @@ export function registerJournalRoutes(
         now,
       );
       saveArticleAssets(db, a, assets);
+      if (b.categories !== undefined)
+        saveTopics(db, a, validateTopics(b.categories));
       return { id: a };
     }),
   );
@@ -257,6 +280,12 @@ export function registerJournalRoutes(
         observations: [],
       },
     };
+    article.categories = editionTopics(
+      article,
+      b.categories === undefined
+        ? topicsFor(db, a.id)
+        : validateTopics(b.categories),
+    );
     return {
       html: publicDocument({ article, authorName, preview: true }),
       warnings: [...new Set(warnings)],
@@ -409,6 +438,8 @@ export function registerJournalRoutes(
           409,
         );
       saveArticleAssets(db, a.id, assets);
+      if (b.categories !== undefined)
+        saveTopics(db, a.id, validateTopics(b.categories));
       return draft(db.prepare("SELECT * FROM articles WHERE id=?").get(a.id));
     }),
   );
@@ -479,6 +510,7 @@ export function registerJournalRoutes(
         );
         saveArticleAssets(db, edition, articleAssets(db, a.id, a.symbol), true);
         snapshotArticleMedia(db, req.auth.user_id, edition, a.body);
+        saveTopics(db, edition, editionTopics(a, topicsFor(db, a.id)), true);
       }
       db.prepare("UPDATE articles SET published_revision=? WHERE id=?").run(
         a.revision,
@@ -499,10 +531,11 @@ export function registerJournalRoutes(
     audit(db, req.auth.user_id, "article-unpublished", { article: a.id });
     return { ok: true };
   });
-  app.get("/api/public/journal", async (req) => ({
-    articles: listings(req.query.symbol),
-    authorName,
-  }));
+  app.get("/api/public/journal", async (req) => browse(req.query, null, 100));
+  app.get("/api/journal-reader/archive", auth, async (req, reply) => {
+    reply.header("Cache-Control", "private, no-store");
+    return browse(req.query, req.auth, 12);
+  });
   app.get("/api/public/journal/:slug", async (req) =>
     published(req.params.slug, req.query.v),
   );
@@ -550,36 +583,46 @@ export function registerJournalRoutes(
     }
     return { id: createSet(db, user, a.symbol, a.title, branches, provenance) };
   });
-  registerDiscovery(app, { db, origin, authorName, published });
-  app.get("/journal", async (req, reply) => {
-    const page = integer(Number(req.query.page ?? 1), 1, 100000);
-    const articles = listings(req.query.symbol, (page - 1) * 100, 101);
-    if (page > 1 && !articles.length)
-      throw fail("Journal page not found.", 404);
-    return reply
-      .type("text/html; charset=utf-8")
-      .header("Cache-Control", "no-cache")
-      .send(
-        publicDocument({
-          articles: articles.slice(0, 100),
-          authorName,
-          origin,
-          filtered: req.query.symbol,
-          page,
-          hasNext: articles.length > 100,
-        }),
-      );
+  registerDiscovery(app, {
+    db,
+    origin,
+    authorName,
+    published,
+    categories: archive.categories,
   });
-  app.get("/journal/:slug", async (req, reply) =>
-    reply
-      .type("text/html; charset=utf-8")
-      .header("Cache-Control", "no-cache")
-      .send(
-        publicDocument({
-          article: published(req.params.slug, req.query.v),
-          authorName,
-          origin,
-        }),
-      ),
-  );
+  app.get("/journal", async (req, reply) => {
+    const user = await app.readSession?.(req);
+    const result = browse(req.query, user, 12);
+    const { q, category, symbol, portfolio, sort, page } = result.filters;
+    return readingResponse(reply, user, portfolio).send(
+      publicDocument({
+        archive: result,
+        articles: result.articles,
+        authorName,
+        origin,
+        signedIn: !!user,
+        filtered: !!(
+          q ||
+          (category && !result.total) ||
+          symbol ||
+          portfolio ||
+          sort !== "relevance"
+        ),
+        page,
+      }),
+    );
+  });
+  app.get("/journal/:slug", async (req, reply) => {
+    const article = published(req.params.slug, req.query.v);
+    const user = await app.readSession?.(req);
+    return readingResponse(reply, user).send(
+      publicDocument({
+        article,
+        authorName,
+        origin,
+        signedIn: !!user,
+        related: archive.related(article),
+      }),
+    );
+  });
 }

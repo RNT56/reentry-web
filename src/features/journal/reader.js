@@ -153,3 +153,28 @@ document
           "Sharing unavailable";
     }
   });
+
+const contents = document.querySelector(".journal-mobile-contents");
+contents?.addEventListener("click", (e) => {
+  const link = e.target.closest("a[href^='#']");
+  if (!link) return;
+  contents.open = false;
+  const heading = document.getElementById(link.hash.slice(1));
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
+});
+const back = document.querySelector("[data-back-to-journal]");
+if (back && document.referrer) {
+  const from = new URL(document.referrer);
+  if (
+    from.origin === location.origin &&
+    from.pathname === "/journal" &&
+    from.search
+  ) {
+    back.href = from.pathname + from.search;
+    back.lastChild.textContent = " Results";
+    back.setAttribute("aria-label", "Back to Journal results");
+  }
+}
