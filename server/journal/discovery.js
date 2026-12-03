@@ -8,6 +8,10 @@ import { themePicker } from "../../src/shared/theme.js";
 import { archiveURL } from "../../src/features/journal/archive-view.js";
 import { journalTopics } from "../../src/domain/journal-topics.js";
 import {
+  journalCountryName,
+  journalRegionsFor,
+} from "../../src/domain/journal-geography.js";
+import {
   articleMarkdown as markdownBody,
   articleMedia,
   formatArticle,
@@ -16,7 +20,22 @@ import { esc } from "../../src/shared/format.js";
 import { editionPath } from "../../src/features/journal/edition-list.js";
 
 export const journalDescription =
-  "Independent equity research with valuation assumptions, scenario ranges and links to the evidence behind each investment thesis.";
+  "Independent research on companies, regional economies and economic policy, with links to the evidence behind each edition.";
+
+function placesFor(article, language) {
+  const regions = journalRegionsFor(language);
+  return [
+    ...(article.geography?.regions || []).map((id) => ({
+      "@type": "Place",
+      name: regions[id],
+    })),
+    ...(article.geography?.countries || []).map((code) => ({
+      "@type": "Country",
+      name: journalCountryName(code, language),
+      identifier: code,
+    })),
+  ];
+}
 const iso = (value) => new Date(value).toISOString();
 const xml = (value) =>
   esc(value).replace(
@@ -173,7 +192,9 @@ export function journalMetadata({
           article.editions?.[0]?.published_at ?? article.publishedAt,
         ),
         dateModified: iso(article.publishedAt),
-        about: (article.assets || [{ symbol: article.symbol }]).map((a) => ({
+        about: (
+          article.assets || (article.symbol ? [{ symbol: article.symbol }] : [])
+        ).map((a) => ({
           "@type": "Thing",
           name: a.name || a.symbol,
           identifier: a.symbol,
@@ -201,6 +222,10 @@ export function journalMetadata({
           })),
         },
       };
+  if (article?.geography) {
+    const places = placesFor(article, language);
+    if (places.length) graph.spatialCoverage = places;
+  }
   if (article || category) {
     const breadcrumb = {
       "@type": "BreadcrumbList",
@@ -345,15 +370,18 @@ export function registerDiscovery(
     const german = language === "de";
     const feedURL = origin + "/journal/feed.xml" + (german ? "?lang=de" : "");
     const description = german
-      ? "Unabhängige Aktienanalysen mit Bewertungsannahmen, Szenarien und Links zu den Quellen hinter jeder Anlagethese."
+      ? "Unabhängige Analysen zu Unternehmen, regionalen Volkswirtschaften und Wirtschaftspolitik mit Links zu den Quellen jeder Ausgabe."
       : journalDescription;
     const items = archive
       .cards(language)
       .slice(0, 50)
-      .map(
-        (a) =>
-          `<item><title>${xml(a.title)}</title><link>${xml(url(a, language))}</link><guid isPermaLink="true">${xml(origin + editionPath(a.slug, a.revision) + (german ? "&lang=de" : ""))}</guid><description>${xml(a.excerpt)}</description><category>${xml(a.symbol)}</category><pubDate>${new Date(a.publishedAt).toUTCString()}</pubDate></item>`,
-      )
+      .map((a) => {
+        const categories = [
+          a.symbol,
+          ...placesFor(a, language).map((place) => place.name),
+        ].filter(Boolean);
+        return `<item><title>${xml(a.title)}</title><link>${xml(url(a, language))}</link><guid isPermaLink="true">${xml(origin + editionPath(a.slug, a.revision) + (german ? "&lang=de" : ""))}</guid><description>${xml(a.excerpt)}</description>${categories.map((c) => `<category>${xml(c)}</category>`).join("")}<pubDate>${new Date(a.publishedAt).toUTCString()}</pubDate></item>`;
+      })
       .join("");
     return reply
       .type("application/rss+xml; charset=utf-8")
@@ -486,7 +514,7 @@ export function registerDiscovery(
       `- [RSS](${origin}/journal/feed.xml): Recent public editions.`,
       `- [German RSS](${origin}/journal/feed.xml?lang=de): Recent German editions.`,
       `- [Sitemap](${origin}/sitemap.xml): Canonical reading URLs.`,
-      `- [Journal JSON](${origin}/api/public/journal): Publication dates, tickers and revision numbers.`,
+      `- [Journal JSON](${origin}/api/public/journal): Publication dates, geographic coverage, associated assets and revision numbers.`,
       "",
       "## Public calculator",
       "",
@@ -505,10 +533,10 @@ export function registerDiscovery(
       ...cards.en
         .slice(0, 50)
         .flatMap((a) => [
-          `- [${a.title.replace(/[\r\n[\]]/g, " ")}](${url(a)}/markdown): ${a.symbol}, English, edition ${a.revision}, ${iso(a.publishedAt).slice(0, 10)}.`,
+          `- [${a.title.replace(/[\r\n[\]]/g, " ")}](${url(a)}/markdown): ${a.symbol ? a.symbol + ", " : ""}English, edition ${a.revision}, ${iso(a.publishedAt).slice(0, 10)}.`,
           ...(german.has(a.slug)
             ? [
-                `- [${german.get(a.slug).title.replace(/[\r\n[\]]/g, " ")}](${url(a)}/markdown?lang=de): ${a.symbol}, German, edition ${a.revision}, ${iso(a.publishedAt).slice(0, 10)}.`,
+                `- [${german.get(a.slug).title.replace(/[\r\n[\]]/g, " ")}](${url(a)}/markdown?lang=de): ${a.symbol ? a.symbol + ", " : ""}German, edition ${a.revision}, ${iso(a.publishedAt).slice(0, 10)}.`,
               ]
             : []),
         ]),
@@ -530,10 +558,21 @@ export function registerDiscovery(
     if (a.language === "de")
       canonical += (canonical.includes("?") ? "&" : "?") + "lang=de";
     const citation = origin + editionPath(a.slug, a.revision, null, a.language);
+    const places = placesFor(a, a.language)
+      .map((place) => place.name)
+      .join(" · ");
     const lines = [
       "# " + a.title,
       "",
-      `${a.author} · ${a.symbol} · Edition ${a.revision} · ${iso(a.publishedAt).slice(0, 10)}`,
+      [
+        a.author,
+        a.symbol,
+        "Edition " + a.revision,
+        iso(a.publishedAt).slice(0, 10),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+      ...(places ? ["", places] : []),
       "",
       `${a.language === "de" ? "Quelle" : "Source"}: ${citation}`,
       "",

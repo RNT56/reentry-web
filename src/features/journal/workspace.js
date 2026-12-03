@@ -92,40 +92,48 @@ export function mountJournal(root, { model, params, go, writeContext, ready }) {
             }),
         );
         if (controller.signal.aborted) return;
-        const key = params.get("branch");
-        const branch = key
-          ? a.scenario.branches.find((b) => b.eventKey === key)
-          : a.scenario.branches[0];
-        if (!branch)
-          throw Error(t("This edition has no matching mapped condition."));
         const path = editionPath(a.slug, a.revision, undefined, language);
-        root.innerHTML =
+        const reviewHeading =
           heading +
           languageSwitch(
             language,
             (lang) =>
               workspaceURL("journal", { ...Object.fromEntries(params), lang }),
             a.availableLanguages,
-          ) +
-          `<article class="edition-review"><a class="link" href="${path}#scenario-${a.scenario.branches.indexOf(branch) + 1}">${icon("arrowLeft")} ${esc(a.author)} · ${t("Edition")} ${a.revision}</a><h2>${esc(a.title)}</h2>${assetReadingLinks(a)}<blockquote>${esc(branch.passage)}</blockquote><span class="eyebrow">${esc(a.symbol)} · ${t("Mapped condition")}</span><h3>${esc(branch.title)}</h3><p>${esc(branch.condition)}</p><p class="small">${esc(branch.currency)} ${esc(branch.low)}–${esc(branch.high)} · ${esc(branch.horizonDays)} ${t("days")}</p><button class="primary" data-private-copy>${t("Open in my scenarios")} ${icon("arrowRight")}</button><p class="small">${t("Creates a private copy of this edition’s map on your first visit here.")}</p></article>`;
-        bindEditionLogos(root);
-        root.querySelector("[data-private-copy]").onclick = (event) =>
-          action(event.currentTarget, async () => {
-            const { id } = await request(
-              "/api/public/journal/" + encodeURIComponent(a.slug) + "/fork",
-              "POST",
-              { revision: a.revision, resume: true, lang: a.language },
-              { ownerId: model.currentUser.id },
-            );
-            if (!controller.signal.aborted)
-              go(
-                assetRoute("explore", a.symbol, {
-                  tab: "scenarios",
-                  scenario: id,
-                  branch: branch.eventKey,
-                }),
+          );
+        if (!a.symbol || !a.scenario.branches.length) {
+          root.innerHTML =
+            reviewHeading +
+            `<article class="edition-review"><h2>${esc(a.title)}</h2><a class="link" href="${esc(path)}">${t("Read article")} ${icon("arrowRight")}</a></article>`;
+        } else {
+          const key = params.get("branch");
+          const branch = key
+            ? a.scenario.branches.find((b) => b.eventKey === key)
+            : a.scenario.branches[0];
+          if (!branch)
+            throw Error(t("This edition has no matching mapped condition."));
+          root.innerHTML =
+            reviewHeading +
+            `<article class="edition-review"><a class="link" href="${path}#scenario-${a.scenario.branches.indexOf(branch) + 1}">${icon("arrowLeft")} ${esc(a.author)} · ${t("Edition")} ${a.revision}</a><h2>${esc(a.title)}</h2>${assetReadingLinks(a)}<blockquote>${esc(branch.passage)}</blockquote><span class="eyebrow">${esc(a.symbol)} · ${t("Mapped condition")}</span><h3>${esc(branch.title)}</h3><p>${esc(branch.condition)}</p><p class="small">${esc(branch.currency)} ${esc(branch.low)}–${esc(branch.high)} · ${esc(branch.horizonDays)} ${t("days")}</p><button class="primary" data-private-copy>${t("Open in my scenarios")} ${icon("arrowRight")}</button><p class="small">${t("Creates a private copy of this edition’s map on your first visit here.")}</p></article>`;
+          bindEditionLogos(root);
+          root.querySelector("[data-private-copy]").onclick = (event) =>
+            action(event.currentTarget, async () => {
+              const { id } = await request(
+                "/api/public/journal/" + encodeURIComponent(a.slug) + "/fork",
+                "POST",
+                { revision: a.revision, resume: true, lang: a.language },
+                { ownerId: model.currentUser.id },
               );
-          });
+              if (!controller.signal.aborted)
+                go(
+                  assetRoute("explore", a.symbol, {
+                    tab: "scenarios",
+                    scenario: id,
+                    branch: branch.eventKey,
+                  }),
+                );
+            });
+        }
       }
       ready();
       if (!slug && params.has("entry")) {

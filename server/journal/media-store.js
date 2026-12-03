@@ -60,7 +60,8 @@ export async function storeImage(db, user, input, bytes) {
   const row = {
     id: id(),
     user_id: user,
-    symbol: symbol(input.symbol),
+    symbol:
+      input.symbol == null || input.symbol === "" ? "" : symbol(input.symbol),
     name: text(input.name || "Untitled image", 200),
     mime: "image/webp",
     width: normalized.info.width,

@@ -104,6 +104,7 @@ export function writingRequest(value, article) {
       language,
       title: text(value.title ?? article.title, 200, 0),
       symbol: article.symbol,
+      coverage: article.symbol ? "asset" : "macro",
       ...(article.assets ? { assets: article.assets } : {}),
       body,
       branches,
@@ -115,6 +116,7 @@ export function writingRequest(value, article) {
 }
 export function makeWritingPrompt(input) {
   return `You are the author's writing assistant in Reentry Studio. Return only the supplied JSON schema.
+ARTICLE FOCUS: ${input.article.symbol ? "Research linked to the supplied assets." : "Economic or macro research without a primary asset. Work from the manuscript and supplied evidence. Do not invent a stock listing or an asset valuation scenario."}
 ARTICLE LANGUAGE: ${input.writing.language === "de" ? "German (de). Write the title, content, summary, explanations and proposed corrections in German. Preserve source URLs, proper names and exact draft quotes." : "English (en). Write the title, content, summary, explanations and proposed corrections in English. Preserve source URLs, proper names and exact draft quotes."}
 AUTHOR INSTRUCTIONS (editable by the author): ${JSON.stringify(input.writing.prompt)}
 RESPONSE FORMAT: ${(input.writing.format || writingPresets[input.writing.task]?.format) === "review" ? "Review: proposed corrections and advice in issues, with empty content and title." : "Text suggestion: proposed Markdown in content, with an optional title and issues for limitations."}

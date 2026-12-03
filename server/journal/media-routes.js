@@ -259,14 +259,18 @@ export function registerMediaRoutes(
   function selected(req) {
     const article = owned(req),
       b = req.body || {};
+    const primary = b.symbol ?? article.symbol;
+    if (!primary)
+      throw fail(
+        "Link a real article asset to use asset prices or stored research.",
+      );
     const assets = validateArticleAssets(
       b.assets,
-      b.symbol || article.symbol,
+      primary,
       articleAssets(db, article.id, article.symbol),
     );
-    const asset = assets.find(
-      (a) => a.symbol === (b.asset || b.symbol || article.symbol),
-    );
+    const selectedSymbol = symbol(b.asset || primary);
+    const asset = assets.find((a) => a.symbol === selectedSymbol);
     if (!asset) throw fail("Choose an article asset.");
     return asset;
   }

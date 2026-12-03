@@ -52,7 +52,9 @@ export function registerAdminRoutes(
             "SELECT COUNT(*) n FROM articles WHERE published_revision IS NOT NULL",
           )
           .get().n,
-        scenarios: count("scenario_sets"),
+        scenarios: db
+          .prepare("SELECT COUNT(*) n FROM scenario_sets WHERE symbol <> ''")
+          .get().n,
       },
       jobs,
       ledger: { ...ledger, uncertain: ledger.uncertain || 0 },

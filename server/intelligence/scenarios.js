@@ -2,6 +2,16 @@ import { id, fail } from "../platform/util.js";
 import { evaluateBranch } from "../../src/domain/scenarios.js";
 import { currencyUnit } from "../../src/domain/currency.js";
 import { observeChartPrices } from "./chart-observations.js";
+// Asset-independent Journal editions have an empty edition map. Only asset
+// maps participate in scenario limits, workspace lists and price monitoring.
+export function scenarioCount(db, user) {
+  return db
+    .prepare(
+      "SELECT COUNT(*) AS n FROM scenario_sets WHERE user_id=? AND symbol <> ''",
+    )
+    .get(user).n;
+}
+
 export function createSet(
   db,
   user,
@@ -163,7 +173,9 @@ export async function observePrice(db, market, row, now = Date.now()) {
 }
 export function ownedSet(db, user, set) {
   const row = db
-    .prepare("SELECT * FROM scenario_sets WHERE id=? AND user_id=?")
+    .prepare(
+      "SELECT * FROM scenario_sets WHERE id=? AND user_id=? AND symbol <> ''",
+    )
     .get(set, user);
   if (!row) throw fail("Scenario not found.", 404);
   return row;

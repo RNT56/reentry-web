@@ -131,6 +131,92 @@
 .journal-story-topics a:hover {
   border-color: var(--border-strong, #94ad84);
 }
+.journal-filter-options .journal-filters {
+  display: grid;
+  align-items: start;
+  gap: 20px;
+}
+.journal-geography {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 0.45fr);
+  gap: 20px 32px;
+  align-items: start;
+  min-width: 0;
+}
+.journal-filter-label,
+.journal-geography-form label {
+  display: block;
+  margin: 0 0 8px;
+  font-size: 0.79rem;
+  font-weight: 550;
+  color: var(--archive-muted);
+}
+.journal-regions > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.journal-regions a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 7px 12px;
+  border: 1px solid var(--archive-line);
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+.journal-regions a small {
+  color: var(--archive-muted);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+.journal-regions a[aria-current] {
+  border-color: var(--archive-accent);
+  color: var(--archive-accent);
+  background: color-mix(in srgb, var(--archive-accent) 8%, transparent);
+}
+.journal-regions a:hover {
+  border-color: var(--archive-accent);
+}
+.journal-geography-note {
+  margin: 9px 0 0;
+  color: var(--archive-muted);
+  font-size: 0.75rem;
+  line-height: 1.5;
+}
+.journal-geography-form {
+  min-width: 0;
+  margin: 0;
+}
+.journal-geography-form > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.journal-geography-form select,
+.journal-geography-form button {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--archive-line);
+  border-radius: 6px;
+  color: var(--ink);
+  background: var(--inset);
+  font: inherit;
+  font-size: 0.82rem;
+}
+.journal-geography-form select {
+  flex: 1;
+  width: 100%;
+}
+.journal-library .edition-list .journal-entry-copy .edition-geography {
+  margin: 7px 0 10px;
+  color: var(--archive-muted);
+  font: 500 0.78rem/1.5 var(--font-ui);
+}
 .journal-holdings-filter .icon {
   width: 15px;
   height: 15px;
@@ -312,6 +398,10 @@
   outline-offset: 2px;
 }
 @media (max-width: 780px) {
+  .journal-geography {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
   .journal-library-top {
     grid-template-columns: 1fr;
     gap: 24px;

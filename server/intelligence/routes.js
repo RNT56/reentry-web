@@ -25,7 +25,13 @@ import {
   hiddenResearchSymbols,
   researchHidden,
 } from "./research-visibility.js";
-import { createSet, ownedSet, setView, observePrice } from "./scenarios.js";
+import {
+  createSet,
+  ownedSet,
+  setView,
+  observePrice,
+  scenarioCount,
+} from "./scenarios.js";
 import { validateBranches } from "../ai/contract.js";
 export function registerIntelligenceRoutes(
   app,
@@ -284,7 +290,7 @@ export function registerIntelligenceRoutes(
   app.get("/api/scenarios", auth, async (req) => ({
     sets: db
       .prepare(
-        "SELECT * FROM scenario_sets WHERE user_id=? ORDER BY created_at DESC LIMIT 60",
+        "SELECT * FROM scenario_sets WHERE user_id=? AND symbol <> '' ORDER BY created_at DESC LIMIT 60",
       )
       .all(req.auth.user_id)
       .map((s) => setView(db, s)),
@@ -295,12 +301,7 @@ export function registerIntelligenceRoutes(
   app.post("/api/scenarios", auth, async (req) => {
     const b = req.body || {},
       user = req.auth.user_id;
-    if (
-      db
-        .prepare("SELECT COUNT(*) AS n FROM scenario_sets WHERE user_id=?")
-        .get(user).n >= 500
-    )
-      throw fail("Scenario limit reached.");
+    if (scenarioCount(db, user) >= 500) throw fail("Scenario limit reached.");
     return {
       id: createSet(
         db,
@@ -320,11 +321,7 @@ export function registerIntelligenceRoutes(
         .get(previous.id)
     )
       throw fail("Revise published scenarios in the author studio.", 409);
-    if (
-      db
-        .prepare("SELECT COUNT(*) AS n FROM scenario_sets WHERE user_id=?")
-        .get(req.auth.user_id).n >= 500
-    )
+    if (scenarioCount(db, req.auth.user_id) >= 500)
       throw fail("Scenario limit reached.");
     return {
       id: createSet(
@@ -445,6 +442,16 @@ export function registerIntelligenceRoutes(
     result.article_revision_assets = db
       .prepare(
         "SELECT aa.* FROM article_revision_assets aa JOIN article_revisions r ON r.id=aa.revision_id JOIN articles a ON a.id=r.article_id WHERE a.user_id=?",
+      )
+      .all(user);
+    result.journal_draft_geography = db
+      .prepare(
+        "SELECT g.* FROM journal_draft_geography g JOIN articles a ON g.id=a.id WHERE a.user_id=?",
+      )
+      .all(user);
+    result.journal_edition_geography = db
+      .prepare(
+        "SELECT g.* FROM journal_edition_geography g JOIN article_revisions r ON r.id=g.id JOIN articles a ON a.id=r.article_id WHERE a.user_id=?",
       )
       .all(user);
     result.journal_draft_translations = db

@@ -35,7 +35,11 @@ import {
 } from "./source-monitor-contract.js";
 import { researchAsset } from "../intelligence/portfolio-sources.js";
 import { researchHidden } from "../intelligence/research-visibility.js";
-import { createSet, observePrice } from "../intelligence/scenarios.js";
+import {
+  createSet,
+  observePrice,
+  scenarioCount,
+} from "../intelligence/scenarios.js";
 export function createEngine({
   db,
   vault,
@@ -90,12 +94,7 @@ export function createEngine({
         .get(user, Date.now() - 86400000).n >= 40
     )
       throw fail("Daily research limit reached. Try again tomorrow.", 429);
-    if (
-      scenario &&
-      db
-        .prepare("SELECT COUNT(*) AS n FROM scenario_sets WHERE user_id=?")
-        .get(user).n >= 500
-    )
+    if (scenario && scenarioCount(db, user) >= 500)
       throw fail("Scenario limit reached. No AI request was sent.", 409);
     return p;
   }
@@ -662,11 +661,7 @@ export function createEngine({
             "Chart snapshot expired before dispatch. Preview again.",
             409,
           );
-        if (
-          db
-            .prepare("SELECT COUNT(*) AS n FROM scenario_sets WHERE user_id=?")
-            .get(job.user_id).n >= 500
-        )
+        if (scenarioCount(db, job.user_id) >= 500)
           throw fail("Scenario limit reached. No AI request was sent.", 409);
         chartBudget(job.user_id, prompt, job.model, input.approvedMaximum);
       }
@@ -794,9 +789,7 @@ export function createEngine({
         if (
           chartJob &&
           result.scenarios.length &&
-          db
-            .prepare("SELECT COUNT(*) AS n FROM scenario_sets WHERE user_id=?")
-            .get(job.user_id).n >= 500
+          scenarioCount(db, job.user_id) >= 500
         )
           throw fail(
             "Scenario limit reached while this analysis ran. Usage was recorded; no partial analysis was saved.",
@@ -805,9 +798,7 @@ export function createEngine({
         if (
           ["research", "chart-analysis"].includes(job.kind) &&
           result.scenarios.length &&
-          db
-            .prepare("SELECT COUNT(*) AS n FROM scenario_sets WHERE user_id=?")
-            .get(job.user_id).n < 500
+          scenarioCount(db, job.user_id) < 500
         )
           result.setId = createSet(
             db,
@@ -897,7 +888,7 @@ export function createEngine({
       if (stopped) return;
       for (const row of db
         .prepare(
-          "SELECT * FROM scenario_sets WHERE last_check<? ORDER BY last_check LIMIT 4",
+          "SELECT * FROM scenario_sets WHERE symbol <> '' AND last_check<? ORDER BY last_check LIMIT 4",
         )
         .all(Date.now() - 900000)) {
         if (stopped) break;

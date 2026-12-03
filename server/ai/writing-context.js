@@ -45,12 +45,16 @@ const labels = {
 
 /** Read existing knowledge only. Every private query is scoped to the author and exact listing. */
 export function collectWritingContext(db, owner, article) {
-  const assetList = article.assets || [
-    { symbol: article.symbol, name: article.symbol },
-  ];
-  const feed = db
-    .prepare("SELECT payload,fetched_at FROM political_feed WHERE id='kadoa'")
-    .get();
+  const assetList =
+    article.assets ||
+    (article.symbol ? [{ symbol: article.symbol, name: article.symbol }] : []);
+  const feed = assetList.length
+    ? db
+        .prepare(
+          "SELECT payload,fetched_at FROM political_feed WHERE id='kadoa'",
+        )
+        .get()
+    : null;
   const rawPoliticalRows = feed ? parse(feed.payload).rows : [];
   const politicalRows = Array.isArray(rawPoliticalRows) ? rawPoliticalRows : [];
   let remaining = 36000;

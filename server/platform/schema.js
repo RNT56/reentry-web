@@ -1,4 +1,5 @@
 import { installGermanEditions } from "../journal/german-backfill.js";
+import { installReviewedJournalGeography } from "../journal/geography-backfill.js";
 
 // Additive module migrations intentionally leave the core PRAGMA user_version unchanged.
 // Portfolio-only rollback images can ignore these tables. Append steps; do not rewrite them.
@@ -105,6 +106,14 @@ export const platformMigrations = [
     sql: `
       CREATE TABLE IF NOT EXISTS journal_draft_translations(id TEXT PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE, content TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS journal_edition_translations(id TEXT PRIMARY KEY REFERENCES article_revisions(id) ON DELETE CASCADE, content TEXT NOT NULL);
+    `,
+  },
+  {
+    version: 14,
+    apply: installReviewedJournalGeography,
+    sql: `
+      CREATE TABLE IF NOT EXISTS journal_draft_geography(id TEXT PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE, geography TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS journal_edition_geography(id TEXT PRIMARY KEY REFERENCES article_revisions(id) ON DELETE CASCADE, geography TEXT NOT NULL);
     `,
   },
 ];

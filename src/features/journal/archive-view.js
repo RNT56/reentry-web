@@ -2,6 +2,10 @@ import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
 import { journalLanguage, journalText, journalTopicsFor } from "./language.js";
 import {
+  journalCountryName,
+  journalRegionsFor,
+} from "../../domain/journal-geography.js";
+import {
   chartAndAnalysis,
   editionDate,
   editionList,
@@ -14,6 +18,8 @@ export function archiveURL(filters = {}, workspace = false) {
     "q",
     "symbol",
     "category",
+    "region",
+    "country",
     "sort",
     "portfolio",
     "page",
@@ -50,14 +56,18 @@ export function assetReadingLinks(
   article,
   language = article.language || "en",
 ) {
+  const assets = (article.assets || [{ symbol: article.symbol }]).filter(
+    (asset) => asset.symbol,
+  );
+  if (!assets.length) return "";
   const t = (value) => journalText(language, value);
-  return `<nav class="journal-asset-actions" aria-label="${t("Asset charts and analysis")}"><h2>${t("Explore in Reentry")}</h2><ul>${(article.assets || [{ symbol: article.symbol }]).map((a) => `<li><strong>${esc(a.symbol)}</strong>${chartAndAnalysis(a.symbol, language)}</li>`).join("")}</ul></nav>`;
+  return `<nav class="journal-asset-actions" aria-label="${t("Asset charts and analysis")}"><h2>${t("Explore in Reentry")}</h2><ul>${assets.map((a) => `<li><strong>${esc(a.symbol)}</strong>${chartAndAnalysis(a.symbol, language)}</li>`).join("")}</ul></nav>`;
 }
 
 export function relatedReading(articles, { returnTo, language = "en" } = {}) {
   const t = (value) => journalText(language, value);
   if (!articles?.length) return "";
-  return `<nav class="journal-related" aria-label="${t("Related reading")}"><h2>${t("Related reading")}</h2>${articles.map((a) => `<a href="${esc(editionPath(a.slug, null, returnTo, language))}"><small>${esc(a.symbol)} · ${a.minutes} ${t("min read")}</small><span>${esc(a.title)} ${icon("arrowUpRight")}</span></a>`).join("")}</nav>`;
+  return `<nav class="journal-related" aria-label="${t("Related reading")}"><h2>${t("Related reading")}</h2>${articles.map((a) => `<a href="${esc(editionPath(a.slug, null, returnTo, language))}"><small>${[a.symbol, a.minutes && `${a.minutes} ${t("min read")}`].filter(Boolean).map(esc).join(" · ")}</small><span>${esc(a.title)} ${icon("arrowUpRight")}</span></a>`).join("")}</nav>`;
 }
 
 export function archiveView(
@@ -70,15 +80,21 @@ export function archiveView(
     filters = {},
     total,
     facets = {},
+    regionFacets = {},
+    countryFacets = {},
     pages = 1,
     countBeforeCategory = total,
+    countBeforeRegion = total,
   } = data;
   const language = journalLanguage(filters.lang);
   const t = (value) => journalText(language, value);
   const journalTopics = journalTopicsFor(language);
+  const regions = journalRegionsFor(language);
   const {
     q = "",
     category = "",
+    region = "",
+    country = "",
     symbol = "",
     portfolio = false,
     sort = "relevance",
@@ -86,15 +102,23 @@ export function archiveView(
   } = filters;
   const href = (changes) =>
     esc(archiveURL({ ...filters, page: 1, ...changes }, workspace));
-  const active = q || category || symbol || portfolio || sort !== "relevance";
+  const active =
+    q ||
+    category ||
+    region ||
+    country ||
+    symbol ||
+    portfolio ||
+    sort !== "relevance";
   const sortOptions = [
     ["relevance", t("Best match")],
     ["newest", t("Newest first")],
     ["oldest", t("Oldest first")],
+    ["region", t("Region A–Z")],
   ];
   const hidden = (name, val) =>
     val ? `<input type="hidden" name="${name}" value="${esc(val)}">` : "";
-  const search = `<form class="journal-search" action="/journal" method="get" role="search" aria-label="${t("Search articles")}" data-journal-search>${hidden("lang", language === "de" && language)}${hidden("category", category)}${hidden("symbol", symbol)}${hidden("sort", sort !== "relevance" && sort)}${hidden("portfolio", portfolio && "1")}<label for="journal-query">${t("Search the Journal")}</label><div>${icon("research")}<input type="search" id="journal-query" name="q" value="${esc(q)}" maxlength="160" placeholder="${t("Ticker or keyword")}"><button type="submit">${t("Search")}</button></div></form>`;
+  const search = `<form class="journal-search" action="/journal" method="get" role="search" aria-label="${t("Search articles")}" data-journal-search>${hidden("lang", language === "de" && language)}${hidden("category", category)}${hidden("region", region)}${hidden("country", country)}${hidden("symbol", symbol)}${hidden("sort", sort !== "relevance" && sort)}${hidden("portfolio", portfolio && "1")}<label for="journal-query">${t("Search the Journal")}</label><div>${icon("research")}<input type="search" id="journal-query" name="q" value="${esc(q)}" maxlength="160" placeholder="${t("Company, place or topic")}"><button type="submit">${t("Search")}</button></div></form>`;
   const categoryLink = (id, label, n) =>
     `<a href="${href({ category: id })}"${category === id ? ' aria-current="true"' : ""}>${esc(label)} <small>${n || 0}</small></a>`;
   const categories = `<nav aria-label="${t("Journal categories")}" class="journal-categories">${categoryLink("", t("All categories"), countBeforeCategory)}${Object.entries(
@@ -103,17 +127,46 @@ export function archiveView(
     .filter(([id]) => facets[id] || id === category)
     .map(([id, label]) => categoryLink(id, label, facets[id]))
     .join("")}</nav>`;
+  const regionLink = (id, label, count) =>
+    `<a href="${href({ region: id, country: undefined })}"${region === id ? ' aria-current="true"' : ""}>${esc(label)} <small>${count || 0}</small></a>`;
+  const geography = `<div class="journal-geography"><nav class="journal-regions" aria-label="${t("Article regions")}"><p class="journal-filter-label">${t("Region")}</p><div>${regionLink("", t("All regions"), countBeforeRegion)}${Object.entries(
+    regions,
+  )
+    .map(([id, label]) => regionLink(id, label, regionFacets[id]))
+    .join(
+      "",
+    )}</div><p class="journal-geography-note">${t("Central & South America includes Mexico and the Caribbean.")}</p></nav>
+    <form class="journal-geography-form" action="/journal" method="get" data-journal-search>${hidden("lang", language === "de" && language)}${hidden("category", category)}${hidden("region", region)}${hidden("symbol", symbol)}${hidden("sort", sort !== "relevance" && sort)}${hidden("portfolio", portfolio && "1")}<input type="hidden" name="q" value="${esc(q)}"><label for="journal-country">${t("Country or territory")}</label><div><select id="journal-country" name="country"><option value="">${t("All countries and territories")}</option>${[
+      ...new Set([
+        ...Object.keys(countryFacets),
+        ...(country ? [country] : []),
+      ]),
+    ]
+      .sort((a, b) =>
+        journalCountryName(a, language).localeCompare(
+          journalCountryName(b, language),
+          language,
+        ),
+      )
+      .map(
+        (code) =>
+          `<option value="${esc(code)}"${country === code ? " selected" : ""}>${esc(journalCountryName(code, language))} (${countryFacets[code] || 0})</option>`,
+      )
+      .join(
+        "",
+      )}</select><button type="submit">${t("Apply")}</button></div></form></div>`;
   const portfolioLink = signedIn
     ? `<a href="${href({ portfolio: !portfolio })}" class="journal-holdings-filter" ${portfolio ? 'aria-current="true"' : ""}>${icon(portfolio ? "check" : "portfolio")} ${t("My holdings")}</a>`
     : "";
-  const sorting = `<form class="journal-sort" action="/journal" method="get" data-journal-search data-journal-sort>${hidden("q", q)}${hidden("lang", language === "de" && language)}${hidden("category", category)}${hidden("symbol", symbol)}${hidden("portfolio", portfolio && "1")}<label for="journal-order">${t("Sort")}</label><select name="sort" id="journal-order">${sortOptions.map(([v, label]) => `<option value="${v}" ${sort === v ? "selected" : ""}>${label}</option>`).join("")}</select><button type="submit">${t("Apply")}</button></form>`;
-  const summary = `${total} ${t(total === 1 ? "article" : "articles")}${category ? " · " + esc(journalTopics[category] || category) : ""}${sort !== "relevance" ? " · " + esc(sortOptions.find(([value]) => value === sort)?.[1] || sort) : ""}${q ? ` ${language === "de" ? "für" : "for"} “${esc(q)}”` : ""}${symbol ? ` · ${esc(symbol)}` : ""}${portfolio ? " · " + t("My holdings") : ""}`;
+  const sorting = `<form class="journal-sort" action="/journal" method="get" data-journal-search data-journal-sort>${hidden("q", q)}${hidden("lang", language === "de" && language)}${hidden("category", category)}${hidden("region", region)}${hidden("country", country)}${hidden("symbol", symbol)}${hidden("portfolio", portfolio && "1")}<label for="journal-order">${t("Sort")}</label><select name="sort" id="journal-order">${sortOptions.map(([v, label]) => `<option value="${v}" ${sort === v ? "selected" : ""}>${label}</option>`).join("")}</select><button type="submit">${t("Apply")}</button></form>`;
+  const summary = `${total} ${t(total === 1 ? "article" : "articles")}${category ? " · " + esc(journalTopics[category] || category) : ""}${region ? " · " + esc(regions[region] || region) : ""}${country ? " · " + esc(journalCountryName(country, language)) : ""}${sort !== "relevance" ? " · " + esc(sortOptions.find(([value]) => value === sort)?.[1] || sort) : ""}${q ? ` ${language === "de" ? "für" : "for"} “${esc(q)}”` : ""}${symbol ? ` · ${esc(symbol)}` : ""}${portfolio ? " · " + t("My holdings") : ""}`;
   const results = articles.length
     ? editionList(articles, authorName, {
         lead: !active && page === 1,
         signedIn,
         workspace,
         language,
+        regionOrder: sort === "region",
         returnTo:
           workspace || active || page > 1
             ? archiveURL(filters, workspace)
@@ -139,11 +192,11 @@ export function archiveView(
   return `<div class="journal-library" lang="${language}">${cover}
     <section class="journal-filter-bar" aria-label="${t("Find Journal articles")}">
       ${search}
-      <details class="journal-filter-options"><summary>${t("Filters")}${[category, symbol, portfolio].filter(Boolean).length ? ` · ${[category, symbol, portfolio].filter(Boolean).length} ${t("active")}` : ""}</summary><div class="journal-filters">${categories}${portfolioLink}</div></details>
+      <details class="journal-filter-options"><summary>${t("Filters")}${[category, region, country, symbol, portfolio].filter(Boolean).length ? ` · ${[category, region, country, symbol, portfolio].filter(Boolean).length} ${t("active")}` : ""}</summary><div class="journal-filters">${categories}${geography}${portfolioLink}</div></details>
       ${sorting}
     </section>
     <div class="journal-results-bar">
-      <h2>${t(q && sort === "relevance" ? "Search results" : "Publication timeline")}</h2>
+      <h2>${t(sort === "region" ? "Articles by region" : q && sort === "relevance" ? "Search results" : "Publication timeline")}</h2>
       <p role="status">${summary}</p>
       ${active ? `<a class="journal-clear" href="${esc(archiveURL({ lang: language }, workspace))}">${t("Clear filters")}</a>` : ""}
     </div>

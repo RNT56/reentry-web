@@ -41,6 +41,7 @@ export function suggestedTopics({ symbol, title, sections = [] }) {
   )
     topics.push("policy");
   if (
+    !symbol ||
     /\b(inflation|monetary policy|interest rates?|business cycle|macroeconomic)\b/i.test(
       subject,
     )

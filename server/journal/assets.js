@@ -49,6 +49,7 @@ export function validateArticleAssets(value, primary, fallback = []) {
 }
 
 export function articleAssets(db, id, primary, edition = false) {
+  if (!primary) return [];
   const table = edition ? "article_revision_assets" : "article_assets";
   const key = edition ? "revision_id" : "article_id";
   const rows = db

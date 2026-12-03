@@ -987,3 +987,71 @@
     margin-block: 4px;
   }
 }
+
+.editor-geography > p,
+.article-geography-selection > p {
+  color: var(--ink-muted);
+  font-size: var(--type-detail);
+  line-height: 1.65;
+}
+.article-geography-selection {
+  min-width: 0;
+  border: 0;
+  padding: 14px 0 0;
+  margin: 0;
+}
+.article-geography-selection > legend {
+  font-size: var(--type-detail);
+  font-weight: 550;
+  padding: 0;
+}
+.article-geography-regions,
+.article-geography-country-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 6px 18px;
+}
+.article-geography-regions label,
+.article-geography-country-list label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding-block: 8px;
+  font-size: var(--type-detail);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.editor-geography input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  margin: 3px 0 0;
+}
+.article-geography-countries {
+  margin-top: 16px;
+}
+.article-geography-countries > label {
+  display: block;
+  font-size: var(--type-detail);
+  margin: 14px 0 7px;
+}
+.article-geography-country-list {
+  max-height: 270px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  margin-top: 10px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.editor-geography [hidden] {
+  display: none !important;
+}
+.publication-geography {
+  border-block: 1px solid var(--border);
+  padding-block: 12px;
+  margin-block: 12px;
+}
+.publication-geography p {
+  margin-bottom: 0;
+}

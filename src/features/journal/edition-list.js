@@ -2,6 +2,11 @@ import { assetRoute } from "../../app/router.js";
 import { journalText, journalTopicsFor } from "./language.js";
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
+import {
+  journalCountries,
+  journalCountryName,
+  journalRegionsFor,
+} from "../../domain/journal-geography.js";
 
 export const editionDate = (value, language = "en") =>
   new Date(value).toLocaleDateString(language === "de" ? "de-DE" : "en-GB", {
@@ -15,11 +20,45 @@ const mark = (symbol) =>
   `<span class="journal-asset"><img src="https://assets.parqet.com/logos/symbol/${encodeURIComponent(symbol)}?format=png&amp;size=128" alt="" loading="lazy"><span>${esc(symbol)}</span></span>`;
 export const assetMarks = (article, language = article.language || "en") =>
   (article.assets || [{ symbol: article.symbol }])
+    .filter((asset) => asset.symbol)
     .map(
       (asset, index) =>
         `<span class="journal-linked-asset" title="${esc([asset.name, asset.exchange, journalText(language, index ? "Related asset" : "Primary asset")].filter(Boolean).join(" · "))}">${mark(asset.symbol)}${index ? `<small>${journalText(language, "Related")}</small>` : ""}</span>`,
     )
     .join("");
+
+export function editionGeography(
+  article,
+  language = article.language || "en",
+  regionOrder = false,
+) {
+  const { countries = [], regions = [] } = article.geography || {};
+  const names = journalRegionsFor(language);
+  const countryRegions = new Set(
+    countries.map((code) => journalCountries[code]?.region),
+  );
+  const countryNames = countries.map((code) =>
+    journalCountryName(code, language),
+  );
+  if (regionOrder && !regions.length)
+    return [journalText(language, "Region unspecified"), ...countryNames].join(
+      " · ",
+    );
+  if (regionOrder)
+    return [
+      ...regions
+        .map((id) => names[id])
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b, language)),
+      ...countryNames,
+    ].join(" · ");
+  return [
+    ...countryNames,
+    ...regions.filter((id) => !countryRegions.has(id)).map((id) => names[id]),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
 export function editionPath(slug, revision, returnTo, language = "en") {
   const path = "/journal/" + encodeURIComponent(slug);
@@ -31,6 +70,7 @@ export function editionPath(slug, revision, returnTo, language = "en") {
 }
 
 export function chartAndAnalysis(symbol, language = "en") {
+  if (!symbol) return "";
   const t = (value) => journalText(language, value);
   return `<a href="/${esc(assetRoute("explore", symbol, { view: "chart" }))}" aria-label="${esc(symbol)} ${t("chart")}">${t("Chart")} ${icon("arrowUpRight")}</a><a href="/${esc(assetRoute("explore", symbol, { view: "evidence" }))}" aria-label="${esc(symbol)} ${t("research and analysis")}">${t("Analysis")} ${icon("arrowUpRight")}</a>`;
 }
@@ -44,6 +84,7 @@ export function editionList(
     workspace = false,
     returnTo,
     language = "en",
+    regionOrder = false,
   } = {},
 ) {
   const t = (value) => journalText(language, value);
@@ -100,7 +141,7 @@ export function editionList(
               .join(" · ");
             return `<a href="${esc(workspace ? href : "#" + id)}" data-edition-jump aria-label="${esc(label)}" title="${esc(article.title)}">
             <span class="edition-index-tick" aria-hidden="true"></span>
-            <span class="edition-index-meta"><span>${date ? shortDate.format(date) : t("Edition")}</span><b>${esc(article.symbol)}</b></span>
+            <span class="edition-index-meta"><span>${date ? shortDate.format(date) : t("Edition")}</span><b>${esc(article.symbol || t("Economy & policy"))}</b></span>
             <span class="edition-index-title">${esc(article.title)}</span>
           </a>`;
           })
@@ -118,6 +159,8 @@ export function editionList(
         a.revision != null && `${t("Edition")} ${a.revision}`,
         a.minutes && `${a.minutes} ${t("min read")}`,
       ].filter(Boolean);
+      const geography = editionGeography(a, language, regionOrder);
+      const marks = assetMarks(a, language);
       return `<li class="edition-stop" id="${esc(id)}" data-edition-stop>
       <div class="edition-story">
         <a class="journal-entry-row journal-public-card${lead && i === 0 ? " edition-lead" : ""}" href="${esc(href)}">
@@ -126,15 +169,16 @@ export function editionList(
               ${date ? `<time datetime="${date.toISOString()}">${editionDate(date, language)}</time>` : ""}
               ${categories.length ? `<span>${esc(categories.join(" · "))}</span>` : ""}
             </div>
+            ${geography ? `<p class="edition-geography" aria-label="${t("Geographic coverage")}">${esc(geography)}</p>` : ""}
             <h2>${esc(a.title)}</h2>
             ${a.excerpt ? `<p>${esc(a.excerpt)}</p>` : ""}
-            <div class="edition-colophon"><div class="edition-assets">${assetMarks(a, language)}</div>
+            <div class="edition-colophon">${marks ? `<div class="edition-assets">${marks}</div>` : ""}
               <span>${details.map(esc).join(" · ")}</span>
             </div>
           </div>
           <span class="journal-entry-arrow" aria-hidden="true">${icon("arrowUpRight")}</span>
         </a>
-        ${signedIn ? `<nav class="journal-entry-actions" aria-label="${esc(a.symbol)} ${t("Workspace")}"><strong>${esc(a.symbol)}</strong>${chartAndAnalysis(a.symbol, language)}</nav>` : ""}
+        ${signedIn && a.symbol ? `<nav class="journal-entry-actions" aria-label="${esc(a.symbol)} ${t("Workspace")}"><strong>${esc(a.symbol)}</strong>${chartAndAnalysis(a.symbol, language)}</nav>` : ""}
       </div>
     </li>`;
     })

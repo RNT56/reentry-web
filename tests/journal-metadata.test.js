@@ -30,6 +30,25 @@ const graphOf = (html) =>
     html.match(/<script type="application\/ld\+json">(.*?)<\/script>/s)[1],
   );
 
+test("economic coverage identifies places in the edition language without inventing an asset", () => {
+  const graph = graphOf(
+    metadata({
+      article: {
+        ...article,
+        symbol: "",
+        assets: [],
+        language: "de",
+        geography: { regions: ["europe"], countries: ["DE"] },
+      },
+    }),
+  );
+  assert.deepEqual(graph.spatialCoverage, [
+    { "@type": "Place", name: "Europa" },
+    { "@type": "Country", name: "Deutschland", identifier: "DE" },
+  ]);
+  assert.deepEqual(graph.about, []);
+});
+
 test("article metadata shares a real edition image and distinguishes original and revision dates", () => {
   const fileId = "820d3cb2-f657-44f4-9be6-1876ad310629";
   const body =

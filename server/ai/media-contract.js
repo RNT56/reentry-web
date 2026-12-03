@@ -40,11 +40,21 @@ export function prepareMedia(db, user, article, value) {
     );
   const task = value.task;
   if (!Object.hasOwn(mediaPresets, task)) throw fail("Choose a media task.");
-  const assets = validateArticleAssets(
-    value.assets,
-    value.symbol || article.symbol,
-    articleAssets(db, article.id, article.symbol),
-  );
+  const primary = value.symbol ?? article.symbol ?? "";
+  if (
+    primary === "" &&
+    value.assets !== undefined &&
+    (!Array.isArray(value.assets) || value.assets.length)
+  )
+    throw fail("Choose a primary asset before attaching asset context.");
+  const assets =
+    primary !== ""
+      ? validateArticleAssets(
+          value.assets,
+          primary,
+          articleAssets(db, article.id, article.symbol),
+        )
+      : [];
   const request = writingRequest(
     {
       ...value,
@@ -52,7 +62,7 @@ export function prepareMedia(db, user, article, value) {
       prompt: value.prompt ?? mediaPresets[task],
       format: "text",
     },
-    { ...article, symbol: assets[0].symbol, assets },
+    { ...article, symbol: assets[0]?.symbol || "", assets },
   );
   const context = collectWritingContext(db, user, request.article);
   let dataset = null;

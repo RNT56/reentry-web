@@ -63,9 +63,12 @@ export function createWritingAssistant(
           selected.text.slice(0, 180) +
           (selected.text.length > 180 ? "…”" : "”")
         : "Whole article · " +
-          (getDraft().assets || [{ symbol: getDraft().symbol }])
+          ((getDraft().assets || [{ symbol: getDraft().symbol }])
             .map((asset) => asset.symbol)
-            .join(", ");
+            .filter(Boolean)
+            .join(", ") ||
+            getDraft().title ||
+            "Economies, policy & events");
   }
   function writingPayload() {
     const data = getDraft(),

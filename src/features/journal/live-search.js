@@ -5,7 +5,7 @@ import { installEditionTimeline } from "./timeline.js";
 
 const normalize = (value) => value.trim().replace(/\s+/gu, " ");
 
-// Keep both forms mounted so typing, IME composition and an open sort control
+// Keep the forms mounted so typing, IME composition and open select controls
 // survive an update. The persistent status node announces the new result count.
 function updateArchive(library, next, status) {
   function replace(selector, parent) {
@@ -13,14 +13,19 @@ function updateArchive(library, next, status) {
     const incoming = next.querySelector(selector);
     if (current && incoming) current.replaceWith(incoming);
     else if (current) current.remove();
-    else if (incoming) parent.append(incoming);
+    else if (incoming) parent?.append(incoming);
   }
   status.textContent = next.querySelector('[role="status"]').textContent;
   replace(
     ".journal-cover-date",
     library.querySelector(".journal-frontispiece-copy"),
   );
-  replace(".journal-filters");
+  replace(".journal-categories");
+  replace(".journal-regions");
+  replace(
+    ".journal-holdings-filter",
+    library.querySelector(".journal-filters"),
+  );
   replace(".journal-results-bar h2");
   replace(".journal-clear", status.parentElement);
   replace("#journal-results");
@@ -33,6 +38,7 @@ export function installArchiveSearch(root, { load, commit, navigate }) {
   const form = library.querySelector(".journal-search");
   const input = form.elements.q;
   const sort = library.querySelector("[data-journal-sort]");
+  const country = library.querySelector("#journal-country");
   const status = library.querySelector('[role="status"]');
   const listeners = new AbortController();
   const options = { signal: listeners.signal };
@@ -41,8 +47,16 @@ export function installArchiveSearch(root, { load, commit, navigate }) {
   let composing = false;
   let timer;
   let pending;
+  let pendingCountries;
   let stopTimeline = installEditionTimeline(library);
   bindEditionLogos(library);
+  function syncCountries() {
+    if (!pendingCountries || !country) return;
+    const value = pendingCountries.value;
+    country.replaceChildren(...pendingCountries.childNodes);
+    country.value = value;
+    pendingCountries = undefined;
+  }
 
   function cancel() {
     clearTimeout(timer);
@@ -65,6 +79,8 @@ export function installArchiveSearch(root, { load, commit, navigate }) {
       if (request.signal.aborted || !library.isConnected) return;
       stopTimeline();
       updateArchive(library, result.library, status);
+      pendingCountries = result.library.querySelector("#journal-country");
+      if (library.ownerDocument.activeElement !== country) syncCountries();
       result.sync?.();
       bindEditionLogos(library);
       commit(filters);
@@ -125,18 +141,26 @@ export function installArchiveSearch(root, { load, commit, navigate }) {
     options,
   );
 
-  sort.addEventListener(
-    "formdata",
-    ({ formData }) => {
-      const q = normalize(input.value);
-      if (q) formData.set("q", q);
-      else formData.delete("q");
-    },
-    options,
-  );
+  const filterForms = country ? [sort, country.form] : [sort];
+  for (const filterForm of filterForms) {
+    filterForm.addEventListener(
+      "formdata",
+      ({ formData }) => {
+        const q = normalize(input.value);
+        if (q) formData.set("q", q);
+        else formData.delete("q");
+      },
+      options,
+    );
+    filterForm.querySelector('button[type="submit"]').hidden = true;
+    filterForm
+      .querySelector("select")
+      .addEventListener("change", () => filterForm.requestSubmit(), options);
+  }
+  country?.addEventListener("blur", syncCountries, options);
 
   // Enter and Search keep the original GET navigation, including on failure.
-  for (const action of [form, sort])
+  for (const action of [form, ...filterForms]) {
     action.addEventListener(
       "submit",
       (event) => {
@@ -148,12 +172,7 @@ export function installArchiveSearch(root, { load, commit, navigate }) {
       },
       options,
     );
-  sort.querySelector('button[type="submit"]').hidden = true;
-  sort.elements.sort.addEventListener(
-    "change",
-    () => sort.requestSubmit(),
-    options,
-  );
+  }
 
   const win = library.ownerDocument.defaultView;
   win.addEventListener("pagehide", cancel, options);

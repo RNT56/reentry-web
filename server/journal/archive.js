@@ -10,6 +10,13 @@ import {
 } from "./translations.js";
 import { journalTopicsFor } from "../../src/features/journal/language.js";
 import { articleAssets } from "./assets.js";
+import { articleCoverage, resolvedArticleGeography } from "./geography.js";
+import {
+  geographyTerms,
+  journalCountries,
+  journalRegions,
+  journalRegionsFor,
+} from "../../src/domain/journal-geography.js";
 import { fail, integer, symbol, text } from "../platform/util.js";
 
 export const JOURNAL_PAGE_SIZE = 12;
@@ -39,13 +46,24 @@ export function saveTopics(db, id, topics, edition = false) {
 export function archiveFilters(query) {
   const q = text(query.q ?? "", 160, 0).replace(/\s+/gu, " ");
   const category = query.category || "",
-    sort = query.sort || "relevance";
+    sort = query.sort || "relevance",
+    region = query.region || "";
+  if (
+    typeof region !== "string" ||
+    (region && !Object.hasOwn(journalRegions, region))
+  )
+    throw fail("Unknown Journal region.");
+  if (query.country !== undefined && typeof query.country !== "string")
+    throw fail("Unknown Journal country.");
+  const country = (query.country || "").toUpperCase();
+  if (country && !Object.hasOwn(journalCountries, country))
+    throw fail("Unknown Journal country.");
   if (
     typeof category !== "string" ||
     (category && !Object.hasOwn(journalTopics, category))
   )
     throw fail("Unknown Journal category.");
-  if (!["relevance", "newest", "oldest"].includes(sort))
+  if (!["relevance", "newest", "oldest", "region"].includes(sort))
     throw fail("Unknown Journal sort.");
   if (query.portfolio !== undefined && !["0", "1"].includes(query.portfolio))
     throw fail("Invalid portfolio filter.");
@@ -53,6 +71,8 @@ export function archiveFilters(query) {
     q,
     lang: journalLanguage(query.lang),
     category,
+    region,
+    country,
     sort,
     symbol: query.symbol ? symbol(query.symbol) : "",
     portfolio: query.portfolio === "1",
@@ -121,6 +141,7 @@ export function createJournalArchive(db) {
     // Older editions can have a translation row whose required text is incomplete.
     if (language === "de") entries("en");
     const topicNames = journalTopicsFor(language);
+    const regionNames = journalRegionsFor(language);
     const rows = current.all();
     const visible = new Set(rows.map((r) => r.id));
     for (const [key, doc] of docs) if (!visible.has(doc.id)) docs.delete(key);
@@ -146,21 +167,30 @@ export function createJournalArchive(db) {
         );
         const formatted = formatArticle(r.body, { language });
         const assets = articleAssets(db, id, r.symbol, true);
+        const englishSections =
+          language === "en"
+            ? formatted.sections
+            : formatArticle(original.body).sections;
+        const geography = resolvedArticleGeography(
+          db,
+          id,
+          { ...original, assets, sections: englishSections },
+          true,
+        );
         const manual = topicsFor(db, id, true);
         const categories = manual.length
           ? manual
           : suggestedTopics({
               ...original,
-              sections:
-                language === "en"
-                  ? formatted.sections
-                  : formatArticle(original.body).sections,
+              sections: englishSections,
             });
         const card = {
           slug,
           symbol: r.symbol,
+          coverage: articleCoverage(r.symbol),
           assets,
           categories,
+          geography,
           title: r.title,
           language: r.language,
           availableLanguages: r.availableLanguages,
@@ -177,6 +207,7 @@ export function createJournalArchive(db) {
           [18, assets.map((a) => a.symbol).join(" ")],
           [12, r.title],
           [9, assets.map((a) => a.name).join(" ")],
+          [7, geographyTerms(geography, language)],
           [6, categories.map((k) => topicNames[k]).join(" ")],
           [5, formatted.sections.map((s) => s.text).join(" ")],
           [2, formatted.plainText],
@@ -191,7 +222,10 @@ export function createJournalArchive(db) {
                 .join(" "),
           ],
         ].map(([w, s]) => [w, field(s)]);
-        const doc = { id, hasGerman, card, fields, paragraphs };
+        const regionSort = geography.regions
+          .map((region) => regionNames[region])
+          .sort((a, b) => a.localeCompare(b, language))[0];
+        const doc = { id, hasGerman, card, fields, paragraphs, regionSort };
         docs.set(key, doc);
         return doc;
       });
@@ -203,8 +237,12 @@ export function createJournalArchive(db) {
     search(filters, { holdings, pageSize = JOURNAL_PAGE_SIZE } = {}) {
       const terms = [...new Set(words(filters.q))];
       const facets = {},
+        regionFacets = {},
+        countryFacets = {},
         matches = [];
-      let countBeforeCategory = 0;
+      let countBeforeCategory = 0,
+        countBeforeRegion = 0,
+        countBeforeCountry = 0;
       for (const doc of entries(filters.lang)) {
         const { card } = doc;
         if (
@@ -223,16 +261,42 @@ export function createJournalArchive(db) {
           continue;
         const relevance = filters.q && !terms.length ? 0 : score(doc, terms);
         if (!relevance) continue;
-        countBeforeCategory++;
-        card.categories.forEach((c) => {
-          facets[c] = (facets[c] || 0) + 1;
-        });
-        if (!filters.category || card.categories.includes(filters.category))
+        const matchesCategory =
+          !filters.category || card.categories.includes(filters.category);
+        const matchesRegion =
+          !filters.region || card.geography.regions.includes(filters.region);
+        const matchesCountry =
+          !filters.country ||
+          card.geography.countries.includes(filters.country);
+        if (matchesRegion && matchesCountry) {
+          countBeforeCategory++;
+          for (const category of card.categories)
+            facets[category] = (facets[category] || 0) + 1;
+        }
+        // Region links clear the selected country, so their counts include
+        // every country under the remaining search, category and asset filters.
+        if (matchesCategory) {
+          countBeforeRegion++;
+          for (const region of card.geography.regions)
+            regionFacets[region] = (regionFacets[region] || 0) + 1;
+        }
+        if (matchesCategory && matchesRegion) {
+          countBeforeCountry++;
+          for (const country of card.geography.countries)
+            countryFacets[country] = (countryFacets[country] || 0) + 1;
+        }
+        if (matchesCategory && matchesRegion && matchesCountry)
           matches.push({ doc, relevance });
       }
       matches.sort(
         (a, b) =>
           (filters.sort === "relevance" ? b.relevance - a.relevance : 0) ||
+          (filters.sort === "region"
+            ? (a.doc.regionSort || "\uffff").localeCompare(
+                b.doc.regionSort || "\uffff",
+                filters.lang,
+              )
+            : 0) ||
           (filters.sort === "oldest" ? 1 : -1) *
             (a.doc.card.publishedAt - b.doc.card.publishedAt) ||
           a.doc.card.slug.localeCompare(b.doc.card.slug),
@@ -245,7 +309,11 @@ export function createJournalArchive(db) {
         total: matches.length,
         pages: Math.ceil(matches.length / pageSize),
         facets,
+        regionFacets,
+        countryFacets,
         countBeforeCategory,
+        countBeforeRegion,
+        countBeforeCountry,
         articles: matches.slice(offset, offset + pageSize).map(({ doc }) => ({
           ...doc.card,
           excerpt: matchExcerpt(doc.paragraphs, terms, doc.card.excerpt),

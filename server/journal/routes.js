@@ -20,7 +20,11 @@ import {
   audit,
 } from "../platform/util.js";
 import { validateBranches, validatePublicSources } from "../ai/contract.js";
-import { createSet, setView } from "../intelligence/scenarios.js";
+import {
+  createSet,
+  scenarioCount,
+  setView,
+} from "../intelligence/scenarios.js";
 import { publicDocument } from "./public.js";
 import {
   formatArticle,
@@ -52,6 +56,15 @@ import {
 import { registerTranslationRoutes } from "./translation-jobs.js";
 import { requirePublicationLanguages } from "./publication-language.js";
 import { editionPath } from "../../src/features/journal/edition-list.js";
+import {
+  articleCoverage,
+  geographyFor,
+  resolvedArticleGeography,
+  saveGeography,
+  suggestedArticleGeography,
+  validateArticleCoverage,
+  validateGeography,
+} from "./geography.js";
 
 function prefersMarkdown(accept = "") {
   const types = new Map(
@@ -165,22 +178,63 @@ export function registerJournalRoutes(
     !db
       .prepare("SELECT 1 FROM article_revisions WHERE article_id=? LIMIT 1")
       .get(a.id);
-  const draft = (a) => ({
-    id: a.id,
-    slug: a.slug,
-    symbol: a.symbol,
-    assets: articleAssets(db, a.id, a.symbol),
-    title: a.title,
-    body: a.body,
-    translations: articleTranslations(db, a.id),
-    branches: JSON.parse(a.branches),
-    sources: JSON.parse(a.sources),
-    revision: a.revision,
-    publishedRevision: a.published_revision,
-    categories: topicsFor(db, a.id),
-    canDelete: canDelete(a),
-    updatedAt: a.updated_at,
-  });
+  const draft = (a) => {
+    const assets = articleAssets(db, a.id, a.symbol);
+    return {
+      id: a.id,
+      slug: a.slug,
+      symbol: a.symbol,
+      coverage: articleCoverage(a.symbol),
+      assets,
+      geography: geographyFor(db, a.id) ?? null,
+      resolvedGeography: resolvedArticleGeography(db, a.id, {
+        ...a,
+        assets,
+      }),
+      title: a.title,
+      body: a.body,
+      translations: articleTranslations(db, a.id),
+      branches: JSON.parse(a.branches),
+      sources: JSON.parse(a.sources),
+      revision: a.revision,
+      publishedRevision: a.published_revision,
+      categories: topicsFor(db, a.id),
+      canDelete: canDelete(a),
+      updatedAt: a.updated_at,
+    };
+  };
+  function articleSubject(b, existing) {
+    const coverage = validateArticleCoverage(
+      b.coverage,
+      existing ? articleCoverage(existing.symbol) : "asset",
+    );
+    if (coverage === "macro") {
+      if (
+        (b.symbol !== undefined && b.symbol !== "") ||
+        (b.assets !== undefined &&
+          (!Array.isArray(b.assets) || b.assets.length)) ||
+        (b.branches !== undefined &&
+          (!Array.isArray(b.branches) || b.branches.length)) ||
+        (existing?.symbol &&
+          (b.symbol !== "" ||
+            !Array.isArray(b.assets) ||
+            !Array.isArray(b.branches)))
+      )
+        throw fail(
+          "Economic research uses no primary asset or asset scenarios.",
+        );
+      return { symbol: "", assets: [] };
+    }
+    const primary = symbol(b.symbol ?? existing?.symbol);
+    return {
+      symbol: primary,
+      assets: validateArticleAssets(
+        b.assets,
+        primary,
+        existing ? articleAssets(db, existing.id, existing.symbol) : [],
+      ),
+    };
+  }
   const archive = createJournalArchive(db);
   function editionTopics(a, manual) {
     return manual.length
@@ -241,6 +295,7 @@ export function registerJournalRoutes(
       db,
       db.prepare("SELECT * FROM scenario_sets WHERE id=?").get(r.set_id),
     );
+    const assets = articleAssets(db, r.id, r.symbol, true);
     // An explicit public projection. No account IDs, private job IDs, keys or prompts.
     return localizeArticle(
       {
@@ -248,7 +303,17 @@ export function registerJournalRoutes(
         currentRevision: a.published_revision,
         categories: editionTopics(r, topicsFor(db, r.id, true)),
         symbol: r.symbol,
-        assets: articleAssets(db, r.id, r.symbol, true),
+        coverage: articleCoverage(r.symbol),
+        assets,
+        geography: resolvedArticleGeography(
+          db,
+          r.id,
+          {
+            ...r,
+            assets,
+          },
+          true,
+        ),
         title: r.title,
         body: r.body,
         author: r.author,
@@ -322,7 +387,8 @@ export function registerJournalRoutes(
           .slice(0, 80) +
         "-" +
         a.slice(0, 8);
-      const assets = validateArticleAssets(b.assets, b.symbol);
+      const subject = articleSubject(b);
+      const geography = validateGeography(b.geography);
       const branches = validateDraftBranches(b.branches ?? []);
       const sources = validateDraftSources(b.sources ?? []);
       const body = text(b.body || "", 40000, 0);
@@ -340,7 +406,7 @@ export function registerJournalRoutes(
         a,
         user,
         slug,
-        symbol(b.symbol),
+        subject.symbol,
         title,
         body,
         JSON.stringify(branches),
@@ -348,7 +414,8 @@ export function registerJournalRoutes(
         now,
         now,
       );
-      saveArticleAssets(db, a, assets);
+      saveArticleAssets(db, a, subject.assets);
+      saveGeography(db, a, geography);
       if (translations.de) validateArticleMedia(db, user, translations.de.body);
       saveTranslations(db, a, translations);
       if (b.categories !== undefined)
@@ -361,6 +428,7 @@ export function registerJournalRoutes(
     const a = owned(req),
       b = req.body || {};
     const language = journalLanguage(b.lang);
+    const subject = articleSubject(b, a);
     const body = text(b.body ?? a.body, 40000, 0);
     validateArticleMedia(db, req.auth.user_id, body);
     const warnings = [];
@@ -404,12 +472,19 @@ export function registerJournalRoutes(
     let article = {
       slug: a.slug,
       title: text(b.title ?? a.title, 200, 0) || "Untitled draft",
-      symbol: symbol(b.symbol || a.symbol),
-      assets: validateArticleAssets(
-        b.assets,
-        b.symbol || a.symbol,
-        articleAssets(db, a.id, a.symbol),
-      ),
+      symbol: subject.symbol,
+      assets: subject.assets,
+      coverage: articleCoverage(subject.symbol),
+      geography:
+        validateGeography(
+          b.geography === undefined ? geographyFor(db, a.id) : b.geography,
+          { includeCountryRegions: true },
+        ) ??
+        suggestedArticleGeography({
+          ...subject,
+          title: b.title ?? a.title,
+          body,
+        }),
       body,
       author: authorName,
       revision: a.revision,
@@ -491,12 +566,7 @@ export function registerJournalRoutes(
   function writingArticle(a, b) {
     return {
       ...a,
-      symbol: symbol(b.symbol ?? a.symbol),
-      assets: validateArticleAssets(
-        b.assets,
-        b.symbol ?? a.symbol,
-        articleAssets(db, a.id, a.symbol),
-      ),
+      ...articleSubject(b, a),
     };
   }
   app.post("/api/journal/:id/assist/context", author, async (req) => {
@@ -602,11 +672,11 @@ export function registerJournalRoutes(
         branches = validateDraftBranches(b.branches),
         body = text(b.body, 40000, 0),
         sources = validateDraftSources(b.sources),
-        assets = validateArticleAssets(
-          b.assets,
-          b.symbol,
-          articleAssets(db, a.id, a.symbol),
-        );
+        subject = articleSubject(b, a),
+        geography =
+          b.geography === undefined
+            ? geographyFor(db, a.id)
+            : validateGeography(b.geography);
       if (
         branches.some(
           (s) => s.passage && !articleContainsPassage(body, s.passage),
@@ -619,7 +689,7 @@ export function registerJournalRoutes(
           "UPDATE articles SET symbol=?,title=?,body=?,branches=?,sources=?,revision=revision+1,updated_at=? WHERE id=? AND user_id=? AND revision=?",
         )
         .run(
-          symbol(b.symbol),
+          subject.symbol,
           text(b.title, 200, 0),
           body,
           JSON.stringify(branches),
@@ -634,7 +704,8 @@ export function registerJournalRoutes(
           "This draft changed on another device. Reload before saving.",
           409,
         );
-      saveArticleAssets(db, a.id, assets);
+      saveArticleAssets(db, a.id, subject.assets);
+      saveGeography(db, a.id, geography);
       const translations = reconcileTranslations(
         b.translations === undefined
           ? articleTranslations(db, a.id)
@@ -652,6 +723,8 @@ export function registerJournalRoutes(
   );
   app.post("/api/journal/:id/map", author, async (req) => {
     const a = owned(req);
+    if (!a.symbol)
+      throw fail("Scenario mapping requires an asset research article.");
     if (!a.body.trim()) throw fail("Write the article before mapping it.");
     db.prepare(
       "INSERT OR IGNORE INTO research_assets(user_id,symbol,name) VALUES(?,?,?)",
@@ -732,6 +805,15 @@ export function registerJournalRoutes(
           now,
         );
         saveArticleAssets(db, edition, articleAssets(db, a.id, a.symbol), true);
+        saveGeography(
+          db,
+          edition,
+          resolvedArticleGeography(db, a.id, {
+            ...a,
+            assets: articleAssets(db, a.id, a.symbol),
+          }),
+          true,
+        );
         snapshotArticleMedia(db, req.auth.user_id, edition, a.body);
         snapshotArticleMedia(
           db,
@@ -865,6 +947,8 @@ export function registerJournalRoutes(
     );
     const a = published(req.params.slug, req.body?.revision, language),
       user = req.auth.user_id;
+    if (!a.symbol || !a.scenario.branches.length)
+      throw fail("This article has no asset scenario to copy.");
     let existing;
     if (req.body?.resume === true) {
       existing = db
@@ -879,12 +963,7 @@ export function registerJournalRoutes(
       if (existing && Array.isArray(JSON.parse(existing.provenance).passages))
         return { id: existing.id };
     }
-    if (
-      !existing &&
-      db
-        .prepare("SELECT COUNT(*) AS n FROM scenario_sets WHERE user_id=?")
-        .get(user).n >= 500
-    )
+    if (!existing && scenarioCount(db, user) >= 500)
       throw fail("Scenario limit reached.");
     const branches = validateBranches(a.scenario.branches);
     const formatted = formatArticle(a.body);
@@ -935,7 +1014,8 @@ export function registerJournalRoutes(
     } catch (error) {
       if (error.statusCode !== 404) throw error;
     }
-    const { q, category, symbol, portfolio, sort, page } = result.filters;
+    const { q, category, symbol, portfolio, sort, page, region, country } =
+      result.filters;
     return readingResponse(reply, user, portfolio).send(
       publicDocument({
         archive: { ...result, availableLanguages },
@@ -947,6 +1027,8 @@ export function registerJournalRoutes(
           q ||
           (category && !result.total) ||
           symbol ||
+          region ||
+          country ||
           portfolio ||
           sort !== "relevance"
         ),
