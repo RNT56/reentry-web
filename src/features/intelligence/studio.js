@@ -42,7 +42,7 @@ export function createStudio({
     destroyed = false,
     items = [];
   let assetPicker,
-    newAssetPicker,
+    geographyEditor,
     writer,
     assistant,
     translation,
@@ -52,6 +52,7 @@ export function createStudio({
     assistOpen = false,
     editorDraftId = null,
     language = "en";
+  let cleanupNewArticle = () => {};
   const warn = (e) => {
     if (dirty || saving || deleting) {
       e.preventDefault();
@@ -75,8 +76,16 @@ export function createStudio({
   function activeDraft() {
     const value = read();
     const active = localizedDraft(value);
+    const german = value.translations?.de;
     return {
       ...active,
+      manuscript: {
+        title: value.title,
+        body: value.body,
+        translations: german
+          ? { de: { title: german.title, body: german.body } }
+          : {},
+      },
       sources: active.sources.map((source, index) => ({
         ...source,
         title: source.title || value.sources[index]?.title || source.url,
@@ -137,6 +146,12 @@ export function createStudio({
     return updateJournalDraftLanguage(draft, current, language);
   }
 
+  function draftCardDetail(value) {
+    return [when(value.updatedAt), geographyLabel(value.resolvedGeography, 3)]
+      .filter(Boolean)
+      .join(" · ");
+  }
+
   function editor() {
     if (destroyed || !root.isConnected) return;
     const retainedSelection =
@@ -150,11 +165,13 @@ export function createStudio({
     assistant?.destroy();
     translation?.destroy();
     assetPicker?.destroy();
+    geographyEditor?.destroy();
+    geographyEditor = null;
     writer = null;
     assistant = null;
-    root.innerHTML = `<div class="studio-layout"><details class="studio-list" ${draft ? "" : "open"}><summary class="disclosure-summary">Articles <span>${items.length}</span></summary><div class="draft-index"><button class="secondary" data-new-article>${icon("plus")} New article</button>${items.map((a) => `<div class="studio-card"><button type="button" class="studio-item ${draft?.id === a.id ? "selected" : ""} ${a.canDelete ? "deletable" : ""}" data-edit-article="${esc(a.id)}"><span class="eyebrow">${esc(a.symbol || "Economies & events")} / ${a.publishedRevision ? "Published" : a.canDelete ? "Draft" : "Unpublished"}</span><b>${esc(journalDraftTitle(a))}</b><small>${esc(when(a.updatedAt))}</small></button>${a.canDelete ? `<button type="button" class="studio-delete" data-delete-article="${esc(a.id)}" aria-label="Delete draft: ${esc(journalDraftTitle(a))}" title="Delete draft">${icon("close")}</button>` : ""}</div>`).join("")}</div></details><div class="studio-workbench ${assistOpen ? "" : "assistant-hidden"}"><div class="studio-editor">${
+    root.innerHTML = `<div class="studio-layout"><details class="studio-list" ${draft ? "" : "open"}><summary class="disclosure-summary">Articles <span>${items.length}</span></summary><div class="draft-index"><button class="secondary" data-new-article>${icon("plus")} New article</button>${items.map((a) => `<div class="studio-card"><button type="button" class="studio-item ${draft?.id === a.id ? "selected" : ""} ${a.canDelete ? "deletable" : ""}" data-edit-article="${esc(a.id)}"><span class="eyebrow">${esc(a.symbol || "Economies & events")} / ${a.publishedRevision ? "Published" : a.canDelete ? "Draft" : "Unpublished"}</span><b>${esc(journalDraftTitle(a))}</b><small>${esc(draftCardDetail(a))}</small></button>${a.canDelete ? `<button type="button" class="studio-delete" data-delete-article="${esc(a.id)}" aria-label="Delete draft: ${esc(journalDraftTitle(a))}" title="Delete draft">${icon("close")}</button>` : ""}</div>`).join("")}</div></details><div class="studio-workbench ${assistOpen ? "" : "assistant-hidden"}"><div class="studio-editor">${
       draft
-        ? `<form id="article-form" lang="en"><div class="section-line"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span><div class="writing-mode studio-language" role="group" aria-label="Article language"><button type="button" data-article-language="en" aria-pressed="${language === "en"}">English</button><button type="button" data-article-language="de" aria-pressed="${language === "de"}" lang="de">Deutsch</button></div></div><p class="studio-language-note">Publication includes English and German text. Geographic coverage, ${draft.coverage === "macro" ? "" : "scenario values and "}source URLs are shared between the editions.</p><div data-article-translation></div><div data-draft-fields><div class="article-heading-fields"><label class="sr-only" for="draft-title">Article title</label><textarea id="draft-title" lang="${language}" name="article-title" rows="2" maxlength="200">${esc(current.title)}</textarea></div><div class="editor-toolbar"><span id="draft-status" role="status" aria-live="polite" data-state="${dirty ? "unsaved" : "saved"}">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview ${icon("arrow")}</button><button type="button" class="secondary" data-toggle-writing aria-pressed="${assistOpen}">${icon("sparkles")} Writing partner</button><button type="button" class="secondary" data-publish>Review publication ${icon("arrow")}</button>${draft.publishedRevision ? `<details class="edition-actions"><summary class="disclosure-summary">Edition ${draft.publishedRevision}</summary><a class="link" href="/journal/${esc(draft.slug)}?v=${draft.publishedRevision}&amp;lang=${language}" target="_blank" rel="noopener">View published edition ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button></details>` : ""}</div>${writingEditorMarkup(current.body)}${draft.coverage === "macro" ? '<p class="studio-language-note">Economies, policy & events</p>' : `<details class="studio-listings" data-editor-section="assets"><summary class="disclosure-summary">Article listings · ${esc(draft.symbol)}</summary>${articleAssetsMarkup("studio")}</details>`}${articleGeographyMarkup(draft)}<details class="editor-scenarios" data-editor-section="categories"><summary class="disclosure-summary">Journal categories</summary><fieldset class="journal-topic-editor"><legend>Choose categories or leave them empty for automatic classification.</legend>${Object.entries(
+        ? `<form id="article-form" lang="en"><div class="section-line"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span><div class="writing-mode studio-language" role="group" aria-label="Article language"><button type="button" data-article-language="en" aria-pressed="${language === "en"}">English</button><button type="button" data-article-language="de" aria-pressed="${language === "de"}" lang="de">Deutsch</button></div></div><p class="studio-language-note">Publication includes English and German text. Geographic coverage, ${draft.coverage === "macro" ? "" : "scenario values and "}source URLs are shared between the editions.</p><div data-article-translation></div><div data-draft-fields><div class="article-heading-fields"><label class="sr-only" for="draft-title">Article title</label><textarea id="draft-title" lang="${language}" name="article-title" rows="2" maxlength="200">${esc(current.title)}</textarea></div>${articleGeographyMarkup(draft)}<div class="editor-toolbar"><span id="draft-status" role="status" aria-live="polite" data-state="${dirty ? "unsaved" : "saved"}">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview ${icon("arrow")}</button><button type="button" class="secondary" data-toggle-writing aria-pressed="${assistOpen}">${icon("sparkles")} Writing partner</button><button type="button" class="secondary" data-publish>Review publication ${icon("arrow")}</button>${draft.publishedRevision ? `<details class="edition-actions"><summary class="disclosure-summary">Edition ${draft.publishedRevision}</summary><a class="link" href="/journal/${esc(draft.slug)}?v=${draft.publishedRevision}&amp;lang=${language}" target="_blank" rel="noopener">View published edition ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button></details>` : ""}</div>${writingEditorMarkup(current.body)}${draft.coverage === "macro" ? '<p class="studio-language-note">Economies, policy & events</p>' : `<details class="studio-listings" data-editor-section="assets"><summary class="disclosure-summary">Article listings · ${esc(draft.symbol)}</summary>${articleAssetsMarkup("studio")}</details>`}<details class="editor-scenarios" data-editor-section="categories"><summary class="disclosure-summary">Journal categories</summary><fieldset class="journal-topic-editor"><legend>Choose categories or leave them empty for automatic classification.</legend>${Object.entries(
             journalTopics,
           )
             .map(
@@ -184,7 +201,6 @@ export function createStudio({
         root.querySelector("#draft-status").textContent = "Unsaved changes";
         root.querySelector("#draft-status").dataset.state = "unsaved";
       };
-      mountArticleGeography(root.querySelector("[data-article-geography]"));
       assetPicker =
         draft.coverage === "macro"
           ? null
@@ -194,6 +210,7 @@ export function createStudio({
               ],
               onChange: (assets) => {
                 markDirty();
+                geographyEditor?.schedule();
                 assistant?.refresh();
                 const note = root.querySelector("[data-asset-change-note]");
                 note.hidden =
@@ -203,7 +220,10 @@ export function createStudio({
             });
       writer = createWritingEditor(root.querySelector(".writing-surface"), {
         body: current.body,
-        onChange: markDirty,
+        onChange: () => {
+          markDirty();
+          geographyEditor?.schedule();
+        },
         onSelection: () => assistant?.refreshScope(),
         onMedia: (initial, context) => {
           if (!validateAssets()) return;
@@ -224,6 +244,10 @@ export function createStudio({
           });
         },
       });
+      geographyEditor = mountArticleGeography(
+        form.querySelector("[data-article-geography]"),
+        read,
+      );
       root.querySelector(".writing-prose").lang = language;
       root.querySelector("#article-body").lang = language;
       editorDraftId = `${draft.id}:${language}`;
@@ -244,6 +268,7 @@ export function createStudio({
             onTitle: (title) => {
               form.elements.namedItem("article-title").value = title;
               markDirty();
+              geographyEditor.schedule();
             },
           },
         );
@@ -253,6 +278,7 @@ export function createStudio({
         .addEventListener("click", startAssistant, { once: true });
       if (assistOpen) startAssistant();
       form.oninput = (event) => {
+        if (event.target.name === "article-title") geographyEditor.schedule();
         if (
           !event.target.closest(
             ".writing-surface,.article-assets,.article-translation",
@@ -346,9 +372,7 @@ export function createStudio({
     try {
       draft = await request("/api/journal/" + data.id, "PUT", data);
       dirty = false;
-      root.querySelector("[data-geography-suggestion]").textContent =
-        geographyLabel(draft.resolvedGeography) ||
-        "Coverage suggestions appear after saving the draft.";
+      geographyEditor?.sync();
       // A list refresh failure must not disguise a successful, revision-advancing save.
       items = items.map((a) => (a.id === draft.id ? draft : a));
       root.querySelector("#draft-status").textContent =
@@ -360,7 +384,7 @@ export function createStudio({
         card.querySelector(".eyebrow").textContent =
           `${draft.symbol || "Economies & events"} / ${draft.publishedRevision ? "Published" : draft.canDelete ? "Draft" : "Unpublished"}`;
         card.querySelector("b").textContent = journalDraftTitle(draft);
-        card.querySelector("small").textContent = when(draft.updatedAt);
+        card.querySelector("small").textContent = draftCardDetail(draft);
       }
       const assetNote = root.querySelector("[data-asset-change-note]");
       if (assetNote) assetNote.hidden = true;
@@ -534,58 +558,118 @@ export function createStudio({
         toast("Save this draft before starting another.");
         return;
       }
-      newAssetPicker?.destroy();
+      cleanupNewArticle();
+      const manuscript = {
+        title: "",
+        body: "",
+        symbol: "",
+        assets: [],
+        translations: {},
+        geography: null,
+      };
       modal(
-        `<h2>A new thesis.</h2><form id="new-article"><label for="new-article-coverage">Article focus</label><select id="new-article-coverage" name="coverage"><option value="asset">Companies & assets</option><option value="macro">Economies, policy & events</option></select><div data-new-asset-fields>${articleAssetsMarkup("new-article")}</div><label for="new-article-language">Write first in</label><select id="new-article-language" name="lang"><option value="en">English</option><option value="de">Deutsch</option></select><div class="field"><label for="new-title">Title</label><input id="new-title" name="title" maxlength="200" placeholder="What has to be true" required></div><button type="submit" class="primary">Create private draft</button></form>`,
+        `<h2>New article</h2><form id="new-article"><label for="new-article-coverage">Article focus</label><select id="new-article-coverage" name="coverage"><option value="asset">Companies & assets</option><option value="macro">Economies, policy & events</option></select><div data-new-asset-fields>${articleAssetsMarkup("new-article")}</div><label for="new-article-language">Write first in</label><select id="new-article-language" name="lang"><option value="en">English</option><option value="de">Deutsch</option></select><div class="field"><label for="new-title">Title</label><input id="new-title" name="title" maxlength="200" placeholder="Working title" required></div>${articleGeographyMarkup(manuscript, "new-article")}<button type="submit" class="primary">Create private draft</button></form>`,
       );
+      const dialog = document.querySelector("#modal");
+      const form = dialog.querySelector("#new-article");
+      const listeners = new AbortController();
+      const options = { signal: listeners.signal };
+      let geography;
+      let active = true;
       const picker = mountArticleAssets(
-        document.querySelector("#new-article [data-article-assets]"),
+        form.querySelector("[data-article-assets]"),
+        {
+          onChange: () => geography?.schedule(),
+        },
       );
-      newAssetPicker = picker;
-      document
-        .querySelector("#modal")
-        .addEventListener("close", () => picker.destroy(), { once: true });
-      document.querySelector("#new-article-coverage").onchange = (event) => {
-        const assets = document.querySelector("[data-new-asset-fields]");
-        const macro = event.target.value === "macro";
-        assets.hidden = macro;
-        assets.inert = macro;
-        for (const input of assets.querySelectorAll("input, button"))
-          input.disabled = macro;
+      const getManuscript = () => {
+        const sourceLanguage = form.elements.namedItem("lang").value;
+        const title = form.elements.namedItem("title").value;
+        const coverage = form.elements.namedItem("coverage").value;
+        const assets = coverage === "macro" ? [] : picker.values();
+        return {
+          coverage,
+          symbol: assets[0]?.symbol || "",
+          assets,
+          title: sourceLanguage === "en" ? title : "",
+          body: "",
+          translations:
+            sourceLanguage === "de"
+              ? { de: { title, body: "", branches: [], sources: [] } }
+              : {},
+        };
       };
-      document.querySelector("#new-article-language").onchange = (event) => {
-        document.querySelector("#new-title").lang = event.target.value;
-      };
-      document.querySelector("#new-article").onsubmit = (e) => {
-        e.preventDefault();
-        const f = e.target;
-        action(
-          f.querySelector('button[type="submit"],button:not([type])'),
-          async () => {
-            const sourceLanguage = f.elements.namedItem("lang").value;
-            const title = f.elements.namedItem("title").value;
-            const coverage = f.elements.namedItem("coverage").value;
-            if (coverage === "asset" && !picker.validate()) return;
-            const r = await request("/api/journal", "POST", {
-              coverage,
-              symbol: coverage === "macro" ? "" : picker.values()[0]?.symbol,
-              assets: coverage === "macro" ? [] : picker.values(),
+      geography = mountArticleGeography(
+        form.querySelector("[data-article-geography]"),
+        getManuscript,
+      );
+      const observer = new MutationObserver(() => {
+        if (!form.isConnected) dispose();
+      });
+      function dispose() {
+        if (!active) return;
+        active = false;
+        listeners.abort();
+        observer.disconnect();
+        geography.destroy();
+        picker.destroy();
+        if (cleanupNewArticle === dispose) cleanupNewArticle = () => {};
+        if (dialog.open && form.isConnected) close();
+      }
+      cleanupNewArticle = dispose;
+      observer.observe(dialog, { childList: true });
+      dialog.addEventListener(
+        "close",
+        () => {
+          if (!dialog.open || !form.isConnected) dispose();
+        },
+        options,
+      );
+      form.elements
+        .namedItem("title")
+        .addEventListener("input", geography.schedule, options);
+      form.elements.namedItem("coverage").addEventListener(
+        "change",
+        (event) => {
+          const assets = form.querySelector("[data-new-asset-fields]");
+          const macro = event.target.value === "macro";
+          assets.hidden = macro;
+          assets.inert = macro;
+          for (const input of assets.querySelectorAll("input"))
+            input.disabled = macro;
+          geography.sync();
+        },
+        options,
+      );
+      form.elements.namedItem("lang").addEventListener(
+        "change",
+        (event) => {
+          form.elements.namedItem("title").lang = event.target.value;
+          geography.sync();
+        },
+        options,
+      );
+      form.addEventListener(
+        "submit",
+        (event) => {
+          event.preventDefault();
+          action(form.querySelector('button[type="submit"]'), async () => {
+            const data = getManuscript();
+            if (data.coverage === "asset" && !picker.validate()) return;
+            const sourceLanguage = form.elements.namedItem("lang").value;
+            const result = await request("/api/journal", "POST", {
+              ...data,
               lang: sourceLanguage,
-              title: sourceLanguage === "en" ? title : "",
-              body: "",
-              ...(sourceLanguage === "de"
-                ? {
-                    translations: {
-                      de: { title, body: "", branches: [], sources: [] },
-                    },
-                  }
-                : {}),
+              geography: readArticleGeography(form),
             });
+            if (destroyed || !active || !dialog.open || !form.isConnected)
+              return;
             close();
-            await load(r.id, sourceLanguage);
-          },
-        );
-      };
+            await load(result.id, sourceLanguage);
+          });
+        },
+        options,
+      );
     }
     if (b.dataset.editArticle) {
       if (b.dataset.editArticle === draft?.id) {
@@ -724,7 +808,8 @@ export function createStudio({
     destroy() {
       destroyed = true;
       assetPicker?.destroy();
-      newAssetPicker?.destroy();
+      cleanupNewArticle();
+      geographyEditor?.destroy();
       writer?.destroy();
       assistant?.destroy();
       translation?.destroy();

@@ -1055,3 +1055,32 @@
 .publication-geography p {
   margin-bottom: 0;
 }
+.article-geography {
+  border-block: 1px solid var(--border);
+  padding: 14px 0;
+  margin-block: 18px;
+  min-width: 0;
+}
+.article-geography-status {
+  display: grid;
+  gap: 5px;
+  font-size: var(--type-detail);
+  line-height: 1.65;
+}
+.article-geography-status > span {
+  font-weight: 550;
+}
+.article-geography-status > p {
+  color: var(--ink-muted);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.article-geography > .editor-geography {
+  margin-top: 9px;
+  border: 0;
+  padding: 0;
+}
+.article-geography > .editor-geography > summary {
+  font-size: var(--type-detail);
+  color: var(--accent-ink);
+}

@@ -22,7 +22,11 @@ const safe = (value) => {
 };
 export function writingContextMarkup(context) {
   if (!context) return '<p class="writing-ai-note">Draft context only</p>';
-  return `<p class="writing-ai-note">Snapshot · ${esc(context.asOf)}</p>${context.assets
+  const geography = context.geography;
+  const scope = geography
+    ? `<p class="writing-ai-note">${geography.source === "manual" ? "Geographic coverage" : "Suggested geographic coverage"} · ${esc(geography.labels.join(", ") || "None selected")}<br><small>${esc(geography.epistemic)}</small></p>`
+    : "";
+  return `${scope}<p class="writing-ai-note">Snapshot · ${esc(context.asOf)}</p>${context.assets
     .map(
       (asset) =>
         `<section class="writing-context-asset"><h4>${esc(asset.symbol)} <span>${esc(asset.role)}</span></h4><p>${esc(asset.name)}</p>${Object.entries(
@@ -45,18 +49,32 @@ export function createWritingContextPanel(root, { getDraft, articleId }) {
     controller,
     prepared = null,
     preparedKey = "";
-  root.innerHTML = `<details class="writing-context"><summary>Asset context <span data-context-count>Loading…</span></summary><div class="writing-context-tools"><button type="button" class="link" data-refresh-context>Refresh</button></div><div data-context-records></div></details><details class="writing-full-request" hidden><summary data-request-heading>Full request</summary><label for="writing-request-text">Instructions sent to the model</label><textarea id="writing-request-text" rows="16" readonly></textarea><button type="button" class="link" data-copy-writing-request>Copy full request</button><details><summary>Response format</summary><pre data-writing-response-schema></pre></details></details>`;
+  root.innerHTML = `<details class="writing-context"><summary>Article context <span data-context-count>Loading…</span></summary><div class="writing-context-tools"><button type="button" class="link" data-refresh-context>Refresh</button></div><div data-context-records></div></details><details class="writing-full-request" hidden><summary data-request-heading>Full request</summary><label for="writing-request-text">Instructions sent to the model</label><textarea id="writing-request-text" rows="16" readonly></textarea><button type="button" class="link" data-copy-writing-request>Copy full request</button><details><summary>Response format</summary><pre data-writing-response-schema></pre></details></details>`;
   const count = root.querySelector("[data-context-count]"),
     records = root.querySelector("[data-context-records]"),
     full = root.querySelector(".writing-full-request");
   function key() {
     const draft = getDraft();
-    return JSON.stringify([draft.symbol, draft.assets]);
+    return JSON.stringify([
+      draft.symbol,
+      draft.assets,
+      draft.geography,
+      draft.manuscript || draft.translations,
+      draft.title,
+      draft.body,
+    ]);
   }
   function render(context) {
     const totals = context.assets.flatMap((a) => Object.values(a.groups));
-    count.textContent = `${totals.reduce((n, g) => n + g.included, 0)} records · ${context.assets.map((a) => a.symbol).join(", ")}`;
+    const assets = context.assets.map((asset) => asset.symbol).join(", ");
+    count.textContent = `${totals.reduce((n, g) => n + g.included, 0)} records${assets ? " · " + assets : ""}`;
     records.innerHTML = writingContextMarkup(context);
+  }
+  function changedContext() {
+    assetKey = "";
+    count.textContent = "Draft changed";
+    records.textContent =
+      "The manuscript changed. Use Refresh to load its current context.";
   }
   async function refresh(force = false) {
     const nextKey = key();
@@ -70,15 +88,30 @@ export function createWritingContextPanel(root, { getDraft, articleId }) {
     controller?.abort();
     controller = new AbortController();
     count.textContent = "Loading…";
-    records.textContent = "Loading stored knowledge for the selected assets…";
+    records.textContent = "Loading article context…";
     try {
       const data = await request(
         `/api/journal/${articleId}/assist/context`,
         "POST",
-        { symbol: draft.symbol, assets: draft.assets },
+        {
+          symbol: draft.symbol,
+          assets: draft.assets,
+          coverage: draft.coverage,
+          geography: draft.geography ?? null,
+          language: draft.language,
+          ...(draft.manuscript
+            ? { manuscript: draft.manuscript }
+            : { translations: draft.translations }),
+          title: draft.title,
+          body: draft.body,
+        },
         { signal: controller.signal },
       );
-      if (!alive || current !== generation || key() !== nextKey) return;
+      if (!alive || current !== generation) return;
+      if (key() !== nextKey) {
+        changedContext();
+        return;
+      }
       render(data.context);
     } catch (error) {
       if (!alive || current !== generation || error.name === "AbortError")
@@ -120,6 +153,11 @@ export function createWritingContextPanel(root, { getDraft, articleId }) {
       previewGeneration++;
       prepared = null;
       full.hidden = true;
+      if (count.textContent === "Loading…" && key() !== assetKey) {
+        generation++;
+        controller?.abort();
+        changedContext();
+      } else if (count.textContent === "Preparing request…") changedContext();
     },
     async preview(payload, reveal = false) {
       const fingerprint = JSON.stringify(payload),
@@ -129,19 +167,35 @@ export function createWritingContextPanel(root, { getDraft, articleId }) {
         generation++;
         controller?.abort();
         assetKey = selectionKey;
-        const value = await request(
-          `/api/journal/${articleId}/assist/preview`,
-          "POST",
-          payload,
-        );
+        if (count.textContent === "Loading…") {
+          count.textContent = "Preparing request…";
+          records.textContent = "Preparing the current manuscript context…";
+        }
+        let value;
+        try {
+          value = await request(
+            `/api/journal/${articleId}/assist/preview`,
+            "POST",
+            payload,
+          );
+        } catch (error) {
+          if (alive && currentPreview === previewGeneration) {
+            count.textContent = "Unavailable";
+            records.textContent = error.message + " Use Refresh to retry.";
+          }
+          throw error;
+        }
         if (
           !alive ||
           key() !== selectionKey ||
           currentPreview !== previewGeneration
-        )
+        ) {
+          if (alive && count.textContent === "Preparing request…")
+            changedContext();
           throw Error(
             "The draft or request changed. Prepare this request again.",
           );
+        }
         prepared = value;
         preparedKey = fingerprint;
       }

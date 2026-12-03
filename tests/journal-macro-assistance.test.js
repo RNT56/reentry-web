@@ -1,3 +1,6 @@
+import { manuscriptGeography } from "../server/ai/article-geography-context.js";
+import { saveGeography } from "../server/journal/geography.js";
+import { registerJournalRoutes } from "../server/journal/routes.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
@@ -208,4 +211,135 @@ test("economic media blocks asset-data fetches before market or connector calls 
   });
   assert.equal(invalid.statusCode, 400, invalid.body);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM journal_media").get().n, 2);
+});
+
+test("assistance geography respects manual, empty and automatic bilingual manuscript scope", (t) => {
+  const { db, article } = fixture(t);
+  saveGeography(db, article.id, { countries: ["GB"], regions: ["europe"] });
+  const saved = manuscriptGeography(db, article);
+  assert.equal(saved.source, "manual");
+  assert.deepEqual(saved.countries, ["GB"]);
+  const empty = manuscriptGeography(db, article, {
+    geography: { regions: [], countries: [] },
+    title: "United States economic outlook",
+  });
+  assert.equal(empty.source, "manual");
+  assert.deepEqual(empty.countries, []);
+  assert.deepEqual(empty.regions, []);
+  const automatic = manuscriptGeography(db, article, {
+    geography: null,
+    language: "de",
+    title: "Frankreichs Wirtschaft",
+    body: "Die Nachfrage bleibt ein wichtiger Faktor für Frankreichs Wirtschaft.",
+    manuscript: {
+      title: "Brazil economic outlook",
+      body: "Brazil economic growth depends on domestic demand.",
+      translations: {
+        de: {
+          title: "Frankreichs Wirtschaft",
+          body: "Die Nachfrage bleibt ein wichtiger Faktor für Frankreichs Wirtschaft.",
+        },
+      },
+    },
+  });
+  assert.equal(automatic.source, "inferred");
+  assert.deepEqual(automatic.countries, ["BR", "FR"]);
+  assert.match(automatic.epistemic, /not verified evidence/);
+  const request = writingRequest(
+    { task: "custom", prompt: "Explain the mechanism." },
+    { ...article, geographyContext: automatic },
+  );
+  const context = collectWritingContext(db, "author", request.article);
+  assert.deepEqual(context.geography, automatic);
+  assert.match(
+    makeWritingPrompt({
+      article: request.article,
+      writing: request,
+      assetContext: context,
+    }),
+    /Inferred coverage is a suggestion, not factual evidence/,
+  );
+});
+
+test("writing and visual preview and job paths receive the same current geographic scope", async (t) => {
+  const { db, article } = fixture(t);
+  const app = Fastify();
+  t.after(() => app.close());
+  app.decorate("requireUser", async (req) => {
+    req.auth = { user_id: "author", username: "author" };
+  });
+  const inputs = [];
+  registerJournalRoutes(app, {
+    db,
+    authorName: "RNT",
+    isAuthor: () => true,
+    engine: {
+      previewWriting: (_user, request) => {
+        inputs.push(request.article);
+        return { article: request.article };
+      },
+      enqueueWriting: (_user, request) => {
+        inputs.push(request.article);
+        return { id: "writing-proposal" };
+      },
+      previewMedia: (user, current, value) => {
+        const input = prepareMedia(db, user, current, value);
+        inputs.push(input.article);
+        return { article: input.article };
+      },
+      enqueueMedia: (user, current, value) => {
+        const input = prepareMedia(db, user, current, value);
+        inputs.push(input.article);
+        return { id: "visual-proposal" };
+      },
+    },
+  });
+  const payload = {
+    revision: article.revision,
+    task: "custom",
+    prompt: "Explain the economic mechanism.",
+    symbol: "",
+    assets: [],
+    coverage: "macro",
+    geography: null,
+    language: "de",
+    title: "Frankreichs Wirtschaft",
+    body: "Die Nachfrage bleibt ein wichtiger Faktor für Frankreichs Wirtschaft.",
+    manuscript: {
+      title: "Brazil economic outlook",
+      body: "Brazil economic growth depends on domestic demand.",
+      translations: {
+        de: {
+          title: "Frankreichs Wirtschaft",
+          body: "Die Nachfrage bleibt ein wichtiger Faktor für Frankreichs Wirtschaft.",
+        },
+      },
+    },
+    requestKey: "geography-quote",
+    branches: [],
+    sources: [],
+  };
+  for (const suffix of [
+    "assist/preview",
+    "assist",
+    "media/ai/preview",
+    "media/ai",
+  ]) {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/journal/macro/" + suffix,
+      payload: {
+        ...payload,
+        task: suffix.startsWith("media") ? "diagram" : "custom",
+      },
+    });
+    assert.equal(response.statusCode, 200, response.body);
+  }
+  assert.equal(inputs.length, 4);
+  for (const input of inputs) {
+    assert.equal(input.symbol, "");
+    assert.deepEqual(input.geographyContext.countries, ["BR", "FR"]);
+    assert.equal(input.geographyContext.source, "inferred");
+  }
+  assert.deepEqual(inputs[0].geographyContext, inputs[2].geographyContext);
 });

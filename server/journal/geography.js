@@ -3,6 +3,7 @@ import {
   validateJournalGeography,
 } from "../../src/domain/journal-geography.js";
 import { formatArticle } from "../../src/domain/article-format.js";
+import { inferJournalDraftGeography } from "../../src/domain/journal-draft-geography.js";
 import { fail } from "../platform/util.js";
 
 export function geographyFor(db, id, edition = false) {
@@ -50,6 +51,12 @@ export function suggestedArticleGeography(article) {
     ...article,
     sections: article.sections ?? formatArticle(article.body).sections,
   });
+}
+
+export function resolvedDraftGeography(draft, geography = draft.geography) {
+  return geography
+    ? validateJournalGeography(geography)
+    : inferJournalDraftGeography(draft);
 }
 
 export function articleCoverage(symbol) {

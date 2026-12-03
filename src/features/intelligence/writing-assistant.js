@@ -1,3 +1,5 @@
+import { inferJournalDraftGeography } from "../../domain/journal-draft-geography.js";
+import { validateJournalGeography } from "../../domain/journal-geography.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { formatArticle } from "../../domain/article-format.js";
@@ -52,9 +54,34 @@ export function createWritingAssistant(
     root.querySelector("[data-writing-context]"),
     { getDraft, articleId },
   );
+  function currentGeography(draft) {
+    const manual = draft.geography != null;
+    const geography = manual
+      ? validateJournalGeography(draft.geography)
+      : inferJournalDraftGeography({
+          ...(draft.manuscript || draft),
+          symbol: draft.symbol,
+          assets: draft.assets,
+        });
+    return { source: manual ? "manual" : "inferred", ...geography };
+  }
+  function geographyChanged(draft) {
+    const previous = job?.article.geographyContext;
+    if (!previous) return false;
+    const current = currentGeography(draft);
+    return (
+      JSON.stringify(current) !==
+      JSON.stringify({
+        source: previous.source,
+        regions: previous.regions,
+        countries: previous.countries,
+      })
+    );
+  }
   function refreshScope() {
     const writer = getWriter();
     if (!writer) return;
+    const draft = getDraft();
     const selected = writer.selection();
     const review = root.querySelector("#writing-format").value === "review";
     root.querySelector("[data-assistant-selection]").textContent =
@@ -63,11 +90,11 @@ export function createWritingAssistant(
           selected.text.slice(0, 180) +
           (selected.text.length > 180 ? "…”" : "”")
         : "Whole article · " +
-          ((getDraft().assets || [{ symbol: getDraft().symbol }])
+          ((draft.assets || [{ symbol: draft.symbol }])
             .map((asset) => asset.symbol)
             .filter(Boolean)
             .join(", ") ||
-            getDraft().title ||
+            draft.title ||
             "Economies, policy & events");
   }
   function writingPayload() {
@@ -83,6 +110,11 @@ export function createWritingAssistant(
         title: data.title,
         symbol: data.symbol,
         assets: data.assets,
+        coverage: data.coverage,
+        geography: data.geography ?? null,
+        ...(data.manuscript
+          ? { manuscript: data.manuscript }
+          : { translations: data.translations }),
         body: writer.getBody(),
         selection: format === "review" ? "" : requestedContext.text,
         sources: data.sources,
@@ -139,10 +171,12 @@ export function createWritingAssistant(
       return;
     }
     const r = job.result;
+    const draft = getDraft();
     const stale =
       getWriter().getBody() !== job.article.body ||
-      getDraft().symbol !== job.article.symbol ||
-      (getDraft().language || "en") !== (job.article.language || "en");
+      draft.symbol !== job.article.symbol ||
+      (draft.language || "en") !== (job.article.language || "en") ||
+      geographyChanged(draft);
     resultRoot.innerHTML = `<section class="writing-proposal"><div class="writing-result-heading"><span class="eyebrow">${esc(tasks[job.writing.task])}</span><span>${esc(job.model)}</span></div><p class="writing-result-summary">${esc(r.summary)}</p>${applied ? '<p class="writing-review-clear">Applied · Undo to revert</p>' : stale ? '<p class="writing-stale">The article has changed since this request. Copy the suggestion or run a new check against the current text.</p>' : ""}${r.content ? `<div class="writing-proposal-text">${formatArticle(r.content).html}</div><div class="writing-apply-actions"><button type="button" class="secondary" data-writing-apply="append" ${stale || applied ? "disabled" : ""}>Append to article</button>${context ? `<button type="button" class="secondary" data-writing-apply="selection" ${stale || applied ? "disabled" : ""}>${context.text ? "Replace selection" : "Insert at cursor"}</button>` : ""}<button type="button" class="secondary" data-writing-apply="replace" ${stale || applied ? "disabled" : ""}>Replace article</button><button type="button" class="link" data-writing-copy>Copy suggestion</button></div>${r.title ? `<div class="writing-suggested-title"><span>Suggested title</span><b>${esc(r.title)}</b><button type="button" class="link" data-writing-title ${stale || applied ? "disabled" : ""}>Use title</button></div>` : ""}` : ""}<button type="button" class="link" data-inspect-writing-job="${esc(job.id)}">Inspect the context and prompt used</button>${r.issues.length ? `<div class="writing-review-issues">${r.issues.map((issue, i) => `<article class="writing-review-issue"><span class="eyebrow">${esc(issue.category)}</span>${issue.quote ? `<blockquote>${esc(issue.quote)}</blockquote>` : ""}<p>${esc(issue.explanation)}</p>${issue.replacement ? `<div class="writing-correction">${esc(issue.replacement)}</div><button type="button" class="link" data-writing-correct="${i}" ${stale ? "disabled" : ""}>Apply correction ${icon("arrow")}</button>` : ""}</article>`).join("")}</div>` : !r.content ? '<p class="writing-review-clear">No issues identified in this check.</p>' : ""}</section>`;
   }
   async function history() {
@@ -201,15 +235,20 @@ export function createWritingAssistant(
     const b = event.target.closest("button");
     if (!b || !live()) return;
     if (
-      (b.dataset.writingApply ||
-        b.dataset.writingCorrect !== undefined ||
-        b.hasAttribute("data-writing-title")) &&
-      (job?.article.symbol !== getDraft().symbol ||
-        (job?.article.language || "en") !== (getDraft().language || "en"))
-    )
-      return toast(
-        "The article language or primary asset changed. Run a new writing task for this edition.",
-      );
+      b.dataset.writingApply ||
+      b.dataset.writingCorrect !== undefined ||
+      b.hasAttribute("data-writing-title")
+    ) {
+      const draft = getDraft();
+      if (
+        job?.article.symbol !== draft.symbol ||
+        (job?.article.language || "en") !== (draft.language || "en") ||
+        geographyChanged(draft)
+      )
+        return toast(
+          "The article language, primary asset or geographic scope changed. Run a new writing task for this edition.",
+        );
+    }
     if (
       (b.hasAttribute("data-writing-generate") ||
         b.hasAttribute("data-review-writing-request")) &&
@@ -237,7 +276,7 @@ export function createWritingAssistant(
         loading = true;
         try {
           const { payload, requestedContext } = writingPayload();
-          status.textContent = "Preparing your asset context…";
+          status.textContent = "Preparing your article context…";
           const prepared = await contextPanel.preview(payload);
           if (!live()) return;
           status.textContent = "Preparing your writing task…";

@@ -363,6 +363,9 @@ export function collectWritingContext(db, owner, article) {
     version: "writing-context-v1",
     asOf: new Date().toISOString().slice(0, 10),
     assets,
+    ...(article.geographyContext
+      ? { geography: article.geographyContext }
+      : {}),
     limits: {
       textCharacters: 36000,
       source:

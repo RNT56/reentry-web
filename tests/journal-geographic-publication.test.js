@@ -189,6 +189,8 @@ test("geography validation and coverage transitions preserve existing asset draf
   assert.equal(draft.coverage, "asset");
   assert.equal(draft.assets[0].symbol, "INTC");
   assert.equal(draft.geography, null);
+  assert.ok(draft.resolvedGeography.countries.includes("US"));
+  assert.ok(draft.resolvedGeography.countries.includes("BR"));
   const unsafe = await f.call(url, "PUT", { ...draft, coverage: "macro" });
   assert.equal(unsafe.statusCode, 400, unsafe.body);
   const saved = await f.call(url, "PUT", {
@@ -283,4 +285,83 @@ test("reviewed geographic backfill matches exact editions, preserves overrides a
     .run(manual, edition.id);
   install();
   assert.equal(geography().geography, manual);
+});
+
+test("automatic authoring geography follows both current manuscripts through preview, save and publication", async (t) => {
+  const f = await fixture(t);
+  const germanBody =
+    "Die deutsche Wirtschaft wächst nach der Zinssenkung wieder. Deutschlands Regierung plant weitere Investitionen und verändert damit den wirtschaftlichen Ausblick für Unternehmen.";
+  const englishBody =
+    "Brazil’s central bank cut interest rates after inflation slowed. The policy decision changes borrowing costs and the economic outlook for households.";
+  const url = await create(f, {
+    ...macro,
+    title: "",
+    body: "",
+    geography: null,
+    translations: {
+      de: {
+        ...macro.translations.de,
+        title: "Der nächste Beschluss",
+        body: germanBody,
+      },
+    },
+  });
+  const initial = (await f.call(url)).json();
+  assert.deepEqual(initial.resolvedGeography, {
+    regions: ["europe"],
+    countries: ["DE"],
+  });
+  assert.deepEqual(
+    (await f.call("/api/journal")).json().articles[0].resolvedGeography,
+    initial.resolvedGeography,
+  );
+  const manual = await f.call(url, "PUT", {
+    ...initial,
+    geography: { regions: [], countries: ["CN"] },
+  });
+  assert.equal(manual.statusCode, 200, manual.body);
+  const edited = {
+    ...manual.json(),
+    title: "The next policy decision",
+    body: englishBody,
+    geography: null,
+  };
+  for (const lang of ["en", "de"]) {
+    const preview = await f.call(url + "/preview", "POST", { ...edited, lang });
+    assert.equal(preview.statusCode, 200, preview.body);
+    const coverage = /<nav[^>]*journal-story-geography[\s\S]*?<\/nav>/.exec(
+      preview.json().html,
+    )?.[0];
+    assert.match(coverage, /country=BR/);
+    assert.match(coverage, /country=DE/);
+    assert.doesNotMatch(coverage, /country=CN/);
+  }
+  const saved = await f.call(url, "PUT", edited);
+  assert.equal(saved.statusCode, 200, saved.body);
+  assert.deepEqual(saved.json().resolvedGeography, {
+    regions: ["central-south-america", "europe"],
+    countries: ["BR", "DE"],
+  });
+  assert.equal(saved.json().geography, null);
+  const publishedURL = await publish(f, url, saved.json().revision);
+  const slug = publishedURL.split("/").at(-1);
+  const edition = (await f.call("/api/public/journal/" + slug)).json();
+  assert.deepEqual(edition.geography, saved.json().resolvedGeography);
+  assert.deepEqual(
+    (await f.call("/api/public/journal/" + slug + "?lang=de")).json().geography,
+    edition.geography,
+  );
+  const cleared = await f.call(url, "PUT", {
+    ...saved.json(),
+    geography: { regions: [], countries: [] },
+  });
+  assert.equal(cleared.statusCode, 200, cleared.body);
+  assert.deepEqual(cleared.json().resolvedGeography, {
+    regions: [],
+    countries: [],
+  });
+  assert.deepEqual(
+    (await f.call("/api/public/journal/" + slug)).json().geography,
+    edition.geography,
+  );
 });

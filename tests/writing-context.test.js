@@ -17,7 +17,10 @@ import {
   writingPresets,
   createWritingPresetState,
 } from "../src/domain/writing-presets.js";
-import { writingContextMarkup } from "../src/features/intelligence/writing-context.js";
+import {
+  writingContextMarkup,
+  createWritingContextPanel,
+} from "../src/features/intelligence/writing-context.js";
 
 function fixture(t) {
   const db = openStore(":memory:");
@@ -282,4 +285,56 @@ test("editable prompts are the task instruction while output format remains expl
   state.reset("paragraph");
   assert.equal(state.get("article"), custom);
   assert.equal(state.get("paragraph"), writingPresets.paragraph.prompt);
+});
+
+test("a changed manuscript clears a superseded initial context loading indicator", async (t) => {
+  const previous = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = previous;
+  });
+  for (const invalidate of [false, true]) {
+    const nodes = new Map();
+    const root = {
+      innerHTML: "",
+      querySelector(selector) {
+        if (!nodes.has(selector))
+          nodes.set(selector, {
+            textContent: "",
+            innerHTML: "",
+            hidden: false,
+          });
+        return nodes.get(selector);
+      },
+    };
+    const draft = {
+      id: "current",
+      symbol: "",
+      assets: [],
+      title: "Economic outlook",
+      body: "Initial manuscript.",
+    };
+    let respond;
+    globalThis.fetch = () =>
+      new Promise((resolve) => {
+        respond = resolve;
+      });
+    const panel = createWritingContextPanel(root, {
+      getDraft: () => draft,
+      articleId: draft.id,
+    });
+    assert.equal(nodes.get("[data-context-count]").textContent, "Loading…");
+    draft.body = "The manuscript changed while context was loading.";
+    if (invalidate) panel.invalidatePreview();
+    respond({
+      ok: true,
+      json: async () => ({ context: { assets: [], asOf: "2026-12-03" } }),
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(
+      nodes.get("[data-context-count]").textContent,
+      "Draft changed",
+    );
+    assert.match(nodes.get("[data-context-records]").textContent, /Refresh/);
+    panel.destroy();
+  }
 });

@@ -38,6 +38,7 @@ import {
 } from "./assets.js";
 import { writingRequest } from "../ai/writing-contract.js";
 import { collectWritingContext } from "../ai/writing-context.js";
+import { manuscriptGeography } from "../ai/article-geography-context.js";
 import { registerMediaRoutes } from "./media-routes.js";
 import { validateArticleMedia, snapshotArticleMedia } from "./media-store.js";
 import {
@@ -60,8 +61,8 @@ import {
   articleCoverage,
   geographyFor,
   resolvedArticleGeography,
+  resolvedDraftGeography,
   saveGeography,
-  suggestedArticleGeography,
   validateArticleCoverage,
   validateGeography,
 } from "./geography.js";
@@ -180,20 +181,26 @@ export function registerJournalRoutes(
       .get(a.id);
   const draft = (a) => {
     const assets = articleAssets(db, a.id, a.symbol);
+    const geography = geographyFor(db, a.id) ?? null;
+    const translations = articleTranslations(db, a.id);
     return {
       id: a.id,
       slug: a.slug,
       symbol: a.symbol,
       coverage: articleCoverage(a.symbol),
       assets,
-      geography: geographyFor(db, a.id) ?? null,
-      resolvedGeography: resolvedArticleGeography(db, a.id, {
-        ...a,
-        assets,
-      }),
+      geography,
+      resolvedGeography: resolvedDraftGeography(
+        {
+          ...a,
+          assets,
+          translations,
+        },
+        geography,
+      ),
       title: a.title,
       body: a.body,
-      translations: articleTranslations(db, a.id),
+      translations,
       branches: JSON.parse(a.branches),
       sources: JSON.parse(a.sources),
       revision: a.revision,
@@ -469,22 +476,29 @@ export function registerJournalRoutes(
         return [];
       }
     });
+    const translations =
+      b.translations === undefined
+        ? articleTranslations(db, a.id)
+        : validateTranslations(b.translations);
+    const geography =
+      b.geography === undefined
+        ? geographyFor(db, a.id)
+        : validateGeography(b.geography);
     let article = {
       slug: a.slug,
       title: text(b.title ?? a.title, 200, 0) || "Untitled draft",
       symbol: subject.symbol,
       assets: subject.assets,
       coverage: articleCoverage(subject.symbol),
-      geography:
-        validateGeography(
-          b.geography === undefined ? geographyFor(db, a.id) : b.geography,
-          { includeCountryRegions: true },
-        ) ??
-        suggestedArticleGeography({
+      geography: resolvedDraftGeography(
+        {
           ...subject,
           title: b.title ?? a.title,
           body,
-        }),
+          translations,
+        },
+        geography,
+      ),
       body,
       author: authorName,
       revision: a.revision,
@@ -505,10 +519,6 @@ export function registerJournalRoutes(
         ? topicsFor(db, a.id)
         : validateTopics(b.categories),
     );
-    const translations =
-      b.translations === undefined
-        ? articleTranslations(db, a.id)
-        : validateTranslations(b.translations);
     if (language === "de") {
       const translated = translations.de || {
         title: "",
@@ -564,9 +574,10 @@ export function registerJournalRoutes(
     };
   });
   function writingArticle(a, b) {
+    const article = { ...a, ...articleSubject(b, a) };
     return {
-      ...a,
-      ...articleSubject(b, a),
+      ...article,
+      geographyContext: manuscriptGeography(db, article, b),
     };
   }
   app.post("/api/journal/:id/assist/context", author, async (req) => {
@@ -778,6 +789,7 @@ export function registerJournalRoutes(
         )
         .get(a.id, a.revision);
       if (!existing) {
+        const assets = articleAssets(db, a.id, a.symbol);
         const now = Date.now(),
           edition = id(),
           set = createSet(
@@ -804,14 +816,18 @@ export function registerJournalRoutes(
           set,
           now,
         );
-        saveArticleAssets(db, edition, articleAssets(db, a.id, a.symbol), true);
+        saveArticleAssets(db, edition, assets, true);
         saveGeography(
           db,
           edition,
-          resolvedArticleGeography(db, a.id, {
-            ...a,
-            assets: articleAssets(db, a.id, a.symbol),
-          }),
+          resolvedDraftGeography(
+            {
+              ...a,
+              assets,
+              translations,
+            },
+            geographyFor(db, a.id),
+          ),
           true,
         );
         snapshotArticleMedia(db, req.auth.user_id, edition, a.body);
