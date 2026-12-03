@@ -1,12 +1,12 @@
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
+import { journalLanguage, journalText, journalTopicsFor } from "./language.js";
 import {
-  journalLanguage,
-  journalText,
-  journalTopicsFor,
-  languageSwitch,
-} from "./language.js";
-import { chartAndAnalysis, editionList, editionPath } from "./edition-list.js";
+  chartAndAnalysis,
+  editionDate,
+  editionList,
+  editionPath,
+} from "./edition-list.js";
 
 export function archiveURL(filters = {}, workspace = false) {
   const values = new URLSearchParams();
@@ -18,6 +18,7 @@ export function archiveURL(filters = {}, workspace = false) {
     "portfolio",
     "page",
     "lang",
+    "entry",
   ]) {
     const v = filters[key];
     if (
@@ -35,12 +36,14 @@ export function archiveURL(filters = {}, workspace = false) {
 
 export function journalReturnURL(value, language) {
   if (typeof value !== "string") return "/journal";
-  const match = /^(\/journal|#\/journal)(?:\?([^#]*))?$/.exec(value);
+  const match = /^(\/journal|#\/journal)(?:\?([^#]*))?(#edition-[^#]*)?$/.exec(
+    value,
+  );
   if (!match) return "/journal";
   const filters = Object.fromEntries(new URLSearchParams(match[2] || ""));
   if (language !== undefined) filters.lang = journalLanguage(language);
   const path = archiveURL(filters, match[1].startsWith("#"));
-  return path.startsWith("#") ? "/" + path : path;
+  return (path.startsWith("#") ? "/" + path : path) + (match[3] || "");
 }
 
 export function assetReadingLinks(
@@ -109,6 +112,7 @@ export function archiveView(
     ? editionList(articles, authorName, {
         lead: !active && page === 1,
         signedIn,
+        workspace,
         language,
         returnTo:
           workspace || active || page > 1
@@ -122,7 +126,27 @@ export function archiveView(
     pages > 1
       ? `<nav class="journal-pages" aria-label="${t("Journal pages")}">${page > 1 ? `<a rel="prev" href="${href({ page: page - 1 })}">← ${t("Previous")}</a>` : ""}<span>${t("Page")} ${page} ${t("of")} ${pages}</span>${page < pages ? `<a rel="next" href="${href({ page: page + 1 })}">${t("Next")} →</a>` : ""}</nav>`
       : "";
-  return `<div class="journal-library" lang="${language}"><div class="journal-library-top">${workspace ? languageSwitch(language, (lang) => archiveURL({ ...filters, lang }, workspace)) : `<header class="journal-cover"><h1>${category ? esc(journalTopics[category]) : "Reentry <em>Journal</em>"}</h1></header>`}</div><section class="journal-filter-bar" aria-label="${t("Find Journal articles")}">${search}<details class="journal-filter-options"><summary>${t("Filters")}${[category, symbol, portfolio].filter(Boolean).length ? ` · ${[category, symbol, portfolio].filter(Boolean).length} ${t("active")}` : ""}</summary><div class="journal-filters">${categories}${portfolioLink}</div></details>${sorting}</section><div class="journal-results-bar"><p role="status">${summary}</p>${active ? `<a class="journal-clear" href="${esc(archiveURL({ lang: language }, workspace))}">${t("Clear filters")}</a>` : ""}</div><div id="journal-results">${results}</div>${pagination}</div>`;
+  const newest = !active && page === 1 ? articles[0]?.publishedAt : undefined;
+  const cover = `<header class="journal-frontispiece">
+    <img src="/journal-tide.webp" alt="" width="1920" height="640" fetchpriority="high">
+    <div class="journal-frontispiece-copy">
+      <p class="journal-imprint">${t("Independent investment research")}</p>
+      <h1>${category ? esc(journalTopics[category]) : "Reentry <em>Journal</em>"}</h1>
+      ${newest != null ? `<p class="journal-cover-date">${t("Latest publication")} <time datetime="${new Date(newest).toISOString()}">${editionDate(newest, language)}</time></p>` : ""}
+    </div>
+  </header>`;
+  return `<div class="journal-library" lang="${language}">${cover}
+    <section class="journal-filter-bar" aria-label="${t("Find Journal articles")}">
+      ${search}
+      <details class="journal-filter-options"><summary>${t("Filters")}${[category, symbol, portfolio].filter(Boolean).length ? ` · ${[category, symbol, portfolio].filter(Boolean).length} ${t("active")}` : ""}</summary><div class="journal-filters">${categories}${portfolioLink}</div></details>
+      ${sorting}
+    </section>
+    <div class="journal-results-bar">
+      <h2>${t(q && sort === "relevance" ? "Search results" : "Publication timeline")}</h2>
+      <p role="status">${summary}</p>
+      ${active ? `<a class="journal-clear" href="${esc(archiveURL({ lang: language }, workspace))}">${t("Clear filters")}</a>` : ""}
+    </div>
+    <div id="journal-results">${results}</div>${pagination}</div>`;
 }
 
 export function bindArchive(root, navigate) {

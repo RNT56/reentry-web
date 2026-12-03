@@ -4,6 +4,13 @@ import { journalTopics } from "../../domain/journal-topics.js";
 export const journalLanguage = (value) => (value === "de" ? "de" : "en");
 
 const german = {
+  "Continue through the Journal": "Weiter durch das Journal",
+  "Earlier in the Journal": "Zuvor im Journal",
+  "Independent investment research": "Unabhängige Investmentanalysen",
+  "Latest publication": "Zuletzt veröffentlicht",
+  "Publication timeline": "Chronik",
+  "Search results": "Suchergebnisse",
+  "Edition index": "Ausgabenregister",
   "This edition's German translation is not available yet.":
     "Die deutsche Übersetzung dieser Ausgabe ist noch nicht verfügbar.",
   "Published edition not found.":
@@ -108,6 +115,8 @@ const german = {
   "Private draft": "Privater Entwurf",
   "Edition source links": "Quellen dieser Ausgabe",
   "Article categories": "Artikelkategorien",
+  "Reading progress": "Lesefortschritt",
+  "Reading settings": "Leseoptionen",
   "Reading controls": "Lesewerkzeuge",
   "Enable focused reading": "Lesefokus aktivieren",
   Focus: "Lesefokus",

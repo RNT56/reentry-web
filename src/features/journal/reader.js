@@ -60,9 +60,78 @@ for (const map of document.querySelectorAll(".journal-map")) {
   );
 }
 
+const readingOptions = document.querySelector("[data-reading-options]");
+if (readingOptions) {
+  const narrow = matchMedia("(max-width: 680px)");
+  const summary = readingOptions.querySelector("summary");
+  const syncOptions = () => {
+    readingOptions.open = !narrow.matches;
+  };
+  syncOptions();
+  readingOptions.closest("[data-reading-actions]").hidden = false;
+  narrow.addEventListener("change", syncOptions);
+  readingOptions.addEventListener("click", (event) => {
+    if (narrow.matches && event.target.closest("button")) {
+      readingOptions.open = false;
+      summary.focus({ preventScroll: true });
+    }
+  });
+  document.addEventListener("click", (event) => {
+    if (narrow.matches && !readingOptions.contains(event.target))
+      readingOptions.open = false;
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && narrow.matches && readingOptions.open) {
+      readingOptions.open = false;
+      summary.focus();
+    }
+  });
+  readingOptions.addEventListener("focusout", (event) => {
+    if (
+      narrow.matches &&
+      event.relatedTarget &&
+      !readingOptions.contains(event.relatedTarget)
+    )
+      readingOptions.open = false;
+  });
+}
+
 const progress = document.querySelector(".journal-progress");
+if (progress) {
+  progress.removeAttribute("aria-hidden");
+  progress.setAttribute("role", "progressbar");
+  progress.setAttribute("aria-label", t("Reading progress"));
+  progress.setAttribute("aria-valuemin", "0");
+  progress.setAttribute("aria-valuemax", "100");
+}
 const prose = document.querySelector(".journal-prose");
 const tools = document.querySelector(".journal-reading-tools");
+const readingEnd =
+  document.querySelector(".journal-source-list") ||
+  document.querySelector(".journal-map") ||
+  prose;
+const rail = document.querySelector(".journal-reading-rail");
+const readouts = [];
+function readingReadout(host) {
+  const readout = document.createElement("span");
+  readout.className = "journal-reading-percent";
+  readout.setAttribute("aria-hidden", "true");
+  host.append(readout);
+  readouts.push(readout);
+}
+if (rail?.childElementCount) {
+  const heading = document.createElement("div");
+  heading.className = "journal-reading-rail-heading";
+  const label = document.createElement("span");
+  label.textContent = t("On this page");
+  heading.append(label);
+  readingReadout(heading);
+  rail.prepend(heading);
+}
+const mobileSummary = document.querySelector(
+  ".journal-mobile-contents summary",
+);
+if (mobileSummary) readingReadout(mobileSummary);
 if (tools && typeof ResizeObserver !== "undefined") {
   const observer = new ResizeObserver(() => {
     document.body.style.setProperty(
@@ -70,6 +139,7 @@ if (tools && typeof ResizeObserver !== "undefined") {
       `${tools.getBoundingClientRect().height}px`,
     );
     queueReading();
+    updatePassageBounds();
   });
   observer.observe(tools);
 }
@@ -79,6 +149,9 @@ const sections = sectionLinks
   .map((link) => ({
     link,
     target: document.getElementById(link.hash.slice(1)),
+    mobileLink: document.querySelector(
+      `.journal-mobile-contents a[href="${link.getAttribute("href")}"]`,
+    ),
   }))
   .filter(({ target }) => target);
 let queued = false;
@@ -87,25 +160,57 @@ function updateReading() {
   queued = false;
   if (!prose || !progress) return;
   const toolbarHeight = tools?.getBoundingClientRect().height || 0;
+  const readingLine = toolbarHeight + Math.min(100, innerHeight * 0.15);
   const rect = prose.getBoundingClientRect();
-  const range = Math.max(1, rect.height - innerHeight * 0.45);
-  progress.style.transform = `scaleX(${Math.max(0, Math.min(1, (innerHeight * 0.2 - rect.top) / range))})`;
+  const end = readingEnd.getBoundingClientRect().bottom;
+  const range = Math.max(1, end - rect.top - (innerHeight - readingLine));
+  const completion = Math.max(0, Math.min(1, (readingLine - rect.top) / range));
+  progress.style.transform = `scaleX(${completion})`;
+  const completedPercent = String(Math.round(completion * 100));
+  if (progress.getAttribute("aria-valuenow") !== completedPercent)
+    progress.setAttribute("aria-valuenow", completedPercent);
+  const percentage = `${completedPercent}%`;
+  readouts.forEach((readout) => {
+    if (readout.textContent !== percentage) readout.textContent = percentage;
+  });
   tools?.classList.toggle(
     "is-reading",
     !!storyHead && storyHead.getBoundingClientRect().bottom <= toolbarHeight,
   );
-  const readingLine = toolbarHeight + Math.min(100, innerHeight * 0.15);
   let current;
-  for (const section of sections) {
-    if (section.target.getBoundingClientRect().top <= readingLine)
-      current = section;
+  const positions = sections.map((section) => ({
+    ...section,
+    top: section.target.getBoundingClientRect().top,
+  }));
+  for (const [index, section] of positions.entries()) {
+    if (section.top <= readingLine) current = sections[index];
+    const nextTop = positions[index + 1]?.top ?? end;
+    const sectionProgress = Math.max(
+      0,
+      Math.min(
+        1,
+        (readingLine - section.top) / Math.max(1, nextTop - section.top),
+      ),
+    );
+    section.link.style.setProperty("--section-progress", sectionProgress);
+    section.link.classList.toggle("is-passed", sectionProgress === 1);
   }
   if (current !== activeSection) {
     activeSection = current;
-    sections.forEach(({ link }) => {
-      if (link === current?.link) link.setAttribute("aria-current", "location");
-      else link.removeAttribute("aria-current");
+    sections.forEach(({ link, mobileLink }) => {
+      for (const anchor of [link, mobileLink].filter(Boolean)) {
+        if (link === current?.link)
+          anchor.setAttribute("aria-current", "location");
+        else anchor.removeAttribute("aria-current");
+      }
     });
+    if (current && rail && rail.scrollHeight > rail.clientHeight) {
+      const linkRect = current.link.getBoundingClientRect();
+      const railRect = rail.getBoundingClientRect();
+      if (linkRect.top < railRect.top || linkRect.bottom > railRect.bottom)
+        rail.scrollTop +=
+          linkRect.top - railRect.top - rail.clientHeight * 0.35;
+    }
   }
 }
 function queueReading() {
@@ -119,6 +224,40 @@ addEventListener("resize", queueReading);
 addEventListener("pageshow", queueReading);
 document.fonts?.ready.then(queueReading);
 updateReading();
+
+// Every block intersecting the reading area stays bright, including tall figures.
+// Only opacity changes, so motion cannot change the measured passage geometry.
+let passageObserver;
+let passageInset;
+function updatePassageBounds() {
+  if (!prose || typeof IntersectionObserver === "undefined") return;
+  const topEdge = Math.ceil((tools?.getBoundingClientRect().height || 0) + 24);
+  if (passageInset === topEdge) return;
+  passageInset = topEdge;
+  passageObserver?.disconnect();
+  passageObserver = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        const above = entry.boundingClientRect.bottom <= topEdge;
+        entry.target.dataset.readerPosition = entry.isIntersecting
+          ? "visible"
+          : above
+            ? "past"
+            : "ahead";
+      }
+    },
+    { rootMargin: `-${topEdge}px 0px -40px 0px`, threshold: 0 },
+  );
+  for (const block of prose.children) passageObserver.observe(block);
+}
+updatePassageBounds();
+if (prose) {
+  const resizeObserver =
+    typeof ResizeObserver !== "undefined"
+      ? new ResizeObserver(queueReading)
+      : null;
+  resizeObserver?.observe(document.querySelector(".journal-story") || prose);
+}
 document
   .querySelector("[data-reading-focus]")
   ?.addEventListener("click", (event) => {
@@ -194,7 +333,11 @@ if (
   ) {
     if (language === "de") from.searchParams.set("lang", "de");
     else from.searchParams.delete("lang");
-    back.href = from.pathname + from.search;
+    const destination = from.pathname + from.search + back.hash;
+    for (const link of document.querySelectorAll(
+      "[data-back-to-journal], .journal-return",
+    ))
+      link.href = destination;
     back.lastChild.textContent = " " + t("Results");
     back.setAttribute("aria-label", t("Back to Journal results"));
   }

@@ -38,21 +38,108 @@ export function chartAndAnalysis(symbol, language = "en") {
 export function editionList(
   articles,
   authorName,
-  { lead = true, signedIn = false, returnTo, language = "en" } = {},
+  {
+    lead = true,
+    signedIn = false,
+    workspace = false,
+    returnTo,
+    language = "en",
+  } = {},
 ) {
   const t = (value) => journalText(language, value);
-  const journalTopics = journalTopicsFor(language);
   if (!articles.length)
     return `<p class="journal-index-empty">${t("No published editions yet.")}</p>`;
-  return `<div class="edition-list">${articles
-    .map((a, index) => {
-      const author = a.author || authorName;
-      const card = `<a class="journal-entry-row journal-public-card${lead && index === 0 ? " edition-lead" : ""}" href="${esc(editionPath(a.slug, null, returnTo, language))}"><div class="journal-entry-copy"><div class="journal-entry-meta">${a.categories?.length ? `<span class="journal-entry-category">${a.categories.map((k) => esc(journalTopics[k])).join(" · ")}</span>` : ""}${a.publishedAt != null ? `<time datetime="${new Date(a.publishedAt).toISOString()}">${editionDate(a.publishedAt, language)}</time>` : ""}${author ? `<span>${esc(author)}</span>` : ""}${a.revision != null ? `<span>${t("Edition")} ${esc(a.revision)}${a.minutes ? ` · ${esc(a.minutes)} ${t("min read")}` : ""}</span>` : ""}</div><h2>${esc(a.title)}</h2>${a.excerpt ? `<p>${esc(a.excerpt)}</p>` : ""}<div class="edition-assets">${assetMarks(a, language)}</div></div><span class="journal-entry-arrow" aria-hidden="true">${icon("arrow")}</span></a>`;
-      return signedIn
-        ? `<div class="journal-archive-entry">${card}<nav class="journal-entry-actions" aria-label="${esc(a.symbol)} workspace"><strong>${esc(a.symbol)}</strong>${chartAndAnalysis(a.symbol, language)}</nav></div>`
-        : card;
+
+  const topics = journalTopicsFor(language);
+  const shortDate = new Intl.DateTimeFormat(
+    language === "de" ? "de-DE" : "en-GB",
+    {
+      day: "2-digit",
+      month: "short",
+      timeZone: "UTC",
+    },
+  );
+  const entries = articles.map((article) => {
+    const id = "edition-" + article.slug;
+    const archive = returnTo || (workspace ? "#/journal" : "/journal");
+    let backTo;
+    if (workspace) {
+      const queryAt = archive.indexOf("?");
+      const path = queryAt < 0 ? archive : archive.slice(0, queryAt);
+      const query = new URLSearchParams(
+        queryAt < 0 ? "" : archive.slice(queryAt + 1),
+      );
+      query.set("entry", article.slug);
+      backTo = path + "?" + query;
+    } else backTo = archive.split("#")[0] + "#" + encodeURIComponent(id);
+    return {
+      article,
+      id,
+      href: editionPath(
+        article.slug,
+        null,
+        returnTo || workspace ? backTo : undefined,
+        language,
+      ),
+      date: article.publishedAt == null ? null : new Date(article.publishedAt),
+    };
+  });
+
+  const index =
+    entries.length > 1
+      ? `<nav class="edition-index" data-edition-index aria-label="${t("Edition index")}">
+        <h2>${t("Edition index")}</h2>
+        <div class="edition-index-links">${entries
+          .map(({ article, id, href, date }) => {
+            const label = [
+              date && editionDate(date, language),
+              article.symbol,
+              article.title,
+            ]
+              .filter(Boolean)
+              .join(" · ");
+            return `<a href="${esc(workspace ? href : "#" + id)}" data-edition-jump aria-label="${esc(label)}" title="${esc(article.title)}">
+            <span class="edition-index-tick" aria-hidden="true"></span>
+            <span class="edition-index-meta"><span>${date ? shortDate.format(date) : t("Edition")}</span><b>${esc(article.symbol)}</b></span>
+            <span class="edition-index-title">${esc(article.title)}</span>
+          </a>`;
+          })
+          .join("")}</div>
+      </nav>`
+      : "";
+
+  const stops = entries
+    .map(({ article: a, id, date, href }, i) => {
+      const categories = (a.categories || [])
+        .map((key) => topics[key])
+        .filter(Boolean);
+      const details = [
+        a.author || authorName,
+        a.revision != null && `${t("Edition")} ${a.revision}`,
+        a.minutes && `${a.minutes} ${t("min read")}`,
+      ].filter(Boolean);
+      return `<li class="edition-stop" id="${esc(id)}" data-edition-stop>
+      <div class="edition-story">
+        <a class="journal-entry-row journal-public-card${lead && i === 0 ? " edition-lead" : ""}" href="${esc(href)}">
+          <div class="journal-entry-copy">
+            <div class="edition-dateline">
+              ${date ? `<time datetime="${date.toISOString()}">${editionDate(date, language)}</time>` : ""}
+              ${categories.length ? `<span>${esc(categories.join(" · "))}</span>` : ""}
+            </div>
+            <h2>${esc(a.title)}</h2>
+            ${a.excerpt ? `<p>${esc(a.excerpt)}</p>` : ""}
+            <div class="edition-colophon"><div class="edition-assets">${assetMarks(a, language)}</div>
+              <span>${details.map(esc).join(" · ")}</span>
+            </div>
+          </div>
+          <span class="journal-entry-arrow" aria-hidden="true">${icon("arrowUpRight")}</span>
+        </a>
+        ${signedIn ? `<nav class="journal-entry-actions" aria-label="${esc(a.symbol)} ${t("Workspace")}"><strong>${esc(a.symbol)}</strong>${chartAndAnalysis(a.symbol, language)}</nav>` : ""}
+      </div>
+    </li>`;
     })
-    .join("")}</div>`;
+    .join("");
+  return `<div class="edition-timeline">${index}<ol class="edition-list" data-edition-list>${stops}</ol></div>`;
 }
 
 export function bindEditionLogos(root) {

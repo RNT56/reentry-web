@@ -13,8 +13,10 @@ import { assetRoute, workspaceURL } from "../../app/router.js";
 import { action } from "../intelligence/shared.js";
 
 import { editionPath, bindEditionLogos } from "./edition-list.js";
+import { installEditionTimeline } from "./timeline.js";
 export function mountJournal(root, { model, params, go, ready }) {
   const controller = new AbortController();
+  let destroyTimeline = () => {};
   const language = journalLanguage(
     params.get("lang") || preferredJournalLanguage(),
   );
@@ -23,8 +25,10 @@ export function mountJournal(root, { model, params, go, ready }) {
   const t = (value) => journalText(language, value);
   const read = (url) =>
     request(url, "GET", undefined, { signal: controller.signal });
-  const heading = `<header class="workspace-heading"><h1>Journal</h1><nav class="workspace-tools" aria-label="${t("Journal tools")}"><a class="link" href="/journal${language === "de" ? "?lang=de" : ""}">${t("Public journal")} ${icon("arrow")}</a>${model.currentUser.author ? `<a class="secondary small-button" href="#/studio">${t("Open Studio")}</a>` : ""}</nav></header>`;
+  const workspaceTools = `<nav class="workspace-tools" aria-label="${t("Journal tools")}"><a class="link" href="/journal${language === "de" ? "?lang=de" : ""}">${t("Public journal")} ${icon("arrow")}</a>${model.currentUser.author ? `<a class="secondary small-button" href="#/studio">${t("Open Studio")}</a>` : ""}</nav>`;
+  const heading = `<header class="workspace-heading"><h1>Journal</h1>${workspaceTools}</header>`;
   async function load() {
+    destroyTimeline();
     root.setAttribute("aria-busy", "true");
     root.innerHTML =
       heading + `<p class="small" role="status">${t("Loading editions…")}</p>`;
@@ -40,10 +44,12 @@ export function mountJournal(root, { model, params, go, ready }) {
             }),
         );
         if (controller.signal.aborted) return;
+        const tools = `<div class="journal-workspace-tools">${languageSwitch(language, (lang) => workspaceURL("journal", { ...Object.fromEntries(params), lang }))}${workspaceTools}</div>`;
         root.innerHTML =
-          heading + archiveView(data, { signedIn: true, workspace: true });
+          tools + archiveView(data, { signedIn: true, workspace: true });
         bindArchive(root, go);
         bindEditionLogos(root);
+        destroyTimeline = installEditionTimeline(root);
       } else {
         const a = await read(
           "/api/public/journal/" +
@@ -90,6 +96,18 @@ export function mountJournal(root, { model, params, go, ready }) {
           });
       }
       ready();
+      if (!slug && params.has("entry")) {
+        const entry = root.ownerDocument.getElementById(
+          "edition-" + params.get("entry"),
+        );
+        requestAnimationFrame(() => {
+          if (controller.signal.aborted || !entry?.isConnected) return;
+          entry
+            .querySelector(".journal-public-card")
+            ?.focus({ preventScroll: true });
+          entry.scrollIntoView({ block: "start", behavior: "instant" });
+        });
+      }
     } catch (error) {
       if (controller.signal.aborted) return;
       root.innerHTML =
@@ -104,6 +122,7 @@ export function mountJournal(root, { model, params, go, ready }) {
   load();
   return {
     destroy: () => {
+      destroyTimeline();
       controller.abort();
       root.removeAttribute("lang");
     },

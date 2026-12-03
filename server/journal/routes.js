@@ -1,6 +1,7 @@
 import { translatedSources } from "../../src/domain/journal-translations.js";
 import {
   archiveFilters,
+  JOURNAL_PAGE_SIZE,
   createJournalArchive,
   saveTopics,
   topicsFor,
@@ -842,7 +843,7 @@ export function registerJournalRoutes(
     return browse(
       { ...req.query, lang: languageResponse(req, reply) },
       req.auth,
-      12,
+      JOURNAL_PAGE_SIZE,
     );
   });
   app.get("/api/public/journal/:slug", async (req, reply) => {
@@ -917,14 +918,18 @@ export function registerJournalRoutes(
     const language = languageResponse(req, reply, true);
     if (redirectPreferredLanguage(req, reply, language)) return reply;
     const user = await app.readSession?.(req);
-    const result = browse({ ...req.query, lang: language }, user, 12);
+    const result = browse(
+      { ...req.query, lang: language },
+      user,
+      JOURNAL_PAGE_SIZE,
+    );
     const availableLanguages = [language];
     const alternateLanguage = language === "de" ? "en" : "de";
     try {
       const alternate = browse(
         { ...req.query, lang: alternateLanguage },
         user,
-        12,
+        JOURNAL_PAGE_SIZE,
       );
       if (alternate.total) availableLanguages.push(alternateLanguage);
     } catch (error) {
@@ -1014,6 +1019,7 @@ export function registerJournalRoutes(
         preserveLanguagePreference: language !== article.language,
         signedIn: !!user,
         related: archive.related(article),
+        ...archive.readingPosition(article),
         returnTo: req.query.from,
       }),
     );

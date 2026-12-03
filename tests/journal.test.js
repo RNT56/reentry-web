@@ -6,6 +6,10 @@ import {
   preferredJournalLanguage,
   rememberJournalLanguage,
 } from "../src/features/journal/language.js";
+import {
+  archiveView,
+  journalReturnURL,
+} from "../src/features/journal/archive-view.js";
 import { formatArticle } from "../src/domain/article-format.js";
 
 const branch = {
@@ -82,6 +86,49 @@ test("the cover leads with one published essay and links every title to its edit
   assert.doesNotMatch(empty, /edition-lead|Coming next/);
 });
 
+test("timeline jumps mirror the results and preserve the workspace return route", () => {
+  const articles = [article, { ...article, slug: "older", publishedAt: 0 }];
+  const archive = {
+    articles,
+    total: 2,
+    filters: { q: "thesis", sort: "relevance", lang: "de" },
+  };
+  const page = archiveView(archive);
+  assert.match(page, /<h2>Suchergebnisse<\/h2>/);
+  assert.deepEqual(
+    [...page.matchAll(/href="#([^"]+)" data-edition-jump/g)].map(
+      (match) => match[1],
+    ),
+    [...page.matchAll(/id="([^"]+)" data-edition-stop/g)].map(
+      (match) => match[1],
+    ),
+  );
+  assert.equal((page.match(/data-edition-jump/g) || []).length, 2);
+  assert.doesNotMatch(page, /Zuletzt veröffentlicht/);
+
+  const workspace = archiveView(archive, { workspace: true, signedIn: true });
+  const jumps = [...workspace.matchAll(/href="([^"]+)" data-edition-jump/g)];
+  assert.deepEqual(
+    jumps.map(([, href], index) => {
+      const target = new URL(
+        href.replaceAll("&amp;", "&"),
+        "https://example.com",
+      );
+      assert.equal(
+        target.searchParams.get("from"),
+        "#/journal?q=thesis&lang=de&entry=" + articles[index].slug,
+      );
+      assert.equal(target.searchParams.get("lang"), "de");
+      return target.pathname;
+    }),
+    ["/journal/a-thesis", "/journal/older"],
+  );
+  assert.doesNotMatch(
+    archiveView({ ...archive, articles: [article], total: 1 }),
+    /data-edition-index/,
+  );
+});
+
 test("the publication premise uses the opening prose and ends on a word boundary", () => {
   const lead = "A dated observation supplies the missing evidence.";
   assert.equal(
@@ -126,7 +173,7 @@ test("filtered archives retain their query through a server-rendered edition and
   const reader = publicDocument({ article, authorName: "RNT", returnTo });
   assert.match(
     reader,
-    /data-back-to-journal href="\/journal\?q=execution&amp;symbol=INTC&amp;category=semiconductors&amp;sort=oldest&amp;page=2"/,
+    /data-back-to-journal href="\/journal\?q=execution&amp;symbol=INTC&amp;category=semiconductors&amp;sort=oldest&amp;page=2#edition-a-thesis"/,
   );
   const unsafe = publicDocument({
     article,
@@ -333,4 +380,91 @@ test("links within German prose keep the language, edition and passage without b
   const { html } = formatArticle(body, { language: "de" });
   assert.match(html, /href="\/journal\/frueher\?v=3&amp;lang=de#passage-2"/);
   assert.match(html, /href="\/journal\/frueher\?lang=en"/);
+});
+
+test("default article links stay clean and native return links identify their archive entry", () => {
+  const archive = archiveView({ articles: [article], total: 1 });
+  assert.match(archive, /journal-public-card[^>]+href="\/journal\/a-thesis"/);
+  const reader = publicDocument({
+    article,
+    authorName: "RNT",
+    related: [{ ...article, slug: "another-thesis", minutes: 3 }],
+  });
+  assert.match(
+    reader,
+    /data-back-to-journal href="\/journal#edition-a-thesis"/,
+  );
+  assert.match(
+    reader,
+    /class="journal-return" href="\/journal#edition-a-thesis"/,
+  );
+  assert.match(reader, /href="\/journal\/another-thesis"/);
+});
+
+test("archive return locations retain filters and the originating entry across historical and related reading", () => {
+  const filters = {
+    q: "thesis",
+    symbol: "INTC",
+    category: "semiconductors",
+    sort: "oldest",
+    portfolio: true,
+    page: 3,
+    lang: "de",
+  };
+  for (const workspace of [false, true]) {
+    const archive = archiveView(
+      { articles: [article], total: 1, filters },
+      { workspace, signedIn: true },
+    );
+    const href = archive
+      .match(/journal-public-card[^>]+href="([^"]+)"/)[1]
+      .replaceAll("&amp;", "&");
+    const destination = new URL(href, "https://example.com");
+    const from = destination.searchParams.get("from");
+    const normalized = journalReturnURL(from, "de");
+    const expected = workspace
+      ? "/#/journal?q=thesis&symbol=INTC&category=semiconductors&sort=oldest&portfolio=1&page=3&lang=de&entry=a-thesis"
+      : "/journal?q=thesis&symbol=INTC&category=semiconductors&sort=oldest&portfolio=1&page=3&lang=de#edition-a-thesis";
+    assert.equal(normalized, expected);
+    const reader = publicDocument({
+      article: { ...article, language: "de", revision: 2 },
+      authorName: "RNT",
+      returnTo: from,
+      related: [{ ...article, slug: "outside-the-filter", minutes: 3 }],
+    });
+    const back = reader
+      .match(/data-back-to-journal href="([^"]+)"/)[1]
+      .replaceAll("&amp;", "&");
+    assert.equal(back, expected);
+    const history = reader.match(
+      /<nav class="journal-editions"[\s\S]*?<\/nav>/,
+    )[0];
+    const historicalLink = new URL(
+      history.match(/href="([^"]+)"/)[1].replaceAll("&amp;", "&"),
+      "https://example.com",
+    );
+    assert.equal(historicalLink.searchParams.get("v"), "1");
+    assert.equal(
+      journalReturnURL(historicalLink.searchParams.get("from"), "de"),
+      expected,
+    );
+    const related = reader.match(
+      /<nav class="journal-related"[\s\S]*?<\/nav>/,
+    )[0];
+    const relatedLink = new URL(
+      related.match(/href="([^"]+)"/)[1].replaceAll("&amp;", "&"),
+      "https://example.com",
+    );
+    assert.equal(
+      journalReturnURL(relatedLink.searchParams.get("from"), "de"),
+      expected,
+      "related articles return to the entry originally opened within those filters",
+    );
+  }
+  assert.equal(journalReturnURL("/journal#unrelated-anchor"), "/journal");
+  assert.equal(
+    journalReturnURL("https://example.com/journal#edition-a"),
+    "/journal",
+  );
+  assert.equal(journalReturnURL("//example.com/journal#edition-a"), "/journal");
 });

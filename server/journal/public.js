@@ -1,3 +1,4 @@
+import { earlierReading, chronologicalContext } from "./continuation.js";
 import {
   journalLanguage,
   journalText,
@@ -43,6 +44,23 @@ export const stateLabels = {
   invalidated: "Invalidated",
   review: "Horizon elapsed",
 };
+function readerToolbar(t, title, backTo, preview) {
+  return `<div class="journal-reading-tools" role="group" aria-label="${t("Reading controls")}">
+    <a class="journal-back" data-back-to-journal href="${esc(backTo)}">${icon("arrowLeft")} Journal</a>
+    <span class="journal-reading-title" data-reading-title aria-hidden="true">${esc(title)}</span>
+    <div data-reading-actions hidden>
+      <details class="journal-reading-options" data-reading-options>
+        <summary>${icon("sliders")} <span>${t("Reading settings")}</span></summary>
+        <div class="journal-reading-options-panel">
+          <button type="button" data-reading-focus aria-pressed="false" aria-label="${t("Enable focused reading")}">${t("Focus")}</button>
+          <button type="button" data-reading-motion aria-pressed="false" title="${t("Reduce reading animations")}">${t("Reduce motion")}</button>
+        </div>
+      </details>
+      ${preview ? "" : `<button type="button" data-reading-share aria-label="${t("Share article")}">${t("Share")} ${icon("arrow")}</button>`}
+    </div>
+  </div>`;
+}
+
 export function publicDocument({
   articles = [],
   article,
@@ -54,6 +72,8 @@ export function publicDocument({
   archive,
   signedIn = false,
   related = [],
+  earlier,
+  archivePage = 1,
   returnTo,
   language: selectedLanguage,
   readingError,
@@ -67,7 +87,8 @@ export function publicDocument({
   const date = (value) => editionDate(value, language);
   const backTo = returnTo
     ? journalReturnURL(returnTo, language)
-    : archiveURL({ lang: language });
+    : archiveURL({ lang: language, page: archivePage }) +
+      (article ? "#" + encodeURIComponent("edition-" + article.slug) : "");
   const category = archive?.filters?.category;
   const title = readingError
     ? `${t(readingError.title)} · Reentry Journal`
@@ -87,6 +108,11 @@ export function publicDocument({
     description = t(readingError.message);
     content = `<section class="journal-no-matches" role="alert"><h1>${t(readingError.title)}</h1><p>${t(readingError.message)}</p>${readingError.englishURL ? `<p><a href="${esc(readingError.englishURL)}">${t("Read this edition in English")} ${icon("arrowRight")}</a></p>` : ""}<a href="${esc(archiveURL({ lang: language }))}">${t("Back to the journal")} ${icon("arrowRight")}</a></section>`;
   } else if (article) {
+    const continuation =
+      !preview && chronologicalContext(returnTo) ? earlier : undefined;
+    const otherReading = continuation
+      ? related.filter((item) => item.slug !== continuation.slug)
+      : related;
     formatted = formatArticle(article.body, { language });
     description = formatted.excerpt || description;
     const sections = formatted.sections.map((s) => ({ ...s, label: s.text }));
@@ -170,7 +196,7 @@ export function publicDocument({
         return `<a href="${esc(href)}" hreflang="${selected}" ${edition.revision === article.revision ? 'aria-current="page"' : ""}>${String(edition.revision).padStart(2, "0")}<time>${date(edition.published_at)}</time>${selected !== language ? '<small lang="en">English</small>' : ""}</a>`;
       })
       .join("");
-    content = `<div class="journal-reading-tools" role="group" aria-label="${t("Reading controls")}"><a class="journal-back" data-back-to-journal href="${esc(backTo)}">${icon("arrowLeft")} Journal</a><span class="journal-reading-title" data-reading-title aria-hidden="true">${esc(article.title)}</span><div><button type="button" data-reading-focus aria-pressed="false" aria-label="${t("Enable focused reading")}">${t("Focus")}</button>${preview ? "" : `<button type="button" data-reading-share aria-label="${t("Share article")}">${t("Share")} ${icon("arrow")}</button>`}<button type="button" data-reading-motion aria-pressed="false" title="${t("Reduce reading animations")}">${t("Reduce motion")}</button></div></div><article class="journal-story"><header class="journal-story-head"><div class="journal-story-meta">${assetMarks(article, language)}<span>${!preview && article.author === authorName ? `<a href="/journal/about${language === "de" ? "?lang=de" : ""}#author">${esc(article.author)}</a>` : esc(article.author)}</span><time datetime="${new Date(article.publishedAt).toISOString()}">${date(article.publishedAt)}</time><span>${minutes} min</span></div>${categoryLinks}<h1>${esc(article.title)}</h1>${signedIn && !preview ? assetReadingLinks(article) : ""}<div class="journal-story-rule"><span>${preview ? t("Private draft preview") : t("Edition") + " " + article.revision}</span><span>${article.scenario.branches.length ? `${article.scenario.branches.length} ${t(article.scenario.branches.length === 1 ? "scenario" : "scenarios")}` : ""}</span></div></header><div class="journal-reading-layout"><nav class="journal-reading-rail" aria-label="${t("Article sections")}">${contents}</nav>${contents ? `<details class="journal-mobile-contents"><summary>${t("On this page")} ${icon("chevron")}</summary><nav aria-label="${t("Jump to a section")}">${contents}</nav></details>` : ""}<div class="journal-prose" data-motion-static id="article-prose" tabindex="-1">${prose}</div></div>${article.scenario.branches.length ? `<section class="journal-map" id="scenario-map"><div class="journal-section-heading"><h2>${t("The scenario map")}</h2><span>${article.scenario.branches.length.toString().padStart(2, "0")}</span></div><div class="journal-scenarios">${article.scenario.branches.map(branch).join("")}</div></section>` : ""}${article.sources.length ? `<section class="journal-source-list" id="article-sources"><div class="journal-section-heading"><h2>${t("Sources")}</h2><span>${article.sources.length.toString().padStart(2, "0")}</span></div>${article.sources.map((s, i) => `<a href="${external(s.url)}" target="_blank" rel="noopener noreferrer"><span>${String(i + 1).padStart(2, "0")}</span><b>${esc(s.title)}</b><span>${icon("arrow")}</span></a>`).join("")}</section>` : ""}${preview ? "" : `<nav class="journal-editions" aria-label="${t("Published editions")}"><span>${t("Editions")}</span>${editionLinks}</nav>`}${preview ? "" : relatedReading(related, { language, returnTo: returnTo ? backTo.replace(/^\/#/, "#") : undefined })}<a class="journal-return" href="${esc(backTo)}"><span>${language === "de" ? "Mehr von" : "More from"} ${esc(authorName)}</span><b>${t("Back to the journal")} ${icon("arrow")}</b></a></article>`;
+    content = `${readerToolbar(t, article.title, backTo, preview)}<article class="journal-story"><header class="journal-story-head"><div class="journal-story-meta">${assetMarks(article, language)}<span>${!preview && article.author === authorName ? `<a href="/journal/about${language === "de" ? "?lang=de" : ""}#author">${esc(article.author)}</a>` : esc(article.author)}</span><time datetime="${new Date(article.publishedAt).toISOString()}">${date(article.publishedAt)}</time><span>${minutes} min</span></div>${categoryLinks}<h1>${esc(article.title)}</h1>${signedIn && !preview ? assetReadingLinks(article) : ""}<div class="journal-story-rule"><span>${preview ? t("Private draft preview") : t("Edition") + " " + article.revision}</span><span>${article.scenario.branches.length ? `${article.scenario.branches.length} ${t(article.scenario.branches.length === 1 ? "scenario" : "scenarios")}` : ""}</span></div></header><div class="journal-reading-layout"><nav class="journal-reading-rail" aria-label="${t("Article sections")}">${contents}</nav>${contents ? `<details class="journal-mobile-contents"><summary>${t("On this page")} ${icon("chevron")}</summary><nav aria-label="${t("Jump to a section")}">${contents}</nav></details>` : ""}<div class="journal-prose" data-motion-static id="article-prose" tabindex="-1">${prose}</div></div>${article.scenario.branches.length ? `<section class="journal-map" id="scenario-map"><div class="journal-section-heading"><h2>${t("The scenario map")}</h2><span>${article.scenario.branches.length.toString().padStart(2, "0")}</span></div><div class="journal-scenarios">${article.scenario.branches.map(branch).join("")}</div></section>` : ""}${article.sources.length ? `<section class="journal-source-list" id="article-sources"><div class="journal-section-heading"><h2>${t("Sources")}</h2><span>${article.sources.length.toString().padStart(2, "0")}</span></div>${article.sources.map((s, i) => `<a href="${external(s.url)}" target="_blank" rel="noopener noreferrer"><span>${String(i + 1).padStart(2, "0")}</span><b>${esc(s.title)}</b><span>${icon("arrow")}</span></a>`).join("")}</section>` : ""}${preview ? "" : `<nav class="journal-editions" aria-label="${t("Published editions")}"><span>${t("Editions")}</span>${editionLinks}</nav>`}${preview ? "" : earlierReading(continuation, language)}${preview ? "" : relatedReading(otherReading, { language, returnTo: !returnTo ? undefined : backTo.replace(/^\/#/, "#") })}<a class="journal-return" href="${esc(backTo)}"><span>${language === "de" ? "Mehr von" : "More from"} ${esc(authorName)}</span><b>${t("Back to the journal")} ${icon("arrow")}</b></a></article>`;
   } else {
     content = archiveView(
       archive || { articles, authorName, total: articles.length },

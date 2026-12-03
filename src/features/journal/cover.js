@@ -4,6 +4,7 @@ import { bindArchive } from "./archive-view.js";
 import { bindEditionLogos } from "./edition-list.js";
 import { installReadingMotion } from "./reading-motion.js";
 import { installTooltips } from "../../shared/tooltips.js";
+import { installEditionTimeline } from "./timeline.js";
 
 if (
   !document.body.classList.contains("journal-preview") &&
@@ -19,3 +20,4 @@ installReadingMotion();
 installTooltips();
 
 bindArchive(document);
+installEditionTimeline(document);

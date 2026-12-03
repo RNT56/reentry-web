@@ -1,3 +1,5 @@
+@import "./journal-timeline.css";
+
 /* Journal discovery and authoring share the same reading and action hierarchy. */
 .journal-library-top .journal-cover {
   padding: 28px 0 24px;

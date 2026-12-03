@@ -12,6 +12,8 @@ import { journalTopicsFor } from "../../src/features/journal/language.js";
 import { articleAssets } from "./assets.js";
 import { fail, integer, symbol, text } from "../platform/util.js";
 
+export const JOURNAL_PAGE_SIZE = 12;
+
 export function validateTopics(value) {
   if (
     !Array.isArray(value) ||
@@ -198,7 +200,7 @@ export function createJournalArchive(db) {
     cards(language = "en") {
       return entries(language).map(({ card }) => card);
     },
-    search(filters, { holdings, pageSize = 12 } = {}) {
+    search(filters, { holdings, pageSize = JOURNAL_PAGE_SIZE } = {}) {
       const terms = [...new Set(words(filters.q))];
       const facets = {},
         matches = [];
@@ -254,6 +256,19 @@ export function createJournalArchive(db) {
       return [
         ...new Set(entries(language).flatMap(({ card }) => card.categories)),
       ].sort();
+    },
+    readingPosition(article) {
+      const published = entries(article.language);
+      const index = published.findIndex(
+        ({ card }) => card.slug === article.slug,
+      );
+      const current =
+        article.currentRevision == null ||
+        article.revision === article.currentRevision;
+      return {
+        archivePage: index < 0 ? 1 : Math.floor(index / JOURNAL_PAGE_SIZE) + 1,
+        earlier: index >= 0 && current ? published[index + 1]?.card : undefined,
+      };
     },
     related(article) {
       const symbols = new Set(article.assets.map((a) => a.symbol));

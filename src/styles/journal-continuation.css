@@ -1,0 +1,49 @@
+.journal-continuation {
+  padding-block: clamp(24px, 4vw, 48px);
+  border-top: 1px solid var(--journal-rule);
+}
+.journal-continuation > a {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px 24px;
+  color: var(--ink);
+}
+.journal-continuation-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  color: var(--ink-muted);
+  font-size: var(--type-detail);
+}
+.journal-continuation-meta > span {
+  color: var(--archive-copper, var(--accent-ink, #bbec91));
+}
+.journal-continuation-title {
+  font:
+    400 clamp(27px, 3.2vw, 45px) / 1.15 Charter,
+    "Bitstream Charter",
+    Georgia,
+    serif;
+  letter-spacing: -0.035em;
+  max-width: 32ch;
+  overflow-wrap: anywhere;
+}
+.journal-continuation-arrow {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--journal-rule);
+  border-radius: 50%;
+}
+.journal-continuation-arrow .icon {
+  width: 18px;
+  height: 18px;
+}
+.journal-continuation
+  > a:is(:hover, :focus-visible)
+  .journal-continuation-title {
+  color: var(--archive-copper, var(--accent-ink, #bbec91));
+}
