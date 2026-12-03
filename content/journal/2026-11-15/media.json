@@ -1,0 +1,432 @@
+{
+  "intel-mechanism": {
+    "version": 1,
+    "type": "diagram",
+    "title": "How the recovery reaches a share",
+    "caption": "One conditional chain. Each link needs evidence.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "nodes": [
+      {
+        "label": "Demand holds",
+        "detail": "Customers buy the additional saleable output at acceptable prices.",
+        "tag": "ASSUMPTION"
+      },
+      {
+        "label": "Unit costs improve",
+        "detail": "Better output and utilisation spread manufacturing costs.",
+        "tag": "MECHANISM"
+      },
+      {
+        "label": "The funding gap closes",
+        "detail": "Lower losses and cash after capital expenditure reduce financing pressure.",
+        "tag": "CASH"
+      },
+      {
+        "label": "Earnings per share rise",
+        "detail": "The benefit survives the costs and the diluted share count.",
+        "tag": "OUTCOME"
+      }
+    ]
+  },
+  "intel-evidence": {
+    "version": 1,
+    "type": "chart",
+    "title": "The foundry loss is smaller, but still material",
+    "caption": "Reported segment operating result. Internal segment activity is eliminated in consolidated accounts.",
+    "width": "wide",
+    "sources": [
+      {
+        "title": "Intel Q3 2026 filing · Foundry",
+        "url": "https://www.intc.com/filings-reports/all-sec-filings/content/0000050863-26-000191/intc-20260926.htm"
+      }
+    ],
+    "asOf": "Quarter ended 26 Sep 2026",
+    "basis": "reported",
+    "columns": ["Quarter", "Operating loss"],
+    "rows": [
+      ["Q3 2025", -2.321],
+      ["Q3 2026", -1.853]
+    ],
+    "unit": "USD bn",
+    "chart": "bar",
+    "transform": "raw",
+    "aggregate": "latest"
+  },
+  "intel-valuation": {
+    "version": 1,
+    "type": "table",
+    "title": "The conditional earnings bridge",
+    "caption": "Author assumptions for FY2027. Value = revenue × net margin ÷ diluted shares × multiple. Calculated before rounding; no probabilities assigned.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "columns": ["Model input", "Lower end", "Reference", "Upper end"],
+    "rows": [
+      ["Revenue, USD bn", 64, 67, 70],
+      ["Normalised net margin", "10.0%", "11.0%", "12.0%"],
+      ["Normalised earnings, USD bn", 6.4, 7.37, 8.4],
+      ["Diluted shares, bn", 5.7, 5.7, 5.7],
+      ["EPS, USD", "1.12", "1.29", "1.47"],
+      ["Earnings multiple", "24x", "26x", "28x"],
+      ["Value, USD/share", 27, 34, 41]
+    ],
+    "unit": "",
+    "chart": "line",
+    "transform": "raw",
+    "aggregate": "latest"
+  },
+  "intel-sensitivity": {
+    "version": 1,
+    "type": "chart",
+    "title": "Each margin point changes the value",
+    "caption": "Sensitivity only: USD 67bn revenue, 5.7bn diluted shares and 26x earnings held constant. Horizontal axis: normalised net margin.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "columns": ["Net margin", "Modeled value"],
+    "rows": [
+      ["8%", 24.449122807017545],
+      ["9%", 27.505263157894735],
+      ["10%", 30.56140350877193],
+      ["11%", 33.617543859649125],
+      ["12%", 36.67368421052631],
+      ["13%", 39.72982456140351]
+    ],
+    "unit": "USD/share",
+    "chart": "line",
+    "transform": "raw",
+    "aggregate": "latest"
+  },
+  "intel-risks": {
+    "version": 1,
+    "type": "table",
+    "title": "What would change the decision",
+    "caption": "Author-defined review rules for this scenario.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "columns": [
+      "Assumption",
+      "Evidence to retain it",
+      "If the evidence breaks"
+    ],
+    "rows": [
+      [
+        "Product economics",
+        "DCAI >= USD 7.3bn in the latest review quarter; gross margin >= 40% in both.",
+        "Below 35% gross margin for two quarters invalidates the margin condition."
+      ],
+      [
+        "Manufacturing drag",
+        "Latest quarterly foundry loss < USD 1.5bn.",
+        "Any subsequent quarterly loss > USD 2.5bn invalidates this operating thesis."
+      ],
+      [
+        "Internal funding",
+        "Positive operating cash flow minus gross PP&E purchases across the review pair.",
+        "Negative cash by that definition across the next pair after activation invalidates the cash condition."
+      ],
+      [
+        "Per-share outcome",
+        "FY2027 diluted-share assumption remains 5.7bn.",
+        "A higher projected count requires a new valuation; the operating recovery may still be real."
+      ]
+    ],
+    "unit": "",
+    "chart": "line",
+    "transform": "raw",
+    "aggregate": "latest"
+  },
+  "nvidia-mechanism": {
+    "version": 1,
+    "type": "diagram",
+    "title": "What continuity has to preserve",
+    "caption": "One conditional chain. Each link needs evidence.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "nodes": [
+      {
+        "label": "Customers keep deploying",
+        "detail": "The platform remains useful through the leadership transition.",
+        "tag": "ASSUMPTION"
+      },
+      {
+        "label": "Economics remain strong",
+        "detail": "Delivery and cost discipline sustain profitable sales.",
+        "tag": "MECHANISM"
+      },
+      {
+        "label": "Customers pay",
+        "detail": "Collections support growth and commitments.",
+        "tag": "CASH"
+      },
+      {
+        "label": "Earnings power endures",
+        "detail": "The organisation establishes a durable earnings base.",
+        "tag": "OUTCOME"
+      }
+    ]
+  },
+  "nvidia-evidence": {
+    "version": 1,
+    "type": "chart",
+    "title": "Sales and cash moved differently",
+    "caption": "Operating cash flow includes working-capital timing. Assess the same two-quarter window when testing conversion.",
+    "width": "wide",
+    "sources": [
+      {
+        "title": "NVIDIA Q2 FY2027 results",
+        "url": "https://investor.nvidia.com/news/press-release-details/2026/NVIDIA-Announces-Financial-Results-for-Second-Quarter-Fiscal-2027/default.aspx"
+      }
+    ],
+    "asOf": "Quarter ended 26 Jul 2026",
+    "basis": "reported",
+    "columns": ["Fiscal quarter", "Revenue", "Operating cash flow"],
+    "rows": [
+      ["Q1 FY2027", 81.615, 50.344],
+      ["Q2 FY2027", 96.221, 24.077]
+    ],
+    "unit": "USD bn",
+    "chart": "bar",
+    "transform": "raw",
+    "aggregate": "latest"
+  },
+  "nvidia-valuation": {
+    "version": 1,
+    "type": "table",
+    "title": "The conditional earnings bridge",
+    "caption": "Author assumptions for FY2028. Value = revenue × net margin ÷ diluted shares × multiple. Calculated before rounding; no probabilities assigned.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "columns": ["Model input", "Lower end", "Reference", "Upper end"],
+    "rows": [
+      ["Revenue, USD bn", 460, 490, 520],
+      ["Normalised net margin", "45.0%", "46.5%", "48.0%"],
+      ["Normalised earnings, USD bn", 207, 227.85, 249.6],
+      ["Diluted shares, bn", 24.2, 24.2, 24.2],
+      ["EPS, USD", "8.55", "9.42", "10.31"],
+      ["Earnings multiple", "24x", "27x", "30x"],
+      ["Value, USD/share", 205, 254, 309]
+    ],
+    "unit": "",
+    "chart": "line",
+    "transform": "raw",
+    "aggregate": "latest"
+  },
+  "nvidia-sensitivity": {
+    "version": 1,
+    "type": "chart",
+    "title": "Same earnings, different market valuation",
+    "caption": "Sensitivity only: USD 490bn revenue, 46.5% net margin and 24.2bn shares held constant. Each point changes only the earnings multiple.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "columns": ["Earnings multiple", "Modeled value"],
+    "rows": [
+      ["20x", 188.30578512396696],
+      ["22x", 207.13636363636365],
+      ["24x", 225.96694214876032],
+      ["27x", 254.21280991735537],
+      ["30x", 282.4586776859504],
+      ["32x", 301.2892561983471]
+    ],
+    "unit": "USD/share",
+    "chart": "bar",
+    "transform": "raw",
+    "aggregate": "latest"
+  },
+  "nvidia-risks": {
+    "version": 1,
+    "type": "table",
+    "title": "Where continuity would fail",
+    "caption": "Author-defined review rules for this scenario.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "columns": [
+      "Assumption",
+      "Evidence to retain it",
+      "If the evidence breaks"
+    ],
+    "rows": [
+      [
+        "Commercial scale",
+        "Revenue >= USD 108bn in both qualifying quarters.",
+        "Revenue < USD 90bn in each of two consecutive quarters invalidates the revenue condition."
+      ],
+      [
+        "Platform economics",
+        "GAAP gross margin >= 72% in both qualifying quarters.",
+        "Below 65% in each of two consecutive quarters invalidates the margin condition."
+      ],
+      [
+        "Cash discipline",
+        "Combined operating cash flow / revenue >= 40%.",
+        "Below 25% across a subsequent two-quarter window after activation invalidates the cash condition."
+      ],
+      [
+        "Production execution",
+        "Two named cloud customers confirm production use after the cutoff.",
+        "A company-confirmed platform-wide shipment suspension lasting > 90 days invalidates execution."
+      ]
+    ],
+    "unit": "",
+    "chart": "line",
+    "transform": "raw",
+    "aggregate": "latest"
+  },
+  "amd-mechanism": {
+    "version": 1,
+    "type": "diagram",
+    "title": "Scale has to reach earnings per share",
+    "caption": "One conditional chain. Each link needs evidence.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "nodes": [
+      {
+        "label": "Production becomes repeat business",
+        "detail": "Customers expand deployments on attractive commercial terms.",
+        "tag": "ASSUMPTION"
+      },
+      {
+        "label": "Costs grow more slowly",
+        "detail": "Reusable software and systems improve operating leverage.",
+        "tag": "MECHANISM"
+      },
+      {
+        "label": "Profit outruns dilution",
+        "detail": "Customer incentives and equity issuance are included.",
+        "tag": "SHARE COUNT"
+      },
+      {
+        "label": "Each share earns more",
+        "detail": "Cash generation supports a durable earnings base.",
+        "tag": "OUTCOME"
+      }
+    ]
+  },
+  "amd-evidence": {
+    "version": 1,
+    "type": "chart",
+    "title": "Operating profit grew faster than sales",
+    "caption": "Each series starts at 100 in Q3 2025. The raw source table retains USD millions; indexing compares growth, not absolute size.",
+    "width": "wide",
+    "sources": [
+      {
+        "title": "AMD Q3 2026 results",
+        "url": "https://ir.amd.com/news-events/press-releases/detail/1303/amd-reports-third-quarter-2026-financial-results"
+      }
+    ],
+    "asOf": "Quarter ended 26 Sep 2026",
+    "basis": "calculated",
+    "columns": ["Quarter", "Revenue", "GAAP operating income"],
+    "rows": [
+      ["Q3 2025", 9246, 1270],
+      ["Q3 2026", 13377, 2832]
+    ],
+    "unit": "USD million",
+    "chart": "bar",
+    "transform": "index",
+    "aggregate": "latest"
+  },
+  "amd-valuation": {
+    "version": 1,
+    "type": "table",
+    "title": "The conditional earnings bridge",
+    "caption": "Author assumptions for FY2027. Value = revenue × net margin ÷ diluted shares × multiple. Calculated before rounding; no probabilities assigned.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "columns": ["Model input", "Lower end", "Reference", "Upper end"],
+    "rows": [
+      ["Revenue, USD bn", 80, 88, 96],
+      ["Normalised net margin", "25.0%", "26.5%", "28.0%"],
+      ["Normalised earnings, USD bn", 20, 23.32, 26.88],
+      ["Diluted shares, bn", 1.85, 1.85, 1.85],
+      ["EPS, USD", "10.81", "12.61", "14.53"],
+      ["Earnings multiple", "28x", "30x", "32x"],
+      ["Value, USD/share", 303, 378, 465]
+    ],
+    "unit": "",
+    "chart": "line",
+    "transform": "raw",
+    "aggregate": "latest"
+  },
+  "amd-sensitivity": {
+    "version": 1,
+    "type": "chart",
+    "title": "The same profit belongs to more shares",
+    "caption": "Sensitivity only: USD 23.32bn annual earnings and a 30x multiple held constant. Share counts are illustrative, not a warrant-vesting forecast.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "columns": ["Diluted shares, bn", "Modeled value"],
+    "rows": [
+      ["1.65", 424.00000000000006],
+      ["1.85", 378.16216216216213],
+      ["2.05", 341.26829268292687],
+      ["2.20", 318]
+    ],
+    "unit": "USD/share",
+    "chart": "bar",
+    "transform": "raw",
+    "aggregate": "latest"
+  },
+  "amd-risks": {
+    "version": 1,
+    "type": "table",
+    "title": "Where the per-share case would fail",
+    "caption": "Author-defined review rules for this scenario.",
+    "width": "wide",
+    "sources": [],
+    "asOf": "15 Nov 2026",
+    "basis": "scenario",
+    "columns": [
+      "Assumption",
+      "Evidence to retain it",
+      "If the evidence breaks"
+    ],
+    "rows": [
+      [
+        "Profitable demand",
+        "Data Center >= USD 12bn and GAAP operating margin >= 25% in both quarters.",
+        "Two quarters below USD 10bn Data Center revenue, or below 20% operating margin, invalidate the operating case."
+      ],
+      [
+        "Controlled dilution",
+        "Diluted weighted-average shares <= 1.85bn in each review quarter.",
+        "Revise above the 1.85bn model assumption; above 2.05bn in either review quarter invalidates this version."
+      ],
+      [
+        "Cash conversion",
+        "Combined operating cash flow / revenue >= 20%.",
+        "Below 10% across a subsequent two-quarter window after activation invalidates the cash condition."
+      ],
+      [
+        "Repeatable deployment",
+        "Two named customers confirm Helios production use after the cutoff.",
+        "A qualifying cancellation leaving fewer than two confirmed deployments invalidates the customer condition."
+      ]
+    ],
+    "unit": "",
+    "chart": "line",
+    "transform": "raw",
+    "aggregate": "latest"
+  }
+}

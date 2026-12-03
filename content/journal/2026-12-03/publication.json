@@ -1,0 +1,100 @@
+{
+  "publishedAt": "2026-12-03T09:48:39.890Z",
+  "marketClose": "2026-12-02",
+  "archive": {
+    "de": "https://reentry.xn--pav-dma.tech/journal?lang=de",
+    "en": "https://reentry.xn--pav-dma.tech/journal?lang=en"
+  },
+  "articles": {
+    "amd": {
+      "title": {
+        "de": "AMDs KI-Boom muss sich in Mittelzuflüssen bewähren",
+        "en": "AMD’s AI boom faces a cash conversion test"
+      },
+      "symbol": "AMD",
+      "slug": "amd-s-ai-boom-faces-a-cash-conversion-test-ae9171b5",
+      "de": "https://reentry.xn--pav-dma.tech/journal/amd-s-ai-boom-faces-a-cash-conversion-test-ae9171b5?lang=de",
+      "en": "https://reentry.xn--pav-dma.tech/journal/amd-s-ai-boom-faces-a-cash-conversion-test-ae9171b5?lang=en"
+    },
+    "tesla": {
+      "title": {
+        "de": "Was eine bezahlte Robotaxi-Meile für Tesla erwirtschaften muss",
+        "en": "What a paid robotaxi mile has to earn for Tesla"
+      },
+      "symbol": "TSLA",
+      "slug": "what-a-paid-robotaxi-mile-has-to-earn-for-tesla-3d51b5d7",
+      "de": "https://reentry.xn--pav-dma.tech/journal/what-a-paid-robotaxi-mile-has-to-earn-for-tesla-3d51b5d7?lang=de",
+      "en": "https://reentry.xn--pav-dma.tech/journal/what-a-paid-robotaxi-mile-has-to-earn-for-tesla-3d51b5d7?lang=en"
+    },
+    "spacex": {
+      "title": {
+        "de": "SpaceX steckt den Großteil seiner Investitionsausgaben in KI",
+        "en": "SpaceX is putting most of its capital spending into AI"
+      },
+      "symbol": "SPCX",
+      "slug": "spacex-is-putting-most-of-its-capital-spending-into-ai-fe787dc4",
+      "de": "https://reentry.xn--pav-dma.tech/journal/spacex-is-putting-most-of-its-capital-spending-into-ai-fe787dc4?lang=de",
+      "en": "https://reentry.xn--pav-dma.tech/journal/spacex-is-putting-most-of-its-capital-spending-into-ai-fe787dc4?lang=en"
+    },
+    "dwave": {
+      "title": {
+        "de": "D-Wave braucht Folgeaufträge für ein tragfähiges Quantengeschäft",
+        "en": "D-Wave needs repeat customers to turn quantum orders into a business"
+      },
+      "symbol": "QBTS",
+      "slug": "d-wave-needs-repeat-customers-to-turn-quantum-orders-into-a-business-555130fe",
+      "de": "https://reentry.xn--pav-dma.tech/journal/d-wave-needs-repeat-customers-to-turn-quantum-orders-into-a-business-555130fe?lang=de",
+      "en": "https://reentry.xn--pav-dma.tech/journal/d-wave-needs-repeat-customers-to-turn-quantum-orders-into-a-business-555130fe?lang=en"
+    },
+    "oracle": {
+      "title": {
+        "de": "Oracles KI-Auftragsbestand braucht rechtzeitige Zahlungsmittelüberschüsse",
+        "en": "Oracle’s AI backlog comes with a cash deadline"
+      },
+      "symbol": "ORCL",
+      "slug": "oracle-s-ai-backlog-comes-with-a-cash-deadline-8c44fad8",
+      "de": "https://reentry.xn--pav-dma.tech/journal/oracle-s-ai-backlog-comes-with-a-cash-deadline-8c44fad8?lang=de",
+      "en": "https://reentry.xn--pav-dma.tech/journal/oracle-s-ai-backlog-comes-with-a-cash-deadline-8c44fad8?lang=en"
+    },
+    "workday": {
+      "title": {
+        "de": "Workday gab doppelt so viel für Rückkäufe aus wie es freien Cashflow erwirtschaftete",
+        "en": "Workday spent twice its free cash flow on buybacks"
+      },
+      "symbol": "WDAY",
+      "slug": "workday-spent-twice-its-free-cash-flow-on-buybacks-ee515433",
+      "de": "https://reentry.xn--pav-dma.tech/journal/workday-spent-twice-its-free-cash-flow-on-buybacks-ee515433?lang=de",
+      "en": "https://reentry.xn--pav-dma.tech/journal/workday-spent-twice-its-free-cash-flow-on-buybacks-ee515433?lang=en"
+    },
+    "marvell": {
+      "title": {
+        "de": "Marvell setzt auf Optik, damit aus KI-Wachstum Zahlungsmittel werden",
+        "en": "Marvell is betting on optics to turn AI growth into cash"
+      },
+      "symbol": "MRVL",
+      "slug": "marvell-is-betting-on-optics-to-turn-ai-growth-into-cash-85af6c22",
+      "de": "https://reentry.xn--pav-dma.tech/journal/marvell-is-betting-on-optics-to-turn-ai-growth-into-cash-85af6c22?lang=de",
+      "en": "https://reentry.xn--pav-dma.tech/journal/marvell-is-betting-on-optics-to-turn-ai-growth-into-cash-85af6c22?lang=en"
+    },
+    "aaoi": {
+      "title": {
+        "de": "Applied Optoelectronics muss die Fabriken für seine KI-Aufträge bauen",
+        "en": "Applied Optoelectronics must build the factories behind its AI orders"
+      },
+      "symbol": "AAOI",
+      "slug": "applied-optoelectronics-must-build-the-factories-behind-its-ai-orders-43fb905c",
+      "de": "https://reentry.xn--pav-dma.tech/journal/applied-optoelectronics-must-build-the-factories-behind-its-ai-orders-43fb905c?lang=de",
+      "en": "https://reentry.xn--pav-dma.tech/journal/applied-optoelectronics-must-build-the-factories-behind-its-ai-orders-43fb905c?lang=en"
+    },
+    "overview": {
+      "title": {
+        "de": "Acht Technologieaktien und die Frage, wann aus Wachstum Geld wird",
+        "en": "Eight tech stocks and the wait for cash"
+      },
+      "symbol": "AMD",
+      "slug": "eight-tech-stocks-and-the-wait-for-cash-7a1ea406",
+      "de": "https://reentry.xn--pav-dma.tech/journal/eight-tech-stocks-and-the-wait-for-cash-7a1ea406?lang=de",
+      "en": "https://reentry.xn--pav-dma.tech/journal/eight-tech-stocks-and-the-wait-for-cash-7a1ea406?lang=en"
+    }
+  }
+}

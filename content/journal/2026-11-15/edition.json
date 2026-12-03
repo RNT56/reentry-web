@@ -1,0 +1,303 @@
+{
+  "formatVersion": 1,
+  "author": "RNT",
+  "researchDate": "2026-11-15",
+  "reviewDeadline": "2027-11-15",
+  "timezone": "Europe/Berlin",
+  "status": "private-draft",
+  "editorialRule": "One central thesis and exactly one mapped scenario point per article. Competing theses belong in separate articles.",
+  "valuationBasis": "Normalised net income after operating expenses, stock-based compensation, interest and tax; excludes unusual investment/fair-value gains and other non-recurring items. Not the issuers’ non-GAAP measure.",
+  "quotePolicy": "No current quote or percentage return is asserted. The ranges are conditional valuations, not market-price forecasts.",
+  "articles": [
+    {
+      "order": 1,
+      "bodyFile": "01-intel.md",
+      "symbol": "INTC",
+      "listing": "Nasdaq",
+      "currency": "USD",
+      "slug": "intel-a-recovery-has-to-reach-the-shareholder-2026-11-15",
+      "title": "Intel: Better factories should mean better earnings per share",
+      "branches": [
+        {
+          "title": "Shareholder recovery",
+          "condition": "In reports released after 15 Nov 2026: latest DCAI revenue >= USD 7.3bn; GAAP gross margin >= 40% in two consecutive quarters; latest quarterly foundry operating loss < USD 1.5bn; operating cash flow less gross PP&E purchases > 0 across those same two quarters combined. Reconcile any segment changes before comparison.",
+          "eventKey": "intel-shareholder-recovery-2026-11",
+          "low": 27,
+          "high": 41,
+          "currency": "USD",
+          "horizonDays": 365,
+          "invalidation": "GAAP gross margin < 35% for two consecutive quarters, or a subsequent quarterly foundry operating loss > USD 2.5bn. After activation: operating cash flow less gross PP&E purchases < 0 across the next two quarters combined. A projected diluted share count above 5.7bn requires recalculating value.",
+          "passage": "If Intel maintains quarterly DCAI revenue of at least $7.3 billion, records GAAP gross margin of at least 40% in two consecutive quarters, reduces the latest quarterly foundry operating loss below $1.5 billion and generates positive cash after gross capital expenditure across those two quarters, the recovery should support USD 27 to USD 41 per share by 15 November 2027, provided fiscal 2027 earnings reach $1.12 to $1.47 per share and investors apply the stated 24 to 28 times multiples."
+        }
+      ],
+      "valuation": {
+        "classification": "Illustrative author scenario, not management guidance or a probability forecast",
+        "earningsPeriod": "FY2027",
+        "revenueBillions": [64, 70],
+        "normalisedNetMargin": [0.1, 0.12],
+        "dilutedSharesBillions": 5.7,
+        "earningsMultiple": [24, 28],
+        "formula": "revenueBillions * normalisedNetMargin / dilutedSharesBillions * earningsMultiple",
+        "rounding": "nearest whole USD from unrounded inputs",
+        "epsRange": [1.1228070175438596, 1.4736842105263157],
+        "priceRange": [27, 41]
+      },
+      "sources": [
+        {
+          "title": "Intel, third-quarter 2026 financial results and fourth-quarter outlook",
+          "url": "https://www.intc.com/news-events/press-releases/detail/1786/intel-reports-third-quarter-2026-financial-results"
+        },
+        {
+          "title": "Intel, Form 10-Q for the quarter ended 26 September 2026, segment reporting and management discussion",
+          "url": "https://www.intc.com/filings-reports/all-sec-filings/content/0000050863-26-000191/intc-20260926.htm"
+        },
+        {
+          "title": "Intel, 18A process technology and production status",
+          "url": "https://www.intel.com/content/www/us/en/foundry/process/18a.html"
+        }
+      ],
+      "assets": [
+        {
+          "symbol": "INTC",
+          "name": "Intel Corporation",
+          "exchange": "NASDAQ",
+          "assetType": "EQUITY",
+          "isin": ""
+        }
+      ],
+      "translations": {
+        "de": {
+          "title": "Intel: Bessere Fabriken müssen den Gewinn je Aktie steigern",
+          "bodyFile": "01-intel.de.md",
+          "branches": [
+            {
+              "title": "Erholung für die Aktionäre",
+              "condition": "In nach dem 15. November 2026 veröffentlichten Berichten: jüngster DCAI-Umsatz mindestens 7,3 Mrd. USD; GAAP-Bruttomarge mindestens 40 % in zwei aufeinanderfolgenden Quartalen; jüngster operativer Quartalsverlust der Foundry unter 1,5 Mrd. USD; operativer Cashflow abzüglich Bruttoauszahlungen für Sachanlagen über dieselben beiden Quartale zusammen positiv. Segmentänderungen vor dem Vergleich überleiten.",
+              "invalidation": "GAAP-Bruttomarge unter 35 % in zwei aufeinanderfolgenden Quartalen oder ein späterer operativer Quartalsverlust der Foundry über 2,5 Mrd. USD. Nach Aktivierung: operativer Cashflow abzüglich Bruttoauszahlungen für Sachanlagen über die nächsten beiden Quartale zusammen negativ. Eine erwartete verwässerte Aktienzahl über 5,7 Mrd. verlangt eine Neuberechnung.",
+              "eventKey": "intel-shareholder-recovery-2026-11",
+              "passage": "Wenn Intel den vierteljährlichen DCAI-Umsatz bei mindestens 7,3 Mrd. USD hält, in zwei aufeinanderfolgenden Quartalen eine GAAP-Bruttomarge von mindestens 40 % erzielt, den jüngsten operativen Quartalsverlust der Foundry unter 1,5 Mrd. USD senkt und über diese beiden Quartale einen positiven Zahlungsmittelüberschuss nach Bruttoinvestitionen erwirtschaftet, sollte die Erholung bis zum 15. November 2027 einen Wert von 27 bis 41 USD je Aktie stützen. Voraussetzung sind ein Gewinn von 1,12 bis 1,47 USD je Aktie im Geschäftsjahr 2027 und die genannten Bewertungsmultiplikatoren vom 24- bis zum 28-Fachen."
+            }
+          ],
+          "sources": [
+            {
+              "title": "Intel, Finanzergebnisse des dritten Quartals 2026 und Ausblick auf das vierte Quartal",
+              "url": "https://www.intc.com/news-events/press-releases/detail/1786/intel-reports-third-quarter-2026-financial-results"
+            },
+            {
+              "title": "Intel, Form 10-Q für das am 26. September 2026 beendete Quartal, Segmentberichterstattung und Lagebericht",
+              "url": "https://www.intc.com/filings-reports/all-sec-filings/content/0000050863-26-000191/intc-20260926.htm"
+            },
+            {
+              "title": "Intel, 18A-Prozesstechnologie und Produktionsstatus",
+              "url": "https://www.intel.com/content/www/us/en/foundry/process/18a.html"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "order": 2,
+      "bodyFile": "02-nvidia.md",
+      "symbol": "NVDA",
+      "listing": "Nasdaq",
+      "currency": "USD",
+      "slug": "nvidia-the-platform-has-to-outlast-its-founder-2026-11-15",
+      "title": "NVIDIA: Prove continuity, preserve the earnings power",
+      "branches": [
+        {
+          "title": "Platform continuity",
+          "condition": "In two consecutive quarters ending after 11 Nov 2026 and reported after 15 Nov: revenue >= USD 108bn and GAAP gross margin >= 72% in each; combined operating cash flow / combined revenue >= 40%. Require two named cloud customers, in their own statements dated after 15 Nov 2026, to confirm Vera Rubin production use. All conditions must hold.",
+          "eventKey": "nvidia-platform-continuity-2026-11",
+          "low": 205,
+          "high": 309,
+          "currency": "USD",
+          "horizonDays": 365,
+          "invalidation": "Revenue < USD 90bn or GAAP gross margin < 65% in each of two consecutive quarters; a company-confirmed suspension of Vera Rubin production shipments lasting > 90 days; or, after activation, operating cash flow / revenue < 25% across a subsequent two-quarter window.",
+          "passage": "If NVIDIA delivers at least $108 billion of quarterly revenue and a GAAP gross margin of at least 72% in two consecutive quarters, converts at least 40% of their combined revenue into operating cash flow and receives production-use confirmation from two named Vera Rubin cloud customers, continuity should support USD 205 to USD 309 per share by 15 November 2027, provided fiscal 2028 earnings reach $8.55 to $10.31 per share and investors apply the stated 24 to 30 times multiples."
+        }
+      ],
+      "valuation": {
+        "classification": "Illustrative author scenario, not management guidance or a probability forecast",
+        "earningsPeriod": "FY2028, approximately year ending January 2028",
+        "revenueBillions": [460, 520],
+        "normalisedNetMargin": [0.45, 0.48],
+        "dilutedSharesBillions": 24.2,
+        "earningsMultiple": [24, 30],
+        "formula": "revenueBillions * normalisedNetMargin / dilutedSharesBillions * earningsMultiple",
+        "rounding": "nearest whole USD from unrounded inputs",
+        "epsRange": [8.553719008264464, 10.314049586776859],
+        "priceRange": [205, 309]
+      },
+      "sources": [
+        {
+          "title": "NVIDIA, Form 8-K dated 12 November 2026, leadership changes effective 11 November",
+          "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000082/nvda-20261111.htm"
+        },
+        {
+          "title": "NVIDIA, CEO transition announcement and 17 November earnings schedule",
+          "url": "https://investor.nvidia.com/news/press-release-details/2026/NVIDIA-Announces-CEO-Transition/default.aspx"
+        },
+        {
+          "title": "NVIDIA, second-quarter fiscal 2027 results, cash flows and third-quarter outlook",
+          "url": "https://investor.nvidia.com/news/press-release-details/2026/NVIDIA-Announces-Financial-Results-for-Second-Quarter-Fiscal-2027/default.aspx"
+        },
+        {
+          "title": "NVIDIA, Vera Rubin production and system architecture announcement",
+          "url": "https://nvidianews.nvidia.com/news/vera-rubin-full-production-agentic-ai-factory"
+        },
+        {
+          "title": "NVIDIA, Form 10-Q for the quarter ended 26 July 2026, commitments, working capital and risk factors",
+          "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000075/nvda-20260726.htm"
+        }
+      ],
+      "assets": [
+        {
+          "symbol": "NVDA",
+          "name": "NVIDIA Corporation",
+          "exchange": "NASDAQ",
+          "assetType": "EQUITY",
+          "isin": ""
+        }
+      ],
+      "translations": {
+        "de": {
+          "title": "NVIDIA: Kontinuität beweisen und die Ertragskraft erhalten",
+          "bodyFile": "02-nvidia.de.md",
+          "branches": [
+            {
+              "title": "Kontinuität der Plattform",
+              "condition": "In zwei aufeinanderfolgenden Quartalen, die nach dem 11. November 2026 enden und nach dem 15. November gemeldet werden: jeweils mindestens 108 Mrd. USD Umsatz und mindestens 72 % GAAP-Bruttomarge; gemeinsamer operativer Cashflow geteilt durch gemeinsamen Umsatz mindestens 40 %. Zwei namentlich genannte Cloud-Kunden müssen in eigenen, nach dem 15. November 2026 datierten Erklärungen den Vera-Rubin-Produktionseinsatz bestätigen. Alle Bedingungen müssen erfüllt sein.",
+              "invalidation": "Umsatz unter 90 Mrd. USD oder GAAP-Bruttomarge unter 65 % in jeweils zwei aufeinanderfolgenden Quartalen; eine vom Unternehmen bestätigte Aussetzung der Vera-Rubin-Produktionsauslieferungen für mehr als 90 Tage; oder nach Aktivierung ein operativer Cashflow von unter 25 % des Umsatzes über ein späteres Zweiquartalsfenster.",
+              "eventKey": "nvidia-platform-continuity-2026-11",
+              "passage": "Wenn NVIDIA in zwei aufeinanderfolgenden Quartalen jeweils mindestens 108 Mrd. USD Umsatz und eine GAAP-Bruttomarge von mindestens 72 % erzielt, mindestens 40 % des gemeinsamen Umsatzes in operativen Cashflow umsetzt und von zwei namentlich genannten Vera-Rubin-Cloud-Kunden eine Bestätigung des Produktionseinsatzes erhält, sollte die Kontinuität bis zum 15. November 2027 einen Wert von 205 bis 309 USD je Aktie stützen. Voraussetzung sind ein Gewinn von 8,55 bis 10,31 USD je Aktie im Geschäftsjahr 2028 und die genannten Bewertungsmultiplikatoren vom 24- bis zum 30-Fachen."
+            }
+          ],
+          "sources": [
+            {
+              "title": "NVIDIA, Form 8-K vom 12. November 2026, Führungswechsel mit Wirkung zum 11. November",
+              "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000082/nvda-20261111.htm"
+            },
+            {
+              "title": "NVIDIA, Ankündigung des CEO-Wechsels und Ergebnistermin am 17. November",
+              "url": "https://investor.nvidia.com/news/press-release-details/2026/NVIDIA-Announces-CEO-Transition/default.aspx"
+            },
+            {
+              "title": "NVIDIA, Ergebnisse des zweiten Quartals im Geschäftsjahr 2027, Zahlungsströme und Ausblick auf das dritte Quartal",
+              "url": "https://investor.nvidia.com/news/press-release-details/2026/NVIDIA-Announces-Financial-Results-for-Second-Quarter-Fiscal-2027/default.aspx"
+            },
+            {
+              "title": "NVIDIA, Ankündigung von Vera-Rubin-Produktion und Systemarchitektur",
+              "url": "https://nvidianews.nvidia.com/news/vera-rubin-full-production-agentic-ai-factory"
+            },
+            {
+              "title": "NVIDIA, Form 10-Q für das am 26. Juli 2026 beendete Quartal, Verpflichtungen, Betriebskapital und Risikofaktoren",
+              "url": "https://www.sec.gov/Archives/edgar/data/1045810/000104581026000075/nvda-20260726.htm"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "order": 3,
+      "bodyFile": "03-amd.md",
+      "symbol": "AMD",
+      "listing": "Nasdaq",
+      "currency": "USD",
+      "slug": "amd-growth-has-to-survive-the-share-count-2026-11-15",
+      "title": "AMD: Scale is valuable when earnings outrun dilution",
+      "branches": [
+        {
+          "title": "Profitable scale per share",
+          "condition": "In two consecutive reports released after 15 Nov 2026: Data Center revenue >= USD 12bn, consolidated GAAP operating margin >= 25%, and diluted weighted-average shares <= 1.85bn in each quarter; combined operating cash flow / combined revenue >= 20%. Also require two named customers to confirm Helios production use in statements dated after the cutoff. All conditions must hold.",
+          "eventKey": "amd-profitable-scale-per-share-2026-11",
+          "low": 303,
+          "high": 465,
+          "currency": "USD",
+          "horizonDays": 365,
+          "invalidation": "Data Center revenue < USD 10bn or GAAP operating margin < 20% in each of two consecutive quarters; diluted weighted-average shares > 2.05bn in either review quarter; after activation, two-quarter operating cash flow / revenue < 10%; or a qualifying customer cancels and fewer than two confirmed production deployments remain.",
+          "passage": "If AMD records Data Center revenue of at least $12 billion, GAAP operating margin of at least 25% and diluted shares no higher than 1.85 billion in each of two consecutive quarters, converts at least 20% of their combined revenue into operating cash flow and receives Helios production-use confirmation from two named customers, profitable scale should support USD 303 to USD 465 per share by 15 November 2027, provided fiscal 2027 earnings reach $10.81 to $14.53 per share and investors apply the stated 28 to 32 times multiples."
+        }
+      ],
+      "valuation": {
+        "classification": "Illustrative author scenario, not management guidance or a probability forecast",
+        "earningsPeriod": "FY2027",
+        "revenueBillions": [80, 96],
+        "normalisedNetMargin": [0.25, 0.28],
+        "dilutedSharesBillions": 1.85,
+        "earningsMultiple": [28, 32],
+        "formula": "revenueBillions * normalisedNetMargin / dilutedSharesBillions * earningsMultiple",
+        "rounding": "nearest whole USD from unrounded inputs",
+        "epsRange": [10.81081081081081, 14.52972972972973],
+        "priceRange": [303, 465],
+        "marginBridge": {
+          "effectiveTaxRate": 0.2,
+          "netFinancingIncomeBillions": 0,
+          "requiredOperatingMargin": [0.3125, 0.35],
+          "classification": "Illustrative bridge only; not management guidance"
+        }
+      },
+      "sources": [
+        {
+          "title": "AMD, third-quarter 2026 results, accounting reconciliations and fourth-quarter outlook",
+          "url": "https://ir.amd.com/news-events/press-releases/detail/1303/amd-reports-third-quarter-2026-financial-results"
+        },
+        {
+          "title": "AMD, Helios architecture, production plans and customer programmes",
+          "url": "https://newsroom.amd.com/news/aai-2026-full-stack-compute-agentic-ai/"
+        },
+        {
+          "title": "AMD, ROCm 10 release and developer tools",
+          "url": "https://newsroom.amd.com/news/rocm-10-software-ai-native-developer-experiences/"
+        },
+        {
+          "title": "AMD, Form 10-Q for the quarter ended 26 September 2026, customer warrants, commitments and risk factors",
+          "url": "https://www.sec.gov/Archives/edgar/data/2488/000000248826000191/amd-20260926.htm"
+        }
+      ],
+      "assets": [
+        {
+          "symbol": "AMD",
+          "name": "Advanced Micro Devices, Inc.",
+          "exchange": "NASDAQ",
+          "assetType": "EQUITY",
+          "isin": ""
+        }
+      ],
+      "translations": {
+        "de": {
+          "title": "AMD: Größe schafft Wert, wenn der Gewinn schneller wächst als die Verwässerung",
+          "bodyFile": "03-amd.de.md",
+          "branches": [
+            {
+              "title": "Profitable Größe je Aktie",
+              "condition": "In zwei aufeinanderfolgenden, nach dem 15. November 2026 veröffentlichten Berichten: in jedem Quartal mindestens 12 Mrd. USD Data-Center-Umsatz, mindestens 25 % GAAP-Betriebsmarge des Konzerns und höchstens 1,85 Mrd. gewichtete durchschnittliche verwässerte Aktien; gemeinsamer operativer Cashflow geteilt durch gemeinsamen Umsatz mindestens 20 %. Zwei namentlich genannte Kunden müssen in nach dem Stichtag datierten Erklärungen den Helios-Produktionseinsatz bestätigen. Alle Bedingungen müssen erfüllt sein.",
+              "invalidation": "Data-Center-Umsatz unter 10 Mrd. USD oder GAAP-Betriebsmarge unter 20 % in je zwei Folgequartalen; gewichtete durchschnittliche verwässerte Aktien über 2,05 Mrd. in einem Prüfquartal; nach Aktivierung eine Cashflow-Umsatz-Quote unter 10 % über zwei Quartale; oder Kündigung durch einen berücksichtigten Kunden, sodass weniger als zwei bestätigte Produktionseinsätze bleiben.",
+              "eventKey": "amd-profitable-scale-per-share-2026-11",
+              "passage": "Wenn AMD in zwei aufeinanderfolgenden Quartalen jeweils mindestens 12 Mrd. USD Data-Center-Umsatz, eine GAAP-Betriebsmarge von mindestens 25 % und höchstens 1,85 Mrd. verwässerte Aktien ausweist, mindestens 20 % des gemeinsamen Umsatzes in operativen Cashflow umsetzt und von zwei namentlich genannten Kunden eine Bestätigung des Helios-Produktionseinsatzes erhält, sollte profitable Größe bis zum 15. November 2027 einen Wert von 303 bis 465 USD je Aktie stützen. Voraussetzung sind ein Gewinn von 10,81 bis 14,53 USD je Aktie im Geschäftsjahr 2027 und die genannten Bewertungsmultiplikatoren vom 28- bis zum 32-Fachen."
+            }
+          ],
+          "sources": [
+            {
+              "title": "AMD, Ergebnisse des dritten Quartals 2026, Rechnungslegungsüberleitungen und Ausblick auf das vierte Quartal",
+              "url": "https://ir.amd.com/news-events/press-releases/detail/1303/amd-reports-third-quarter-2026-financial-results"
+            },
+            {
+              "title": "AMD, Helios-Architektur, Produktionspläne und Kundenprogramme",
+              "url": "https://newsroom.amd.com/news/aai-2026-full-stack-compute-agentic-ai/"
+            },
+            {
+              "title": "AMD, Veröffentlichung von ROCm 10 und Entwicklungswerkzeuge",
+              "url": "https://newsroom.amd.com/news/rocm-10-software-ai-native-developer-experiences/"
+            },
+            {
+              "title": "AMD, Form 10-Q für das am 26. September 2026 beendete Quartal, Kundenoptionsscheine, Verpflichtungen und Risikofaktoren",
+              "url": "https://www.sec.gov/Archives/edgar/data/2488/000000248826000191/amd-20260926.htm"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "editorialRevision": 2,
+  "editorialStyle": "Decisive conditional argument: assumptions, causal mechanism, expected outcome, evidence, specific risks and review action. No em dashes. One mapped scenario per article."
+}

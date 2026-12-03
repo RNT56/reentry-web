@@ -19,7 +19,8 @@ COPY --chown=node:node src/domain ./src/domain
 COPY --chown=node:node src/features/journal/edition-list.js src/features/journal/archive-view.js src/features/journal/language.js ./src/features/journal/
 COPY --chown=node:node src/features/calculator/model.js src/features/calculator/view.js ./src/features/calculator/
 COPY --chown=node:node src/shared ./src/shared
-COPY --chown=node:node scripts/backup.mjs ./scripts/backup.mjs
+COPY --chown=node:node scripts/backup.mjs scripts/prepare-journal-edition.mjs ./scripts/
+COPY --chown=node:node content/journal ./content/journal
 RUN node --input-type=module -e "await import('./server/app.js')"
 USER node
 VOLUME /data
