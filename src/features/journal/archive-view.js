@@ -149,19 +149,3 @@ export function archiveView(
     </div>
     <div id="journal-results">${results}</div>${pagination}</div>`;
 }
-
-export function bindArchive(root, navigate) {
-  const sort = root.querySelector("[data-journal-sort]");
-  if (!sort) return;
-  if (navigate) {
-    for (const form of root.querySelectorAll("[data-journal-search]"))
-      form.addEventListener("submit", (e) => {
-        e.preventDefault();
-        navigate(archiveURL(Object.fromEntries(new FormData(form)), true));
-      });
-  }
-  sort.querySelector("button").hidden = true;
-  sort
-    .querySelector("select")
-    .addEventListener("change", () => sort.requestSubmit());
-}

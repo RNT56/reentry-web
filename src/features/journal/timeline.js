@@ -18,6 +18,27 @@ export function installEditionTimeline(root = document) {
   let current = -1;
   let indexResized = true;
   let quiet = reduced();
+  let preferredTarget = locationTarget();
+  let clampedTarget = false;
+
+  function locationTarget() {
+    try {
+      const hash = win.location.hash;
+      const id = /^#\/journal(?:\?|$)/.test(hash)
+        ? "edition-" +
+          new URLSearchParams(hash.split("?")[1] || "").get("entry")
+        : decodeURIComponent(hash.slice(1));
+      return stops.findIndex((stop) => stop.id === id);
+    } catch {
+      return -1;
+    }
+  }
+
+  function navigation() {
+    preferredTarget = locationTarget();
+    clampedTarget = false;
+    queue();
+  }
 
   function reduced() {
     if (media.matches || doc.documentElement.dataset.readingMotion === "reduce")
@@ -46,8 +67,20 @@ export function installEditionTimeline(root = document) {
     if (
       win.scrollY + height >= doc.documentElement.scrollHeight - 2 &&
       rects.at(-1)?.top < height
-    )
-      active = stops.length - 1;
+    ) {
+      const requested = rects[preferredTarget];
+      clampedTarget =
+        !!requested && requested.top < height && requested.bottom > readingLine;
+      active = clampedTarget ? preferredTarget : stops.length - 1;
+    } else if (
+      clampedTarget ||
+      rects[preferredTarget]?.top <= scrollPadding + scrollMargin + 1
+    ) {
+      // Once the destination fits normally or the reader leaves the bottom,
+      // ordinary scroll geometry resumes control of the current edition.
+      preferredTarget = -1;
+      clampedTarget = false;
+    }
     const changed = active !== current;
     if (changed) {
       current = active;
@@ -134,6 +167,8 @@ export function installEditionTimeline(root = document) {
     const target = stops[links.indexOf(link)];
     if (!target) return;
     event.preventDefault();
+    preferredTarget = stops.indexOf(target);
+    clampedTarget = false;
     // Keep workspace routing in its existing hash. Public anchors remain shareable.
     if (link.getAttribute("href").startsWith("#"))
       win.history.pushState(null, "", link.getAttribute("href"));
@@ -155,7 +190,8 @@ export function installEditionTimeline(root = document) {
   win.addEventListener("scroll", queue, { passive: true });
   win.addEventListener("resize", resized);
   win.addEventListener("pageshow", preferenceChanged);
-  win.addEventListener("hashchange", queue);
+  win.addEventListener("hashchange", navigation);
+  win.addEventListener("popstate", navigation);
   win.addEventListener("storage", preferenceChanged);
   win.addEventListener("reentry:reading-motion", preferenceChanged);
   media.addEventListener("change", preferenceChanged);
@@ -175,7 +211,8 @@ export function installEditionTimeline(root = document) {
     win.removeEventListener("scroll", queue);
     win.removeEventListener("resize", resized);
     win.removeEventListener("pageshow", preferenceChanged);
-    win.removeEventListener("hashchange", queue);
+    win.removeEventListener("hashchange", navigation);
+    win.removeEventListener("popstate", navigation);
     win.removeEventListener("storage", preferenceChanged);
     win.removeEventListener("reentry:reading-motion", preferenceChanged);
     media.removeEventListener("change", preferenceChanged);

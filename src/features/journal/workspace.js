@@ -5,18 +5,18 @@ import {
   preferredJournalLanguage,
   rememberJournalLanguage,
 } from "./language.js";
-import { archiveView, bindArchive, assetReadingLinks } from "./archive-view.js";
+import { archiveURL, archiveView, assetReadingLinks } from "./archive-view.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/ui.js";
-import { assetRoute, workspaceURL } from "../../app/router.js";
+import { assetRoute, routeParams, workspaceURL } from "../../app/router.js";
 import { action } from "../intelligence/shared.js";
 
 import { editionPath, bindEditionLogos } from "./edition-list.js";
-import { installEditionTimeline } from "./timeline.js";
-export function mountJournal(root, { model, params, go, ready }) {
+import { installArchiveSearch } from "./live-search.js";
+export function mountJournal(root, { model, params, go, writeContext, ready }) {
   const controller = new AbortController();
-  let destroyTimeline = () => {};
+  let destroySearch = () => {};
   const language = journalLanguage(
     params.get("lang") || preferredJournalLanguage(),
   );
@@ -27,8 +27,10 @@ export function mountJournal(root, { model, params, go, ready }) {
     request(url, "GET", undefined, { signal: controller.signal });
   const workspaceTools = `<nav class="workspace-tools" aria-label="${t("Journal tools")}"><a class="link" href="/journal${language === "de" ? "?lang=de" : ""}">${t("Public journal")} ${icon("arrow")}</a>${model.currentUser.author ? `<a class="secondary small-button" href="#/studio">${t("Open Studio")}</a>` : ""}</nav>`;
   const heading = `<header class="workspace-heading"><h1>Journal</h1>${workspaceTools}</header>`;
+  const archiveLanguage = (filters) =>
+    languageSwitch(language, (lang) => archiveURL({ ...filters, lang }, true));
   async function load() {
-    destroyTimeline();
+    destroySearch();
     root.setAttribute("aria-busy", "true");
     root.innerHTML =
       heading + `<p class="small" role="status">${t("Loading editions…")}</p>`;
@@ -44,12 +46,41 @@ export function mountJournal(root, { model, params, go, ready }) {
             }),
         );
         if (controller.signal.aborted) return;
-        const tools = `<div class="journal-workspace-tools">${languageSwitch(language, (lang) => workspaceURL("journal", { ...Object.fromEntries(params), lang }))}${workspaceTools}</div>`;
         root.innerHTML =
-          tools + archiveView(data, { signedIn: true, workspace: true });
-        bindArchive(root, go);
-        bindEditionLogos(root);
-        destroyTimeline = installEditionTimeline(root);
+          `<div class="journal-workspace-tools">${archiveLanguage(data.filters)}${workspaceTools}</div>` +
+          archiveView(data, { signedIn: true, workspace: true });
+        destroySearch = installArchiveSearch(root, {
+          async load(filters, signal) {
+            const result = await request(
+              "/api/journal-reader/archive?" +
+                new URLSearchParams({ ...filters, lang: language }),
+              "GET",
+              undefined,
+              { signal },
+            );
+            const template = root.ownerDocument.createElement("template");
+            template.innerHTML = archiveView(result, {
+              signedIn: true,
+              workspace: true,
+            });
+            return {
+              library: template.content.querySelector(".journal-library"),
+              sync() {
+                root.querySelector(
+                  ".journal-workspace-tools .journal-language",
+                ).outerHTML = archiveLanguage(result.filters);
+              },
+            };
+          },
+          commit(filters) {
+            writeContext(
+              "journal",
+              Object.fromEntries(routeParams(archiveURL(filters, true))),
+              { replace: true },
+            );
+          },
+          navigate: go,
+        });
       } else {
         const a = await read(
           "/api/public/journal/" +
@@ -77,6 +108,7 @@ export function mountJournal(root, { model, params, go, ready }) {
             a.availableLanguages,
           ) +
           `<article class="edition-review"><a class="link" href="${path}#scenario-${a.scenario.branches.indexOf(branch) + 1}">${icon("arrowLeft")} ${esc(a.author)} · ${t("Edition")} ${a.revision}</a><h2>${esc(a.title)}</h2>${assetReadingLinks(a)}<blockquote>${esc(branch.passage)}</blockquote><span class="eyebrow">${esc(a.symbol)} · ${t("Mapped condition")}</span><h3>${esc(branch.title)}</h3><p>${esc(branch.condition)}</p><p class="small">${esc(branch.currency)} ${esc(branch.low)}–${esc(branch.high)} · ${esc(branch.horizonDays)} ${t("days")}</p><button class="primary" data-private-copy>${t("Open in my scenarios")} ${icon("arrowRight")}</button><p class="small">${t("Creates a private copy of this edition’s map on your first visit here.")}</p></article>`;
+        bindEditionLogos(root);
         root.querySelector("[data-private-copy]").onclick = (event) =>
           action(event.currentTarget, async () => {
             const { id } = await request(
@@ -122,7 +154,7 @@ export function mountJournal(root, { model, params, go, ready }) {
   load();
   return {
     destroy: () => {
-      destroyTimeline();
+      destroySearch();
       controller.abort();
       root.removeAttribute("lang");
     },

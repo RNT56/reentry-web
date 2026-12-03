@@ -55,6 +55,8 @@ const german = {
   "Best match": "Beste Treffer",
   "Newest first": "Neueste zuerst",
   "Oldest first": "Älteste zuerst",
+  "Couldn’t update the results. Use the search button to retry.":
+    "Die Ergebnisse konnten nicht aktualisiert werden. Mit der Suchen-Schaltfläche erneut versuchen.",
   "Search articles": "Artikel suchen",
   "Search the Journal": "Im Journal suchen",
   "Ticker or keyword": "Ticker oder Suchbegriff",
