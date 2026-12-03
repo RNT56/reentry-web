@@ -4,7 +4,13 @@ import { esc } from "../../shared/format.js";
 import { aiProviders } from "../../shared/ai-providers.js";
 import { icon, modal, close, toast } from "../../shared/ui.js";
 import { usd, when, empty, loading, download, action } from "./shared.js";
-export function mountAISettings(root, { ready = () => {}, initialPage } = {}) {
+import { mountMcpGuide } from "../settings/mcp-guide.js";
+
+export function mountAISettings(host, { ready = () => {}, initialPage } = {}) {
+  host.innerHTML =
+    '<section class="panel mcp-guide" aria-labelledby="mcp-title"></section><div class="ai-settings"></div>';
+  mountMcpGuide(host.querySelector(".mcp-guide"));
+  const root = host.querySelector(".ai-settings");
   let alive = true,
     info,
     costs,

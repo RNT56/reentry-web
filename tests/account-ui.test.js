@@ -6,6 +6,44 @@ import {
 } from "../src/features/settings/controller.js";
 import { ownerException } from "../src/features/admin/workspace.js";
 import { accountCard } from "../src/features/identity/session.js";
+import { mcpSetup } from "../src/features/settings/mcp-guide.js";
+
+test("each MCP client uses the selected same-origin endpoint and access level", () => {
+  const origin = "https://reentry.pavé.tech";
+  for (const [mode, name, path] of [
+    ["account", "reentry-account", "/mcp/account"],
+    ["journal", "reentry", "/mcp"],
+  ]) {
+    const url = "https://reentry.xn--pav-dma.tech" + path;
+    for (const [client, key] of [
+      ["cursor", "url"],
+      ["antigravity", "serverUrl"],
+    ]) {
+      const { snippet } = mcpSetup(client, mode, origin);
+      assert.deepEqual(JSON.parse(snippet), {
+        mcpServers: { [name]: { [key]: url } },
+      });
+    }
+    assert.equal(
+      mcpSetup("codex", mode, origin).snippet,
+      `codex mcp add ${name} --url ${url}`,
+    );
+    assert.equal(
+      mcpSetup("claude", mode, origin).snippet,
+      `claude mcp add --transport http --scope user ${name} ${url}`,
+    );
+    for (const client of ["codex", "claude", "antigravity", "cursor"]) {
+      const { followUp } = mcpSetup(client, mode, origin);
+      if (mode === "account") assert.match(followUp, /read access/);
+      else
+        assert.doesNotMatch(
+          followUp,
+          /authenticate|sign.in|login|reentry-account/i,
+        );
+      assert.doesNotMatch(followUp, /reentry\.publish/);
+    }
+  }
+});
 
 test("backup replacement summaries include purchases and open buybacks", () => {
   assert.equal(

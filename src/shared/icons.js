@@ -18,6 +18,7 @@ export const iconPaths = {
   arrowUpRight: '<path d="M5 19 19 5M5 5h14v14"/>',
   arrowDownRight: '<path d="m5 5 14 14M7 19h12V7"/>',
   download: '<path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/>',
+  copy: '<rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3"/>',
   upload: '<path d="M12 15V3m-5 5 5-5 5 5M4 16v4h16v-4"/>',
   logout: '<path d="M9 4H4v16h5m5-13 5 5-5 5M8 12h11"/>',
   passkey:
