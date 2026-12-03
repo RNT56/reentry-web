@@ -21,6 +21,11 @@ html:has(> body.journal-experience) {
 .journal-experience :is(p, h1, h2, h3, blockquote) {
   overflow-wrap: anywhere;
 }
+.journal-experience :is(p, h1, h2, h3, blockquote):lang(de) {
+  -webkit-hyphens: auto;
+  hyphens: auto;
+  hyphenate-limit-chars: 6 3 3;
+}
 .journal-shell {
   max-width: 1380px;
 }
