@@ -1,3 +1,4 @@
+import { readResearchAssets, readResearchOverview } from "./page-data.js";
 import { scrollBehavior } from "../../shared/motion.js";
 import { mountAssetContextDock } from "../portfolio/context-dock.js";
 import {
@@ -60,7 +61,10 @@ export async function flushResearchOrders(ownerId) {
       "Research order is not synced. Open Research to retry before signing out.",
     );
 }
-export function mountIntelligence(root, { model, go, writeContext, ready }) {
+export function mountIntelligence(
+  root,
+  { model, go, writeContext, ready, initialPage },
+) {
   let contextDock = null,
     contextSymbol = null;
   const memory =
@@ -116,21 +120,7 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
     removingAssets = new Set();
   const ownerId = model.currentUser.id || model.currentUser.username;
   root.innerHTML = loading();
-  const assetsURL = () =>
-    "/api/research/assets" +
-    (memory.watchlistId === undefined
-      ? ""
-      : "?list=" + encodeURIComponent(memory.watchlistId || "all"));
-  async function requestAssets() {
-    try {
-      return await request(assetsURL());
-    } catch (error) {
-      if (error.status !== 404 || !memory.watchlistId) throw error;
-      memory.watchlistId = null;
-      orderRevision = 0;
-      return request("/api/research/assets?list=all");
-    }
-  }
+  const requestAssets = () => readResearchAssets(memory.watchlistId);
   const active = () =>
     assets.find((a) => a.symbol === memory.symbol) ||
     (contextualAsset?.symbol === memory.symbol ? contextualAsset : null);
@@ -655,15 +645,10 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
       if (live()) syncReorderHandles();
     }
   }
-  async function load() {
+  async function load(initial) {
     const generation = ++loadGeneration,
       mutation = assetMutation;
-    const data = await Promise.all([
-      request("/api/intelligence"),
-      requestAssets(),
-      request("/api/research/jobs"),
-      request("/api/scenarios"),
-    ]);
+    const data = await (initial || readResearchOverview(memory.watchlistId));
     if (!live() || generation !== loadGeneration || mutation !== assetMutation)
       return;
     [info] = data;
@@ -729,16 +714,10 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
     const selected = memory.symbol,
       generation = ++sourceGeneration;
     sourceRequest?.abort();
+    const controller = new AbortController();
+    sourceRequest = controller;
     assetLoads++;
     try {
-      const [data, monitored] = await Promise.all([
-        request(
-          "/api/research/sources?" + new URLSearchParams({ symbol: selected }),
-        ).catch(() => null),
-        request(
-          "/api/source-monitor?" + new URLSearchParams({ symbol: selected }),
-        ).catch(() => null),
-      ]);
       const wanted =
         (memory.jobId ? { id: memory.jobId } : null) ||
         jobs.find((j) => j.id === memory.jobId && j.symbol === selected) ||
@@ -748,9 +727,19 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
             j.kind === "research" &&
             j.status === "completed",
         );
-      const detail = wanted
-        ? await request("/api/research/jobs/" + encodeURIComponent(wanted.id))
-        : null;
+      const read = (url) =>
+        request(url, "GET", undefined, { signal: controller.signal });
+      const [data, monitored, detail] = await Promise.all([
+        read(
+          "/api/research/sources?" + new URLSearchParams({ symbol: selected }),
+        ).catch(() => null),
+        read(
+          "/api/source-monitor?" + new URLSearchParams({ symbol: selected }),
+        ).catch(() => null),
+        wanted
+          ? read("/api/research/jobs/" + encodeURIComponent(wanted.id))
+          : null,
+      ]);
       if (
         !live() ||
         selected !== memory.symbol ||
@@ -771,7 +760,10 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
       sourceConnections = monitored?.signals || [];
       sourceSnapshot = monitored;
       job = detail?.symbol === selected ? detail : null;
+    } catch (error) {
+      if (!controller.signal.aborted) throw error;
     } finally {
+      if (sourceRequest === controller) sourceRequest = null;
       assetLoads--;
     }
   }
@@ -1115,12 +1107,14 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
       keepShell.replaceWith(
         template.content.querySelector("#intelligence-content"),
       );
-      root.querySelectorAll(".intelligence-tabs [data-tab]").forEach((button) => {
-        button.setAttribute(
-          "aria-current",
-          button.dataset.tab === selectedView ? "page" : "false",
-        );
-      });
+      root
+        .querySelectorAll(".intelligence-tabs [data-tab]")
+        .forEach((button) => {
+          button.setAttribute(
+            "aria-current",
+            button.dataset.tab === selectedView ? "page" : "false",
+          );
+        });
       patchAssetChips();
       root.querySelector("[data-picker-name]").textContent =
         asset?.name || asset?.symbol || "Choose an asset";
@@ -1844,7 +1838,7 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
     if (b.hasAttribute("data-retry-intelligence"))
       load().catch((e) => toast(e.message));
   };
-  load().catch((e) => {
+  load(initialPage).catch((e) => {
     if (live()) {
       root.innerHTML = empty(
         "Research is temporarily unavailable.",

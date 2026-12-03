@@ -1,3 +1,4 @@
+import { pageAssets } from "../public/page-assets.js";
 import {
   languageSwitch,
   journalText,
@@ -299,6 +300,7 @@ export function registerDiscovery(
   app,
   { origin, authorName, published, archive },
 ) {
+  const assets = app.pageAssets || pageAssets();
   const url = (article, language = article.language || "en") =>
     origin + editionPath(article.slug, null, null, language);
   app.get("/robots.txt", (_req, reply) =>
@@ -494,7 +496,7 @@ export function registerDiscovery(
       .header("Vary", "Cookie")
       .header("Content-Language", language)
       .send(
-        `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}">${meta}<link rel="alternate" hreflang="en" href="${esc(origin)}/journal/about"><link rel="alternate" hreflang="x-default" href="${esc(origin)}/journal/about"><link rel="alternate" hreflang="de" href="${esc(origin)}/journal/about?lang=de"><link rel="icon" href="/favicon.svg"><meta name="theme-color" content="#101212"><script src="/theme-init.js"></script><link rel="stylesheet" href="/journal.css"><script type="module" src="/journal-cover.js"></script></head><body class="journal-experience"><div class="shell journal-shell"><header class="journal-masthead"><a href="${archive}">Reentry Journal</a><div class="journal-masthead-tools">${languageSwitch(language, () => "/journal/about")}${themePicker(undefined, language)}<a href="/">${t("Workspace")}</a></div></header><main><article class="journal-story journal-guide"><header class="journal-story-head"><h1>${esc(title)}</h1></header><div class="journal-prose">${sections.map(([heading, paragraph], index) => `<h2${index === 0 ? ' id="author"' : ""}>${esc(heading)}</h2><p>${esc(paragraph)}</p>`).join("")}<p><a href="${archive}">${german ? "Journal durchsuchen" : "Browse the journal"}</a> · <a href="/journal/feed.xml${german ? "?lang=de" : ""}">${german ? "Per RSS abonnieren" : "Subscribe via RSS"}</a> · <a href="/api/public/journal${german ? "?lang=de" : ""}">${german ? "Artikelverzeichnis als JSON" : "Article directory in JSON"}</a></p></div></article><footer class="journal-footer">${legalLinks(language)}</footer></main></div></body></html>`,
+        `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}">${meta}<link rel="alternate" hreflang="en" href="${esc(origin)}/journal/about"><link rel="alternate" hreflang="x-default" href="${esc(origin)}/journal/about"><link rel="alternate" hreflang="de" href="${esc(origin)}/journal/about?lang=de"><link rel="icon" href="/favicon.svg"><meta name="theme-color" content="#101212">${assets.theme}${assets.head("journal.css", "journal-about.js")}</head><body class="journal-experience"><div class="shell journal-shell"><header class="journal-masthead"><a href="${archive}">Reentry Journal</a><div class="journal-masthead-tools">${languageSwitch(language, () => "/journal/about")}${themePicker(undefined, language)}<a href="/">${t("Workspace")}</a></div></header><main><article class="journal-story journal-guide"><header class="journal-story-head"><h1>${esc(title)}</h1></header><div class="journal-prose">${sections.map(([heading, paragraph], index) => `<h2${index === 0 ? ' id="author"' : ""}>${esc(heading)}</h2><p>${esc(paragraph)}</p>`).join("")}<p><a href="${archive}">${german ? "Journal durchsuchen" : "Browse the journal"}</a> · <a href="/journal/feed.xml${german ? "?lang=de" : ""}">${german ? "Per RSS abonnieren" : "Subscribe via RSS"}</a> · <a href="/api/public/journal${german ? "?lang=de" : ""}">${german ? "Artikelverzeichnis als JSON" : "Article directory in JSON"}</a></p></div></article><footer class="journal-footer">${legalLinks(language)}</footer></main></div></body></html>`,
       );
   });
   app.get("/llms.txt", (_req, reply) => {

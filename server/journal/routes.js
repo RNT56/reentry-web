@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { translatedSources } from "../../src/domain/journal-translations.js";
 import {
   archiveFilters,
@@ -142,10 +143,10 @@ export function registerJournalRoutes(
         throw fail("Publishing is reserved for the author.", 403);
     },
   };
-  function owned(req) {
+  function owned(req, articleId = req.params.id) {
     const a = db
       .prepare("SELECT * FROM articles WHERE id=? AND user_id=?")
-      .get(req.params.id, req.auth.user_id);
+      .get(articleId, req.auth.user_id);
     if (!a) throw fail("Article not found.", 404);
     return a;
   }
@@ -179,37 +180,60 @@ export function registerJournalRoutes(
     !db
       .prepare("SELECT 1 FROM article_revisions WHERE article_id=? LIMIT 1")
       .get(a.id);
-  const draft = (a) => {
+  // Draft text can change independently of its publication pointer. Key expensive
+  // automatic coverage inference on its exact inputs, including German-only edits.
+  const inferredCoverage = new Map();
+  function draftCoverage(a, assets, translations, geography) {
+    if (geography) return resolvedDraftGeography(a, geography);
+    const digest = createHash("sha256")
+      .update(
+        JSON.stringify([
+          a.symbol,
+          a.title,
+          a.body,
+          assets,
+          translations.de?.title,
+          translations.de?.body,
+        ]),
+      )
+      .digest("base64url");
+    const cached = inferredCoverage.get(a.id);
+    if (cached?.digest === digest) return cached.value;
+    const value = resolvedDraftGeography({ ...a, assets, translations }, null);
+    inferredCoverage.set(a.id, { digest, value });
+    if (inferredCoverage.size > 200)
+      inferredCoverage.delete(inferredCoverage.keys().next().value);
+    return value;
+  }
+  function draft(a, summaryOnly = false) {
     const assets = articleAssets(db, a.id, a.symbol);
     const geography = geographyFor(db, a.id) ?? null;
     const translations = articleTranslations(db, a.id);
-    return {
+    const summary = {
       id: a.id,
-      slug: a.slug,
       symbol: a.symbol,
+      title: a.title,
+      resolvedGeography: draftCoverage(a, assets, translations, geography),
+      revision: a.revision,
+      publishedRevision: a.published_revision,
+      canDelete: canDelete(a),
+      updatedAt: a.updated_at,
+    };
+    if (summaryOnly)
+      return { ...summary, title: a.title || translations.de?.title || "" };
+    return {
+      ...summary,
+      slug: a.slug,
       coverage: articleCoverage(a.symbol),
       assets,
       geography,
-      resolvedGeography: resolvedDraftGeography(
-        {
-          ...a,
-          assets,
-          translations,
-        },
-        geography,
-      ),
-      title: a.title,
       body: a.body,
       translations,
       branches: JSON.parse(a.branches),
       sources: JSON.parse(a.sources),
-      revision: a.revision,
-      publishedRevision: a.published_revision,
       categories: topicsFor(db, a.id),
-      canDelete: canDelete(a),
-      updatedAt: a.updated_at,
     };
-  };
+  }
   function articleSubject(b, existing) {
     const coverage = validateArticleCoverage(
       b.coverage,
@@ -359,14 +383,22 @@ export function registerJournalRoutes(
       language,
     );
   }
-  app.get("/api/journal", author, async (req) => ({
-    articles: db
+  app.get("/api/journal", author, async (req) => {
+    const rows = db
       .prepare(
         "SELECT * FROM articles WHERE user_id=? ORDER BY updated_at DESC LIMIT 100",
       )
-      .all(req.auth.user_id)
-      .map(draft),
-  }));
+      .all(req.auth.user_id);
+    if (req.query.view !== "studio")
+      return { articles: rows.map((row) => draft(row)) };
+    const id = req.query.draft ? text(req.query.draft, 80) : rows[0]?.id;
+    const selected =
+      id && (rows.find((row) => row.id === id) || owned(req, id));
+    return {
+      articles: rows.map((row) => draft(row, true)),
+      selected: selected ? draft(selected) : null,
+    };
+  });
   app.post("/api/journal", author, async (req) =>
     transaction(db, () => {
       const b = req.body || {},
@@ -569,7 +601,12 @@ export function registerJournalRoutes(
       };
     } else article = localizeArticle(article, translations, language);
     return {
-      html: publicDocument({ article, authorName, preview: true }),
+      html: publicDocument({
+        assets: app.pageAssets,
+        article,
+        authorName,
+        preview: true,
+      }),
       warnings: [...new Set(warnings)],
     };
   });
@@ -1034,6 +1071,7 @@ export function registerJournalRoutes(
       result.filters;
     return readingResponse(reply, user, portfolio).send(
       publicDocument({
+        assets: app.pageAssets,
         archive: { ...result, availableLanguages },
         articles: result.articles,
         authorName,
@@ -1078,6 +1116,7 @@ export function registerJournalRoutes(
           .code(404)
           .send(
             publicDocument({
+              assets: app.pageAssets,
               authorName,
               language,
               readingError: {
@@ -1121,6 +1160,7 @@ export function registerJournalRoutes(
       : undefined;
     return readingResponse(reply, user).send(
       publicDocument({
+        assets: app.pageAssets,
         article,
         imageDimensions,
         authorName,

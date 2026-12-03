@@ -1,14 +1,23 @@
+import { disclosureQuery } from "../features/politics/loading.js";
+import {
+  readResearchOverview,
+  readAISettings,
+  readStudioIndex,
+} from "../features/intelligence/page-data.js";
 import { holdingValuation } from "../features/portfolio/valuation.js";
-import { mountAssetContext } from "../features/portfolio/asset-context.js";
 import {
   installMotion,
   setAnimatedText,
   moveNavigationSelection,
 } from "../shared/motion.js";
 import { mountReorder } from "../shared/reorder.js";
-import { mountViewport } from "../shared/viewport.js";
+import { installControls } from "../shared/controls.js";
+import { installArticleMedia } from "../shared/article-media-runtime.js";
+import { installTooltips } from "../shared/tooltips.js";
+import { prepareDestination, loadRoute } from "./route-modules.js";
 import { createSaveQueue } from "../shared/save-queue.js";
 import {
+  initialRoute,
   parseRoute,
   routeURL,
   routeParams,
@@ -16,6 +25,11 @@ import {
   workspaceLabel,
   applyAssetRoute,
 } from "./router.js";
+import { readJournalPage } from "../features/journal/page-data.js";
+import {
+  journalLanguage,
+  preferredJournalLanguage,
+} from "../features/journal/language.js";
 import { createWorkspaceModel } from "./model.js";
 import { themePicker } from "../shared/theme.js";
 import { workspaceView } from "./view.js";
@@ -31,35 +45,27 @@ import {
   bindLogos,
 } from "../shared/ui.js";
 import { request } from "../shared/http.js";
-import { showAuth } from "../features/identity/session.js";
-import { mountPriceChart } from "../features/charts/price-chart.js";
 import {
   setChartWorkspaceOwner,
   flushChartAutosaves,
 } from "../features/charts/chart-sync.js";
-import { createPlanner } from "../features/planner/controller.js";
 import { createPurchases } from "../features/portfolio/purchases.js";
-import { mountBuybackChart } from "../features/activity/chart.js";
 import { createActivity } from "../features/activity/controller.js";
 import { createSettings } from "../features/settings/controller.js";
-export function startWorkspace() {
+export function startWorkspace(boot) {
   // Route content mounts asynchronously, so the workspace restores its own position.
   if ("scrollRestoration" in history) history.scrollRestoration = "manual";
-  mountViewport($("#app"));
+  installControls();
+  installArticleMedia();
+  installTooltips();
   installMotion();
   const model = createWorkspaceModel();
   const current = () =>
     model.state.holdings.find((h) => h.id === model.selected) ||
     model.state.holdings[0];
-  const {
-    update,
-    getResult,
-    destroyFullscreen: destroyPlannerFullscreen,
-  } = createPlanner(model, {
-    current,
-    getChart: () => priceChart,
-    record: (...a) => record(...a),
-  });
+  let planner;
+  const update = () => planner?.update();
+  const destroyPlannerFullscreen = () => planner?.destroyFullscreen();
   const { purchase, manage, demo } = createPurchases(model, {
     save,
     render,
@@ -72,7 +78,7 @@ export function startWorkspace() {
     save,
     render,
     current,
-    getResult,
+    getResult: () => planner.getResult(),
     navigate,
   });
   const { settings, bindSettings, method, updateSaveStatus } = createSettings(
@@ -94,6 +100,7 @@ export function startWorkspace() {
     researchModule = null,
     secondary = null,
     edition = 0,
+    routeRead,
     syncTimer,
     restoreY = 0,
     activeHash = "",
@@ -278,6 +285,21 @@ export function startWorkspace() {
     }
     go(link.getAttribute("href"));
   });
+  let hoverTimer;
+  function warmLink(event) {
+    clearTimeout(hoverTimer);
+    const link = event.target.closest?.('a[href^="#/"]');
+    if (!link || !model.currentUser || navigator.connection?.saveData) return;
+    const url = link.getAttribute("href");
+    if (url === activeHash) return;
+    const warm = () => prepareDestination(url, model.currentUser);
+    if (event.type === "pointerover") {
+      if (event.pointerType === "mouse") hoverTimer = setTimeout(warm, 75);
+    } else warm();
+  }
+  for (const event of ["pointerover", "focusin", "pointerdown"])
+    document.addEventListener(event, warmLink, { passive: true });
+  document.addEventListener("pointerout", () => clearTimeout(hoverTimer));
   const queue = createSaveQueue({
     write: (state, revision) =>
       request("/api/portfolio", "PUT", { state, revision }),
@@ -328,32 +350,25 @@ export function startWorkspace() {
         }, 1600);
     }
   }
-  async function signedIn(user, newAccount = false) {
+  async function signedIn(user, newAccount = false, portfolio) {
     refreshEpoch++;
     model.busy = false;
     model.intelligence = null;
     model.currentUser = user;
     workspacePaths = {};
     model.politics = null;
+    model.macroSnapshot = null;
     model.pendingMap = null;
     setChartWorkspaceOwner(user.id || user.username);
     try {
-      const p = await request("/api/portfolio");
+      const p = portfolio || (await request("/api/portfolio"));
       model.state = validate(p.state);
       queue.reset(p.revision);
       model.scenario = {};
       model.quotes = {};
       model.selected = null;
       model.percent = 5;
-      let start = location.hash;
-      if (!start && !newAccount) {
-        try {
-          start = sessionStorage.getItem("reentry:last:" + user.id);
-        } catch {
-          /* Optional resume. */
-        }
-      }
-      start = start?.startsWith("#/") ? start : "#/portfolio";
+      const start = initialRoute(user, newAccount);
       if (location.hash !== start) history.replaceState(null, "", start);
       Object.assign(model, parseRoute(start));
       applyAssetRoute(model, start);
@@ -371,26 +386,7 @@ export function startWorkspace() {
       holdingReorder?.destroy();
       holdingReorder = null;
       setChartWorkspaceOwner(null);
-      showAuth(signedIn);
-      toast(e.message);
-    }
-  }
-  async function boot() {
-    try {
-      const r = await request("/api/auth/me");
-      if (r.user) await signedIn(r.user);
-      else {
-        setChartWorkspaceOwner(null);
-        showAuth(signedIn, r.registration);
-      }
-    } catch (e) {
-      $("#app").innerHTML =
-        '<main class="auth-shell">' +
-        themePicker() +
-        '<section class="auth-card"><h1>Connection paused.</h1><p class="sub">' +
-        esc(e.message) +
-        '</p><button class="primary" id="retry-start">Retry</button></section></main>';
-      $("#retry-start").onclick = boot;
+      throw e;
     }
   }
   async function logout(all) {
@@ -424,6 +420,7 @@ export function startWorkspace() {
       intelligence?.destroy();
       secondary = intelligence = null;
       edition++;
+      routeRead?.abort();
       history.replaceState(null, "", location.pathname);
       model.currentUser = null;
       destroyPlannerFullscreen();
@@ -460,7 +457,7 @@ export function startWorkspace() {
       $("#conflict-reload").onclick = async () => {
         queue.reset(queue.status.revision);
         close();
-        await signedIn(model.currentUser);
+        await boot();
       };
     } else flushSave();
   }
@@ -510,6 +507,8 @@ export function startWorkspace() {
     holdingReorder = null;
     secondary?.destroy?.();
     secondary = null;
+    routeRead?.abort();
+    routeRead = new AbortController();
     const version = ++edition;
     intelligence?.destroy();
     intelligence = null;
@@ -629,35 +628,6 @@ export function startWorkspace() {
     }
     document.title = workspaceLabel(model.page) + " · Reentry";
     const h = current();
-    if (model.page === "portfolio" && h && $("#asset-context"))
-      assetContext = mountAssetContext($("#asset-context"), {
-        symbol: h.symbol,
-        name: h.name,
-      });
-    if (model.page === "portfolio" && h)
-      priceChart = mountPriceChart(
-        $("#price-history"),
-        h,
-        {},
-        { ownerId: model.currentUser.id || model.currentUser.username },
-      );
-    if (model.page === "portfolio" && h && !$("#sellqty")) refreshReadouts();
-    if (model.page === "activity" && model.state.sales.length)
-      buybackChart = mountBuybackChart($("#buyback-chart"), {
-        ownerId: model.currentUser.id || model.currentUser.username,
-        sales: model.state.sales,
-        saleId: routeParams(location.hash).get("sale"),
-        onAssetChange: (sale) => {
-          navigate("activity", null, { sale: sale.id });
-          const tab = document.querySelector(
-            '.buyback-chart-assets [aria-pressed="true"]',
-          );
-          tab?.focus({ preventScroll: true });
-          tab?.scrollIntoView({ block: "nearest", behavior: "instant" });
-        },
-        whole: model.state.settings.whole,
-        quotes: model.quotes,
-      });
     associateLabels($("#app"));
     bindLogos();
     document.querySelectorAll("[data-holding]").forEach(
@@ -779,33 +749,117 @@ export function startWorkspace() {
     async function mountDestination() {
       const live = () => edition === version;
       const shared = { model, navigate, go, writeContext, params, ready };
-      if (model.page === "explore") {
-        researchModule = await import("../features/intelligence/workspace.js");
+      const signal = routeRead.signal;
+      function duringImport(promise) {
+        // A superseded route may never mount to consume the result.
+        promise.catch(() => {});
+        return promise;
+      }
+      const read = (url) =>
+        duringImport(request(url, "GET", undefined, { signal }));
+      if (model.page === "portfolio" && h) {
+        const planning = !!$("#sellqty");
+        const [price, context, plan] = await Promise.all([
+          import("../features/charts/price-chart.js"),
+          $("#asset-context") &&
+            import("../features/portfolio/asset-context.js"),
+          planning && !planner && import("../features/planner/controller.js"),
+        ]);
+        if (!live()) return;
+        if (context)
+          assetContext = context.mountAssetContext($("#asset-context"), h);
+        priceChart = price.mountPriceChart(
+          $("#price-history"),
+          h,
+          {},
+          {
+            ownerId: model.currentUser.id || model.currentUser.username,
+          },
+        );
+        if (plan)
+          planner = plan.createPlanner(model, {
+            current,
+            getChart: () => priceChart,
+            record,
+          });
+        if (planning) update();
+        else refreshReadouts();
+        ready();
+      } else if (model.page === "activity" && model.state.sales.length) {
+        const { mountBuybackChart } = await import(
+          "../features/activity/chart.js"
+        );
+        if (!live()) return;
+        buybackChart = mountBuybackChart($("#buyback-chart"), {
+          ownerId: model.currentUser.id || model.currentUser.username,
+          sales: model.state.sales,
+          saleId: routeParams(location.hash).get("sale"),
+          onAssetChange: (sale) => {
+            navigate("activity", null, { sale: sale.id });
+            const tab = document.querySelector(
+              '.buyback-chart-assets [aria-pressed="true"]',
+            );
+            tab?.focus({ preventScroll: true });
+            tab?.scrollIntoView({ block: "nearest", behavior: "instant" });
+          },
+          whole: model.state.settings.whole,
+          quotes: model.quotes,
+        });
+        ready();
+      } else if (model.page === "explore") {
+        const initialPage = duringImport(
+          readResearchOverview(model.intelligence?.watchlistId, signal),
+        );
+        researchModule = await loadRoute("explore");
         if (live())
-          intelligence = researchModule.mountIntelligence(
-            $("#intelligence"),
-            shared,
-          );
+          intelligence = researchModule.mountIntelligence($("#intelligence"), {
+            ...shared,
+            initialPage,
+          });
       } else if (model.page === "markets") {
-        const { mountMacro } = await import("../features/macro/workspace.js");
-        if (live()) secondary = mountMacro($("#macro-workspace"), shared);
+        const fresh =
+          model.macroSnapshot &&
+          Date.now() - model.macroSnapshot.checkedAt < 60_000;
+        const initialPage = fresh ? undefined : read("/api/macro");
+        const { mountMacro } = await loadRoute("markets");
+        if (live())
+          secondary = mountMacro($("#macro-workspace"), {
+            ...shared,
+            initialPage,
+          });
       } else if (model.page === "politics") {
-        const { mountPolitics } = await import(
-          "../features/politics/workspace.js"
+        const initialPage = duringImport(
+          request(disclosureQuery(model.politics), "GET", undefined, {
+            signal,
+            timeout: 30_000,
+          }),
         );
-        if (live()) secondary = mountPolitics($("#capitol-workspace"), shared);
+        const { mountPolitics } = await loadRoute("politics");
+        if (live())
+          secondary = mountPolitics($("#capitol-workspace"), {
+            ...shared,
+            initialPage,
+          });
       } else if (model.page === "journal") {
-        const { mountJournal } = await import(
-          "../features/journal/workspace.js"
+        const lang = journalLanguage(
+          params.get("lang") || preferredJournalLanguage(),
         );
-        if (live()) secondary = mountJournal($("#journal-workspace"), shared);
+        const initialPage = duringImport(readJournalPage(params, lang, signal));
+        const { mountJournal } = await loadRoute("journal");
+        if (live())
+          secondary = mountJournal($("#journal-workspace"), {
+            ...shared,
+            initialPage,
+          });
       } else if (model.page === "studio" && model.currentUser.author) {
-        const { createStudio } = await import(
-          "../features/intelligence/studio.js"
+        const initialIndex = duringImport(
+          readStudioIndex(params.get("draft"), signal),
         );
+        const { createStudio } = await loadRoute("studio");
         if (!live()) return;
         const editor = createStudio({
           root: $("#author-studio"),
+          initialIndex,
           initialId: params.get("draft"),
           initialLanguage: params.get("lang"),
           onSelect: (draft, replace, lang) =>
@@ -834,9 +888,11 @@ export function startWorkspace() {
           await editor.apply(job);
         }
       } else if (model.page === "owner" && model.currentUser.author) {
-        const { mountAdmin } = await import("../features/admin/workspace.js");
+        const initialPage = read("/api/admin");
+        const { mountAdmin } = await loadRoute("owner");
         if (live())
           secondary = mountAdmin($("#owner-workspace"), {
+            initialPage,
             onStudio: () => go("#/studio"),
             navigate: () => go("#/settings?section=ai"),
             ready,
@@ -844,10 +900,13 @@ export function startWorkspace() {
       } else if (model.page === "settings") {
         bindSettings();
         if ($("#ai-settings")) {
-          const { mountAISettings } = await import(
-            "../features/intelligence/settings.js"
-          );
-          if (live()) secondary = mountAISettings($("#ai-settings"), { ready });
+          const initialPage = duringImport(readAISettings("load", signal));
+          const { mountAISettings } = await loadRoute("ai");
+          if (live())
+            secondary = mountAISettings($("#ai-settings"), {
+              ready,
+              initialPage,
+            });
         } else ready();
       } else ready();
     }
@@ -862,11 +921,15 @@ export function startWorkspace() {
         <h2>Couldn’t open ${esc(workspaceLabel(model.page))}</h2>
         <p>${esc(error.message || "The workspace could not be loaded.")}</p>
         <button class="secondary" type="button" data-retry-workspace>Retry</button>
+        <button class="link" type="button" data-reload-workspace>Reload workspace</button>
       </section>`,
       );
       footer.previousElementSibling.querySelector(
         "[data-retry-workspace]",
       ).onclick = () => render();
+      footer.previousElementSibling.querySelector(
+        "[data-reload-workspace]",
+      ).onclick = () => location.reload();
       ready();
     });
     if (model.page === "activity") {
@@ -1118,7 +1181,6 @@ export function startWorkspace() {
     if (valid()) refreshReadouts();
   }
 
-  boot();
   setInterval(() => {
     if (
       model.currentUser &&
@@ -1130,4 +1192,5 @@ export function startWorkspace() {
     )
       refresh();
   }, 300000);
+  return signedIn;
 }

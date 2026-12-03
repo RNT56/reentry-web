@@ -223,3 +223,43 @@ test("published editions and their history cannot be removed through draft delet
     1,
   );
 });
+
+test("Studio returns one owned manuscript alongside compact draft cards", async (t) => {
+  const { call, create } = await fixture(t);
+  const first = await create();
+  const second = await create();
+  const opened = await call("/api/journal?view=studio&draft=" + first);
+  assert.equal(opened.statusCode, 200);
+  const { articles, selected } = opened.json();
+  assert.equal(selected.id, first);
+  assert.equal(
+    selected.body,
+    (await call("/api/journal/" + first)).json().body,
+  );
+  assert.ok(articles.some((card) => card.id === second && card.canDelete));
+  for (const card of articles) {
+    assert.ok(card.resolvedGeography && Number.isInteger(card.revision));
+    assert.ok(!("body" in card) && !("translations" in card));
+  }
+  assert.ok(
+    (await call("/api/journal"))
+      .json()
+      .articles.every((article) => "body" in article),
+  );
+  assert.equal(
+    (
+      await call(
+        "/api/journal?view=studio&draft=" + first,
+        "GET",
+        undefined,
+        "other",
+      )
+    ).statusCode,
+    404,
+  );
+  assert.equal(
+    (await call("/api/journal?view=studio", "GET", undefined, "reader"))
+      .statusCode,
+    403,
+  );
+});

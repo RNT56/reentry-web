@@ -8,11 +8,11 @@ import {
   renderChartInk,
   newChartInkId,
 } from "../../shared/chart-ink.js";
-const number = (n) =>
-  Number(n).toLocaleString(undefined, {
-    maximumFractionDigits: 2,
-    minimumFractionDigits: 2,
-  });
+const units = new Intl.NumberFormat(undefined, {
+  maximumFractionDigits: 2,
+  minimumFractionDigits: 2,
+});
+const number = (n) => units.format(Number(n));
 export function macroChartInk(
   points,
   {
@@ -52,6 +52,8 @@ export function macroView() {
 export function mountMacro(
   root,
   {
+    model,
+    initialPage,
     params = new URLSearchParams(),
     writeContext = () => {},
     ready = () => {},
@@ -64,6 +66,7 @@ export function mountMacro(
     observed = params.get("date"),
     shownSeries = null,
     shownData = null,
+    shownFilter,
     plot = null,
     fullscreen = null,
     loading = false,
@@ -220,12 +223,21 @@ export function mountMacro(
       )
       .join("");
     picker.value = selected;
-    root.querySelector(".macro-tape").innerHTML = indicators
-      .map(
-        (item) =>
-          `<button type="button" class="macro-row" data-series="${esc(item.id)}" aria-pressed="${selected === item.id}"><span class="macro-identity"><small>${esc(item.region)}${selected === item.id ? " · Selected" : ""}</small><b>${esc(item.label)}</b></span><svg viewBox="0 0 800 250" aria-hidden="true">${macroChartInk(item.points, { spark: true }).markup}</svg><span class="macro-reading"><strong>${item.latest ? number(item.latest.value) : "—"}</strong><small>${esc(item.unit)}</small></span><span class="macro-observed">${item.latest ? "Observed " + esc(item.latest.date) : "No observations"}${item.status === "stale" ? " · Stale" : item.status === "unavailable" ? " · Unavailable" : ""}</span></button>`,
-      )
-      .join("");
+    if (filter !== shownFilter || data !== shownData) {
+      root.querySelector(".macro-tape").innerHTML = indicators
+        .map(
+          (item) =>
+            `<button type="button" class="macro-row" data-series="${esc(item.id)}" aria-pressed="${selected === item.id}"><span class="macro-identity"><small>${esc(item.region)}${selected === item.id ? " · Selected" : ""}</small><b>${esc(item.label)}</b></span><svg viewBox="0 0 800 250" aria-hidden="true">${macroChartInk(item.points, { spark: true }).markup}</svg><span class="macro-reading"><strong>${item.latest ? number(item.latest.value) : "—"}</strong><small>${esc(item.unit)}</small></span><span class="macro-observed">${item.latest ? "Observed " + esc(item.latest.date) : "No observations"}${item.status === "stale" ? " · Stale" : item.status === "unavailable" ? " · Unavailable" : ""}</span></button>`,
+        )
+        .join("");
+      shownFilter = filter;
+    } else {
+      for (const button of root.querySelectorAll("[data-series]"))
+        button.setAttribute(
+          "aria-pressed",
+          String(button.dataset.series === selected),
+        );
+    }
     if (selected !== shownSeries || data !== shownData) {
       const values = points.map((point) => point.value).filter(Number.isFinite);
       const low = values.length ? Math.min(...values) : 0,
@@ -300,7 +312,25 @@ export function mountMacro(
         button.disabled = loading;
       });
   }
-  async function load() {
+  function showSnapshot() {
+    if (
+      filter !== "All" &&
+      !data.indicators.some((item) => item.group === filter)
+    )
+      filter = "All";
+    if (
+      !activeSeries() ||
+      (filter !== "All" && activeSeries().group !== filter)
+    )
+      selected = filteredSeries()[0].id;
+    if (!activeSeries().points.some((point) => point.date === observed))
+      observed = null;
+    categorySelections.set(activeSeries().group, selected);
+    remember(true);
+    render();
+    ready();
+  }
+  async function load(initial) {
     if (loading) return;
     loading = true;
     updateLoading();
@@ -310,31 +340,18 @@ export function mountMacro(
         "Checking indicators. Dated observations remain visible.";
     requestController = new AbortController();
     try {
-      const result = await request("/api/macro", "GET", undefined, {
-        signal: requestController.signal,
-      });
+      const result = await (initial ||
+        request("/api/macro", "GET", undefined, {
+          signal: requestController.signal,
+        }));
       if (!alive || !root.isConnected) return;
       if (!result.indicators?.length)
         throw Error("No market indicators are available.");
       data = result;
-      if (
-        filter !== "All" &&
-        !data.indicators.some((item) => item.group === filter)
-      )
-        filter = "All";
-      if (
-        !activeSeries() ||
-        (filter !== "All" && activeSeries().group !== filter)
-      )
-        selected = filteredSeries()[0].id;
-      if (!activeSeries().points.some((point) => point.date === observed))
-        observed = null;
-      categorySelections.set(activeSeries().group, selected);
-      remember(true);
-      render();
+      if (model) model.macroSnapshot = { data, checkedAt: Date.now() };
+      showSnapshot();
       root.querySelector("[data-macro-status]").textContent =
         "Indicator check complete.";
-      ready();
     } catch (error) {
       if (!alive || !root.isConnected) return;
       if (data) {
@@ -351,7 +368,12 @@ export function mountMacro(
       if (alive) updateLoading();
     }
   }
-  load();
+  if (model?.macroSnapshot) {
+    data = model.macroSnapshot.data;
+    showSnapshot();
+    root.removeAttribute("aria-busy");
+  }
+  if (!data || initialPage) load(initialPage);
   return {
     destroy() {
       alive = false;

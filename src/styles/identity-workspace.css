@@ -769,3 +769,8 @@
 .history-targets {
   flex-wrap: wrap;
 }
+
+.auth-footer a {
+  display: block;
+  margin-top: 12px;
+}

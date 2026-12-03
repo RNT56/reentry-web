@@ -1,15 +1,16 @@
-import { parseRoute, routeParams } from "../../app/router.js";
+import {
+  authScreen,
+  authIntent,
+  authFooter,
+} from "../../shared/auth-screen.js";
 import { themePicker } from "../../shared/theme.js";
 import { brandMark } from "../../shared/brand.js";
-import {
-  startRegistration,
-  startAuthentication,
-  browserSupportsWebAuthn,
-} from "@simplewebauthn/browser";
 import { esc } from "../../shared/format.js";
 import { request } from "../../shared/http.js";
 import { icon } from "../../shared/ui.js";
 import { homeTitle, journalEntrance } from "../../shared/public-home.js";
+const browserSupportsWebAuthn = () =>
+  typeof globalThis.PublicKeyCredential === "function";
 const mark = brandMark();
 let publicJournal;
 export function showAuth(onAuthenticated, registration = true, mode = "login") {
@@ -24,22 +25,41 @@ export function showAuth(onAuthenticated, registration = true, mode = "login") {
   const hash = location.hash;
   const home = !hash && mode === "login";
   if (home) document.title = homeTitle;
-  const context = parseRoute(hash).page;
-  const intent =
-    context === "journal" && routeParams(hash).has("article")
-      ? "Sign in to take this edition into your private scenarios."
-      : context === "politics"
-        ? "Sign in to continue to the disclosure record."
-        : context === "explore" && routeParams(hash).has("symbol")
-          ? "Sign in to continue your research on " +
-            esc(routeParams(hash).get("symbol")) +
-            "."
-          : "";
-  app.innerHTML = `<main class="auth-shell">${themePicker()}<div class="auth-brand">${mark}reentry</div><section class="auth-card"><h1>${mode === "register" ? "Create account." : mode === "recover" ? "Recover account." : "Sign in"}</h1>${intent ? `<p class="sub">${intent}</p>` : ""}${mode === "login" ? `<button class="secondary passkey-login" id="passkey-login" ${!browserSupportsWebAuthn() ? "disabled" : ""}>${icon("passkey")}<span>Continue with passkey</span></button><div class="auth-or">or use your password</div>` : ""}<form id="auth-form"><div class="field"><label for="username">Username</label><input id="username" name="username" enterkeyhint="next" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9_]{3,32}" minlength="3" maxlength="32" placeholder="Your username" required></div>${mode === "recover" ? '<div class="field"><label for="recovery-key">Recovery key</label><input id="recovery-key" name="recoveryKey" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required></div>' : ""}<div class="field"><label for="password">${mode === "recover" ? "New password" : "Password"}</label><div class="password-field"><input id="password" name="password" type="password" enterkeyhint="go" autocomplete="${mode === "login" ? "current-password" : "new-password"}" minlength="${mode === "login" ? 1 : 12}" maxlength="128" placeholder="${mode === "login" ? "Your password" : "At least 12 characters"}" required><button type="button" id="show-password" aria-label="Show password" aria-pressed="false">${icon("eye")}</button></div></div><p class="error" id="auth-error" role="alert"></p><button class="primary auth-submit" type="submit">${mode === "register" ? "Create account" : mode === "recover" ? "Recover account" : "Sign in"} ${icon("arrow")}</button></form><div class="auth-links">${mode === "login" ? `${registration ? '<button class="link" id="to-register">Create an account</button>' : ""}<button class="link" id="to-recover">Lost access?</button>` : '<button class="link" id="to-login">Back to sign in</button>'}</div></section>${home ? "" : `<p class="auth-footer"><a href="/journal">Read the investment journal ${icon("arrow")}</a></p>`}</main>`;
-  if (home) {
-    const shell = app.querySelector(".auth-shell");
-    if (publicJournal) shell.append(publicJournal);
-    else shell.insertAdjacentHTML("beforeend", journalEntrance());
+  const hydrate = mode === "login" && app.querySelector("[data-initial-login]");
+  if (hydrate) {
+    hydrate.removeAttribute("data-initial-login");
+    if (!home) {
+      publicJournal?.remove();
+      const intent = authIntent(hash);
+      if (intent)
+        hydrate
+          .querySelector("h1")
+          .insertAdjacentHTML("afterend", `<p class="sub">${intent}</p>`);
+      hydrate.insertAdjacentHTML("beforeend", authFooter);
+    }
+    const registerLink = hydrate.querySelector("#to-register");
+    if (!registration) registerLink?.remove();
+    else if (!registerLink)
+      hydrate
+        .querySelector(".auth-links")
+        .insertAdjacentHTML(
+          "afterbegin",
+          '<button class="link" id="to-register">Create an account</button>',
+        );
+    app.querySelector(".auth-submit").disabled = false;
+    app.querySelector("#passkey-login").disabled = !browserSupportsWebAuthn();
+  } else {
+    app.innerHTML = authScreen({
+      hash,
+      mode,
+      registration,
+      passkeys: browserSupportsWebAuthn(),
+    });
+    if (home) {
+      const shell = app.querySelector(".auth-shell");
+      if (publicJournal) shell.append(publicJournal);
+      else shell.insertAdjacentHTML("beforeend", journalEntrance());
+    }
   }
   const $ = (s) => document.querySelector(s);
   const password = $("#password"),
@@ -105,12 +125,11 @@ export function showAuth(onAuthenticated, registration = true, mode = "login") {
       b.disabled = true;
       $("#auth-error").textContent = "";
       try {
-        const optionsJSON = await request(
-            "/api/auth/passkeys/login-options",
-            "POST",
-            {},
-          ),
-          credential = await startAuthentication({ optionsJSON }),
+        const [optionsJSON, { startAuthentication }] = await Promise.all([
+          request("/api/auth/passkeys/login-options", "POST", {}),
+          import("@simplewebauthn/browser"),
+        ]);
+        const credential = await startAuthentication({ optionsJSON }),
           data = await request("/api/auth/passkeys/login", "POST", {
             credential,
           });
@@ -136,7 +155,22 @@ function showRecovery(key, done) {
     );
   document.querySelector("#key-saved").onchange = (e) =>
     (document.querySelector("#continue-key").disabled = !e.target.checked);
-  document.querySelector("#continue-key").onclick = done;
+  document.querySelector("#continue-key").onclick = async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      await done();
+    } catch (error) {
+      let status = button.parentElement.querySelector('[role="alert"]');
+      if (!status) {
+        status = document.createElement("p");
+        status.setAttribute("role", "alert");
+        button.before(status);
+      }
+      status.textContent = error.message;
+      button.disabled = false;
+    }
+  };
 }
 export function download(name, content) {
   const url = URL.createObjectURL(new Blob([content], { type: "text/plain" }));
@@ -213,12 +247,11 @@ export async function openPasskeys({ modal, close, toast }) {
       name = document.querySelector("#passkey-name").value;
     b.disabled = true;
     try {
-      const optionsJSON = await request(
-          "/api/auth/passkeys/register-options",
-          "POST",
-          {},
-        ),
-        credential = await startRegistration({ optionsJSON });
+      const [optionsJSON, { startRegistration }] = await Promise.all([
+        request("/api/auth/passkeys/register-options", "POST", {}),
+        import("@simplewebauthn/browser"),
+      ]);
+      const credential = await startRegistration({ optionsJSON });
       await request("/api/auth/passkeys/register", "POST", {
         credential,
         name,

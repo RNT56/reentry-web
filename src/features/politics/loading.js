@@ -43,3 +43,16 @@ export const capitolFilters = (memory) =>
   Object.fromEntries(filterKeys.map((k) => [k, memory[k]]));
 export const sameCapitolFilters = (a, b) =>
   !!a && !!b && filterKeys.every((k) => a[k] === b[k]);
+
+export function disclosureQuery(memory, page) {
+  const query = new URLSearchParams({ members: "cards" });
+  for (const key of filterKeys) {
+    const value = memory?.[key];
+    if (value !== undefined && value !== "") query.set(key, value);
+  }
+  if (page) {
+    query.set("offset", page.offset);
+    query.set("version", page.version);
+  } else if (memory?.filing) query.set("filing", memory.filing);
+  return "/api/politics?" + query;
+}

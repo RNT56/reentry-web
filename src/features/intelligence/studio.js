@@ -1,3 +1,4 @@
+import { readStudioIndex } from "./page-data.js";
 import {
   journalDraftInLanguage,
   journalDraftTitle,
@@ -15,7 +16,6 @@ import {
   readArticleGeography,
   geographyLabel,
 } from "./article-geography.js";
-import { createWritingEditor, writingEditorMarkup } from "./writing-editor.js";
 import { createWritingAssistant } from "./writing-assistant.js";
 import { openArticlePreview } from "./article-preview.js";
 import { openMediaComposer } from "./media-composer.js";
@@ -29,6 +29,7 @@ export function createStudio({
   onMapped,
   refreshJournal,
   initialId,
+  initialIndex,
   initialLanguage,
   onSelect = () => {},
   ready = () => {},
@@ -41,7 +42,8 @@ export function createStudio({
     loadVersion = 0,
     destroyed = false,
     items = [];
-  let assetPicker,
+  let writing,
+    assetPicker,
     geographyEditor,
     writer,
     assistant,
@@ -171,7 +173,7 @@ export function createStudio({
     assistant = null;
     root.innerHTML = `<div class="studio-layout"><details class="studio-list" ${draft ? "" : "open"}><summary class="disclosure-summary">Articles <span>${items.length}</span></summary><div class="draft-index"><button class="secondary" data-new-article>${icon("plus")} New article</button>${items.map((a) => `<div class="studio-card"><button type="button" class="studio-item ${draft?.id === a.id ? "selected" : ""} ${a.canDelete ? "deletable" : ""}" data-edit-article="${esc(a.id)}"><span class="eyebrow">${esc(a.symbol || "Economies & events")} / ${a.publishedRevision ? "Published" : a.canDelete ? "Draft" : "Unpublished"}</span><b>${esc(journalDraftTitle(a))}</b><small>${esc(draftCardDetail(a))}</small></button>${a.canDelete ? `<button type="button" class="studio-delete" data-delete-article="${esc(a.id)}" aria-label="Delete draft: ${esc(journalDraftTitle(a))}" title="Delete draft">${icon("close")}</button>` : ""}</div>`).join("")}</div></details><div class="studio-workbench ${assistOpen ? "" : "assistant-hidden"}"><div class="studio-editor">${
       draft
-        ? `<form id="article-form" lang="en"><div class="section-line"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span><div class="writing-mode studio-language" role="group" aria-label="Article language"><button type="button" data-article-language="en" aria-pressed="${language === "en"}">English</button><button type="button" data-article-language="de" aria-pressed="${language === "de"}" lang="de">Deutsch</button></div></div><p class="studio-language-note">Publication includes English and German text. Geographic coverage, ${draft.coverage === "macro" ? "" : "scenario values and "}source URLs are shared between the editions.</p><div data-article-translation></div><div data-draft-fields><div class="article-heading-fields"><label class="sr-only" for="draft-title">Article title</label><textarea id="draft-title" lang="${language}" name="article-title" rows="2" maxlength="200">${esc(current.title)}</textarea></div>${articleGeographyMarkup(draft)}<div class="editor-toolbar"><span id="draft-status" role="status" aria-live="polite" data-state="${dirty ? "unsaved" : "saved"}">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview ${icon("arrow")}</button><button type="button" class="secondary" data-toggle-writing aria-pressed="${assistOpen}">${icon("sparkles")} Writing partner</button><button type="button" class="secondary" data-publish>Review publication ${icon("arrow")}</button>${draft.publishedRevision ? `<details class="edition-actions"><summary class="disclosure-summary">Edition ${draft.publishedRevision}</summary><a class="link" href="/journal/${esc(draft.slug)}?v=${draft.publishedRevision}&amp;lang=${language}" target="_blank" rel="noopener">View published edition ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button></details>` : ""}</div>${writingEditorMarkup(current.body)}${draft.coverage === "macro" ? '<p class="studio-language-note">Economies, policy & events</p>' : `<details class="studio-listings" data-editor-section="assets"><summary class="disclosure-summary">Article listings · ${esc(draft.symbol)}</summary>${articleAssetsMarkup("studio")}</details>`}<details class="editor-scenarios" data-editor-section="categories"><summary class="disclosure-summary">Journal categories</summary><fieldset class="journal-topic-editor"><legend>Choose categories or leave them empty for automatic classification.</legend>${Object.entries(
+        ? `<form id="article-form" lang="en"><div class="section-line"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span><div class="writing-mode studio-language" role="group" aria-label="Article language"><button type="button" data-article-language="en" aria-pressed="${language === "en"}">English</button><button type="button" data-article-language="de" aria-pressed="${language === "de"}" lang="de">Deutsch</button></div></div><p class="studio-language-note">Publication includes English and German text. Geographic coverage, ${draft.coverage === "macro" ? "" : "scenario values and "}source URLs are shared between the editions.</p><div data-article-translation></div><div data-draft-fields><div class="article-heading-fields"><label class="sr-only" for="draft-title">Article title</label><textarea id="draft-title" lang="${language}" name="article-title" rows="2" maxlength="200">${esc(current.title)}</textarea></div>${articleGeographyMarkup(draft)}<div class="editor-toolbar"><span id="draft-status" role="status" aria-live="polite" data-state="${dirty ? "unsaved" : "saved"}">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview ${icon("arrow")}</button><button type="button" class="secondary" data-toggle-writing aria-pressed="${assistOpen}">${icon("sparkles")} Writing partner</button><button type="button" class="secondary" data-publish>Review publication ${icon("arrow")}</button>${draft.publishedRevision ? `<details class="edition-actions"><summary class="disclosure-summary">Edition ${draft.publishedRevision}</summary><a class="link" href="/journal/${esc(draft.slug)}?v=${draft.publishedRevision}&amp;lang=${language}" target="_blank" rel="noopener">View published edition ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button></details>` : ""}</div>${writing.writingEditorMarkup(current.body)}${draft.coverage === "macro" ? '<p class="studio-language-note">Economies, policy & events</p>' : `<details class="studio-listings" data-editor-section="assets"><summary class="disclosure-summary">Article listings · ${esc(draft.symbol)}</summary>${articleAssetsMarkup("studio")}</details>`}<details class="editor-scenarios" data-editor-section="categories"><summary class="disclosure-summary">Journal categories</summary><fieldset class="journal-topic-editor"><legend>Choose categories or leave them empty for automatic classification.</legend>${Object.entries(
             journalTopics,
           )
             .map(
@@ -218,32 +220,35 @@ export function createStudio({
                 note.textContent = `Review the existing scenario ranges and conditions for ${assets[0]?.symbol} before saving.`;
               },
             });
-      writer = createWritingEditor(root.querySelector(".writing-surface"), {
-        body: current.body,
-        onChange: () => {
-          markDirty();
-          geographyEditor?.schedule();
+      writer = writing.createWritingEditor(
+        root.querySelector(".writing-surface"),
+        {
+          body: current.body,
+          onChange: () => {
+            markDirty();
+            geographyEditor?.schedule();
+          },
+          onSelection: () => assistant?.refreshScope(),
+          onMedia: (initial, context) => {
+            if (!validateAssets()) return;
+            mediaComposer?.destroy();
+            mediaComposer = openMediaComposer({
+              getDraft: activeDraft,
+              initial,
+              context,
+              onInsert: (media) => {
+                if (!validateAssets())
+                  throw Error("Choose an article asset first.");
+                writer.apply(
+                  "\n\n" + mediaMarkdown(media) + "\n\n",
+                  "selection",
+                  context,
+                );
+              },
+            });
+          },
         },
-        onSelection: () => assistant?.refreshScope(),
-        onMedia: (initial, context) => {
-          if (!validateAssets()) return;
-          mediaComposer?.destroy();
-          mediaComposer = openMediaComposer({
-            getDraft: activeDraft,
-            initial,
-            context,
-            onInsert: (media) => {
-              if (!validateAssets())
-                throw Error("Choose an article asset first.");
-              writer.apply(
-                "\n\n" + mediaMarkdown(media) + "\n\n",
-                "selection",
-                context,
-              );
-            },
-          });
-        },
-      });
+      );
       geographyEditor = mountArticleGeography(
         form.querySelector("[data-article-geography]"),
         read,
@@ -401,17 +406,21 @@ export function createStudio({
       if (form) form.inert = false;
     }
   }
-  async function load(id, requestedLanguage) {
+  async function load(id, requestedLanguage, initialIndex) {
     const version = ++loadVersion;
     const previousForm = root.querySelector("#article-form");
     selecting = true;
     if (previousForm) previousForm.inert = true;
     try {
-      const list = (await request("/api/journal")).articles;
-      const selectedId = id || draft?.id || list[0]?.id;
-      const selected = selectedId
-        ? await request("/api/journal/" + encodeURIComponent(selectedId))
-        : null;
+      const requested = id || draft?.id;
+      const [index, editorModule] = await Promise.all([
+        initialIndex || readStudioIndex(requested),
+        requested && import("./writing-editor.js"),
+      ]);
+      if (destroyed || version !== loadVersion) return;
+      const { articles: list, selected } = index;
+      if (selected)
+        writing = editorModule || (await import("./writing-editor.js"));
       if (destroyed || version !== loadVersion) return;
       const initial = !items.length;
       items = list;
@@ -423,7 +432,7 @@ export function createStudio({
             : selected
               ? journalDraftLanguage(selected)
               : "en");
-      draft = selected;
+      draft = selected || null;
       translationPending = false;
       onSelect(draft?.id, initial, language);
       editor();
@@ -776,14 +785,18 @@ export function createStudio({
         toast("Article removed from public view.");
       });
   };
-  load(initialId);
+  load(initialId, undefined, initialIndex);
   return {
     isDirty: () => dirty || saving || deleting,
     async apply(job) {
       if (deleting || saving || translationPending)
         throw Error("Wait for the current draft change to finish.");
       const version = ++loadVersion;
-      const current = await request("/api/journal/" + job.article.id);
+      const [current, editorModule] = await Promise.all([
+        request("/api/journal/" + job.article.id),
+        import("./writing-editor.js"),
+      ]);
+      writing = editorModule;
       if (destroyed || version !== loadVersion) return;
       if (current.revision !== job.article.revision || dirty)
         throw Error(

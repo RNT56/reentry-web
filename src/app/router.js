@@ -121,3 +121,15 @@ export function applyAssetRoute(model, hash) {
       model.politics.band = params.get("band");
   }
 }
+
+export function initialRoute(user, newAccount = false) {
+  let start = location.hash;
+  if (!start && !newAccount) {
+    try {
+      start = sessionStorage.getItem("reentry:last:" + user.id);
+    } catch {
+      // The portfolio is always available when browser storage is disabled.
+    }
+  }
+  return start?.startsWith("#/") ? start : "#/portfolio";
+}

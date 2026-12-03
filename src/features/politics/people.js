@@ -24,6 +24,39 @@ export function avatar(p, large = false) {
   )}</span>${portrait ? `<img src="${esc(portrait)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">` : ""}</span>`;
 }
 
+// Keep the full sorted result available while mounting only the cards being browsed.
+export function showPeople(
+  list,
+  people,
+  card,
+  { horizontal = false, initial = 24 } = {},
+) {
+  let count = 0;
+  const more = document.createElement("button");
+  more.type = "button";
+  more.className = "secondary people-more";
+  more.textContent = "More people";
+  list.replaceChildren(more);
+  function append(amount, focus = false) {
+    const next = people.slice(count, count + amount);
+    if (!next.length) return;
+    const previous = more.previousElementSibling;
+    more.insertAdjacentHTML("beforebegin", next.map(card).join(""));
+    count += next.length;
+    more.hidden = count >= people.length;
+    if (focus)
+      (previous?.nextElementSibling || list.firstElementChild)?.focus();
+  }
+  more.onclick = () => append(24, true);
+  list.onscroll = () => {
+    if (more.hidden) return;
+    const remaining = horizontal
+      ? list.scrollWidth - list.scrollLeft - list.clientWidth
+      : list.scrollHeight - list.scrollTop - list.clientHeight;
+    if (remaining < 200) append(24);
+  };
+  append(initial);
+}
 export async function choosePolitician({ onSelect, isAlive = () => true }) {
   const { people } = await request("/api/politics/people");
   if (!isAlive()) return;
@@ -40,20 +73,28 @@ export async function choosePolitician({ onSelect, isAlive = () => true }) {
         (v || "").toLowerCase().includes(q),
       ),
     );
-    list.innerHTML =
-      matches
-        .map(
-          (p) =>
-            `<button class="politician-directory-row" data-person-id="${esc(p.id)}">${avatar(p)}<span><strong>${esc(p.name)}</strong><small>${esc(chamber(p.chamber))}${p.state ? " · " + esc(p.state) : ""}${p.party ? " · " + esc(p.party) : ""}</small></span><span class="politician-directory-activity">${p.count ? `<b>${p.count.toLocaleString()}</b><small>in feed</small>` : "<small>Outside feed window</small>"}</span>${icon("arrow")}</button>`,
-        )
-        .join("") || '<div class="capitol-empty">No matching people</div>';
+    if (matches.length)
+      showPeople(
+        list,
+        matches,
+        (p) =>
+          `<button class="politician-directory-row" data-person-id="${esc(p.id)}">${avatar(p)}<span><strong>${esc(p.name)}</strong><small>${esc(chamber(p.chamber))}${p.state ? " · " + esc(p.state) : ""}${p.party ? " · " + esc(p.party) : ""}</small></span><span class="politician-directory-activity">${p.count ? `<b>${p.count.toLocaleString()}</b><small>in feed</small>` : "<small>Outside feed window</small>"}</span>${icon("arrow")}</button>`,
+      );
+    else {
+      list.onscroll = null;
+      list.innerHTML = '<div class="capitol-empty">No matching people</div>';
+    }
     dialog.querySelector(".politician-directory-count").textContent =
       `${matches.length} ${matches.length === 1 ? "person" : "people"}`;
-    list.querySelectorAll("img").forEach((img) => {
-      img.onerror = () => img.remove();
-    });
     list.scrollTop = 0;
   }
+  list.addEventListener(
+    "error",
+    (event) => {
+      if (event.target.tagName === "IMG") event.target.hidden = true;
+    },
+    true,
+  );
   search.oninput = draw;
   list.onclick = (e) => {
     const button = e.target.closest("[data-person-id]");

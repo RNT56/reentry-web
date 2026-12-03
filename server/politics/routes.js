@@ -189,13 +189,37 @@ export function registerPoliticalRoutes(
           (p) => p.id === q.member,
         )
       : null;
+    const members = matchingPeople(data.people || [], summary.members, q);
     return {
       rows: rows.slice(offset, offset + 50),
       offset,
       nextOffset: offset + 50 < rows.length ? offset + 50 : null,
       summary: {
         ...summary,
-        members: matchingPeople(data.people || [], summary.members, q),
+        members:
+          q.members === "cards"
+            ? members.map(
+                ({
+                  id,
+                  name,
+                  portrait,
+                  chamber,
+                  party,
+                  count,
+                  buys,
+                  sells,
+                }) => ({
+                  id,
+                  name,
+                  portrait,
+                  chamber,
+                  party,
+                  count,
+                  buys,
+                  sells,
+                }),
+              )
+            : members,
         tickers: summary.tickers.slice(0, 10),
       },
       member,

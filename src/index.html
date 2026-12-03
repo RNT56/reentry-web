@@ -7,7 +7,7 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <meta name="theme-color" content="#101212" />
-    <script src="/theme-init.js"></script>
+    <!-- theme -->
     <title>Reentry · Investment research and portfolio workspace</title>
     <meta
       name="description"
@@ -31,38 +31,22 @@
     />
     <link
       rel="preload"
-      href="/fonts/geist-mono.woff2"
-      as="font"
-      type="font/woff2"
-      crossorigin
-    />
-    <link
-      rel="preload"
       href="/fonts/manrope.woff2"
       as="font"
       type="font/woff2"
       crossorigin
     />
-    <link rel="stylesheet" href="/style.css" />
+    <!-- page assets -->
   </head>
   <body>
-    <div id="app">
-      <main class="auth-shell">
-        <section class="auth-card">
-          <h1>Reentry portfolio workspace</h1>
-          <p>
-            Track purchases and model the share price you would need to buy back
-            after a sale, fees and estimated tax.
-          </p>
-          <noscript
-            ><p>
-              Enable JavaScript to sign in to your portfolio and private
-              research workspace.
-            </p></noscript
-          >
-        </section>
-        <!-- public journal -->
-      </main>
+    <div id="app" data-session-attributes data-route-assets>
+      <!-- initial screen -->
+      <noscript
+        ><p>
+          Enable JavaScript to sign in to your portfolio and private research
+          workspace.
+        </p></noscript
+      >
     </div>
     <footer class="app-legal">
       <nav class="legal-links" aria-label="Legal">
@@ -72,6 +56,5 @@
     </footer>
     <dialog id="modal"></dialog>
     <div id="toast" role="status"></div>
-    <script type="module" src="/app.js"></script>
   </body>
 </html>

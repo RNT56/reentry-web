@@ -26,7 +26,13 @@ function lines(value) {
   return esc(value).replaceAll("\n", "<br>");
 }
 
-export function renderLegalPage(path, language, d, incomplete = false) {
+export function renderLegalPage(
+  path,
+  language,
+  d,
+  incomplete = false,
+  stylesheet = "/legal.css",
+) {
   const de = language === "de";
   const link = (slug, lang) => slug + (lang === "en" ? "?lang=en" : "");
   const title = titles[language][paths.indexOf(path)];
@@ -65,7 +71,7 @@ export function renderLegalPage(path, language, d, incomplete = false) {
       .join("");
   }
   const other = imprint ? 1 : 0;
-  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Reentry</title><link rel="alternate" hreflang="de" href="${path}"><link rel="alternate" hreflang="en" href="${path}?lang=en"><link rel="stylesheet" href="/legal.css"></head><body>
+  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Reentry</title><link rel="alternate" hreflang="de" href="${path}"><link rel="alternate" hreflang="en" href="${path}?lang=en"><link rel="stylesheet" href="${stylesheet}"></head><body>
 <header><a href="/journal${de ? "?lang=de" : "?lang=en"}">Reentry Journal</a><nav aria-label="${de ? "Sprache" : "Language"}"><a lang="de" hreflang="de" ${de ? 'aria-current="page" ' : ""}href="${path}">Deutsch</a> · <a lang="en" hreflang="en" ${de ? "" : 'aria-current="page" '}href="${path}?lang=en">English</a></nav></header>
 <main><h1>${title}</h1>${incomplete ? `<p><strong>${de ? "Vorläufige Angaben" : "Interim notice"}</strong></p>` : ""}${contact}${sections}</main><footer><a href="${link(paths[other], language)}">${titles[language][other]}</a> · <a href="/mcp">Reentry MCP</a></footer></body></html>`;
 }
@@ -107,7 +113,13 @@ export function registerLegalRoutes(app, configPath) {
         !complete(details.address) ||
         (path === "/datenschutz" && !hasPrivacyDetails(details));
       if (incomplete) reply.code(503).header("X-Robots-Tag", "noindex");
-      return renderLegalPage(path, language, details, incomplete);
+      return renderLegalPage(
+        path,
+        language,
+        details,
+        incomplete,
+        app.pageAssets?.url("legal.css"),
+      );
     });
   }
 }

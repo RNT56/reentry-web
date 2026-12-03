@@ -289,6 +289,7 @@ function enhance(select) {
       trigger.setAttribute("aria-describedby", described);
     else if (!described && trigger.hasAttribute("aria-describedby"))
       trigger.removeAttribute("aria-describedby");
+    if (opened !== state) return;
     const next = [...select.options]
       .map((o) => [
         o.label,
@@ -313,7 +314,6 @@ function enhance(select) {
   function open() {
     if (select.matches(":disabled")) return;
     opened?.close(false);
-    sync();
     active = enabled().includes(select.selectedIndex)
       ? select.selectedIndex
       : enabled()[0];
@@ -322,6 +322,7 @@ function enhance(select) {
     panel.hidden = false;
     panel.showPopover?.();
     trigger.setAttribute("aria-expanded", "true");
+    sync();
     position();
     if (opened !== state) return;
     paintActive();
@@ -414,20 +415,29 @@ function enhance(select) {
 export function installControls() {
   if (installed) return;
   installed = true;
-  let scheduled = false;
-  function update() {
-    scheduled = false;
-    document
-      .querySelectorAll('input[type="number"]:not([inputmode])')
-      .forEach((input) => input.setAttribute("inputmode", "decimal"));
-    document.querySelectorAll("select").forEach(enhance);
-    controls.forEach((c) => c.sync());
+  const fields = 'select,input[type="number"]:not([inputmode])';
+  function scan(root) {
+    const prepare = (field) => {
+      if (field.tagName === "SELECT") enhance(field);
+      else field.setAttribute("inputmode", "decimal");
+    };
+    if (root.matches(fields)) prepare(root);
+    if (root.firstElementChild) root.querySelectorAll(fields).forEach(prepare);
   }
-  new MutationObserver(() => {
-    if (!scheduled) {
-      scheduled = true;
-      queueMicrotask(update);
+  new MutationObserver((records) => {
+    const changed = new Set();
+    let syncAll = false;
+    for (const record of records) {
+      const target = record.target;
+      const select = target.closest?.("select");
+      if (select) changed.add(select);
+      if (target.closest?.("label,fieldset") && !select) syncAll = true;
+      if (record.type === "attributes") continue;
+      for (const node of record.addedNodes)
+        if (node instanceof HTMLElement && node.isConnected) scan(node);
     }
+    for (const [select, control] of controls)
+      if (!select.isConnected || changed.has(select) || syncAll) control.sync();
   }).observe(document.body, {
     childList: true,
     subtree: true,
@@ -439,6 +449,7 @@ export function installControls() {
       "hidden",
       "required",
       "aria-label",
+      "aria-labelledby",
       "aria-invalid",
       "aria-describedby",
     ],
@@ -476,5 +487,5 @@ export function installControls() {
     passive: true,
   });
   document.addEventListener("close", () => opened?.close(), true);
-  update();
+  scan(document.body);
 }

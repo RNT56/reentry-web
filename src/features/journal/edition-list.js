@@ -8,13 +8,23 @@ import {
   journalRegionsFor,
 } from "../../domain/journal-geography.js";
 
-export const editionDate = (value, language = "en") =>
-  new Date(value).toLocaleDateString(language === "de" ? "de-DE" : "en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+const editionDates = Object.fromEntries(
+  ["en", "de"].map((language) => [
+    language,
+    new Intl.DateTimeFormat(language === "de" ? "de-DE" : "en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    }),
+  ]),
+);
+export function editionDate(value, language = "en") {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? date.toString()
+    : editionDates[language === "de" ? "de" : "en"].format(date);
+}
 
 const mark = (symbol) =>
   `<span class="journal-asset"><img src="https://assets.parqet.com/logos/symbol/${encodeURIComponent(symbol)}?format=png&amp;size=128" alt="" loading="lazy"><span>${esc(symbol)}</span></span>`;

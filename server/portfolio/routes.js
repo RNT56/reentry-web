@@ -2,8 +2,15 @@ import { validatePortfolio } from "../../src/domain/portfolio-validation.js";
 import { portfolioRepository } from "./repository.js";
 export function registerPortfolioRoutes(app, db) {
   const repository = portfolioRepository(db);
-  app.get("/api/portfolio", { preHandler: app.requireUser }, async (req) =>
-    repository.get(req.auth.user_id),
+  app.get(
+    "/api/portfolio",
+    { preHandler: app.requireUser },
+    async (req, reply) => {
+      const owner = req.headers["x-reentry-owner"];
+      if (owner !== undefined && owner !== req.auth.user_id)
+        return reply.code(409).send({ error: "The active account changed." });
+      return repository.get(req.auth.user_id);
+    },
   );
   app.put(
     "/api/portfolio",

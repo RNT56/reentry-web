@@ -1,10 +1,14 @@
+import { bindEditionLogos } from "./edition-list.js";
+import { installTooltips } from "../../shared/tooltips.js";
 import { journalText } from "./language.js";
-const language = document.documentElement.lang;
-const t = (value) => journalText(language, value);
-import "./cover.js";
+import "./appearance.js";
 import { mountChartFullscreen } from "../../shared/chart-fullscreen.js";
 import { icon } from "../../shared/icons.js";
 import { installArticleMedia } from "../../shared/article-media-runtime.js";
+const language = document.documentElement.lang;
+const t = (value) => journalText(language, value);
+bindEditionLogos(document);
+installTooltips();
 installArticleMedia();
 
 // srcdoc inherits the workspace URL, so preview passage links need local scrolling.

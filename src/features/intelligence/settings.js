@@ -1,16 +1,17 @@
+import { readAISettings } from "./page-data.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { aiProviders } from "../../shared/ai-providers.js";
 import { icon, modal, close, toast } from "../../shared/ui.js";
 import { usd, when, empty, loading, download, action } from "./shared.js";
-export function mountAISettings(root, { ready = () => {} } = {}) {
+export function mountAISettings(root, { ready = () => {}, initialPage } = {}) {
   let alive = true,
     info,
     costs,
     loadVersion = 0;
   const messages = new Map();
   root.innerHTML = loading("settings");
-  async function load(mode = "load", preferredProvider) {
+  async function load(mode = "load", preferredProvider, initial) {
     const version = ++loadVersion;
     const drafts = [
       ...root.querySelectorAll("#ai-preferences, #ai-image-preferences"),
@@ -21,10 +22,7 @@ export function mountAISettings(root, { ready = () => {} } = {}) {
         .map((el) => [el.name, el.type === "checkbox" ? el.checked : el.value]),
     }));
     try {
-      const values = await Promise.all([
-        request("/api/intelligence?models=" + mode),
-        request("/api/ai/costs"),
-      ]);
+      const values = await (initial || readAISettings(mode));
       if (!alive || !root.isConnected || version !== loadVersion) return;
       [info, costs] = values;
       render(preferredProvider, drafts);
@@ -326,7 +324,7 @@ export function mountAISettings(root, { ready = () => {} } = {}) {
       };
     }
   };
-  load();
+  load("load", undefined, initialPage);
   return {
     destroy() {
       alive = false;

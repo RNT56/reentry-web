@@ -358,6 +358,13 @@
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong, #486052) transparent;
 }
+.people-more {
+  align-self: center;
+  flex: 0 0 auto;
+}
+.people-more[hidden] {
+  display: none;
+}
 .politician-card {
   position: relative;
   flex: 0 0 168px;

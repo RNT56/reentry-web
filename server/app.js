@@ -1,4 +1,7 @@
 import { readFile } from "node:fs/promises";
+import { readPageAssets, validatePublicHTML } from "./public/page-assets.js";
+import { authScreen } from "../src/shared/auth-screen.js";
+import { esc } from "../src/shared/format.js";
 import { pageMetadata } from "./journal/discovery.js";
 import { registerCalculatorRoutes } from "./public/calculator.js";
 import { registerLegalRoutes } from "./legal/routes.js";
@@ -60,12 +63,21 @@ export async function createApp(options = {}) {
     bodyLimit: 2 * 1024 * 1024,
     trustProxy: process.env.TRUST_PROXY === "1" ? 1 : false,
   });
+  const root =
+    options.staticRoot ||
+    path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      "../dist/public",
+    );
+  const assets = await readPageAssets(root);
+  app.decorate("pageAssets", assets);
+  app.addHook("onSend", validatePublicHTML);
   await app.register(cookie);
   await app.register(helmet, {
     contentSecurityPolicy: {
       directives: {
         defaultSrc: ["'self'"],
-        scriptSrc: ["'self'"],
+        scriptSrc: ["'self'", ...(assets.themeHash ? [assets.themeHash] : [])],
         styleSrc: ["'self'", "'unsafe-inline'"],
         imgSrc: [
           "'self'",
@@ -136,17 +148,11 @@ export async function createApp(options = {}) {
     db.prepare("SELECT 1").get();
     return { ok: true, revision: process.env.REENTRY_REVISION || null };
   });
-  const root =
-    options.staticRoot ||
-    path.resolve(
-      path.dirname(fileURLToPath(import.meta.url)),
-      "../dist/public",
-    );
   const latestEdition = db.prepare(`SELECT a.slug, r.title FROM articles a
     JOIN article_revisions r ON r.article_id = a.id AND r.revision = a.published_revision
     ORDER BY r.published_at DESC, a.slug LIMIT 1`);
   let homeHTML;
-  app.get("/", async (_req, reply) => {
+  app.get("/", async (req, reply) => {
     if (!homeHTML) {
       const template = await readFile(path.join(root, "index.html"), "utf8");
       const metadata = pageMetadata({
@@ -163,26 +169,71 @@ export async function createApp(options = {}) {
           inLanguage: "en",
         },
       });
-      homeHTML = template.replace("<!-- public metadata -->", () => metadata);
+      homeHTML = template
+        .replace("<!-- public metadata -->", () => metadata)
+        .replace("<!-- theme -->", () => assets.theme)
+        .replace(
+          "data-route-assets",
+          () => `data-route-assets="${esc(JSON.stringify(assets.routes))}"`,
+        );
     }
+    const session = await app.readIdentity(req);
+    const user = session.user;
+    const site = req.headers["sec-fetch-site"];
+    // Strict session cookies can be absent on a cross-site document navigation.
+    const confirmSession = !user && (!site || site === "cross-site");
+    const html = homeHTML
+      .replace("<!-- page assets -->", () =>
+        assets.head(
+          user ? "style.css" : "auth.css",
+          "app.js",
+          user ? "workspace.js" : null,
+        ),
+      )
+      .replace(
+        "data-session-attributes",
+        () =>
+          `data-session="${esc(JSON.stringify(session))}" data-workspace-css="${assets.url("style.css")}"${confirmSession ? " data-confirm-session" : ""}`,
+      )
+      .replace("<!-- initial screen -->", () =>
+        user
+          ? '<main class="auth-shell"><p role="status">Opening workspace…</p></main>'
+          : authScreen({
+              registration: session.registration,
+              pending: true,
+              journal: journalEntrance(latestEdition.get()),
+            }),
+      );
     return reply
       .type("text/html; charset=utf-8")
       .header("Content-Language", "en")
-      .header("Cache-Control", "no-cache")
-      .send(
-        homeHTML.replace("<!-- public journal -->", () =>
-          journalEntrance(latestEdition.get()),
-        ),
-      );
+      .header("Cache-Control", "private, no-store")
+      .header("Vary", "Cookie, Sec-Fetch-Site")
+      .send(html);
   });
+  for (const [name, entry] of Object.entries(assets.entries)) {
+    app.get("/" + name, (_req, reply) =>
+      reply.header("Cache-Control", "no-cache").redirect(entry.url),
+    );
+  }
   app.get("/index.html", (_req, reply) => reply.redirect("/", 301));
   await app.register(serveStatic, {
     root,
     maxAge: 0,
+    preCompressed: true,
     index: "index.html",
     setHeaders(reply, filename) {
-      if (filename.startsWith(path.join(root, "chunks") + path.sep))
+      if (
+        ["assets", "chunks"].some((dir) =>
+          filename.startsWith(path.join(root, dir) + path.sep),
+        )
+      )
         reply.header("Cache-Control", "public, max-age=31536000, immutable");
+      else if (
+        filename.startsWith(path.join(root, "people") + path.sep) ||
+        /journal-tide(?:-\d+)?\.webp$/.test(filename)
+      )
+        reply.header("Cache-Control", "public, max-age=86400");
       else if (filename.endsWith(".woff2"))
         reply.header("Cache-Control", "public, max-age=604800");
     },

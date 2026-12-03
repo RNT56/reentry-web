@@ -1,46 +1,136 @@
 import { build } from "esbuild";
-import { mkdir, copyFile, cp, rm } from "node:fs/promises";
+import { mkdir, copyFile, cp, readFile, rm, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import sharp from "sharp";
-await rm("dist/public", { recursive: true, force: true });
-await mkdir("dist/public", { recursive: true });
-await build({
-  entryPoints: ["src/theme-init.js"],
+import { routeEntries } from "../src/app/route-entries.js";
+
+const outdir = "dist/public";
+await rm(outdir, { recursive: true, force: true });
+await mkdir(outdir, { recursive: true });
+const common = {
   bundle: true,
   minify: true,
-  format: "iife",
   target: ["es2022"],
-  outfile: "dist/public/theme-init.js",
-});
-await build({
-  entryPoints: ["src/app.js"],
-  bundle: true,
-  minify: true,
-  format: "esm",
-  target: ["es2022"],
-  outdir: "dist/public",
-  splitting: true,
-  chunkNames: "chunks/[name]-[hash]",
-  legalComments: "eof",
-});
-await build({
-  entryPoints: ["src/style.css", "src/journal.css", "src/calculator.css"],
-  bundle: true,
-  minify: true,
-  outdir: "dist/public",
-  external: ["/fonts/*"],
-});
-await build({
-  entryPoints: {
-    journal: "src/features/journal/reader.js",
-    "journal-cover": "src/features/journal/cover.js",
-    calculator: "src/features/calculator/public.js",
-  },
-  bundle: true,
-  minify: true,
-  format: "esm",
-  target: ["es2022"],
-  outdir: "dist/public",
-});
+  outdir,
+  entryNames: "assets/[name]-[hash]",
+  metafile: true,
+};
+const js = {
+  app: "src/app.js",
+  workspace: "src/app/workspace.js",
+  journal: "src/features/journal/reader.js",
+  "journal-cover": "src/features/journal/cover.js",
+  "journal-about": "src/features/journal/appearance.js",
+  calculator: "src/features/calculator/public.js",
+};
+const css = Object.fromEntries(
+  ["auth", "style", "journal", "calculator"].map((name) => [
+    name,
+    `src/${name}.css`,
+  ]),
+);
+css.legal = "public/legal.css";
+const { app, workspace, ...publicPages } = js;
+const views = Object.fromEntries(
+  Object.entries(routeEntries).map(([name, entry]) => [
+    "view-" + name,
+    path.posix.join("src/app", entry),
+  ]),
+);
+const [scripts, publicScripts, styles, theme] = await Promise.all([
+  build({
+    ...common,
+    entryPoints: { app, workspace, ...views },
+    format: "esm",
+    splitting: true,
+    chunkNames: "chunks/[name]-[hash]",
+    legalComments: "eof",
+  }),
+  build({
+    ...common,
+    entryPoints: publicPages,
+    format: "esm",
+    legalComments: "eof",
+  }),
+  build({ ...common, entryPoints: css, external: ["/fonts/*"] }),
+  build({
+    entryPoints: ["src/theme-init.js"],
+    bundle: true,
+    minify: true,
+    target: common.target,
+    format: "iife",
+    outfile: outdir + "/theme-init.js",
+    write: false,
+  }),
+]);
+const outputs = {
+  ...scripts.metafile.outputs,
+  ...publicScripts.metafile.outputs,
+  ...styles.metafile.outputs,
+};
+const url = (file) =>
+  "/" + path.relative(outdir, file).split(path.sep).join("/");
+const names = new Map([
+  ...Object.entries({ ...js, ...views }).map(([name, src]) => [
+    src,
+    name + ".js",
+  ]),
+  ...Object.entries(css).map(([name, src]) => [src, name + ".css"]),
+]);
+const entries = {};
+for (const [file, output] of Object.entries(outputs)) {
+  const name = names.get(output.entryPoint);
+  if (!name) continue;
+  const dependencies = new Set();
+  function visit(parent) {
+    for (const reference of outputs[parent].imports) {
+      if (
+        reference.kind !== "import-statement" ||
+        dependencies.has(reference.path)
+      )
+        continue;
+      dependencies.add(reference.path);
+      visit(reference.path);
+    }
+  }
+  visit(file);
+  entries[name] = { url: url(file), imports: [...dependencies].map(url) };
+}
+// The workspace already has its shared imports. Hint only the extra files a
+// destination needs, so its dependencies can start alongside the route itself.
+const shared = new Set(entries["workspace.js"].imports);
+const routes = {};
+for (const name of Object.keys(routeEntries)) {
+  const entry = entries["view-" + name + ".js"];
+  routes[name] = [
+    entry.url,
+    ...entry.imports.filter((file) => !shared.has(file)),
+  ];
+  delete entries["view-" + name + ".js"];
+}
+const themeScript = theme.outputFiles[0].text.trim();
+await writeFile(outdir + "/theme-init.js", themeScript);
+await writeFile(
+  "dist/page-assets.json",
+  JSON.stringify({ entries, routes, themeScript }),
+);
+// Compress once at build time. Browsers and proxies negotiate the representation.
+await Promise.all(
+  Object.keys(outputs).map(async (file) => {
+    const body = await readFile(file);
+    if (body.length < 1024) return;
+    await Promise.all([
+      writeFile(
+        file + ".br",
+        brotliCompressSync(body, {
+          params: { [constants.BROTLI_PARAM_QUALITY]: 9 },
+        }),
+      ),
+      writeFile(file + ".gz", gzipSync(body, { level: 9 })),
+    ]);
+  }),
+);
 await copyFile("src/index.html", "dist/public/index.html");
 await cp("public", "dist/public", { recursive: true });
 await Promise.all(

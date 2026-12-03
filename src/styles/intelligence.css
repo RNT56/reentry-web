@@ -1,5 +1,3 @@
-@import "./studio-writing.css";
-@import "./article-assets.css";
 /* Intelligence: compact mobile controls, legible evidence, deliberate disclosure. */
 .intelligence-page {
   padding-top: 40px;
@@ -996,38 +994,6 @@ textarea:focus {
 .public-articles > .research-empty {
   grid-column: 1/-1;
 }
-.journal-public-card {
-  display: block;
-  padding: 30px;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: linear-gradient(120deg, var(--panel, #202a2080), var(--inset, #171e19));
-  text-decoration: none;
-  transition: border-color 0.2s;
-}
-.journal-public-card:hover {
-  border-color: var(--border-strong, #b9f68b45);
-}
-.journal-public-card h2 {
-  font-family: Manrope, sans-serif;
-  font-size: 28px;
-  letter-spacing: -1px;
-  font-weight: 450;
-  line-height: 1.3;
-  margin: 24px 0 18px;
-}
-.journal-public-card p {
-  font-size: var(--type-body-sm);
-  line-height: 1.8;
-  color: var(--muted);
-  margin: 16px 0 24px;
-}
-.journal-public-card > small {
-  display: block;
-  color: var(--muted);
-  font-size: var(--type-caption);
-  margin-top: 25px;
-}
 .public-shell .brand {
   text-decoration: none;
 }
@@ -1094,17 +1060,6 @@ textarea:focus {
 .intelligence-page .small,
 .ai-settings .small {
   line-height: 1.7;
-}
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 @media (max-width: 1000px) {
   .research-main {
@@ -1368,12 +1323,6 @@ textarea:focus {
     grid-template-columns: 1fr;
     gap: 16px;
   }
-  .journal-public-card {
-    padding: 24px;
-  }
-  .journal-public-card h2 {
-    font-size: 27px;
-  }
   .public-heading {
     padding: 40px 0 20px;
   }
@@ -1439,10 +1388,6 @@ textarea:focus {
   display: flex;
   gap: 18px;
   align-items: center;
-}
-.auth-footer a {
-  display: block;
-  margin-top: 12px;
 }
 @media (max-width: 680px) {
   .fundamentals-strip {

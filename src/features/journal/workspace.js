@@ -1,3 +1,4 @@
+import { readJournalPage } from "./page-data.js";
 import {
   journalLanguage,
   journalText,
@@ -14,7 +15,10 @@ import { action } from "../intelligence/shared.js";
 
 import { editionPath, bindEditionLogos } from "./edition-list.js";
 import { installArchiveSearch } from "./live-search.js";
-export function mountJournal(root, { model, params, go, writeContext, ready }) {
+export function mountJournal(
+  root,
+  { model, params, go, writeContext, ready, initialPage },
+) {
   const controller = new AbortController();
   let destroySearch = () => {};
   const language = journalLanguage(
@@ -23,28 +27,20 @@ export function mountJournal(root, { model, params, go, writeContext, ready }) {
   rememberJournalLanguage(language);
   root.lang = language;
   const t = (value) => journalText(language, value);
-  const read = (url) =>
-    request(url, "GET", undefined, { signal: controller.signal });
   const workspaceTools = `<nav class="workspace-tools" aria-label="${t("Journal tools")}"><a class="link" href="/journal${language === "de" ? "?lang=de" : ""}">${t("Public journal")} ${icon("arrow")}</a>${model.currentUser.author ? `<a class="secondary small-button" href="#/studio">${t("Open Studio")}</a>` : ""}</nav>`;
   const heading = `<header class="workspace-heading"><h1>Journal</h1>${workspaceTools}</header>`;
   const archiveLanguage = (filters) =>
     languageSwitch(language, (lang) => archiveURL({ ...filters, lang }, true));
-  async function load() {
+  async function load(initial) {
     destroySearch();
     root.setAttribute("aria-busy", "true");
     root.innerHTML =
       heading + `<p class="small" role="status">${t("Loading editions…")}</p>`;
     try {
-      const slug = params.get("article"),
-        revision = params.get("edition");
+      const slug = params.get("article");
+      const data = await (initial ||
+        readJournalPage(params, language, controller.signal));
       if (!slug) {
-        const data = await read(
-          "/api/journal-reader/archive?" +
-            new URLSearchParams({
-              ...Object.fromEntries(params),
-              lang: language,
-            }),
-        );
         if (controller.signal.aborted) return;
         root.innerHTML =
           `<div class="journal-workspace-tools">${archiveLanguage(data.filters)}${workspaceTools}</div>` +
@@ -82,15 +78,7 @@ export function mountJournal(root, { model, params, go, writeContext, ready }) {
           navigate: go,
         });
       } else {
-        const a = await read(
-          "/api/public/journal/" +
-            encodeURIComponent(slug) +
-            "?" +
-            new URLSearchParams({
-              ...(revision ? { v: revision } : {}),
-              lang: language,
-            }),
-        );
+        const a = data;
         if (controller.signal.aborted) return;
         const path = editionPath(a.slug, a.revision, undefined, language);
         const reviewHeading =
@@ -153,13 +141,13 @@ export function mountJournal(root, { model, params, go, writeContext, ready }) {
       root.innerHTML =
         heading +
         `<p role="alert">${esc(t(error.message))}</p><button class="secondary" data-retry>${t("Retry")}</button> <a class="link" href="${workspaceURL("journal", { lang: language === "de" ? language : undefined })}">${t("All editions")}</a>`;
-      root.querySelector("[data-retry]").onclick = load;
+      root.querySelector("[data-retry]").onclick = () => load();
       ready();
     } finally {
       if (!controller.signal.aborted) root.removeAttribute("aria-busy");
     }
   }
-  load();
+  load(initialPage);
   return {
     destroy: () => {
       destroySearch();

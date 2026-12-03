@@ -56,7 +56,12 @@ export function ownerException(d) {
 }
 export function mountAdmin(
   root,
-  { onStudio = () => {}, navigate = () => {}, ready = () => {} } = {},
+  {
+    onStudio = () => {},
+    navigate = () => {},
+    ready = () => {},
+    initialPage,
+  } = {},
 ) {
   let alive = true,
     timer,
@@ -70,9 +75,9 @@ export function mountAdmin(
     n > 1024 ** 3
       ? (n / 1024 ** 3).toFixed(1) + " GB"
       : Math.round(n / 1024 ** 2) + " MB";
-  async function load() {
+  async function load(initial) {
     try {
-      const d = await request("/api/admin");
+      const d = await (initial || request("/api/admin"));
       if (!alive || !root.isConnected) return;
       lastData = d;
       render(d);
@@ -128,9 +133,9 @@ export function mountAdmin(
       const details = root.querySelector(`[data-owner-section="${id}"]`);
       if (details) details.open = true;
     }
-    root.querySelector("[data-owner-refresh]").onclick = load;
-    root.querySelector("[data-owner-retry]").onclick = load;
-    root.querySelector("[data-owner-queue-refresh]").onclick = load;
+    root.querySelector("[data-owner-refresh]").onclick = () => load();
+    root.querySelector("[data-owner-retry]").onclick = () => load();
+    root.querySelector("[data-owner-queue-refresh]").onclick = () => load();
     root.querySelector("[data-owner-studio]").onclick = onStudio;
     root.querySelector("[data-owner-settings]").onclick = () =>
       navigate("settings", null, { section: "ai" });
@@ -253,7 +258,7 @@ export function mountAdmin(
     }
   }
 
-  load();
+  load(initialPage);
   timer = setInterval(() => {
     if (
       alive &&

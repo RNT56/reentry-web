@@ -1,4 +1,44 @@
 @import "./journal-continuation.css";
+.journal-public-card {
+  display: block;
+  padding: 30px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: linear-gradient(120deg, var(--panel, #202a2080), var(--inset, #171e19));
+  text-decoration: none;
+  transition: border-color 0.2s;
+}
+.journal-public-card:hover {
+  border-color: var(--border-strong, #b9f68b45);
+}
+.journal-public-card h2 {
+  font-family: Manrope, sans-serif;
+  font-size: 28px;
+  letter-spacing: -1px;
+  font-weight: 450;
+  line-height: 1.3;
+  margin: 24px 0 18px;
+}
+.journal-public-card p {
+  font-size: var(--type-body-sm);
+  line-height: 1.8;
+  color: var(--muted);
+  margin: 16px 0 24px;
+}
+.journal-public-card > small {
+  display: block;
+  color: var(--muted);
+  font-size: var(--type-caption);
+  margin-top: 25px;
+}
+@media (max-width: 680px) {
+  .journal-public-card {
+    padding: 24px;
+  }
+  .journal-public-card h2 {
+    font-size: 27px;
+  }
+}
 
 html:has(> body.journal-experience) {
   /* Article anchors already account for the reader toolbar. */
