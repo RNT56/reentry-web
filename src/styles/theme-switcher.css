@@ -26,7 +26,7 @@
   width: 100%;
   min-height: 44px;
   margin: 0;
-  padding: 8px 7px 8px 30px;
+  padding: 8px 10px;
   border: 1px solid var(--border, #ffffff1a);
   border-radius: 9px;
   background: var(--panel, #192019);
@@ -40,17 +40,6 @@
 .theme-picker select[data-theme-picker]:focus-visible {
   outline: 2px solid var(--accent-ink, #b8db9c);
   outline-offset: 3px;
-}
-.theme-picker-swatch {
-  position: absolute;
-  left: 11px;
-  z-index: 1;
-  width: 13px;
-  height: 13px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-  background: linear-gradient(90deg, currentColor 50%, transparent 50%);
-  pointer-events: none;
 }
 .auth-shell:has(> .theme-picker) {
   position: relative;

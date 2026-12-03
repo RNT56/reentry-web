@@ -12,7 +12,7 @@ export function themePicker(
   theme = globalThis.document?.documentElement.dataset.theme,
 ) {
   const current = normalizeTheme(theme);
-  return `<label class="theme-picker"><span class="theme-picker-label">Appearance</span><span class="theme-picker-swatch" aria-hidden="true"></span><select data-theme-picker data-native aria-label="Appearance">${themes.map((value) => `<option value="${value}"${value === current ? " selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}</select></label>`;
+  return `<label class="theme-picker"><span class="theme-picker-label">Appearance</span><select data-theme-picker data-native aria-label="Appearance">${themes.map((value) => `<option value="${value}"${value === current ? " selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}</select></label>`;
 }
 
 export function setTheme(value, { persist = true } = {}) {

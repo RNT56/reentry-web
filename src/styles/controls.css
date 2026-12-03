@@ -633,7 +633,7 @@ dialog summary {
 }
 
 /* Native fallback glyphs stay legible on the light palettes. */
-:root:is([data-theme="light"], [data-theme="paper"]) select {
+:root:is([data-theme="light"], [data-theme="paper"]) select:not([data-theme-picker]) {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%2358665f' stroke-width='1.5'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");
 }
 :root:is([data-theme="light"], [data-theme="paper"])
