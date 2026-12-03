@@ -12,12 +12,8 @@ function complete(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function hasOperator(d) {
-  return (
-    complete(d?.name) &&
-    complete(d.address) &&
-    /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(d.email)
-  );
+function hasContact(d) {
+  return complete(d?.name) && /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(d.email);
 }
 
 function hasPrivacyDetails(d) {
@@ -30,7 +26,7 @@ function lines(value) {
   return esc(value).replaceAll("\n", "<br>");
 }
 
-export function renderLegalPage(path, language, d) {
+export function renderLegalPage(path, language, d, incomplete = false) {
   const de = language === "de";
   const link = (slug, lang) => slug + (lang === "en" ? "?lang=en" : "");
   const title = titles[language][paths.indexOf(path)];
@@ -38,7 +34,13 @@ export function renderLegalPage(path, language, d) {
   const address = (name, street) =>
     `<address>${lines(name)}<br>${lines(street)}</address>`;
   const email = `<a href="mailto:${esc(d.email)}">${esc(d.email)}</a>`;
-  const identity = address(d.name, d.address);
+  const identity = address(
+    d.name,
+    d.address ||
+      (de
+        ? "Postanschrift derzeit nicht angegeben."
+        : "Postal address currently unavailable."),
+  );
   const contact = `<section><h2>${imprint ? (de ? "Anbieter" : "Publisher") : de ? "Verantwortlicher für die Datenverarbeitung" : "Data controller"}</h2>${identity}<p>${de ? "E-Mail" : "Email"} · ${email}</p></section>`;
   let sections;
   if (imprint) {
@@ -49,7 +51,13 @@ export function renderLegalPage(path, language, d) {
     if (d.additionalImprint?.[language])
       sections += `<p>${lines(d.additionalImprint[language])}</p>`;
   } else {
-    sections = privacySections(language, d)
+    const pending = de
+      ? "Diese Angaben stehen noch aus."
+      : "These details are pending confirmation.";
+    const privacy = { ...d };
+    for (const key of ["hosting", "retention", "transfers"])
+      privacy[key] = { [language]: d[key]?.[language] || pending };
+    sections = privacySections(language, privacy)
       .map(
         ([heading, paragraph]) =>
           `<section><h2>${esc(heading)}</h2><p>${lines(paragraph)}</p></section>`,
@@ -59,7 +67,7 @@ export function renderLegalPage(path, language, d) {
   const other = imprint ? 1 : 0;
   return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Reentry</title><link rel="alternate" hreflang="de" href="${path}"><link rel="alternate" hreflang="en" href="${path}?lang=en"><link rel="stylesheet" href="/legal.css"></head><body>
 <header><a href="/journal${de ? "?lang=de" : "?lang=en"}">Reentry Journal</a><nav aria-label="${de ? "Sprache" : "Language"}"><a lang="de" hreflang="de" ${de ? 'aria-current="page" ' : ""}href="${path}">Deutsch</a> · <a lang="en" hreflang="en" ${de ? "" : 'aria-current="page" '}href="${path}?lang=en">English</a></nav></header>
-<main><h1>${title}</h1>${contact}${sections}</main><footer><a href="${link(paths[other], language)}">${titles[language][other]}</a> · <a href="/mcp">Reentry MCP</a></footer></body></html>`;
+<main><h1>${title}</h1>${incomplete ? `<p><strong>${de ? "Vorläufige Angaben" : "Interim notice"}</strong></p>` : ""}${contact}${sections}</main><footer><a href="${link(paths[other], language)}">${titles[language][other]}</a> · <a href="/mcp">Reentry MCP</a></footer></body></html>`;
 }
 
 export function registerLegalRoutes(app, configPath) {
@@ -79,13 +87,10 @@ export function registerLegalRoutes(app, configPath) {
           req.log.warn("Could not read the public legal notice configuration");
       }
       if (
-        !hasOperator(details) ||
+        !hasContact(details) ||
         (path === "/impressum" &&
           details.editor != null &&
-          !(
-            complete(details.editor.name) && complete(details.editor.address)
-          )) ||
-        (path === "/datenschutz" && !hasPrivacyDetails(details))
+          !(complete(details.editor.name) && complete(details.editor.address)))
       ) {
         const message =
           language === "de"
@@ -98,7 +103,11 @@ export function registerLegalRoutes(app, configPath) {
             `<!doctype html><html lang="${language}"><meta charset="utf-8"><title>Reentry</title><p>${message}</p></html>`,
           );
       }
-      return renderLegalPage(path, language, details);
+      const incomplete =
+        !complete(details.address) ||
+        (path === "/datenschutz" && !hasPrivacyDetails(details));
+      if (incomplete) reply.code(503).header("X-Robots-Tag", "noindex");
+      return renderLegalPage(path, language, details, incomplete);
     });
   }
 }

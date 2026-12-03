@@ -22,6 +22,13 @@ test("public legal routes serve each complete notice in both languages and read 
     email: "editor@example.test",
   };
   assert.equal((await get("/impressum")).statusCode, 503);
+  await writeFile(file, JSON.stringify({ ...doc, address: null }));
+  const partial = await get("/datenschutz?lang=en");
+  assert.equal(partial.statusCode, 503);
+  assert.match(partial.body, /Interim notice/);
+  assert.match(partial.body, /Postal address currently unavailable/);
+  assert.match(partial.body, /mailto:editor@example.test/);
+  assert.equal(partial.headers["x-robots-tag"], "noindex");
   await writeFile(file, JSON.stringify(doc));
   const german = await get("/impressum");
   assert.equal(german.statusCode, 200);
