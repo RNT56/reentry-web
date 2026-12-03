@@ -45,6 +45,8 @@ test("geographic filters remain in form submissions, pagination and edition retu
   );
   assert.match(archive, /name="region" value="europe"/);
   assert.match(archive, /name="country" value="DE"/);
+  // Live results defer changing the native country menu while it has focus.
+  assert.match(archive, /<select[^>]*id="journal-country"[^>]*data-native/);
   assert.match(archive, /value="DE" selected>Deutschland \(14\)/);
   assert.match(archive, /value="region" selected>Region A–Z/);
   assert.match(archive, /<h2>Artikel nach Region<\/h2>/);

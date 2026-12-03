@@ -136,7 +136,7 @@ export function archiveView(
     .join(
       "",
     )}</div><p class="journal-geography-note">${t("Central & South America includes Mexico and the Caribbean.")}</p></nav>
-    <form class="journal-geography-form" action="/journal" method="get" data-journal-search>${hidden("lang", language === "de" && language)}${hidden("category", category)}${hidden("region", region)}${hidden("symbol", symbol)}${hidden("sort", sort !== "relevance" && sort)}${hidden("portfolio", portfolio && "1")}<input type="hidden" name="q" value="${esc(q)}"><label for="journal-country">${t("Country or territory")}</label><div><select id="journal-country" name="country"><option value="">${t("All countries and territories")}</option>${[
+    <form class="journal-geography-form" action="/journal" method="get" data-journal-search>${hidden("lang", language === "de" && language)}${hidden("category", category)}${hidden("region", region)}${hidden("symbol", symbol)}${hidden("sort", sort !== "relevance" && sort)}${hidden("portfolio", portfolio && "1")}<input type="hidden" name="q" value="${esc(q)}"><label for="journal-country">${t("Country or territory")}</label><div><select id="journal-country" name="country" data-native><option value="">${t("All countries and territories")}</option>${[
       ...new Set([
         ...Object.keys(countryFacets),
         ...(country ? [country] : []),
