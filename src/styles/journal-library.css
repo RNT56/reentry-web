@@ -244,7 +244,7 @@
 .journal-sort select,
 .journal-sort button {
   color: var(--ink, #e2eadc);
-  background: var(--inset, #152015);
+  background-color: var(--inset, #152015);
   font: inherit;
   font-size: 0.82rem;
   border: 1px solid var(--border, #44523e);
@@ -253,6 +253,9 @@
   min-height: 34px;
   padding: 3px 8px;
   cursor: pointer;
+}
+.journal-sort select {
+  padding-inline-end: 40px;
 }
 .journal-library .edition-list .journal-entry-meta {
   flex-wrap: wrap;
