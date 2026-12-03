@@ -57,7 +57,9 @@ function articleDescription(formatted, language) {
   let description = "";
   for (const { segment } of sentences.segment(paragraph)) {
     const candidate = description + segment;
-    if (description && candidate.trim().length > 180) break;
+    // Keep a brief lead with the next sentence's context and qualifications.
+    const limit = description.trim().length < 80 ? 240 : 180;
+    if (description && candidate.trim().length > limit) break;
     description = candidate;
   }
   return description.trim();

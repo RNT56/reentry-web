@@ -84,7 +84,7 @@ test("article metadata preserves the complete editorial title and complete openi
     });
     assert.ok(html.includes("<title>" + title + "</title>"));
     assert.ok(html.includes("<h1>" + title + "</h1>"));
-    assert.equal(descriptionOf(html), opening);
+    assert.equal(descriptionOf(html), opening + " " + remainder);
     assert.ok(html.includes('property="og:title" content="' + title + '"'));
     assert.doesNotMatch(descriptionOf(html), /…/);
   }
@@ -101,4 +101,34 @@ test("a long opening sentence retains its qualification instead of ending at the
     authorName: "RNT",
   });
   assert.equal(descriptionOf(html), sentence);
+});
+
+test("brief live article leads retain the following complete sentence and its context", () => {
+  const examples = [
+    {
+      language: "en",
+      description:
+        "A single university order can transform D-Wave’s year. Florida Atlantic University’s $20 million system purchase entered bookings in 2026, but delivery and installation determine when much of that contract reaches reported revenue.",
+      next: "Investors are buying the possibility that these orders become repeat business while the company funds two quantum-computing platforms.",
+    },
+    {
+      language: "de",
+      description:
+        "Anthropic ging am 19. November an die Börse. Elf Tage später erklärte Dario Amodei, dass das Unternehmen den Beginn seines nächsten Trainingslaufs für ein Spitzenmodell verschieben werde.",
+      next: "Die Kunden können Claude während der Pause weiterhin bezahlen.",
+    },
+  ];
+  for (const { language, description, next } of examples) {
+    const html = publicDocument({
+      article: { ...article, language, body: description + " " + next },
+      authorName: "RNT",
+      origin: "https://research.example",
+    });
+    assert.equal(descriptionOf(html), description);
+    assert.ok(description.length <= 240);
+    assert.ok(
+      html.includes('property="og:description" content="' + description + '"'),
+    );
+    assert.doesNotMatch(descriptionOf(html), /…/);
+  }
 });
