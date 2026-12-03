@@ -22,10 +22,10 @@ await build({
   legalComments: "eof",
 });
 await build({
-  entryPoints: ["src/style.css"],
+  entryPoints: ["src/style.css", "src/journal.css"],
   bundle: true,
   minify: true,
-  outfile: "dist/public/style.css",
+  outdir: "dist/public",
   external: ["/fonts/*"],
 });
 await build({

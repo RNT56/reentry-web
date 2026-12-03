@@ -211,6 +211,38 @@ test("YouTube embeds accept exact video hosts and timestamp formats only", () =>
   });
   assert.equal(im.focalX, 0);
   assert.match(renderMedia(im), /width="800" height="600"/);
+  assert.match(renderMedia(im), /loading="lazy"/);
+  const article = formatArticle(
+    mediaMarkdown(im) + "\nA paragraph.\n\n" + mediaMarkdown(im),
+  );
+  assert.equal((article.html.match(/fetchpriority="high"/g) || []).length, 1);
+  assert.equal((article.html.match(/loading="eager"/g) || []).length, 1);
+  assert.equal((article.html.match(/loading="lazy"/g) || []).length, 1);
+  assert.match(formatArticle(mediaMarkdown(im)).html, /fetchpriority="high"/);
+});
+test("only a prominent image near the opening gets high fetch priority", () => {
+  const image = {
+    type: "image",
+    fileId: randomUUID(),
+    alt: "Research illustration",
+    pixelWidth: 1200,
+    pixelHeight: 675,
+  };
+  const opening = "## Investment thesis\n\nA short opening.\n\n";
+  assert.match(
+    formatArticle(opening + mediaMarkdown(image)).html,
+    /width="1200" height="675" loading="eager" fetchpriority="high"/,
+  );
+  for (const body of [
+    "A long opening. ".repeat(60) + "\n\n" + mediaMarkdown(image),
+    "One.\n\nTwo.\n\nThree.\n\n" + mediaMarkdown(image),
+    mediaMarkdown({ ...image, pixelWidth: 120 }),
+    "> " + mediaMarkdown(image).replaceAll("\n", "\n> "),
+  ]) {
+    const html = formatArticle(body).html;
+    assert.match(html, /loading="lazy"/);
+    assert.doesNotMatch(html, /fetchpriority="high"/);
+  }
 });
 test("AI proposals reject invented source URLs and unsourced reported values", () => {
   const proposal = (b) => ({
@@ -532,8 +564,29 @@ test("publication freezes visual data and image references across edits and unpu
     reviewed: true,
   });
   assert.equal(pub.statusCode, 200, pub.body);
+  const publicImage = await f.call(im.url, "GET", undefined, "guest");
+  assert.equal(publicImage.statusCode, 200);
+  assert.match(publicImage.headers.etag, /^"[a-f0-9]{64}"$/);
   assert.equal(
-    (await f.call(im.url, "GET", undefined, "guest")).statusCode,
+    publicImage.headers["cache-control"],
+    "public,max-age=0,must-revalidate",
+  );
+  for (const value of [
+    publicImage.headers.etag,
+    '"old", W/' + publicImage.headers.etag,
+    "*",
+  ]) {
+    const cached = await f.app.inject({
+      url: im.url,
+      headers: { "if-none-match": value },
+    });
+    assert.equal(cached.statusCode, 304);
+    assert.equal(cached.body, "");
+    assert.equal(cached.headers.etag, publicImage.headers.etag);
+  }
+  assert.equal(
+    (await f.app.inject({ url: im.url, headers: { "if-none-match": '"old"' } }))
+      .statusCode,
     200,
   );
   assert.equal(
@@ -571,6 +624,21 @@ test("publication freezes visual data and image references across edits and unpu
     (await f.call(im.url, "GET", undefined, "guest")).statusCode,
     401,
   );
+  const unpublished = await f.app.inject({
+    url: im.url,
+    headers: { "if-none-match": publicImage.headers.etag },
+  });
+  assert.equal(unpublished.statusCode, 401);
+  const ownerImage = await f.app.inject({
+    url: im.url,
+    headers: {
+      cookie: f.accounts.author.cookie,
+      "if-none-match": publicImage.headers.etag,
+    },
+  });
+  assert.equal(ownerImage.statusCode, 200);
+  assert.equal(ownerImage.headers["cache-control"], "private,no-store");
+  assert.equal(ownerImage.headers.etag, undefined);
 });
 test("source imports retain credits and market data only accepts article assets", async (t) => {
   const f = await fixture(t);

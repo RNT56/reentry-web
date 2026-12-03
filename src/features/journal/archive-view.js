@@ -54,7 +54,7 @@ export function assetReadingLinks(
 export function relatedReading(articles, { returnTo, language = "en" } = {}) {
   const t = (value) => journalText(language, value);
   if (!articles?.length) return "";
-  return `<nav class="journal-related" aria-label="${t("Related reading")}"><h2>${t("Related reading")}</h2>${articles.map((a) => `<a href="${esc(editionPath(a.slug, a.revision, returnTo, language))}"><small>${esc(a.symbol)} · ${a.minutes} ${t("min read")}</small><span>${esc(a.title)} ${icon("arrowUpRight")}</span></a>`).join("")}</nav>`;
+  return `<nav class="journal-related" aria-label="${t("Related reading")}"><h2>${t("Related reading")}</h2>${articles.map((a) => `<a href="${esc(editionPath(a.slug, null, returnTo, language))}"><small>${esc(a.symbol)} · ${a.minutes} ${t("min read")}</small><span>${esc(a.title)} ${icon("arrowUpRight")}</span></a>`).join("")}</nav>`;
 }
 
 export function archiveView(
@@ -111,7 +111,7 @@ export function archiveView(
         signedIn,
         language,
         returnTo:
-          workspace || active || page > 1 || language === "de"
+          workspace || active || page > 1
             ? archiveURL(filters, workspace)
             : undefined,
       })
@@ -122,7 +122,7 @@ export function archiveView(
     pages > 1
       ? `<nav class="journal-pages" aria-label="${t("Journal pages")}">${page > 1 ? `<a rel="prev" href="${href({ page: page - 1 })}">← ${t("Previous")}</a>` : ""}<span>${t("Page")} ${page} ${t("of")} ${pages}</span>${page < pages ? `<a rel="next" href="${href({ page: page + 1 })}">${t("Next")} →</a>` : ""}</nav>`
       : "";
-  return `<div class="journal-library" lang="${language}"><div class="journal-library-top">${workspace ? languageSwitch(language, (lang) => archiveURL({ ...filters, lang }, workspace)) : '<header class="journal-cover"><h1>Reentry <em>Journal</em></h1></header>'}</div><section class="journal-filter-bar" aria-label="${t("Find Journal articles")}">${search}<details class="journal-filter-options"><summary>${t("Filters")}${[category, symbol, portfolio].filter(Boolean).length ? ` · ${[category, symbol, portfolio].filter(Boolean).length} ${t("active")}` : ""}</summary><div class="journal-filters">${categories}${portfolioLink}</div></details>${sorting}</section><div class="journal-results-bar"><p role="status">${summary}</p>${active ? `<a class="journal-clear" href="${esc(archiveURL({ lang: language }, workspace))}">${t("Clear filters")}</a>` : ""}</div><div id="journal-results">${results}</div>${pagination}</div>`;
+  return `<div class="journal-library" lang="${language}"><div class="journal-library-top">${workspace ? languageSwitch(language, (lang) => archiveURL({ ...filters, lang }, workspace)) : `<header class="journal-cover"><h1>${category ? esc(journalTopics[category]) : "Reentry <em>Journal</em>"}</h1></header>`}</div><section class="journal-filter-bar" aria-label="${t("Find Journal articles")}">${search}<details class="journal-filter-options"><summary>${t("Filters")}${[category, symbol, portfolio].filter(Boolean).length ? ` · ${[category, symbol, portfolio].filter(Boolean).length} ${t("active")}` : ""}</summary><div class="journal-filters">${categories}${portfolioLink}</div></details>${sorting}</section><div class="journal-results-bar"><p role="status">${summary}</p>${active ? `<a class="journal-clear" href="${esc(archiveURL({ lang: language }, workspace))}">${t("Clear filters")}</a>` : ""}</div><div id="journal-results">${results}</div>${pagination}</div>`;
 }
 
 export function bindArchive(root, navigate) {

@@ -2,6 +2,7 @@ import { fail, text, symbol } from "../platform/util.js";
 import { storeImage, mediaView, MAX_IMAGE_BYTES } from "./media-store.js";
 import { collectSources } from "../intelligence/sources.js";
 import { articleAssets, validateArticleAssets } from "./assets.js";
+import { createHash } from "node:crypto";
 
 const plain = (s) =>
   String(s || "")
@@ -173,14 +174,25 @@ export function registerMediaRoutes(
       if (reply.sent) return;
       if (req.auth.user_id !== row.user_id) throw fail("Image not found.", 404);
     }
-    return reply
+    reply
       .type(row.mime)
       .header(
         "Cache-Control",
         visible ? "public,max-age=0,must-revalidate" : "private,no-store",
       )
-      .header("X-Content-Type-Options", "nosniff")
-      .send(Buffer.from(row.content));
+      .header("X-Content-Type-Options", "nosniff");
+    if (visible) {
+      const etag =
+        '"' + createHash("sha256").update(row.content).digest("hex") + '"';
+      reply.header("ETag", etag);
+      const matches = String(req.headers["if-none-match"] || "")
+        .split(",")
+        .some((value) =>
+          ["*", etag].includes(value.trim().replace(/^W\//, "")),
+        );
+      if (matches) return reply.code(304).send();
+    }
+    return reply.send(Buffer.from(row.content));
   });
   app.get(
     "/api/journal/media/commons",

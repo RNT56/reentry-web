@@ -84,6 +84,30 @@
   width: 12px;
   height: 12px;
 }
+.home-journal {
+  width: min(100%, 405px);
+  line-height: 1.5;
+}
+.home-journal h2 {
+  margin: 0;
+  font-size: 19px;
+  color: var(--ink);
+}
+.home-journal p {
+  margin: 6px 0;
+}
+.home-journal .home-latest {
+  margin: 12px 0;
+}
+.home-journal a {
+  margin-top: 0;
+}
+.home-journal nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-top: 8px;
+}
 .passkey-login {
   width: 100%;
   margin: 27px 0 0;

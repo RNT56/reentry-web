@@ -50,6 +50,26 @@ import {
 } from "./translations.js";
 import { registerTranslationRoutes } from "./translation-jobs.js";
 import { requirePublicationLanguages } from "./publication-language.js";
+import { editionPath } from "../../src/features/journal/edition-list.js";
+
+function prefersMarkdown(accept = "") {
+  const types = new Map(
+    accept.split(",").map((range) => {
+      const [type, ...parameters] = range.trim().toLowerCase().split(";");
+      const quality = parameters.find((value) => value.trim().startsWith("q="));
+      const weight =
+        quality === undefined ? 1 : Number(quality.trim().slice(2));
+      return [
+        type,
+        Number.isFinite(weight) && weight >= 0 && weight <= 1 ? weight : 0,
+      ];
+    }),
+  );
+  return (
+    (types.get("text/markdown") || 0) >
+    (types.get("text/html") ?? types.get("text/*") ?? types.get("*/*") ?? 0)
+  );
+}
 export function registerJournalRoutes(
   app,
   {
@@ -61,6 +81,7 @@ export function registerJournalRoutes(
     connectors,
     commons,
     origin = "http://localhost:4173",
+    notifyPublicChange = () => {},
   },
 ) {
   const languageFor = (req) =>
@@ -79,6 +100,24 @@ export function registerJournalRoutes(
       });
     return language;
   }
+  function redirectPreferredLanguage(req, reply, language) {
+    if (req.query.lang !== undefined || language !== "de") return false;
+    const destination = new URL(req.url, origin);
+    destination.searchParams.set("lang", "de");
+    reply
+      .header("Vary", "Cookie")
+      .header("Cache-Control", "private, no-store")
+      .redirect(destination.pathname + destination.search, 302);
+    return true;
+  }
+  app.addHook("onRequest", async (req, reply) => {
+    if (!["GET", "HEAD"].includes(req.method)) return;
+    const destination = new URL(req.url, origin);
+    if (!/^\/journal(?:\/[^/]+(?:\/markdown)?)?\/$/.test(destination.pathname))
+      return;
+    destination.pathname = destination.pathname.slice(0, -1);
+    return reply.redirect(destination.pathname + destination.search, 301);
+  });
   const auth = { preHandler: app.requireUser };
   const author = {
     preHandler: async (req, reply) => {
@@ -94,6 +133,21 @@ export function registerJournalRoutes(
       .get(req.params.id, req.auth.user_id);
     if (!a) throw fail("Article not found.", 404);
     return a;
+  }
+  function publicLanguages(article) {
+    if (article.published_revision === null) return [];
+    const edition = db
+      .prepare(
+        "SELECT id,branches,sources FROM article_revisions WHERE article_id=? AND revision=?",
+      )
+      .get(article.id, article.published_revision);
+    if (!edition) return [];
+    const german = completeTranslation(
+      articleTranslations(db, edition.id, true).de,
+      JSON.parse(edition.branches),
+      JSON.parse(edition.sources),
+    );
+    return german ? ["en", "de"] : ["en"];
   }
   registerTranslationRoutes(app, { db, engine, author, owned });
   registerMediaRoutes(app, {
@@ -147,12 +201,23 @@ export function registerJournalRoutes(
   function readingResponse(reply, session, personal = false) {
     return reply
       .type("text/html; charset=utf-8")
-      .header("Vary", "Cookie")
+      .header("Vary", "Cookie, Accept")
       .header(
         "Cache-Control",
         session || personal ? "private, no-store" : "no-cache",
       )
       .header("Referrer-Policy", "same-origin");
+  }
+  function publicLinks(article) {
+    const revision =
+      article.currentRevision != null &&
+      article.currentRevision !== article.revision
+        ? article.revision
+        : null;
+    const path = editionPath(article.slug, revision, null, article.language);
+    const markdown = new URL(origin + path);
+    markdown.pathname += "/markdown";
+    return { html: origin + path, markdown: markdown.href };
   }
   function published(slug, version, language = "en") {
     const a = db
@@ -601,8 +666,9 @@ export function registerJournalRoutes(
       requestKey: text(req.body?.requestKey, 100),
     });
   });
-  app.post("/api/journal/:id/publish", author, async (req) =>
-    transaction(db, () => {
+  app.post("/api/journal/:id/publish", author, async (req) => {
+    let changed;
+    const result = transaction(db, () => {
       const a = owned(req);
       if (req.body?.reviewed !== true || req.body?.revision !== a.revision)
         throw fail("Review and save the latest draft before publishing.", 409);
@@ -675,6 +741,7 @@ export function registerJournalRoutes(
         saveTranslations(db, edition, translations, true);
         saveTopics(db, edition, editionTopics(a, topicsFor(db, a.id)), true);
       }
+      const previousLanguages = publicLanguages(a);
       db.prepare("UPDATE articles SET published_revision=? WHERE id=?").run(
         a.revision,
         a.id,
@@ -683,14 +750,27 @@ export function registerJournalRoutes(
         article: a.id,
         revision: a.revision,
       });
+      if (a.published_revision !== a.revision)
+        changed = {
+          slug: a.slug,
+          languages: [
+            ...new Set([
+              ...previousLanguages,
+              ...publicLanguages({ ...a, published_revision: a.revision }),
+            ]),
+          ],
+        };
       return { url: "/journal/" + a.slug };
-    }),
-  );
+    });
+    if (changed) notifyPublicChange(changed);
+    return result;
+  });
   app.put(
     "/api/journal/:id/editions/:revision/translations/de",
     author,
-    async (req) =>
-      transaction(db, () => {
+    async (req) => {
+      let changed;
+      const result = transaction(db, () => {
         const a = owned(req);
         const edition = db
           .prepare(
@@ -716,6 +796,8 @@ export function registerJournalRoutes(
           );
         if (!existing.de) {
           saveTranslations(db, edition.id, translations, true);
+          if (a.published_revision === edition.revision)
+            changed = { slug: a.slug, languages: ["en", "de"] };
           snapshotArticleMedia(
             db,
             req.auth.user_id,
@@ -729,19 +811,31 @@ export function registerJournalRoutes(
           });
         }
         return { ok: true };
-      }),
+      });
+      if (changed) notifyPublicChange(changed);
+      return result;
+    },
   );
   app.delete("/api/journal/:id/publication", author, async (req) => {
     const a = owned(req);
+    const languages = publicLanguages(a);
     db.prepare("UPDATE articles SET published_revision=NULL WHERE id=?").run(
       a.id,
     );
     audit(db, req.auth.user_id, "article-unpublished", { article: a.id });
+    if (languages.length) notifyPublicChange({ slug: a.slug, languages });
     return { ok: true };
   });
   app.get("/api/public/journal", async (req, reply) => {
     const lang = languageResponse(req, reply);
-    return browse({ ...req.query, lang }, null, 100);
+    const result = browse({ ...req.query, lang }, null, 100);
+    return {
+      ...result,
+      articles: result.articles.map((article) => ({
+        ...article,
+        links: publicLinks(article),
+      })),
+    };
   });
   app.get("/api/journal-reader/archive", auth, async (req, reply) => {
     reply.header("Cache-Control", "private, no-store");
@@ -751,9 +845,19 @@ export function registerJournalRoutes(
       12,
     );
   });
-  app.get("/api/public/journal/:slug", async (req, reply) =>
-    published(req.params.slug, req.query.v, languageResponse(req, reply)),
-  );
+  app.get("/api/public/journal/:slug", async (req, reply) => {
+    const article = published(
+      req.params.slug,
+      req.query.v,
+      languageResponse(req, reply),
+    );
+    const links = publicLinks(article);
+    reply.header(
+      "Link",
+      `<${links.html}>; rel="canonical", <${links.markdown}>; rel="alternate"; type="text/markdown"`,
+    );
+    return { ...article, links };
+  });
   app.post("/api/public/journal/:slug/fork", auth, async (req) => {
     const language = journalLanguage(
       req.body?.lang ?? req.cookies?.["reentry-journal-language"],
@@ -804,23 +908,32 @@ export function registerJournalRoutes(
     return { id: createSet(db, user, a.symbol, a.title, branches, provenance) };
   });
   registerDiscovery(app, {
-    db,
     origin,
     authorName,
     published,
-    categories: archive.categories,
+    archive,
   });
   app.get("/journal", async (req, reply) => {
+    const language = languageResponse(req, reply, true);
+    if (redirectPreferredLanguage(req, reply, language)) return reply;
     const user = await app.readSession?.(req);
-    const result = browse(
-      { ...req.query, lang: languageResponse(req, reply, true) },
-      user,
-      12,
-    );
+    const result = browse({ ...req.query, lang: language }, user, 12);
+    const availableLanguages = [language];
+    const alternateLanguage = language === "de" ? "en" : "de";
+    try {
+      const alternate = browse(
+        { ...req.query, lang: alternateLanguage },
+        user,
+        12,
+      );
+      if (alternate.total) availableLanguages.push(alternateLanguage);
+    } catch (error) {
+      if (error.statusCode !== 404) throw error;
+    }
     const { q, category, symbol, portfolio, sort, page } = result.filters;
     return readingResponse(reply, user, portfolio).send(
       publicDocument({
-        archive: result,
+        archive: { ...result, availableLanguages },
         articles: result.articles,
         authorName,
         origin,
@@ -881,6 +994,16 @@ export function registerJournalRoutes(
             }),
           );
       }
+    }
+    if (redirectPreferredLanguage(req, reply, article.language)) return reply;
+    if (prefersMarkdown(req.headers.accept)) {
+      const markdown = new URL(publicLinks(article).markdown);
+      if (req.query.v !== undefined)
+        markdown.searchParams.set("v", article.revision);
+      return reply
+        .header("Vary", "Cookie, Accept")
+        .header("Cache-Control", "private, no-store")
+        .redirect(markdown.href, 303);
     }
     reply.header("Content-Language", article.language);
     return readingResponse(reply, user).send(

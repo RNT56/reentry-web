@@ -15,6 +15,7 @@ markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
   try {
     const html = renderMedia(JSON.parse(tokens[index].content), {
       language: env.language,
+      priority: tokens[index].meta?.priorityImage === true,
     });
     const id = tokens[index].attrGet("id");
     return id ? html.replace("<figure ", `<figure id="${escape(id)}" `) : html;
@@ -95,7 +96,7 @@ export function formatArticle(body = "", { language = "en" } = {}) {
   const tokens = markdown.parse(String(body), {}),
     blocks = [],
     sections = [];
-  let block, openingParagraph;
+  let block, openingParagraph, encounteredImage;
   for (const token of tokens) {
     if (
       token.level === 0 &&
@@ -124,7 +125,20 @@ export function formatArticle(body = "", { language = "en" } = {}) {
     if (block && ["fence", "code_block"].includes(token.type)) {
       if (token.info?.trim() === "reentry-media") {
         try {
-          block.text += mediaText(validateMedia(JSON.parse(token.content)));
+          const media = validateMedia(JSON.parse(token.content));
+          if (media.type === "image") {
+            // Prioritize an early large illustration, while deeper figures stay lazy.
+            token.meta = {
+              priorityImage:
+                !encounteredImage &&
+                token.level === 0 &&
+                blocks.length <= 3 &&
+                normalized(blocks.map((b) => b.text).join(" ")).length <= 600 &&
+                media.pixelWidth >= 600,
+            };
+            encounteredImage = true;
+          }
+          block.text += mediaText(media);
         } catch {
           block.text += "Invalid media";
         }

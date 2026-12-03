@@ -6,6 +6,7 @@ import { openStore } from "../server/store.js";
 import { migratePlatform } from "../server/platform/schema.js";
 import { registerJournalRoutes } from "../server/journal/routes.js";
 import { completeTranslation } from "../server/journal/translations.js";
+import { createJournalArchive } from "../server/journal/archive.js";
 import { assetContext } from "../server/intelligence/asset-context.js";
 import { createAssetLookup } from "../src/features/intelligence/article-assets.js";
 
@@ -65,6 +66,7 @@ async function fixture(t) {
     req.headers.authorization ? { user_id: req.headers.authorization } : null,
   );
   const mapped = [];
+  const notified = [];
   registerJournalRoutes(app, {
     db,
     engine: {
@@ -75,6 +77,10 @@ async function fixture(t) {
     },
     isAuthor: () => true,
     authorName: "RNT",
+    notifyPublicChange: (event) => {
+      db.exec("BEGIN; ROLLBACK;");
+      notified.push(event);
+    },
   });
   await app.ready();
   const call = (url, method = "GET", payload, user = "author") =>
@@ -104,7 +110,7 @@ async function fixture(t) {
     assert.equal(r.statusCode, 200, r.body);
     return "/api/journal/" + r.json().id;
   };
-  return { db, app, call, create, mapped };
+  return { db, app, call, create, mapped, notified };
 }
 
 test("selected listings and metadata persist and stale saves cannot change asset associations", async (t) => {
@@ -390,6 +396,177 @@ test("discovery follows the published edition through draft edits, new editions 
   assert.equal((await read(md + "?v=1")).statusCode, 404);
 });
 
+test("discovery exposes only published complete language editions and machine text ignores cookies", async (t) => {
+  const f = await fixture(t);
+  const path = await f.create();
+  const draft = (await f.call(path)).json();
+  assert.equal(
+    (
+      await f.call(path + "/publish", "POST", {
+        revision: draft.revision,
+        reviewed: true,
+      })
+    ).statusCode,
+    200,
+  );
+  const article = "/journal/" + draft.slug;
+  const germanURL = "http://localhost:4173" + article + "?lang=de";
+  const sitemap = (await f.call("/sitemap.xml")).body;
+  assert.ok(sitemap.includes("<loc>" + germanURL + "</loc>"));
+  assert.ok(sitemap.includes('hreflang="de" href="' + germanURL + '"'));
+  const englishFeed = await f.app.inject({
+    url: "/journal/feed.xml",
+    headers: { cookie: "reentry-journal-language=de" },
+  });
+  assert.equal(englishFeed.headers["content-language"], "en");
+  assert.ok(
+    englishFeed.body.includes("<description>" + body + "</description>"),
+  );
+  assert.match(englishFeed.body, /atom:link[^>]+rel="self"/);
+  const germanFeed = await f.call("/journal/feed.xml?lang=de");
+  assert.match(germanFeed.body, /<title>Eine These<\/title>/);
+  assert.ok(germanFeed.body.includes(germanURL));
+  const markdown = await f.app.inject({
+    url: article + "/markdown",
+    headers: { cookie: "reentry-journal-language=de" },
+  });
+  assert.equal(markdown.headers["content-language"], "en");
+  assert.ok(markdown.body.includes(body));
+  f.db.prepare("DELETE FROM journal_edition_translations").run();
+  assert.ok(!(await f.call("/sitemap.xml")).body.includes(germanURL));
+  assert.doesNotMatch(
+    (await f.call("/journal/feed.xml?lang=de")).body,
+    /<item>/,
+  );
+  assert.ok(
+    !(await f.call("/llms.txt")).body.includes(article + "/markdown?lang=de"),
+  );
+});
+
+test("discovery reuses cached edition projections and follows translation backfills", async (t) => {
+  const f = await fixture(t);
+  const path = await f.create();
+  const draft = (await f.call(path)).json();
+  await f.call(path + "/publish", "POST", {
+    revision: draft.revision,
+    reviewed: true,
+  });
+  const translation = f.db
+    .prepare("SELECT * FROM journal_edition_translations")
+    .get();
+  f.db.prepare("DELETE FROM journal_edition_translations").run();
+  let bodyReads = 0;
+  const tracked = {
+    prepare(sql) {
+      const statement = f.db.prepare(sql);
+      if (sql === "SELECT * FROM article_revisions WHERE id=?")
+        return {
+          get(...params) {
+            bodyReads++;
+            return statement.get(...params);
+          },
+        };
+      return statement;
+    },
+  };
+  const archive = createJournalArchive(tracked);
+  const original = archive.cards("en")[0];
+  assert.equal(archive.cards("de").length, 0);
+  assert.equal(archive.cards("en")[0], original);
+  assert.equal(bodyReads, 1);
+  f.db
+    .prepare("INSERT INTO journal_edition_translations VALUES(?,?)")
+    .run(translation.id, translation.content);
+  const english = archive.cards("en")[0];
+  const german = archive.cards("de")[0];
+  assert.deepEqual(english.availableLanguages, ["en", "de"]);
+  assert.equal(german.title, "Eine These");
+  const afterBackfill = bodyReads;
+  assert.equal(archive.cards("en")[0], english);
+  assert.equal(archive.cards("de")[0], german);
+  assert.equal(bodyReads, afterBackfill);
+  const sitemap = (await f.call("/sitemap.xml")).body;
+  const germanEntry = sitemap.match(
+    new RegExp(
+      "<url><loc>http://localhost:4173/journal/" +
+        draft.slug +
+        "\\?lang=de</loc>([^]*?)</url>",
+    ),
+  );
+  assert.ok(germanEntry);
+  assert.doesNotMatch(germanEntry[1], /<lastmod>/);
+  await f.call(path + "/publication", "DELETE");
+  assert.equal(archive.cards("en").length, 0);
+  assert.equal(archive.cards("de").length, 0);
+});
+
+test("sitemap pagination and language alternates resolve to existing collection pages", async (t) => {
+  const f = await fixture(t);
+  let legacy;
+  for (let index = 0; index < 13; index++) {
+    const path = await f.create();
+    const draft = (await f.call(path)).json();
+    const saved = (
+      await f.call(path, "PUT", { ...draft, categories: ["capital"] })
+    ).json();
+    assert.equal(
+      (
+        await f.call(path + "/publish", "POST", {
+          revision: saved.revision,
+          reviewed: true,
+        })
+      ).statusCode,
+      200,
+    );
+    legacy = saved;
+  }
+  f.db
+    .prepare(
+      "DELETE FROM journal_edition_translations WHERE id IN (SELECT id FROM article_revisions WHERE article_id=?)",
+    )
+    .run(legacy.id);
+  const sitemap = (await f.call("/sitemap.xml")).body;
+  const locations = [...sitemap.matchAll(/<loc>(.*?)<\/loc>/g)].map((match) =>
+    match[1].replaceAll("&amp;", "&"),
+  );
+  assert.ok(locations.includes("http://localhost:4173/journal?page=2"));
+  assert.ok(
+    locations.includes("http://localhost:4173/journal?category=capital&page=2"),
+  );
+  assert.ok(
+    !locations.includes("http://localhost:4173/journal?page=2&lang=de"),
+  );
+  assert.ok(
+    !locations.includes(
+      "http://localhost:4173/journal?category=capital&page=2&lang=de",
+    ),
+  );
+  const page = await f.call(
+    "/journal?category=capital&page=2",
+    "GET",
+    undefined,
+    null,
+  );
+  assert.equal(page.statusCode, 200);
+  assert.match(page.body, /hreflang="en"/);
+  assert.doesNotMatch(page.body, /hreflang="de"/);
+  assert.equal(
+    (await f.call("/journal?category=capital&page=2&lang=de")).statusCode,
+    404,
+  );
+  const translatedPage = await f.call(
+    "/journal?category=capital&lang=de",
+    "GET",
+    undefined,
+    null,
+  );
+  assert.match(translatedPage.body, /hreflang="en"/);
+  assert.match(translatedPage.body, /hreflang="de"/);
+  await f.call("/api/journal/" + legacy.id + "/publication", "DELETE");
+  const withdrawn = (await f.call("/sitemap.xml")).body;
+  assert.doesNotMatch(withdrawn, /<loc>[^<]*page=2/);
+});
+
 test("Journal search ranks visible editions, snapshots editorial categories and refreshes after withdrawal", async (t) => {
   const f = await fixture(t);
   const publish = async (title, prose, categories) => {
@@ -445,6 +622,7 @@ test("Journal search ranks visible editions, snapshots editorial categories and 
     /rel="canonical" href="http:\/\/localhost:4173\/journal\?category=capital"/,
   );
   assert.match(categoryPage.body, /content="index,follow/);
+  assert.match(categoryPage.body, /<h1>Capital allocation<\/h1>/);
   assert.match(
     (await f.call("/sitemap.xml")).body,
     /journal\?category=capital/,
@@ -721,6 +899,9 @@ test("publication requires complete German passages and an older edition can rec
     ["en"],
   );
   assert.equal((await f.call("/api/public/journal?lang=de")).json().total, 0);
+  const englishCategory = await f.call("/journal?category=semiconductors");
+  assert.match(englishCategory.body, /hreflang="en"/);
+  assert.doesNotMatch(englishCategory.body, /rel="alternate" hreflang="de"/);
   const missingGermanPage = await f.call("/journal/" + draft.slug + "?lang=de");
   assert.equal(missingGermanPage.statusCode, 404);
   assert.match(missingGermanPage.headers["content-type"], /text\/html/);
@@ -771,11 +952,119 @@ test("publication requires complete German passages and an older edition can rec
     ["en", "de"],
   );
   assert.equal((await f.call("/api/public/journal?lang=de")).json().total, 1);
+  assert.match(
+    (await f.call("/journal?category=semiconductors")).body,
+    /rel="alternate" hreflang="de" href="http:\/\/localhost:4173\/journal\?category=semiconductors&amp;lang=de"/,
+  );
   assert.equal(
     f.db
       .prepare("SELECT COUNT(*) n FROM article_revisions WHERE article_id=?")
       .get(draft.id).n,
     1,
+  );
+});
+
+test("preferred public languages resolve to explicit URLs and English switches avoid redirect loops", async (t) => {
+  const f = await fixture(t);
+  const url = await f.create();
+  const draft = (await f.call(url)).json();
+  const publication = await f.call(url + "/publish", "POST", {
+    revision: draft.revision,
+    reviewed: true,
+  });
+  assert.equal(publication.statusCode, 200, publication.body);
+  const articlePath = "/journal/" + draft.slug;
+  const publicArticle = (
+    await f.call("/api/public/journal/" + draft.slug + "?lang=de")
+  ).json();
+  assert.equal(
+    publicArticle.links.html,
+    "http://localhost:4173" + articlePath + "?lang=de",
+  );
+  assert.equal(
+    publicArticle.links.markdown,
+    "http://localhost:4173" + articlePath + "/markdown?lang=de",
+  );
+  assert.deepEqual(
+    (await f.call("/api/public/journal?lang=de")).json().articles[0].links,
+    publicArticle.links,
+  );
+  for (const accept of [
+    "text/markdown",
+    "text/markdown;q=1, text/html;q=0.5",
+    "text/markdown;q=1, */*;q=0.5",
+  ]) {
+    const markdown = await f.app.inject({
+      url: articlePath + "?v=1&lang=de",
+      headers: { accept },
+    });
+    assert.equal(markdown.statusCode, 303);
+    const destination = new URL(markdown.headers.location);
+    assert.equal(destination.pathname, articlePath + "/markdown");
+    assert.equal(destination.searchParams.get("v"), "1");
+    assert.equal(destination.searchParams.get("lang"), "de");
+    assert.match(markdown.headers.vary, /Accept/);
+  }
+  for (const accept of [
+    "*/*",
+    "text/html",
+    "text/markdown;q=0",
+    "text/markdown;q=0.5, text/html",
+    "text/markdown, text/html",
+  ]) {
+    const html = await f.app.inject({ url: articlePath, headers: { accept } });
+    assert.equal(html.statusCode, 200);
+    assert.match(html.headers["content-type"], /text\/html/);
+    assert.match(html.headers.vary, /Accept/);
+  }
+  for (const path of [
+    "/journal?category=semiconductors",
+    "/journal/" + draft.slug + "?v=1",
+  ]) {
+    const response = await f.app.inject({
+      url: path,
+      headers: { cookie: "reentry-journal-language=de" },
+    });
+    assert.equal(response.statusCode, 302);
+    assert.equal(response.headers.location, path + "&lang=de");
+    assert.equal(response.headers["cache-control"], "private, no-store");
+    assert.equal(response.headers.vary, "Cookie");
+    const german = await f.app.inject({ url: response.headers.location });
+    assert.equal(german.statusCode, 200, german.body);
+    assert.equal(german.headers["content-language"], "de");
+    const english = await f.app.inject({
+      url: path + "&lang=en",
+      headers: { cookie: "reentry-journal-language=de" },
+    });
+    assert.equal(english.statusCode, 200, english.body);
+    assert.equal(english.headers["content-language"], "en");
+  }
+  for (const path of [
+    "/journal",
+    "/journal/about",
+    "/journal/" + draft.slug,
+    "/journal/" + draft.slug + "/markdown",
+  ]) {
+    const alias = await f.call(path + "/?lang=de");
+    assert.equal(alias.statusCode, 301);
+    assert.equal(alias.headers.location, path + "?lang=de");
+  }
+  const updated = (
+    await f.call(url, "PUT", { ...draft, title: "A revised thesis" })
+  ).json();
+  const secondPublication = await f.call(url + "/publish", "POST", {
+    revision: updated.revision,
+    reviewed: true,
+  });
+  assert.equal(secondPublication.statusCode, 200, secondPublication.body);
+  const historical = await f.app.inject({
+    url: articlePath + "?v=1&lang=de",
+    headers: { accept: "text/markdown" },
+  });
+  assert.equal(historical.statusCode, 303);
+  assert.equal(
+    historical.headers.location,
+    "http://localhost:4173" + articlePath + "/markdown?v=1&lang=de",
   );
 });
 
@@ -951,4 +1240,98 @@ test("bilingual source occurrences survive reorder and changed draft references 
     localized.sources.map((s) => s.title),
     [longTitle, "Erster Verweis", "Neuer Verweis"],
   );
+});
+
+test("Markdown citations keep a dated edition across subsequent publication", async (t) => {
+  const f = await fixture(t);
+  const path = await f.create();
+  const draft = (await f.call(path)).json();
+  assert.equal(
+    (
+      await f.call(path + "/publish", "POST", {
+        revision: draft.revision,
+        reviewed: true,
+      })
+    ).statusCode,
+    200,
+  );
+  const url = "/journal/" + draft.slug;
+  const citation = "http://localhost:4173" + url + "?v=1";
+  const current = await f.call(url + "/markdown?v=1");
+  assert.ok(current.body.includes("Source: " + citation + "\n"));
+  assert.ok(
+    current.body.includes("Canonical URL: http://localhost:4173" + url + "\n"),
+  );
+  assert.ok(current.headers.link.includes("<" + citation + '>; rel="cite-as"'));
+  const updated = (
+    await f.call(path, "PUT", { ...draft, title: "A subsequent thesis" })
+  ).json();
+  assert.equal(
+    (
+      await f.call(path + "/publish", "POST", {
+        revision: updated.revision,
+        reviewed: true,
+      })
+    ).statusCode,
+    200,
+  );
+  const historical = await f.call(url + "/markdown?v=1");
+  assert.ok(historical.body.includes("Source: " + citation + "\n"));
+  assert.ok(historical.body.includes("Canonical URL: " + citation + "\n"));
+  assert.ok(historical.body.includes(draft.body));
+  const german = await f.call(url + "?lang=de");
+  assert.match(german.body, /href="\/journal\/feed.xml\?lang=de">RSS/);
+  assert.match(german.body, /href="\/journal\/about\?lang=de#author"/);
+});
+
+test("search notifications expose only committed public transitions and skip draft deletion or retries", async (t) => {
+  const f = await fixture(t);
+  const url = await f.create();
+  const draft = (await f.call(url)).json();
+  assert.equal((await f.call(url + "/publication", "DELETE")).statusCode, 200);
+  assert.deepEqual(f.notified, []);
+  const publish = () =>
+    f.call(url + "/publish", "POST", {
+      revision: draft.revision,
+      reviewed: true,
+    });
+  assert.equal((await publish()).statusCode, 200);
+  assert.deepEqual(f.notified, [{ slug: draft.slug, languages: ["en", "de"] }]);
+  assert.equal((await publish()).statusCode, 200);
+  assert.equal(f.notified.length, 1);
+  const backfill = url + "/editions/" + draft.revision + "/translations/de";
+  assert.equal(
+    (await f.call(backfill, "PUT", draft.translations.de)).statusCode,
+    200,
+  );
+  assert.equal(f.notified.length, 1);
+  const edition = f.db
+    .prepare("SELECT id FROM article_revisions WHERE article_id=?")
+    .get(draft.id);
+  f.db
+    .prepare("DELETE FROM journal_edition_translations WHERE id=?")
+    .run(edition.id);
+  assert.equal(
+    (await f.call(backfill, "PUT", draft.translations.de)).statusCode,
+    200,
+  );
+  assert.equal(f.notified.length, 2);
+  assert.equal(
+    (await f.call(backfill, "PUT", draft.translations.de)).statusCode,
+    200,
+  );
+  assert.equal(f.notified.length, 2);
+  f.db
+    .prepare("DELETE FROM journal_edition_translations WHERE id=?")
+    .run(edition.id);
+  assert.equal((await f.call(url + "/publication", "DELETE")).statusCode, 200);
+  assert.deepEqual(f.notified.at(-1), { slug: draft.slug, languages: ["en"] });
+  assert.equal((await f.call(url + "/publication", "DELETE")).statusCode, 200);
+  assert.equal(f.notified.length, 3);
+  // Translation backfills on an unpublished edition remain private.
+  assert.equal(
+    (await f.call(backfill, "PUT", draft.translations.de)).statusCode,
+    200,
+  );
+  assert.equal(f.notified.length, 3);
 });

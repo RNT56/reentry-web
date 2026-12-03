@@ -59,7 +59,7 @@ test("journal index renders actual published content and escapes public fields",
   assert.doesNotMatch(html, /src="\/journal\.js"|geist-mono\.woff2/);
   assert.match(html, /Published excerpt/);
   assert.match(html, /&lt;img onerror=alert\(1\)&gt;/);
-  assert.match(html, /href="\/journal\/a-thesis\?v=1"/);
+  assert.match(html, /href="\/journal\/a-thesis"/);
   assert.match(html, /edition-lead/);
   assert.doesNotMatch(html, /concept-tag|research-empty|Private AI enabled/);
 });
@@ -75,8 +75,8 @@ test("the cover leads with one published essay and links every title to its edit
   assert.equal((html.match(/edition-lead/g) || []).length, 1);
   assert.equal((html.match(/<h2>Latest thesis<\/h2>/g) || []).length, 1);
   assert.ok(html.indexOf("Latest thesis") < html.indexOf("Earlier thesis"));
-  assert.match(html, /href="\/journal\/a-thesis\?v=3"/);
-  assert.match(html, /href="\/journal\/earlier-thesis\?v=1"/);
+  assert.match(html, /href="\/journal\/a-thesis"/);
+  assert.match(html, /href="\/journal\/earlier-thesis"/);
   const empty = publicDocument({ authorName: "RNT" });
   assert.match(empty, /No published editions yet/);
   assert.doesNotMatch(empty, /edition-lead|Coming next/);
@@ -245,7 +245,7 @@ test("legacy editions only offer supported reading languages and German empty ar
   });
   assert.doesNotMatch(legacy, /hreflang="de"/);
   assert.doesNotMatch(legacy, /class="journal-language"/);
-  assert.match(legacy, /href="\/journal\/about\?lang=en"/);
+  assert.match(legacy, /href="\/journal\/about#author"/);
   const empty = publicDocument({
     authorName: "RNT",
     archive: {

@@ -9,9 +9,12 @@ import {
 import { esc } from "../../shared/format.js";
 import { request } from "../../shared/http.js";
 import { icon } from "../../shared/ui.js";
+import { homeTitle, journalEntrance } from "../../shared/public-home.js";
 const mark = brandMark();
+let publicJournal;
 export function showAuth(onAuthenticated, registration = true, mode = "login") {
   const app = document.querySelector("#app");
+  publicJournal ||= app.querySelector("[data-public-journal]");
   document.title =
     (mode === "recover"
       ? "Recover account"
@@ -19,8 +22,8 @@ export function showAuth(onAuthenticated, registration = true, mode = "login") {
         ? "Create account"
         : "Sign in") + " · Reentry";
   const hash = location.hash;
-  if (!hash && mode === "login")
-    document.title = "Reentry · Investment research and portfolio workspace";
+  const home = !hash && mode === "login";
+  if (home) document.title = homeTitle;
   const context = parseRoute(hash).page;
   const intent =
     context === "journal" && routeParams(hash).has("article")
@@ -32,7 +35,12 @@ export function showAuth(onAuthenticated, registration = true, mode = "login") {
             esc(routeParams(hash).get("symbol")) +
             "."
           : "";
-  app.innerHTML = `<main class="auth-shell">${themePicker()}<div class="auth-brand">${mark}reentry</div><section class="auth-card"><h1>${mode === "register" ? "Create account." : mode === "recover" ? "Recover account." : "Sign in"}</h1>${intent ? `<p class="sub">${intent}</p>` : ""}${mode === "login" ? `<button class="secondary passkey-login" id="passkey-login" ${!browserSupportsWebAuthn() ? "disabled" : ""}>${icon("passkey")}<span>Continue with passkey</span></button><div class="auth-or">or use your password</div>` : ""}<form id="auth-form"><div class="field"><label for="username">Username</label><input id="username" name="username" enterkeyhint="next" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9_]{3,32}" minlength="3" maxlength="32" placeholder="Your username" required></div>${mode === "recover" ? '<div class="field"><label for="recovery-key">Recovery key</label><input id="recovery-key" name="recoveryKey" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required></div>' : ""}<div class="field"><label for="password">${mode === "recover" ? "New password" : "Password"}</label><div class="password-field"><input id="password" name="password" type="password" enterkeyhint="go" autocomplete="${mode === "login" ? "current-password" : "new-password"}" minlength="${mode === "login" ? 1 : 12}" maxlength="128" placeholder="${mode === "login" ? "Your password" : "At least 12 characters"}" required><button type="button" id="show-password" aria-label="Show password" aria-pressed="false">${icon("eye")}</button></div></div><p class="error" id="auth-error" role="alert"></p><button class="primary auth-submit" type="submit">${mode === "register" ? "Create account" : mode === "recover" ? "Recover account" : "Sign in"} ${icon("arrow")}</button></form><div class="auth-links">${mode === "login" ? `${registration ? '<button class="link" id="to-register">Create an account</button>' : ""}<button class="link" id="to-recover">Lost access?</button>` : '<button class="link" id="to-login">Back to sign in</button>'}</div></section><p class="auth-footer"><a href="/journal">Read the investment journal ${icon("arrow")}</a></p></main>`;
+  app.innerHTML = `<main class="auth-shell">${themePicker()}<div class="auth-brand">${mark}reentry</div><section class="auth-card"><h1>${mode === "register" ? "Create account." : mode === "recover" ? "Recover account." : "Sign in"}</h1>${intent ? `<p class="sub">${intent}</p>` : ""}${mode === "login" ? `<button class="secondary passkey-login" id="passkey-login" ${!browserSupportsWebAuthn() ? "disabled" : ""}>${icon("passkey")}<span>Continue with passkey</span></button><div class="auth-or">or use your password</div>` : ""}<form id="auth-form"><div class="field"><label for="username">Username</label><input id="username" name="username" enterkeyhint="next" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9_]{3,32}" minlength="3" maxlength="32" placeholder="Your username" required></div>${mode === "recover" ? '<div class="field"><label for="recovery-key">Recovery key</label><input id="recovery-key" name="recoveryKey" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required></div>' : ""}<div class="field"><label for="password">${mode === "recover" ? "New password" : "Password"}</label><div class="password-field"><input id="password" name="password" type="password" enterkeyhint="go" autocomplete="${mode === "login" ? "current-password" : "new-password"}" minlength="${mode === "login" ? 1 : 12}" maxlength="128" placeholder="${mode === "login" ? "Your password" : "At least 12 characters"}" required><button type="button" id="show-password" aria-label="Show password" aria-pressed="false">${icon("eye")}</button></div></div><p class="error" id="auth-error" role="alert"></p><button class="primary auth-submit" type="submit">${mode === "register" ? "Create account" : mode === "recover" ? "Recover account" : "Sign in"} ${icon("arrow")}</button></form><div class="auth-links">${mode === "login" ? `${registration ? '<button class="link" id="to-register">Create an account</button>' : ""}<button class="link" id="to-recover">Lost access?</button>` : '<button class="link" id="to-login">Back to sign in</button>'}</div></section>${home ? "" : `<p class="auth-footer"><a href="/journal">Read the investment journal ${icon("arrow")}</a></p>`}</main>`;
+  if (home) {
+    const shell = app.querySelector(".auth-shell");
+    if (publicJournal) shell.append(publicJournal);
+    else shell.insertAdjacentHTML("beforeend", journalEntrance());
+  }
   const $ = (s) => document.querySelector(s);
   const password = $("#password"),
     toggle = $("#show-password");

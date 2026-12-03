@@ -481,7 +481,10 @@ export function mediaText(m) {
     .filter(Boolean)
     .join("\n");
 }
-export function renderMedia(value, { editor = false, language = "en" } = {}) {
+export function renderMedia(
+  value,
+  { editor = false, language = "en", priority = false } = {},
+) {
   const t = (value) => mediaLabel(language, value);
   let m;
   try {
@@ -491,7 +494,7 @@ export function renderMedia(value, { editor = false, language = "en" } = {}) {
   }
   let body;
   if (m.type === "image")
-    body = `<img class="article-media-image" src="/journal-media/${m.fileId}" alt="${escape(m.alt)}" width="${m.pixelWidth}" height="${m.pixelHeight}" loading="lazy" decoding="async" style="object-fit:${m.fit};object-position:${m.focalX}% ${m.focalY}%;${m.ratio !== "original" ? "aspect-ratio:" + m.ratio.replace(":", "/") : ""}">`;
+    body = `<img class="article-media-image" src="/journal-media/${m.fileId}" alt="${escape(m.alt)}" width="${m.pixelWidth}" height="${m.pixelHeight}" loading="${priority ? "eager" : "lazy"}"${priority ? ' fetchpriority="high"' : ""} decoding="async" style="object-fit:${m.fit};object-position:${m.focalX}% ${m.focalY}%;${m.ratio !== "original" ? "aspect-ratio:" + m.ratio.replace(":", "/") : ""}">`;
   else if (m.type === "youtube")
     body = `<div class="media-video" data-youtube="${m.videoId}" data-start="${m.start}"><button type="button" class="media-video-play" data-play-youtube data-tooltip="${t("Load the YouTube player")}${m.start ? (language === "de" ? " bei " + m.start + " Sekunden" : " at " + m.start + " seconds") : ""}"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span><b>${escape(m.title || t("Watch video"))}</b></button><a href="https://www.youtube.com/watch?v=${m.videoId}&amp;t=${m.start}s" target="_blank" rel="noopener noreferrer">YouTube ${icon("arrow")}</a></div>`;
   else if (m.type === "chart") body = chart(m, language);

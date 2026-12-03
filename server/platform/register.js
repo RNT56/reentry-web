@@ -19,6 +19,7 @@ import { registerChartAnalysisRoutes } from "../ai/chart-routes.js";
 import { registerSourceMonitorRoutes } from "../ai/source-monitor-routes.js";
 import { registerIntelligenceRoutes } from "../intelligence/routes.js";
 import { registerJournalRoutes } from "../journal/routes.js";
+import { registerIndexNow } from "../journal/indexnow.js";
 import { createPortfolioSources } from "../intelligence/portfolio-sources.js";
 import { registerAssetContextRoutes } from "../intelligence/asset-context.js";
 export function registerPlatform(app, db, market, options = {}) {
@@ -96,7 +97,12 @@ export function registerPlatform(app, db, market, options = {}) {
   registerSourceMonitorRoutes(app, services);
   registerIntelligenceRoutes(app, services);
   registerAssetContextRoutes(app, services);
-  registerJournalRoutes(app, services);
+  const notifyPublicChange = registerIndexNow(app, {
+    origin: options.origin,
+    enabled: options.indexNowEnabled === true,
+    fetcher: options.indexNowFetch,
+  });
+  registerJournalRoutes(app, { ...services, notifyPublicChange });
   app.decorate("intelligenceEngine", engine);
   app.decorate("portfolioSources", portfolioSources);
   app.addHook("onReady", async () => {

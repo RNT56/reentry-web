@@ -1,5 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { pageMetadata } from "./journal/discovery.js";
+import {
+  homeDescription,
+  homeTitle,
+  journalEntrance,
+} from "../src/shared/public-home.js";
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
@@ -132,9 +137,9 @@ export async function createApp(options = {}) {
       path.dirname(fileURLToPath(import.meta.url)),
       "../dist/public",
     );
-  const homeTitle = "Reentry · Investment research and portfolio workspace";
-  const homeDescription =
-    "Read equity research, examine the assumptions behind share valuations and follow market disclosures. Sign in to manage your portfolio and private scenarios.";
+  const latestEdition = db.prepare(`SELECT a.slug, r.title FROM articles a
+    JOIN article_revisions r ON r.article_id = a.id AND r.revision = a.published_revision
+    ORDER BY r.published_at DESC, a.slug LIMIT 1`);
   let homeHTML;
   app.get("/", async (_req, reply) => {
     if (!homeHTML) {
@@ -146,6 +151,7 @@ export async function createApp(options = {}) {
         description: homeDescription,
         graph: {
           "@type": "WebSite",
+          "@id": origin + "/#website",
           name: "Reentry",
           url: origin + "/",
           description: homeDescription,
@@ -156,11 +162,26 @@ export async function createApp(options = {}) {
     }
     return reply
       .type("text/html; charset=utf-8")
+      .header("Content-Language", "en")
       .header("Cache-Control", "no-cache")
-      .send(homeHTML);
+      .send(
+        homeHTML.replace("<!-- public journal -->", () =>
+          journalEntrance(latestEdition.get()),
+        ),
+      );
   });
   app.get("/index.html", (_req, reply) => reply.redirect("/", 301));
-  await app.register(serveStatic, { root, maxAge: 0, index: "index.html" });
+  await app.register(serveStatic, {
+    root,
+    maxAge: 0,
+    index: "index.html",
+    setHeaders(reply, filename) {
+      if (filename.startsWith(path.join(root, "chunks") + path.sep))
+        reply.header("Cache-Control", "public, max-age=31536000, immutable");
+      else if (filename.endsWith(".woff2"))
+        reply.header("Cache-Control", "public, max-age=604800");
+    },
+  });
   app.setErrorHandler((err, req, reply) => {
     const status = err.statusCode || 500;
     if (status >= 500)

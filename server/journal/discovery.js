@@ -1,12 +1,17 @@
 import {
   languageSwitch,
   journalText,
+  journalTopicsFor,
 } from "../../src/features/journal/language.js";
 import { journalLanguage } from "./translations.js";
 import { themePicker } from "../../src/shared/theme.js";
 import { archiveURL } from "../../src/features/journal/archive-view.js";
 import { journalTopics } from "../../src/domain/journal-topics.js";
-import { articleMarkdown as markdownBody } from "../../src/domain/article-format.js";
+import {
+  articleMarkdown as markdownBody,
+  articleMedia,
+  formatArticle,
+} from "../../src/domain/article-format.js";
 import { esc } from "../../src/shared/format.js";
 import { editionPath } from "../../src/features/journal/edition-list.js";
 
@@ -28,18 +33,33 @@ export function pageMetadata({
   article,
   markdown,
   noindex = false,
+  language = graph?.inLanguage || article?.language || "en",
+  image,
+  citation,
 }) {
   const canonical = origin + path;
-  const logo = origin + "/reentry-512.png";
+  const picture = image || {
+    url: origin + "/reentry-512.png",
+    alt: "Reentry",
+    width: 512,
+    height: 512,
+  };
   const tags = [
     `<link rel="canonical" href="${esc(canonical)}">`,
-    `<link rel="alternate" type="application/rss+xml" title="Reentry Journal" href="${esc(origin)}/journal/feed.xml">`,
-    `<meta name="robots" content="${noindex ? "noindex,follow" : "index,follow,max-image-preview:large"}">`,
+    `<link rel="alternate" type="application/rss+xml" title="Reentry Journal" href="${esc(origin)}/journal/feed.xml${language === "de" ? "?lang=de" : ""}">`,
+    `<meta name="robots" content="${noindex ? "noindex,follow" : "index,follow,max-image-preview:large,max-snippet:-1,max-video-preview:-1"}">`,
     `<meta property="og:type" content="${article ? "article" : "website"}">`,
     `<meta property="og:site_name" content="Reentry"><meta property="og:url" content="${esc(canonical)}">`,
     `<meta property="og:title" content="${esc(title)}"><meta property="og:description" content="${esc(description)}">`,
-    `<meta property="og:image" content="${esc(logo)}"><meta property="og:image:alt" content="Reentry">`,
-    '<meta name="twitter:card" content="summary">',
+    `<meta property="og:locale" content="${language === "de" ? "de_DE" : "en_GB"}">`,
+    `<meta property="og:image" content="${esc(picture.url)}"><meta property="og:image:alt" content="${esc(picture.alt)}">`,
+    ...(picture.width && picture.height
+      ? [
+          `<meta property="og:image:width" content="${picture.width}"><meta property="og:image:height" content="${picture.height}">`,
+        ]
+      : []),
+    `<meta name="twitter:card" content="${image ? "summary_large_image" : "summary"}">`,
+    `<meta name="twitter:title" content="${esc(title)}"><meta name="twitter:description" content="${esc(description)}"><meta name="twitter:image" content="${esc(picture.url)}"><meta name="twitter:image:alt" content="${esc(picture.alt)}">`,
   ];
   if (article) {
     tags.push(
@@ -50,6 +70,7 @@ export function pageMetadata({
     tags.push(
       `<link rel="alternate" type="text/markdown" href="${esc(markdown)}">`,
     );
+  if (citation) tags.push(`<link rel="cite-as" href="${esc(citation)}">`);
   const json = JSON.stringify({
     "@context": "https://schema.org",
     ...graph,
@@ -70,6 +91,8 @@ export function journalMetadata({
   category,
   page = 1,
   language = article?.language || "en",
+  formatted,
+  availableLanguages,
 }) {
   let path = article
     ? editionPath(article.slug, archived ? article.revision : null)
@@ -79,27 +102,71 @@ export function journalMetadata({
   if (article?.language === "de")
     path += (path.includes("?") ? "&" : "?") + "lang=de";
   const url = origin + path;
+  const citation = article
+    ? origin + editionPath(article.slug, article.revision, null, language)
+    : undefined;
   const person = (name) => ({
     "@type": "Person",
     name,
-    ...(name === authorName ? { url: origin + "/journal/about" } : {}),
+    ...(name === authorName
+      ? {
+          "@id": origin + "/journal/about#author",
+          url: origin + "/journal/about#author",
+        }
+      : {}),
   });
   const journal = {
     "@type": "Periodical",
+    "@id": origin + "/journal#publication",
     name: "Reentry Journal",
     url: origin + "/journal",
   };
+  let image;
+  if (article) {
+    try {
+      const media = articleMedia(article.body).find((m) => m.type === "image");
+      if (media)
+        image = {
+          url: origin + "/journal-media/" + encodeURIComponent(media.fileId),
+          alt: media.alt,
+          width: media.pixelWidth,
+          height: media.pixelHeight,
+        };
+    } catch {
+      // Older editions can contain a media block the current parser cannot read.
+    }
+    formatted ||= formatArticle(article.body, { language });
+  }
+  const journalURL = origin + archiveURL({ lang: language });
   const graph = article
     ? {
         "@type": "BlogPosting",
-        "@id": url + "#article",
+        "@id": citation + "#article",
         url,
+        version: article.revision,
         mainEntityOfPage: url,
         headline: article.title,
-        articleSection: article.categories?.map((id) => journalTopics[id]),
+        ...(image ? { image: image.url } : {}),
+        wordCount: formatted.wordCount,
+        timeRequired: `PT${formatted.minutes}M`,
+        articleSection: article.categories?.map(
+          (id) => journalTopicsFor(language)[id],
+        ),
         description,
         inLanguage: article.language || "en",
         author: person(article.author),
+        publisher: {
+          "@type": "Organization",
+          "@id": origin + "/#organization",
+          name: "Reentry",
+          url: origin,
+          logo: {
+            "@type": "ImageObject",
+            url: origin + "/reentry-512.png",
+            width: 512,
+            height: 512,
+          },
+        },
         isPartOf: journal,
         datePublished: iso(
           article.editions?.[0]?.published_at ?? article.publishedAt,
@@ -116,21 +183,45 @@ export function journalMetadata({
       }
     : {
         "@type": "CollectionPage",
+        "@id": url + "#collection",
         url,
         name: title,
         description,
         inLanguage: language,
         author: person(authorName),
+        isPartOf: journal,
         mainEntity: {
           "@type": "ItemList",
           itemListElement: articles.map((a, i) => ({
             "@type": "ListItem",
             position: i + 1,
             name: a.title,
-            url: origin + editionPath(a.slug),
+            url: origin + editionPath(a.slug, null, null, language),
           })),
         },
       };
+  if (article || category) {
+    const breadcrumb = {
+      "@type": "BreadcrumbList",
+      itemListElement: [
+        {
+          "@type": "ListItem",
+          position: 1,
+          name: "Reentry Journal",
+          item: journalURL,
+        },
+        {
+          "@type": "ListItem",
+          position: 2,
+          name: article ? article.title : title.split(" · ")[0],
+          item: url,
+        },
+      ],
+    };
+    if (article)
+      graph.mainEntityOfPage = { "@type": "WebPage", "@id": url, breadcrumb };
+    else graph.breadcrumb = breadcrumb;
+  }
   const markdown = article
     ? origin +
       editionPath(article.slug) +
@@ -147,79 +238,140 @@ export function journalMetadata({
     article,
     markdown,
     noindex: archived || filtered,
+    language,
+    image,
+    citation,
   });
+  const alternateLanguages = article?.availableLanguages ||
+    availableLanguages || [language];
   const alternates =
-    article?.availableLanguages
+    alternateLanguages
       ?.map((lang) => {
-        const path = editionPath(
-          article.slug,
-          archived ? article.revision : null,
-        );
-        const href =
-          origin +
-          path +
-          (lang === "de" ? (path.includes("?") ? "&" : "?") + "lang=de" : "");
+        const path = article
+          ? editionPath(
+              article.slug,
+              archived ? article.revision : null,
+              null,
+              lang,
+            )
+          : archiveURL(filtered ? { lang } : { category, page, lang });
+        const href = origin + path;
         return `<link rel="alternate" hreflang="${lang}" href="${esc(href)}">`;
       })
       .join("") || "";
-  return metadata + alternates;
+  const defaultPath = article
+    ? editionPath(article.slug, archived ? article.revision : null)
+    : archiveURL(filtered ? {} : { category, page });
+  const defaultAlternate = alternateLanguages.includes("en")
+    ? `<link rel="alternate" hreflang="x-default" href="${esc(origin + defaultPath)}">`
+    : "";
+  return metadata + alternates + defaultAlternate;
 }
 
 export function registerDiscovery(
   app,
-  { db, origin, authorName, published, categories },
+  { origin, authorName, published, archive },
 ) {
-  // Read only the edition currently selected for publication, never working-copy fields.
-  const editions =
-    db.prepare(`SELECT a.slug, r.title, r.published_at, r.symbol, r.revision
-    FROM articles a JOIN article_revisions r ON r.article_id=a.id AND r.revision=a.published_revision
-    ORDER BY r.published_at DESC,a.slug LIMIT ?`);
-  const url = (a) => origin + editionPath(a.slug);
+  const url = (article, language = article.language || "en") =>
+    origin + editionPath(article.slug, null, null, language);
   app.get("/robots.txt", (_req, reply) =>
     reply
       .type("text/plain; charset=utf-8")
+      .header("Cache-Control", "no-cache")
       .send(
         `User-agent: *\nAllow: /\nDisallow: /api/\nAllow: /api/public/journal\nDisallow: /healthz\nSitemap: ${origin}/sitemap.xml\n`,
       ),
   );
   app.get("/sitemap.xml", (_req, reply) => {
+    const cards = { en: archive.cards("en"), de: archive.cards("de") };
+    const collections = [];
+    for (const language of ["en", "de"]) {
+      const counts = { "": cards[language].length };
+      for (const article of cards[language])
+        for (const category of article.categories)
+          counts[category] = (counts[category] || 0) + 1;
+      for (const [category, total] of Object.entries(counts)) {
+        const pages = Math.ceil(total / 12) || 1;
+        if (!total && language === "de") continue;
+        for (let page = 1; page <= pages; page++)
+          collections.push({ language, category, page });
+      }
+    }
+    const collectionAlternates = new Map();
+    for (const { language, category, page } of collections) {
+      const key = category + ":" + page;
+      if (!collectionAlternates.has(key)) collectionAlternates.set(key, []);
+      collectionAlternates.get(key).push({
+        language,
+        href: origin + archiveURL({ lang: language, category, page }),
+      });
+    }
     const entries = [
       { loc: origin + "/" },
-      { loc: origin + "/journal" },
-      { loc: origin + "/journal/about" },
-      ...categories().map((category) => ({
-        loc: origin + archiveURL({ category }),
+      ...["en", "de"].map((language) => ({
+        loc: origin + "/journal/about" + (language === "de" ? "?lang=de" : ""),
+        alternates: ["en", "de"].map((lang) => ({
+          language: lang,
+          href: origin + "/journal/about" + (lang === "de" ? "?lang=de" : ""),
+        })),
       })),
-      ...editions
-        .all(-1)
-        .map((a) => ({ loc: url(a), date: iso(a.published_at) })),
+      ...collections.map(({ language, category, page }) => ({
+        loc: origin + archiveURL({ lang: language, category, page }),
+        alternates: collectionAlternates.get(category + ":" + page),
+      })),
+      ...cards.en.flatMap((article) => {
+        const alternates = article.availableLanguages.map((language) => ({
+          language,
+          href: url(article, language),
+        }));
+        return alternates.map(({ href, language }) => ({
+          loc: href,
+          // Translation backfills have no recorded publication timestamp.
+          date: language === "en" ? iso(article.publishedAt) : undefined,
+          alternates,
+        }));
+      }),
     ];
     return reply
       .type("application/xml; charset=utf-8")
       .header("Cache-Control", "no-cache")
       .send(
-        `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${entries.map((e) => `<url><loc>${xml(e.loc)}</loc>${e.date ? `<lastmod>${e.date}</lastmod>` : ""}</url>`).join("")}</urlset>`,
+        `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">${entries.map((e) => `<url><loc>${xml(e.loc)}</loc>${e.date ? `<lastmod>${e.date}</lastmod>` : ""}${(e.alternates || []).map((alternate) => `<xhtml:link rel="alternate" hreflang="${alternate.language}" href="${xml(alternate.href)}"/>`).join("")}</url>`).join("")}</urlset>`,
       );
   });
-  app.get("/journal/feed.xml", (_req, reply) => {
-    const items = editions
-      .all(50)
+  app.get("/journal/feed.xml", (req, reply) => {
+    const language = journalLanguage(req.query.lang);
+    const german = language === "de";
+    const feedURL = origin + "/journal/feed.xml" + (german ? "?lang=de" : "");
+    const description = german
+      ? "Unabhängige Aktienanalysen mit Bewertungsannahmen, Szenarien und Links zu den Quellen hinter jeder Anlagethese."
+      : journalDescription;
+    const items = archive
+      .cards(language)
+      .slice(0, 50)
       .map(
         (a) =>
-          `<item><title>${xml(a.title)}</title><link>${xml(url(a))}</link><guid isPermaLink="true">${xml(origin + editionPath(a.slug, a.revision))}</guid><category>${xml(a.symbol)}</category><pubDate>${new Date(a.published_at).toUTCString()}</pubDate></item>`,
+          `<item><title>${xml(a.title)}</title><link>${xml(url(a, language))}</link><guid isPermaLink="true">${xml(origin + editionPath(a.slug, a.revision) + (german ? "&lang=de" : ""))}</guid><description>${xml(a.excerpt)}</description><category>${xml(a.symbol)}</category><pubDate>${new Date(a.publishedAt).toUTCString()}</pubDate></item>`,
       )
       .join("");
     return reply
       .type("application/rss+xml; charset=utf-8")
       .header("Cache-Control", "no-cache")
+      .header("Content-Language", language)
       .send(
-        `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Reentry Journal</title><link>${xml(origin)}/journal</link><description>${xml(journalDescription)}</description><language>en</language>${items}</channel></rss>`,
+        `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>Reentry Journal</title><link>${xml(origin + archiveURL({ lang: language }))}</link><atom:link href="${xml(feedURL)}" rel="self" type="application/rss+xml"/><description>${xml(description)}</description><language>${language}</language>${items}</channel></rss>`,
       );
   });
   app.get("/journal/about", (req, reply) => {
-    const language = journalLanguage(
-      req.query.lang ?? req.cookies?.["reentry-journal-language"],
-    );
+    if (
+      req.query.lang === undefined &&
+      req.cookies?.["reentry-journal-language"] === "de"
+    )
+      return reply
+        .header("Cache-Control", "private, no-store")
+        .header("Vary", "Cookie")
+        .redirect("/journal/about?lang=de");
+    const language = journalLanguage(req.query.lang);
     const t = (value) => journalText(language, value);
     const german = language === "de";
     const path = "/journal/about" + (german ? "?lang=de" : "");
@@ -270,6 +422,7 @@ export function registerDiscovery(
       path,
       title,
       description,
+      language,
       graph: {
         "@type": "AboutPage",
         name: title,
@@ -278,9 +431,15 @@ export function registerDiscovery(
         inLanguage: language,
         about: {
           "@type": "Periodical",
+          "@id": origin + "/journal#publication",
           name: "Reentry Journal",
           url: origin + archive,
-          author: { "@type": "Person", name: authorName },
+          author: {
+            "@type": "Person",
+            "@id": origin + "/journal/about#author",
+            name: authorName,
+            url: origin + "/journal/about#author",
+          },
         },
       },
     });
@@ -297,10 +456,15 @@ export function registerDiscovery(
       .header("Vary", "Cookie")
       .header("Content-Language", language)
       .send(
-        `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}">${meta}<link rel="alternate" hreflang="en" href="${esc(origin)}/journal/about?lang=en"><link rel="alternate" hreflang="de" href="${esc(origin)}/journal/about?lang=de"><link rel="icon" href="/favicon.svg"><meta name="theme-color" content="#101212"><script src="/theme-init.js"></script><link rel="stylesheet" href="/style.css"><script type="module" src="/journal-cover.js"></script></head><body class="journal-experience"><div class="shell journal-shell"><header class="journal-masthead"><a href="${archive}">Reentry Journal</a><div class="journal-masthead-tools">${languageSwitch(language, () => "/journal/about")}${themePicker(undefined, language)}<a href="/">${t("Workspace")}</a></div></header><main><article class="journal-story journal-guide"><header class="journal-story-head"><h1>${esc(title)}</h1></header><div class="journal-prose">${sections.map(([heading, paragraph]) => `<h2>${esc(heading)}</h2><p>${esc(paragraph)}</p>`).join("")}<p><a href="${archive}">${german ? "Journal durchsuchen" : "Browse the journal"}</a> · <a href="/journal/feed.xml">${german ? "Per RSS abonnieren" : "Subscribe via RSS"}</a></p></div></article></main></div></body></html>`,
+        `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}">${meta}<link rel="alternate" hreflang="en" href="${esc(origin)}/journal/about"><link rel="alternate" hreflang="x-default" href="${esc(origin)}/journal/about"><link rel="alternate" hreflang="de" href="${esc(origin)}/journal/about?lang=de"><link rel="icon" href="/favicon.svg"><meta name="theme-color" content="#101212"><script src="/theme-init.js"></script><link rel="stylesheet" href="/journal.css"><script type="module" src="/journal-cover.js"></script></head><body class="journal-experience"><div class="shell journal-shell"><header class="journal-masthead"><a href="${archive}">Reentry Journal</a><div class="journal-masthead-tools">${languageSwitch(language, () => "/journal/about")}${themePicker(undefined, language)}<a href="/">${t("Workspace")}</a></div></header><main><article class="journal-story journal-guide"><header class="journal-story-head"><h1>${esc(title)}</h1></header><div class="journal-prose">${sections.map(([heading, paragraph], index) => `<h2${index === 0 ? ' id="author"' : ""}>${esc(heading)}</h2><p>${esc(paragraph)}</p>`).join("")}<p><a href="${archive}">${german ? "Journal durchsuchen" : "Browse the journal"}</a> · <a href="/journal/feed.xml${german ? "?lang=de" : ""}">${german ? "Per RSS abonnieren" : "Subscribe via RSS"}</a></p></div></article></main></div></body></html>`,
       );
   });
   app.get("/llms.txt", (_req, reply) => {
+    const cards = { en: archive.cards("en"), de: archive.cards("de") };
+    const categories = [
+      ...new Set(cards.en.flatMap((article) => article.categories)),
+    ].sort();
+    const german = new Map(cards.de.map((article) => [article.slug, article]));
     const lines = [
       "# Reentry Journal",
       "",
@@ -311,24 +475,29 @@ export function registerDiscovery(
       `- [Journal](${origin}/journal): Published research by ${authorName}.`,
       `- [Research and editions](${origin}/journal/about): How to read scenarios and cite a version.`,
       `- [RSS](${origin}/journal/feed.xml): Recent public editions.`,
+      `- [German RSS](${origin}/journal/feed.xml?lang=de): Recent German editions.`,
       `- [Sitemap](${origin}/sitemap.xml): Canonical reading URLs.`,
       `- [Journal JSON](${origin}/api/public/journal): Publication dates, tickers and revision numbers.`,
       "",
       "## Categories",
       "",
-      ...categories().map(
+      ...categories.map(
         (category) =>
           `- [${journalTopics[category]}](${origin}${archiveURL({ category })})`,
       ),
       "",
       "## Recent research",
       "",
-      ...editions
-        .all(50)
-        .map(
-          (a) =>
-            `- [${a.title.replace(/[\r\n[\]]/g, " ")}](${url(a)}/markdown): ${a.symbol}, edition ${a.revision}, ${iso(a.published_at).slice(0, 10)}.`,
-        ),
+      ...cards.en
+        .slice(0, 50)
+        .flatMap((a) => [
+          `- [${a.title.replace(/[\r\n[\]]/g, " ")}](${url(a)}/markdown): ${a.symbol}, English, edition ${a.revision}, ${iso(a.publishedAt).slice(0, 10)}.`,
+          ...(german.has(a.slug)
+            ? [
+                `- [${german.get(a.slug).title.replace(/[\r\n[\]]/g, " ")}](${url(a)}/markdown?lang=de): ${a.symbol}, German, edition ${a.revision}, ${iso(a.publishedAt).slice(0, 10)}.`,
+              ]
+            : []),
+        ]),
     ];
     return reply
       .type("text/plain; charset=utf-8")
@@ -339,21 +508,22 @@ export function registerDiscovery(
     const a = published(
       req.params.slug,
       req.query.v,
-      journalLanguage(
-        req.query.lang ?? req.cookies?.["reentry-journal-language"],
-      ),
+      journalLanguage(req.query.lang),
     );
     let canonical =
       origin +
       editionPath(a.slug, a.revision !== a.currentRevision ? a.revision : null);
     if (a.language === "de")
       canonical += (canonical.includes("?") ? "&" : "?") + "lang=de";
+    const citation = origin + editionPath(a.slug, a.revision, null, a.language);
     const lines = [
       "# " + a.title,
       "",
       `${a.author} · ${a.symbol} · Edition ${a.revision} · ${iso(a.publishedAt).slice(0, 10)}`,
       "",
-      `${a.language === "de" ? "Quelle" : "Source"}: ${canonical}`,
+      `${a.language === "de" ? "Quelle" : "Source"}: ${citation}`,
+      "",
+      `${a.language === "de" ? "Kanonische URL" : "Canonical URL"}: ${canonical}`,
       "",
       markdownBody(a.body, origin),
     ];
@@ -383,11 +553,13 @@ export function registerDiscovery(
       );
     return reply
       .type("text/markdown; charset=utf-8")
-      .header("Vary", "Cookie")
       .header("Content-Language", a.language)
       .header("X-Robots-Tag", "noindex, follow")
       .header("Cache-Control", "no-cache")
-      .header("Link", `<${canonical}>; rel="canonical"`)
+      .header(
+        "Link",
+        `<${canonical}>; rel="canonical", <${citation}>; rel="cite-as"`,
+      )
       .send(lines.join("\n") + "\n");
   });
 }

@@ -115,12 +115,19 @@ export function createJournalArchive(db) {
   const edition = db.prepare("SELECT * FROM article_revisions WHERE id=?");
   const docs = new Map();
   function entries(language = "en") {
+    // Validate translation availability through the cached English projection first.
+    // Older editions can have a translation row whose required text is incomplete.
+    if (language === "de") entries("en");
     const topicNames = journalTopicsFor(language);
     const rows = current.all();
     const visible = new Set(rows.map((r) => r.id));
     for (const [key, doc] of docs) if (!visible.has(doc.id)) docs.delete(key);
     return rows
-      .filter(({ hasGerman }) => language !== "de" || hasGerman)
+      .filter(
+        ({ id }) =>
+          language !== "de" ||
+          docs.get(id + ":en")?.card.availableLanguages.includes("de"),
+      )
       .map(({ id, slug, hasGerman }) => {
         const key = id + ":" + language;
         const cached = docs.get(key);
@@ -188,6 +195,9 @@ export function createJournalArchive(db) {
       });
   }
   return {
+    cards(language = "en") {
+      return entries(language).map(({ card }) => card);
+    },
     search(filters, { holdings, pageSize = 12 } = {}) {
       const terms = [...new Set(words(filters.q))];
       const facets = {},
@@ -240,9 +250,9 @@ export function createJournalArchive(db) {
         })),
       };
     },
-    categories() {
+    categories(language = "en") {
       return [
-        ...new Set(entries().flatMap(({ card }) => card.categories)),
+        ...new Set(entries(language).flatMap(({ card }) => card.categories)),
       ].sort();
     },
     related(article) {
