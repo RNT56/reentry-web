@@ -309,13 +309,13 @@ export function registerDiscovery(
     }
     const entries = [
       { loc: origin + "/" },
-      ...["en", "de"].map((language) => ({
-        loc: origin + "/journal/about" + (language === "de" ? "?lang=de" : ""),
-        alternates: ["en", "de"].map((lang) => ({
-          language: lang,
-          href: origin + "/journal/about" + (lang === "de" ? "?lang=de" : ""),
-        })),
-      })),
+      ...["/journal/about", "/buyback-calculator"].flatMap((path) => {
+        const alternates = [
+          { language: "en", href: origin + path },
+          { language: "de", href: origin + path + "?lang=de" },
+        ];
+        return alternates.map(({ href }) => ({ loc: href, alternates }));
+      }),
       ...collections.map(({ language, category, page }) => ({
         loc: origin + archiveURL({ lang: language, category, page }),
         alternates: collectionAlternates.get(category + ":" + page),
@@ -402,6 +402,10 @@ export function registerDiscovery(
             "Eine Ausgabe prüfen und zitieren",
             "Prüfen Sie berichtete Zahlen anhand der verlinkten Berichte oder Mitteilungen. Verwenden Sie zum Zitieren der gelesenen Fassung den Link zur nummerierten Ausgabe. Die Hauptadresse eines Artikels öffnet die aktuell veröffentlichte Ausgabe.",
           ],
+          [
+            "Mit den Forschungsdaten arbeiten",
+            "Das öffentliche JSON-Verzeichnis führt zu den Artikeln und ihren Markdown-Fassungen. In Markdown lassen sich Tabellenwerte, Quellen und die zeitlichen Annahmen eines Diagramms als Text lesen. Wer daraus eine Zahl übernimmt, sollte den Link zur nummerierten Ausgabe und die angegebene Originalquelle zusammen aufbewahren.",
+          ],
         ]
       : [
           [
@@ -416,6 +420,10 @@ export function registerDiscovery(
           [
             "Checking and citing an edition",
             "Follow the sources to check a reported figure against its filing or release. To cite the version you read, use its numbered edition link. The main article address opens the current published edition.",
+          ],
+          [
+            "Working with the research data",
+            "The public JSON directory links to each article and its Markdown edition. Use Markdown to read table values, source links and diagram assumptions as text. When reusing a figure, keep the numbered edition link alongside the original source so another reader can check both.",
           ],
         ];
     const meta = pageMetadata({
@@ -457,7 +465,7 @@ export function registerDiscovery(
       .header("Vary", "Cookie")
       .header("Content-Language", language)
       .send(
-        `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}">${meta}<link rel="alternate" hreflang="en" href="${esc(origin)}/journal/about"><link rel="alternate" hreflang="x-default" href="${esc(origin)}/journal/about"><link rel="alternate" hreflang="de" href="${esc(origin)}/journal/about?lang=de"><link rel="icon" href="/favicon.svg"><meta name="theme-color" content="#101212"><script src="/theme-init.js"></script><link rel="stylesheet" href="/journal.css"><script type="module" src="/journal-cover.js"></script></head><body class="journal-experience"><div class="shell journal-shell"><header class="journal-masthead"><a href="${archive}">Reentry Journal</a><div class="journal-masthead-tools">${languageSwitch(language, () => "/journal/about")}${themePicker(undefined, language)}<a href="/">${t("Workspace")}</a></div></header><main><article class="journal-story journal-guide"><header class="journal-story-head"><h1>${esc(title)}</h1></header><div class="journal-prose">${sections.map(([heading, paragraph], index) => `<h2${index === 0 ? ' id="author"' : ""}>${esc(heading)}</h2><p>${esc(paragraph)}</p>`).join("")}<p><a href="${archive}">${german ? "Journal durchsuchen" : "Browse the journal"}</a> · <a href="/journal/feed.xml${german ? "?lang=de" : ""}">${german ? "Per RSS abonnieren" : "Subscribe via RSS"}</a></p></div></article></main></div></body></html>`,
+        `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}">${meta}<link rel="alternate" hreflang="en" href="${esc(origin)}/journal/about"><link rel="alternate" hreflang="x-default" href="${esc(origin)}/journal/about"><link rel="alternate" hreflang="de" href="${esc(origin)}/journal/about?lang=de"><link rel="icon" href="/favicon.svg"><meta name="theme-color" content="#101212"><script src="/theme-init.js"></script><link rel="stylesheet" href="/journal.css"><script type="module" src="/journal-cover.js"></script></head><body class="journal-experience"><div class="shell journal-shell"><header class="journal-masthead"><a href="${archive}">Reentry Journal</a><div class="journal-masthead-tools">${languageSwitch(language, () => "/journal/about")}${themePicker(undefined, language)}<a href="/">${t("Workspace")}</a></div></header><main><article class="journal-story journal-guide"><header class="journal-story-head"><h1>${esc(title)}</h1></header><div class="journal-prose">${sections.map(([heading, paragraph], index) => `<h2${index === 0 ? ' id="author"' : ""}>${esc(heading)}</h2><p>${esc(paragraph)}</p>`).join("")}<p><a href="${archive}">${german ? "Journal durchsuchen" : "Browse the journal"}</a> · <a href="/journal/feed.xml${german ? "?lang=de" : ""}">${german ? "Per RSS abonnieren" : "Subscribe via RSS"}</a> · <a href="/api/public/journal${german ? "?lang=de" : ""}">${german ? "Artikelverzeichnis als JSON" : "Article directory in JSON"}</a></p></div></article></main></div></body></html>`,
       );
   });
   app.get("/llms.txt", (_req, reply) => {
@@ -479,6 +487,11 @@ export function registerDiscovery(
       `- [German RSS](${origin}/journal/feed.xml?lang=de): Recent German editions.`,
       `- [Sitemap](${origin}/sitemap.xml): Canonical reading URLs.`,
       `- [Journal JSON](${origin}/api/public/journal): Publication dates, tickers and revision numbers.`,
+      "",
+      "## Public calculator",
+      "",
+      `- [After-tax stock re-entry calculator](${origin}/buyback-calculator): Formula, worked example and anonymous calculator.`,
+      `- [Aktien-Wiedereinstiegsrechner](${origin}/buyback-calculator?lang=de): Rechenweg, Beispiel und Rechner auf Deutsch.`,
       "",
       "## Categories",
       "",

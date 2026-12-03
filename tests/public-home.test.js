@@ -40,6 +40,15 @@ test("the public home follows the publication pointer and caches only versioned 
   assert.equal(initial.statusCode, 200);
   assert.equal(initial.headers["content-language"], "en");
   assert.ok(initial.body.includes(homeDescription));
+  assert.match(initial.body, /href="\/buyback-calculator"/);
+  const sitemap = (await app.inject("/sitemap.xml")).body;
+  for (const suffix of ["", "?lang=de"])
+    assert.ok(
+      sitemap.includes(
+        "<loc>http://localhost:4173/buyback-calculator" + suffix + "</loc>",
+      ),
+    );
+
   assert.match(initial.body, /href="\/journal\?lang=de"/);
   assert.doesNotMatch(
     initial.body,

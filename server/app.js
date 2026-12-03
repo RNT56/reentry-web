@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { pageMetadata } from "./journal/discovery.js";
+import { registerCalculatorRoutes } from "./public/calculator.js";
 import {
   homeDescription,
   homeTitle,
@@ -127,6 +128,7 @@ export async function createApp(options = {}) {
     if (!options.db) db.close();
   });
   registerPlatform(app, db, market, { ...options.platform, controls, origin });
+  registerCalculatorRoutes(app, { origin });
   app.get("/healthz", async () => {
     db.prepare("SELECT 1").get();
     return { ok: true, revision: process.env.REENTRY_REVISION || null };

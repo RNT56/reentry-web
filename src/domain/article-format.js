@@ -212,6 +212,10 @@ export function articlePassageAnchor(
 
 // Token line ranges preserve ordinary code examples, even when they contain fences.
 export function articleMarkdown(body, origin) {
+  const markdownText = (value) =>
+    String(value)
+      .replace(/\r?\n/g, " ")
+      .replace(/[\\`*_[\]<>#]/g, "\\$&");
   const source = String(body).replace(/\r\n?/g, "\n");
   const lines = source.split("\n");
   const blocks = markdown
@@ -225,8 +229,9 @@ export function articleMarkdown(body, origin) {
       continue;
     }
     const parts = [
-      "### " + (media.title || "Figure"),
+      media.title ? "**" + markdownText(media.title) + "**" : "",
       media.caption,
+      media.credit ? markdownText(media.credit) : "",
       [media.asOf, media.basis, media.unit].filter(Boolean).join(" · "),
     ].filter(Boolean);
     if (media.rows) {
@@ -251,7 +256,14 @@ export function articleMarkdown(body, origin) {
     if (media.nodes)
       parts.push(
         media.nodes
-          .map((n) => "- " + [n.label, n.detail].filter(Boolean).join(" — "))
+          .map(
+            (n) =>
+              "- " +
+              [n.tag, n.label, n.detail]
+                .filter(Boolean)
+                .map(markdownText)
+                .join(" — "),
+          )
           .join("\n"),
       );
     if (media.type === "image")

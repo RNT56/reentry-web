@@ -28,6 +28,8 @@ test("IndexNow validates public URLs and submits the punycode host with ownershi
   assert.deepEqual(result, { status: 202, submitted: 1 });
   for (const value of [
     "/api/private",
+    "/buyback-calculator?price=12345",
+    "/buyback-calculator?lang=de&lang=en",
     "/journal/article?v=1",
     "/journal/article#from",
     "https://other.example/journal",

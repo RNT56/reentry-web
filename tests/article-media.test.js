@@ -16,7 +16,11 @@ import {
   priceDataset,
   youtubeReference,
 } from "../src/domain/article-media.js";
-import { articleMedia, formatArticle } from "../src/domain/article-format.js";
+import {
+  articleMedia,
+  articleMarkdown,
+  formatArticle,
+} from "../src/domain/article-format.js";
 import { createProviders } from "../server/ai/providers.js";
 import { priceFor, costFor, imageModels } from "../server/ai/catalog.js";
 import { validateMediaResult } from "../server/ai/media-contract.js";
@@ -39,6 +43,48 @@ const chart = {
   unit: "USD million",
   sources: [{ title: "Filing", url: "https://example.com/filing" }],
 };
+test("figure titles name the visual without adding article section headings", () => {
+  const visual = {
+    ...chart,
+    caption: "Reported revenue with missing observations retained.",
+  };
+  const formatted = formatArticle(
+    mediaMarkdown(visual) +
+      "\n## Evidence\n\nThe source supports this section.",
+  );
+  assert.deepEqual(
+    [...formatted.html.matchAll(/<h([1-6])\b/g)].map((match) => match[1]),
+    ["2"],
+  );
+  assert.match(
+    formatted.html,
+    /<figcaption class="media-heading"><span class="media-title">Revenue<\/span><\/figcaption>/,
+  );
+  assert.equal((formatted.html.match(/<figcaption\b/g) || []).length, 1);
+  assert.match(
+    formatted.html,
+    /<div class="media-caption">Reported revenue with missing observations retained\.<\/div>/,
+  );
+  const captionOnly = renderMedia({ ...visual, title: "" });
+  assert.match(
+    captionOnly,
+    /<figcaption class="media-caption">Reported revenue/,
+  );
+  assert.equal((captionOnly.match(/<figcaption\b/g) || []).length, 1);
+  assert.match(
+    renderMedia({
+      type: "image",
+      fileId: randomUUID(),
+      title: "A company facility",
+      alt: "A company facility",
+      credit: "Company filing",
+    }),
+    /<div class="media-caption"><span>Company filing<\/span><\/div>/,
+  );
+  assert.deepEqual(articleMedia(mediaMarkdown(visual)), [
+    validateMedia(visual),
+  ]);
+});
 test("visual blocks round-trip safely through Markdown and retain source values", () => {
   const text = "## One thesis\n\nEvidence follows.\n\n" + mediaMarkdown(chart);
   assert.deepEqual(articleMedia(text), [validateMedia(chart)]);
@@ -1148,4 +1194,223 @@ test("publication and stored content are rechecked after asynchronous image rend
     .run(Buffer.from("changed"), image.id);
   finish();
   assert.equal((await changed).statusCode, 409);
+});
+
+test("machine Markdown retains diagram qualifiers, exact table values and safe literal labels", () => {
+  const body = [
+    "An unchanged editorial introduction.",
+    mediaMarkdown({
+      type: "diagram",
+      title: "Revenue timing",
+      nodes: [
+        {
+          tag: "Expected Q4 2026",
+          label: "Delivery",
+          detail: "Revenue follows acceptance.",
+        },
+        {
+          tag: "Erwartet Anfang 2027",
+          label: "Installation",
+          detail: "Weitere Umsätze folgen.",
+        },
+        {
+          tag: "[Forecast](javascript:alert(1))",
+          label: "Literal <label>",
+          detail: "First line\nSecond line",
+        },
+      ],
+      sources: [
+        { title: "Historical source", url: "https://example.com/dated-source" },
+      ],
+    }),
+    mediaMarkdown({
+      ...chart,
+      columns: ["Period", "Revenue | USD"],
+      rows: [
+        ["2026", 0],
+        ["2027", -1.234567890123],
+        ["2028", null],
+      ],
+    }),
+  ].join("\n\n");
+  const before = body;
+  const exported = articleMarkdown(body, origin);
+  assert.match(
+    exported,
+    /- Expected Q4 2026 — Delivery — Revenue follows acceptance\./,
+  );
+  assert.match(
+    exported,
+    /- Erwartet Anfang 2027 — Installation — Weitere Umsätze folgen\./,
+  );
+  assert.ok(exported.includes("\\[Forecast\\](javascript:alert(1))"));
+  assert.ok(exported.includes("Literal \\<label\\> — First line Second line"));
+  assert.match(
+    exported,
+    /Historical source: https:\/\/example\.com\/dated-source/,
+  );
+  assert.match(exported, /Revenue \\\| USD/);
+  assert.match(exported, /\| 2026 \| 0 \|/);
+  assert.match(exported, /\| 2027 \| -1\.234567890123 \|/);
+  assert.match(exported, /\| 2028 \| {2}\|/);
+  assert.ok(exported.startsWith("An unchanged editorial introduction."));
+  assert.equal(body, before);
+});
+
+test("historical English and German Markdown preserve their diagram dates and source URLs", async (t) => {
+  const f = await fixture(t);
+  const diagram = (tag, source, german = false) =>
+    mediaMarkdown({
+      type: "diagram",
+      title: german ? "Zeitpunkt der Umsätze" : "Revenue timing",
+      nodes: [
+        {
+          tag,
+          label: german ? "Lieferung" : "Delivery",
+          detail: german
+            ? "Umsätze nach der Abnahme."
+            : "Revenue follows acceptance.",
+        },
+      ],
+      sources: [
+        { title: german ? "Datierte Quelle" : "Dated source", url: source },
+      ],
+    });
+  let draft = (await f.call(f.url)).json();
+  const originalSource = "https://example.com/2026-original";
+  const originalBody =
+    draft.body + "\n\n" + diagram("Expected Q4 2026", originalSource);
+  const saved = await f.call(f.url, "PUT", {
+    ...draft,
+    body: originalBody,
+    translations: {
+      de: {
+        title: "Eine datierte These",
+        body:
+          "Die These erklärt die Annahmen für den Zeitpunkt der Umsätze.\n\n" +
+          diagram("Erwartet Q4 2026", originalSource, true),
+      },
+    },
+  });
+  assert.equal(saved.statusCode, 200, saved.body);
+  draft = (await f.call(f.url)).json();
+  const firstRevision = draft.revision;
+  assert.equal(
+    (
+      await f.call(f.url + "/publish", "POST", {
+        revision: firstRevision,
+        reviewed: true,
+      })
+    ).statusCode,
+    200,
+  );
+  for (const [language, tag] of [
+    ["en", "Expected Q4 2026"],
+    ["de", "Erwartet Q4 2026"],
+  ]) {
+    const response = await f.call(
+      "/journal/" + draft.slug + "/markdown?lang=" + language,
+      "GET",
+      undefined,
+      "guest",
+    );
+    assert.equal(response.statusCode, 200, response.body);
+    assert.ok(response.body.includes(tag));
+    assert.ok(response.body.includes(originalSource));
+  }
+  await f.call(f.url, "PUT", {
+    ...draft,
+    body:
+      "A revised thesis with a different dated forecast.\n\n" +
+      diagram("Expected Q1 2027", "https://example.com/2027-update"),
+    translations: {
+      de: {
+        title: "Eine überarbeitete These",
+        body:
+          "Eine überarbeitete These mit einer anderen datierten Annahme.\n\n" +
+          diagram("Erwartet Q1 2027", "https://example.com/2027-update", true),
+      },
+    },
+  });
+  const changed = (await f.call(f.url)).json();
+  const republished = await f.call(f.url + "/publish", "POST", {
+    revision: changed.revision,
+    reviewed: true,
+  });
+  assert.equal(republished.statusCode, 200, republished.body);
+  for (const [language, tag] of [
+    ["en", "Expected Q4 2026"],
+    ["de", "Erwartet Q4 2026"],
+  ]) {
+    const response = await f.call(
+      "/journal/" +
+        draft.slug +
+        "/markdown?v=" +
+        firstRevision +
+        "&lang=" +
+        language,
+      "GET",
+      undefined,
+      "guest",
+    );
+    assert.equal(response.statusCode, 200, response.body);
+    assert.ok(response.body.includes(tag));
+    assert.ok(response.body.includes(originalSource));
+    assert.ok(!response.body.includes("Q1 2027"));
+    assert.ok(!response.body.includes("https://example.com/2027-update"));
+  }
+  const edition = f.db
+    .prepare(
+      "SELECT body FROM article_revisions WHERE article_id=? AND revision=?",
+    )
+    .get(f.id, firstRevision);
+  assert.equal(edition.body, originalBody);
+});
+
+test("Markdown figure captions preserve supplied titles and image credits without inventing sections", () => {
+  for (const [title, caption, credit] of [
+    [
+      "Cash *and* investment",
+      "The original English caption.",
+      "Analyst [name] · CC BY 4.0",
+    ],
+    [
+      "Umsatz _und_ Investitionen",
+      "Die ursprüngliche deutsche Bildunterschrift.",
+      "Fotograf <Name> · CC BY 4.0",
+    ],
+  ]) {
+    const image = {
+      type: "image",
+      fileId: randomUUID(),
+      alt: "Evidence illustration",
+      title,
+      caption,
+      credit,
+      sources: [
+        { title: "Original source", url: "https://example.com/image-source" },
+      ],
+    };
+    const body =
+      "## Editorial section\n\nThe original prose.\n\n" + mediaMarkdown(image);
+    const exported = articleMarkdown(body, origin);
+    const formatted = formatArticle(exported);
+    assert.deepEqual(
+      formatted.sections.map((section) => section.text),
+      ["Editorial section"],
+    );
+    assert.ok(exported.includes("The original prose."));
+    assert.ok(exported.includes(caption));
+    assert.ok(formatted.plainText.includes(title));
+    assert.ok(formatted.plainText.includes(credit));
+    assert.ok(exported.includes("**"));
+    assert.ok(exported.includes("https://example.com/image-source"));
+    assert.ok(exported.includes("/journal-media/" + image.fileId));
+    const untitled = articleMarkdown(
+      mediaMarkdown({ ...image, title: "" }),
+      origin,
+    );
+    assert.doesNotMatch(untitled, /Figure|^#{1,6} /m);
+    assert.ok(formatArticle(untitled).plainText.includes(credit));
+  }
 });

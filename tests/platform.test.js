@@ -459,3 +459,63 @@ test("scenario chronology preserves observed outcomes and ignores events beyond 
     "review",
   );
 });
+
+test("recorded sale cash uses actual tax and preserves exact fee inputs through JSON restore", async () => {
+  const { recordSale } = await import("../src/domain/trades.js");
+  const { emptyPortfolio } = await import("../src/domain/portfolio.js");
+  const { validatePortfolio } = await import(
+    "../src/domain/portfolio-validation.js"
+  );
+  const initial = emptyPortfolio();
+  initial.holdings = [
+    {
+      id: "h",
+      symbol: "AAPL",
+      name: "Apple",
+      broker: "Other",
+      assetType: "EQUITY",
+      isin: "US0378331005",
+      taxRate: 10,
+      lots: [{ id: "lot", qty: 3, price: 1, fee: 0, date: "2025-01-01" }],
+    },
+  ];
+  const assumptions = {
+    id: "sale",
+    holdingId: "h",
+    quantity: 1,
+    price: 2.01,
+    sellFee: 0.1,
+    buyFee: 0,
+    tax: 0,
+    targetGain: 0,
+    date: "2025-02-01",
+  };
+  const recorded = recordSale(initial, assumptions);
+  assert.equal(recorded.sales[0].cash, 1.91);
+  assert.equal(recorded.sales[0].sellFee, 0.1);
+  assert.equal(target(recorded.sales[0], 0).price, 1.91);
+  const preview = calculate(
+    initial.holdings[0].lots,
+    1,
+    2.01,
+    0.1,
+    0,
+    initial.holdings[0].taxRate,
+  );
+  assert.notEqual(preview.tax, assumptions.tax);
+  const actualTax = recordSale(initial, { ...assumptions, tax: 0.2 });
+  assert.equal(actualTax.sales[0].cash, 1.71);
+  assert.equal(target(actualTax.sales[0], 0).price, 1.71);
+  const restored = validatePortfolio(JSON.parse(JSON.stringify(actualTax)));
+  assert.deepEqual(restored, actualTax);
+  assert.equal(target(restored.sales[0], 0).price, 1.71);
+  const legacy = structuredClone(restored);
+  delete legacy.sales[0].sellFee;
+  legacy.sales[0].cash = 1.7099999999999997;
+  assert.deepEqual(validatePortfolio(legacy), legacy);
+  assert.equal(target(legacy.sales[0], 0).price, 1.7);
+  const invalid = structuredClone(restored);
+  invalid.sales[0].sellFee = -1;
+  assert.throws(() => validatePortfolio(invalid), /Invalid portfolio/);
+  assert.equal(initial.sales.length, 0);
+});

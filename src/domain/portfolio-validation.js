@@ -83,6 +83,7 @@ export function validatePortfolio(s) {
     if (!/^[A-Za-z0-9.^=-]+$/.test(sale.symbol)) fail();
     if (sale.targetGain != null && !num(sale.targetGain, 0, 1000)) fail();
     if (sale.taxRate != null && !num(sale.taxRate, 0, 100)) fail();
+    if (sale.sellFee != null && !num(sale.sellFee)) fail();
     if (sale.precision != null && ![2, 8].includes(sale.precision)) fail();
     if (
       sale.assetType &&

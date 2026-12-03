@@ -12,26 +12,37 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 20px;
+  margin: 0 0 20px;
 }
-.article-media .media-heading h3 {
+.article-media .media-title {
   margin: 0;
+  font-family: var(--font-display, Manrope, sans-serif);
   font-size: clamp(16px, 2vw, 21px);
+  font-weight: 700;
   line-height: 1.35;
   letter-spacing: -0.04em;
+}
+.journal-prose .media-title,
+.writing-prose .media-title {
+  font-family: Manrope, sans-serif;
+  font-weight: 500;
+  color: var(--ink, #e4edda);
+}
+.journal-prose .media-title {
+  text-wrap: balance;
 }
 .media-heading .media-meta {
   color: var(--muted, var(--ink-muted, #a8b29f));
   font: var(--type-detail) var(--mono, monospace);
   white-space: nowrap;
 }
-.article-media figcaption {
+.article-media .media-caption {
   margin-top: 18px;
   color: var(--muted, var(--ink-muted, #a8b29f));
   font-size: var(--type-body-sm);
   line-height: 1.6;
 }
-.article-media figcaption span {
+.article-media .media-caption span {
   display: block;
   margin-top: 6px;
   font-size: var(--type-detail);
@@ -54,7 +65,7 @@
   border-radius: 0;
 }
 .media-image .media-heading,
-.media-image figcaption,
+.media-image .media-caption,
 .media-image .media-sources {
   padding: 0 4px;
 }
@@ -701,7 +712,7 @@
   }
 }
 
-#modal .media-preview .media-heading h3 {
+#modal .media-preview .media-title {
   font-size: 20px;
   line-height: 1.35;
   margin: 0;

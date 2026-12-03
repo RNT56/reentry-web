@@ -15,7 +15,10 @@ export async function submitIndexNow(origin, urls, fetcher = fetch) {
       url.username ||
       url.password ||
       url.hash ||
-      !/^\/(?:journal(?:\/[^/]+)?)?$/.test(url.pathname) ||
+      !/^\/(?:journal(?:\/[^/]+)?|buyback-calculator)?$/.test(url.pathname) ||
+      (url.pathname === "/buyback-calculator" &&
+        url.search !== "" &&
+        url.search !== "?lang=de") ||
       [...url.searchParams.keys()].some(
         (key) => !["category", "lang", "page"].includes(key),
       )

@@ -560,5 +560,15 @@ export function renderMedia(
         : m.transform === "change"
           ? "(Value − first) ÷ absolute first value × 100. A zero baseline is unavailable."
           : "Original source values. Missing observations remain empty.";
-  return `<figure class="article-media media-${m.type} media-width-${m.width}" data-article-media="${escape(JSON.stringify(m))}" data-motion-static${editor ? ' contenteditable="false"' : ""}>${(m.title || metadata) && m.type !== "youtube" ? `<div class="media-heading">${m.title ? `<h3>${escape(m.title)}</h3>` : ""}${metadata ? `<span class="media-meta">${escape(metadata)}</span>` : ""}</div>` : ""}${body}${m.caption || m.credit ? `<figcaption>${escape(m.caption)}${m.credit ? `<span>${escape(m.credit)}</span>` : ""}</figcaption>` : ""}${["chart", "statistics"].includes(m.type) ? `<details class="media-data"><summary data-tooltip="${escape(t(calculation))}">${t("Data")} · ${escape(t(m.basis))}</summary>${table(m, language)}<button type="button" class="link" data-download-media>${t("Download CSV")}</button></details>` : ""}${m.sources.length ? `<div class="media-sources">${m.sources.map((s, i) => `<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer" data-tooltip="${escape(s.title)}">${escape(s.title || t("Source") + " " + (i + 1))} ${icon("arrow")}</a>`).join("")}</div>` : ""}</figure>`;
+  const heading =
+    m.type === "youtube"
+      ? ""
+      : [
+          m.title ? `<span class="media-title">${escape(m.title)}</span>` : "",
+          metadata ? `<span class="media-meta">${escape(metadata)}</span>` : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
+  const captionTag = heading ? "div" : "figcaption";
+  return `<figure class="article-media media-${m.type} media-width-${m.width}" data-article-media="${escape(JSON.stringify(m))}" data-motion-static${editor ? ' contenteditable="false"' : ""}>${heading ? `<figcaption class="media-heading">${heading}</figcaption>` : ""}${body}${m.caption || m.credit ? `<${captionTag} class="media-caption">${escape(m.caption)}${m.credit ? `<span>${escape(m.credit)}</span>` : ""}</${captionTag}>` : ""}${["chart", "statistics"].includes(m.type) ? `<details class="media-data"><summary data-tooltip="${escape(t(calculation))}">${t("Data")} · ${escape(t(m.basis))}</summary>${table(m, language)}<button type="button" class="link" data-download-media>${t("Download CSV")}</button></details>` : ""}${m.sources.length ? `<div class="media-sources">${m.sources.map((s, i) => `<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer" data-tooltip="${escape(s.title)}">${escape(s.title || t("Source") + " " + (i + 1))} ${icon("arrow")}</a>`).join("")}</div>` : ""}</figure>`;
 }

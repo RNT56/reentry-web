@@ -1,4 +1,4 @@
-import { calculate } from "./reentry.js";
+import { calculate, cashAfterSale } from "./reentry.js";
 import { validatePortfolio } from "./portfolio-validation.js";
 import { qty } from "./portfolio.js";
 
@@ -17,7 +17,12 @@ export function recordSale(state, input) {
     input.buyFee,
     h.taxRate ?? state.settings.rate,
   );
-  const cash = actual.proceeds - input.sellFee - input.tax;
+  const cash = cashAfterSale(
+    input.quantity,
+    input.price,
+    input.sellFee,
+    input.tax,
+  );
   if (cash <= input.buyFee)
     throw Error("Tax and fees exceed the sale proceeds.");
   next.sales.unshift({
@@ -36,6 +41,7 @@ export function recordSale(state, input) {
     price: input.price,
     tax: input.tax,
     cash,
+    sellFee: input.sellFee,
     buyFee: input.buyFee,
     date: input.date,
     status: "waiting",

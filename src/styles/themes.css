@@ -107,7 +107,9 @@
   font-family: var(--font-reading);
 }
 
-:root[data-theme="paper"] :is(.journal-prose, .writing-prose) :is(h2, h3, h4) {
+:root[data-theme="paper"]
+  :is(.journal-prose, .writing-prose)
+  :is(h2, h3, h4, .media-title) {
   font-family: var(--font-reading);
   letter-spacing: -0.025em;
 }

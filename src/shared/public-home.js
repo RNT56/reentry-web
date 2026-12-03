@@ -3,7 +3,7 @@ import { esc } from "./format.js";
 export const homeTitle =
   "Reentry · Investment research and portfolio workspace";
 export const homeDescription =
-  "Read independent equity research in English and German. Explore valuation assumptions and sources, or sign in to track your portfolio and model after-tax buybacks.";
+  "Read equity research in English and German, calculate your after-tax stock buyback price, or sign in to track your portfolio.";
 
 export function journalEntrance(latest) {
   const story = latest
@@ -13,6 +13,6 @@ export function journalEntrance(latest) {
     <h2 id="public-journal-title"><a href="/journal">Reentry Journal</a></h2>
     <p>Read independent equity research with valuation ranges, scenario assumptions and links to the original sources.</p>
     ${story}
-    <nav aria-label="Journal editions and methodology"><a href="/journal?lang=en" hreflang="en">English editions</a><a href="/journal?lang=de" hreflang="de" lang="de">Deutsche Ausgaben</a><a href="/journal/about">Research methodology</a></nav>
+    <nav aria-label="Research and tools"><a href="/journal?lang=en" hreflang="en">English editions</a><a href="/journal?lang=de" hreflang="de" lang="de">Deutsche Ausgaben</a><a href="/journal/about">Research methodology</a><a href="/buyback-calculator">After-tax stock buyback calculator</a></nav>
   </section>`;
 }

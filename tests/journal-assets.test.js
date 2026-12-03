@@ -1077,12 +1077,14 @@ test("public Journal guide is bilingual and preserves language without JavaScrip
   assert.match(german.body, /<html lang="de">/);
   assert.match(german.body, /<h1>Das Reentry Journal lesen<\/h1>/);
   assert.match(german.body, /Eine Ausgabe prüfen und zitieren/);
+  assert.ok(german.body.includes('href="/api/public/journal?lang=de">Artikelverzeichnis als JSON'));
   assert.match(german.body, /href="\/journal\?lang=de"/);
   assert.match(german.body, /href="\/journal\/about\?lang=en" lang="en"/);
   assert.doesNotMatch(german.body, /Reading a scenario|Research by RNT/);
   const english = await f.call("/journal/about?lang=en");
   assert.equal(english.headers["content-language"], "en");
   assert.match(english.body, /How to read Reentry Journal/);
+  assert.ok(english.body.includes('href="/api/public/journal">Article directory in JSON'));
   assert.match(english.body, /href="\/journal\/about\?lang=de" lang="de"/);
 });
 

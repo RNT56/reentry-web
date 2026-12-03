@@ -23,7 +23,7 @@ await build({
   legalComments: "eof",
 });
 await build({
-  entryPoints: ["src/style.css", "src/journal.css"],
+  entryPoints: ["src/style.css", "src/journal.css", "src/calculator.css"],
   bundle: true,
   minify: true,
   outdir: "dist/public",
@@ -33,6 +33,7 @@ await build({
   entryPoints: {
     journal: "src/features/journal/reader.js",
     "journal-cover": "src/features/journal/cover.js",
+    calculator: "src/features/calculator/public.js",
   },
   bundle: true,
   minify: true,
