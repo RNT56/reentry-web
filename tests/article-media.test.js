@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
 import sharp from "sharp";
+import Fastify from "fastify";
 import { createApp } from "../server/app.js";
 import { openStore, emptyPortfolio } from "../server/store.js";
 import {
@@ -19,7 +20,11 @@ import { articleMedia, formatArticle } from "../src/domain/article-format.js";
 import { createProviders } from "../server/ai/providers.js";
 import { priceFor, costFor, imageModels } from "../server/ai/catalog.js";
 import { validateMediaResult } from "../server/ai/media-contract.js";
-import { createCommons } from "../server/journal/media-routes.js";
+import {
+  createCommons,
+  registerMediaRoutes,
+} from "../server/journal/media-routes.js";
+import { createMediaVariants } from "../server/journal/media-variants.js";
 import { tooltipPlacement } from "../src/shared/tooltips.js";
 
 const chart = {
@@ -293,11 +298,16 @@ test("tooltip geometry stays within screen edges and flips below cramped anchors
 });
 
 const origin = "http://localhost:4173";
-async function fixture(t) {
+async function fixture(t, { imageWidth = 80, imageHeight = 60 } = {}) {
   const db = openStore(":memory:"),
     calls = [];
   const png = await sharp({
-    create: { width: 80, height: 60, channels: 3, background: "#b8df91" },
+    create: {
+      width: imageWidth,
+      height: imageHeight,
+      channels: 3,
+      background: "#b8df91",
+    },
   })
     .png()
     .toBuffer();
@@ -852,4 +862,290 @@ test("Commons sourcing filters untrusted hosts and requires license metadata", a
   assert.equal(item.credit, "Author");
   info.url = "https://upload.wikimedia.org.evil.test/test.png";
   assert.deepEqual(await commons.search("chip"), []);
+});
+
+test("responsive sources use authoritative dimensions, preserve native sources and account for cover crops", () => {
+  const image = { type: "image", fileId: randomUUID(), alt: "Illustration" };
+  assert.doesNotMatch(renderMedia(image), /srcset=/);
+  assert.doesNotMatch(
+    renderMedia(image, { dimensions: { width: 80, height: 60 } }),
+    /srcset=/,
+  );
+  const html = renderMedia(image, { dimensions: { width: 1200, height: 600 } });
+  assert.match(html, /width=480 480w/);
+  assert.match(html, /width=960 960w/);
+  assert.match(html, new RegExp(image.fileId + " 1200w"));
+  assert.match(html, /sizes="auto, /);
+  assert.match(html, /width="1200" height="600"/);
+  const native = renderMedia(image, {
+    dimensions: { width: 960, height: 480 },
+  });
+  assert.doesNotMatch(native, /width=960/);
+  assert.match(native, new RegExp(image.fileId + " 960w"));
+  const cover = renderMedia(
+    { ...image, width: "cover", fit: "cover", ratio: "1:1" },
+    { dimensions: { width: 1200, height: 600 } },
+  );
+  assert.doesNotMatch(cover, /sizes="auto/);
+  assert.match(cover, /\* 2\.0000/);
+  assert.match(cover, /1800px/);
+});
+
+test("image variants preserve aspect ratio, never enlarge and reuse deterministic results", async () => {
+  const variants = createMediaVariants();
+  const source = await sharp({
+    create: { width: 1200, height: 600, channels: 3, background: "#639259" },
+  })
+    .webp()
+    .toBuffer();
+  const small = await sharp(source).resize(80).toBuffer();
+  const first = await variants.get(source, 480);
+  assert.equal(first.mime, "image/webp");
+  assert.equal(first.width, 480);
+  assert.equal(first.height, 240);
+  assert.equal((await sharp(first.content).metadata()).width, 480);
+  assert.strictEqual(await variants.get(source, 480), first);
+  const large = await variants.get(source, 960);
+  assert.equal(large.width, 960);
+  assert.equal(large.height, 480);
+  assert.notEqual(large.etag, first.etag);
+  const native = await variants.get(small, 480);
+  assert.equal(native.width, 80);
+  assert.equal(native.height, 40);
+  const fresh = createMediaVariants();
+  assert.equal((await fresh.get(source, 480)).etag, first.etag);
+  await assert.rejects(variants.get(source, 481), /480 or 960/);
+});
+
+test("variant rendering has bounded cache storage and active work with no queued transforms", async () => {
+  let calls = 0;
+  const variants = createMediaVariants({
+    maxBytes: 8,
+    maxEntries: 2,
+    resize: async () => {
+      calls++;
+      return { content: Buffer.alloc(4), mime: "image/webp" };
+    },
+  });
+  const a = Buffer.from("a"),
+    b = Buffer.from("b"),
+    c = Buffer.from("c");
+  await variants.get(a, 480);
+  await variants.get(b, 480);
+  await variants.get(a, 480);
+  await variants.get(c, 480);
+  await variants.get(b, 480);
+  assert.equal(calls, 4);
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let activeCalls = 0;
+  const busy = createMediaVariants({
+    maxActive: 1,
+    resize: async () => {
+      activeCalls++;
+      await gate;
+      return { content: Buffer.from("rendered"), mime: "image/webp" };
+    },
+  });
+  const first = busy.get(a, 480);
+  const duplicate = busy.get(a, 480);
+  assert.equal(await busy.get(b, 480), null);
+  assert.equal(activeCalls, 1);
+  release();
+  assert.strictEqual(await duplicate, await first);
+  assert.notEqual(await busy.get(b, 480), null);
+  assert.equal(activeCalls, 2);
+});
+
+test("responsive article images serve authorized variants and withdraw cached public access", async (t) => {
+  const f = await fixture(t, { imageWidth: 1200, imageHeight: 600 });
+  const image = (await f.upload()).json();
+  const smallURL = image.url + "?width=480";
+  const privateImage = await f.call(smallURL);
+  assert.equal(privateImage.statusCode, 200);
+  assert.equal(privateImage.headers["cache-control"], "private,no-store");
+  assert.equal(privateImage.headers.etag, undefined);
+  assert.equal(
+    (await f.call(smallURL, "GET", undefined, "reader")).statusCode,
+    404,
+  );
+  assert.equal(
+    (await f.call(smallURL, "GET", undefined, "guest")).statusCode,
+    401,
+  );
+  for (const width of ["481", "0480", "480&width=960"])
+    assert.equal((await f.call(image.url + "?width=" + width)).statusCode, 400);
+  let draft = (await f.call(f.url)).json();
+  await f.call(f.url, "PUT", {
+    ...draft,
+    body:
+      draft.body +
+      "\n\n" +
+      mediaMarkdown({
+        type: "image",
+        fileId: image.id,
+        alt: "Published image",
+      }),
+    translations: {
+      de: {
+        title: "Eine bildliche These",
+        body: "Die Abbildungen zeigen die Annahmen dieser These.",
+      },
+    },
+  });
+  draft = (await f.call(f.url)).json();
+  const published = await f.call(f.url + "/publish", "POST", {
+    revision: draft.revision,
+    reviewed: true,
+  });
+  assert.equal(published.statusCode, 200, published.body);
+  const article = await f.call(
+    "/journal/" + draft.slug,
+    "GET",
+    undefined,
+    "guest",
+  );
+  assert.equal(article.statusCode, 200, article.body);
+  assert.match(article.body, /width=480 480w/);
+  assert.match(article.body, /width=960 960w/);
+  assert.match(article.body, /width="1200" height="600"/);
+  assert.match(article.body, /property="og:image:width" content="1200"/);
+  assert.match(article.body, /property="og:image:height" content="600"/);
+  const response = await f.call(smallURL, "GET", undefined, "guest");
+  assert.equal(response.statusCode, 200);
+  assert.match(response.headers["content-type"], /image\/webp/);
+  assert.equal(
+    response.headers["cache-control"],
+    "public,max-age=0,must-revalidate",
+  );
+  const dimensions = await sharp(response.rawPayload).metadata();
+  assert.equal(dimensions.width, 480);
+  assert.equal(dimensions.height, 240);
+  const repeated = await f.call(smallURL, "GET", undefined, "guest");
+  assert.equal(repeated.headers.etag, response.headers.etag);
+  assert.deepEqual(repeated.rawPayload, response.rawPayload);
+  const cached = await f.app.inject({
+    url: smallURL,
+    headers: { "if-none-match": response.headers.etag },
+  });
+  assert.equal(cached.statusCode, 304);
+  assert.equal(cached.body, "");
+  const larger = await f.call(
+    image.url + "?width=960",
+    "GET",
+    undefined,
+    "guest",
+  );
+  assert.equal((await sharp(larger.rawPayload).metadata()).width, 960);
+  const original = await f.call(image.url, "GET", undefined, "guest");
+  assert.equal((await sharp(original.rawPayload).metadata()).width, 1200);
+  assert.notEqual(response.headers.etag, original.headers.etag);
+  await f.call(f.url + "/publication", "DELETE");
+  const withdrawn = await f.app.inject({
+    url: smallURL,
+    headers: { "if-none-match": response.headers.etag },
+  });
+  assert.equal(withdrawn.statusCode, 401);
+  assert.equal(
+    (await f.call(smallURL, "GET", undefined, "reader")).statusCode,
+    404,
+  );
+  const preview = await f.call(smallURL);
+  assert.equal(preview.statusCode, 200);
+  assert.equal(preview.headers["cache-control"], "private,no-store");
+  assert.equal(preview.headers.etag, undefined);
+});
+
+test("publication and stored content are rechecked after asynchronous image rendering", async (t) => {
+  const f = await fixture(t);
+  const image = (await f.upload()).json();
+  let draft = (await f.call(f.url)).json();
+  await f.call(f.url, "PUT", {
+    ...draft,
+    body:
+      draft.body +
+      "\n\n" +
+      mediaMarkdown({ type: "image", fileId: image.id, alt: "Image" }),
+    translations: {
+      de: {
+        title: "Eine bildliche These",
+        body: "Die Abbildung zeigt eine These und ihre Annahmen.",
+      },
+    },
+  });
+  draft = (await f.call(f.url)).json();
+  assert.equal(
+    (
+      await f.call(f.url + "/publish", "POST", {
+        revision: draft.revision,
+        reviewed: true,
+      })
+    ).statusCode,
+    200,
+  );
+  const app = Fastify();
+  app.decorate("requireUser", async (_req, reply) =>
+    reply.code(401).send({ error: "Sign in" }),
+  );
+  let entered, finish;
+  let saturated = true;
+  let started = new Promise((resolve) => {
+    entered = resolve;
+  });
+  let gate = new Promise((resolve) => {
+    finish = resolve;
+  });
+  registerMediaRoutes(app, {
+    db: f.db,
+    author: {},
+    variants: {
+      clear() {},
+      async get() {
+        if (saturated) return null;
+        entered();
+        await gate;
+        return {
+          content: Buffer.from("variant"),
+          mime: "image/webp",
+          etag: '"variant"',
+        };
+      },
+    },
+  });
+  t.after(() => app.close());
+  const fallback = await app.inject({ url: image.url + "?width=480" });
+  const original = await f.call(image.url, "GET", undefined, "guest");
+  assert.equal(fallback.statusCode, 200);
+  assert.match(fallback.headers["content-type"], /image\/webp/);
+  assert.deepEqual(fallback.rawPayload, original.rawPayload);
+  assert.equal(fallback.headers.etag, original.headers.etag);
+  saturated = false;
+  const pending = app.inject({
+    url: image.url + "?width=480",
+    headers: { "if-none-match": '"variant"' },
+  });
+  await started;
+  f.db
+    .prepare("UPDATE articles SET published_revision=NULL WHERE id=?")
+    .run(f.id);
+  finish();
+  assert.equal((await pending).statusCode, 401);
+  f.db
+    .prepare("UPDATE articles SET published_revision=? WHERE id=?")
+    .run(draft.revision, f.id);
+  started = new Promise((resolve) => {
+    entered = resolve;
+  });
+  gate = new Promise((resolve) => {
+    finish = resolve;
+  });
+  const changed = app.inject({ url: image.url + "?width=480" });
+  await started;
+  f.db
+    .prepare("UPDATE journal_media SET content=? WHERE id=?")
+    .run(Buffer.from("changed"), image.id);
+  finish();
+  assert.equal((await changed).statusCode, 409);
 });

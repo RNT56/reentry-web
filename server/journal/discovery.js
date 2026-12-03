@@ -92,6 +92,7 @@ export function journalMetadata({
   page = 1,
   language = article?.language || "en",
   formatted,
+  imageDimensions,
   availableLanguages,
 }) {
   let path = article
@@ -129,8 +130,8 @@ export function journalMetadata({
         image = {
           url: origin + "/journal-media/" + encodeURIComponent(media.fileId),
           alt: media.alt,
-          width: media.pixelWidth,
-          height: media.pixelHeight,
+          width: imageDimensions?.[media.fileId]?.width || media.pixelWidth,
+          height: imageDimensions?.[media.fileId]?.height || media.pixelHeight,
         };
     } catch {
       // Older editions can contain a media block the current parser cannot read.

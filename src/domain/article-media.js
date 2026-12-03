@@ -481,9 +481,38 @@ export function mediaText(m) {
     .filter(Boolean)
     .join("\n");
 }
+export const mediaVariantWidths = [480, 960];
+
+function imageSources(media, dimensions, priority) {
+  if (!dimensions?.width || !dimensions?.height) return "";
+  const source = "/journal-media/" + media.fileId;
+  const candidates = mediaVariantWidths
+    .filter((width) => width < dimensions.width)
+    .map((width) => `${source}?width=${width} ${width}w`);
+  if (!candidates.length) return "";
+  candidates.push(`${source} ${dimensions.width}w`);
+  const maximum = { inline: 740, wide: 840, cover: 900 }[media.width];
+  const [ratioWidth, ratioHeight] = media.ratio.split(":").map(Number);
+  // Cover crops need enough source pixels for the portion outside the image box.
+  const scale =
+    media.fit === "cover" && media.ratio !== "original"
+      ? Math.max(
+          1,
+          dimensions.width / dimensions.height / (ratioWidth / ratioHeight),
+        )
+      : 1;
+  const mobile = "calc(100vw - clamp(36px, 8vw, 104px))";
+  const sizes =
+    scale > 1
+      ? `(max-width: 800px) calc(${mobile} * ${scale.toFixed(4)}), ${Math.ceil(maximum * scale)}px`
+      : `(max-width: 800px) ${mobile}, ${maximum}px`;
+  // Auto sizes follow the actual reading column and focus mode for lazy images.
+  return ` srcset="${candidates.join(", ")}" sizes="${!priority && scale === 1 ? "auto, " : ""}${sizes}"`;
+}
+
 export function renderMedia(
   value,
-  { editor = false, language = "en", priority = false } = {},
+  { editor = false, language = "en", priority = false, dimensions } = {},
 ) {
   const t = (value) => mediaLabel(language, value);
   let m;
@@ -494,7 +523,7 @@ export function renderMedia(
   }
   let body;
   if (m.type === "image")
-    body = `<img class="article-media-image" src="/journal-media/${m.fileId}" alt="${escape(m.alt)}" width="${m.pixelWidth}" height="${m.pixelHeight}" loading="${priority ? "eager" : "lazy"}"${priority ? ' fetchpriority="high"' : ""} decoding="async" style="object-fit:${m.fit};object-position:${m.focalX}% ${m.focalY}%;${m.ratio !== "original" ? "aspect-ratio:" + m.ratio.replace(":", "/") : ""}">`;
+    body = `<img class="article-media-image" src="/journal-media/${m.fileId}"${imageSources(m, dimensions, priority)} alt="${escape(m.alt)}" width="${dimensions?.width || m.pixelWidth}" height="${dimensions?.height || m.pixelHeight}" loading="${priority ? "eager" : "lazy"}"${priority ? ' fetchpriority="high"' : ""} decoding="async" style="object-fit:${m.fit};object-position:${m.focalX}% ${m.focalY}%;${m.ratio !== "original" ? "aspect-ratio:" + m.ratio.replace(":", "/") : ""}">`;
   else if (m.type === "youtube")
     body = `<div class="media-video" data-youtube="${m.videoId}" data-start="${m.start}"><button type="button" class="media-video-play" data-play-youtube data-tooltip="${t("Load the YouTube player")}${m.start ? (language === "de" ? " bei " + m.start + " Sekunden" : " at " + m.start + " seconds") : ""}"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span><b>${escape(m.title || t("Watch video"))}</b></button><a href="https://www.youtube.com/watch?v=${m.videoId}&amp;t=${m.start}s" target="_blank" rel="noopener noreferrer">YouTube ${icon("arrow")}</a></div>`;
   else if (m.type === "chart") body = chart(m, language);

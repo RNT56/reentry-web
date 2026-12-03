@@ -13,9 +13,11 @@ markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
   if (tokens[index].info.trim() !== "reentry-media")
     return renderFence(tokens, index, options, env, self);
   try {
-    const html = renderMedia(JSON.parse(tokens[index].content), {
+    const media = JSON.parse(tokens[index].content);
+    const html = renderMedia(media, {
       language: env.language,
       priority: tokens[index].meta?.priorityImage === true,
+      dimensions: env.imageDimensions?.[media.fileId],
     });
     const id = tokens[index].attrGet("id");
     return id ? html.replace("<figure ", `<figure id="${escape(id)}" `) : html;
@@ -92,7 +94,10 @@ const normalized = (text) =>
     .replace(/\s+/g, " ")
     .trim();
 
-export function formatArticle(body = "", { language = "en" } = {}) {
+export function formatArticle(
+  body = "",
+  { language = "en", imageDimensions } = {},
+) {
   const tokens = markdown.parse(String(body), {}),
     blocks = [],
     sections = [];
@@ -134,7 +139,8 @@ export function formatArticle(body = "", { language = "en" } = {}) {
                 token.level === 0 &&
                 blocks.length <= 3 &&
                 normalized(blocks.map((b) => b.text).join(" ")).length <= 600 &&
-                media.pixelWidth >= 600,
+                (imageDimensions?.[media.fileId]?.width || media.pixelWidth) >=
+                  600,
             };
             encounteredImage = true;
           }
@@ -160,7 +166,10 @@ export function formatArticle(body = "", { language = "en" } = {}) {
           .replace(/\s+\S*$/, "")
           .trimEnd() + "…";
   return {
-    html: markdown.renderer.render(tokens, markdown.options, { language }),
+    html: markdown.renderer.render(tokens, markdown.options, {
+      language,
+      imageDimensions,
+    }),
     excerpt,
     blocks,
     sections,

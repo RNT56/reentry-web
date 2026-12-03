@@ -3,6 +3,8 @@ import { storeImage, mediaView, MAX_IMAGE_BYTES } from "./media-store.js";
 import { collectSources } from "../intelligence/sources.js";
 import { articleAssets, validateArticleAssets } from "./assets.js";
 import { createHash } from "node:crypto";
+import { createMediaVariants } from "./media-variants.js";
+import { mediaVariantWidths } from "../../src/domain/article-media.js";
 
 const plain = (s) =>
   String(s || "")
@@ -110,8 +112,21 @@ export function createCommons(fetcher = fetch) {
 }
 export function registerMediaRoutes(
   app,
-  { db, engine, market, connectors, author, owned, commons = createCommons() },
+  {
+    db,
+    engine,
+    market,
+    connectors,
+    author,
+    owned,
+    commons = createCommons(),
+    variants = createMediaVariants(),
+  },
 ) {
+  app.addHook("onClose", async () => variants.clear());
+  const publiclyVisible = db.prepare(
+    "SELECT 1 FROM article_revision_media m JOIN article_revisions r ON r.id=m.revision_id JOIN articles a ON a.id=r.article_id WHERE m.media_id=? AND a.published_revision IS NOT NULL LIMIT 1",
+  );
   app.get("/api/journal/media/library", author, async (req) => ({
     images: db
       .prepare(
@@ -160,22 +175,45 @@ export function registerMediaRoutes(
     return { ok: true };
   });
   app.get("/journal-media/:media", async (req, reply) => {
+    const width =
+      req.query.width === undefined ? null : Number(req.query.width);
+    if (width !== null && !mediaVariantWidths.includes(width))
+      throw fail("Choose an image width of 480 or 960 pixels.");
+    if (req.query.width !== undefined && String(width) !== req.query.width)
+      throw fail("Choose an image width of 480 or 960 pixels.");
     const row = db
       .prepare("SELECT * FROM journal_media WHERE id=?")
       .get(req.params.media);
     if (!row) throw fail("Image not found.", 404);
-    const visible = db
-      .prepare(
-        "SELECT 1 FROM article_revision_media m JOIN article_revisions r ON r.id=m.revision_id JOIN articles a ON a.id=r.article_id WHERE m.media_id=? AND a.published_revision IS NOT NULL LIMIT 1",
-      )
-      .get(row.id);
-    if (!visible) {
+    if (!publiclyVisible.get(row.id)) {
       await app.requireUser(req, reply);
       if (reply.sent) return;
       if (req.auth.user_id !== row.user_id) throw fail("Image not found.", 404);
     }
+    const variant = width ? await variants.get(row.content, width) : null;
+    // Resizing yields to other requests. Recheck withdrawal and ownership before
+    // serving a generated or cached representation, including conditional replies.
+    const current = width
+      ? db
+          .prepare("SELECT user_id,content FROM journal_media WHERE id=?")
+          .get(row.id)
+      : row;
+    if (!current) throw fail("Image not found.", 404);
+    if (
+      Buffer.compare(current.content, row.content) !== 0 ||
+      current.user_id !== row.user_id
+    )
+      throw fail("Image changed. Reload the article.", 409);
+    const visible = publiclyVisible.get(row.id);
+    if (!visible) {
+      await app.requireUser(req, reply);
+      if (reply.sent) return;
+      if (req.auth.user_id !== current.user_id)
+        throw fail("Image not found.", 404);
+    }
+    const content = variant?.content || Buffer.from(row.content);
     reply
-      .type(row.mime)
+      .type(variant?.mime || row.mime)
       .header(
         "Cache-Control",
         visible ? "public,max-age=0,must-revalidate" : "private,no-store",
@@ -183,7 +221,8 @@ export function registerMediaRoutes(
       .header("X-Content-Type-Options", "nosniff");
     if (visible) {
       const etag =
-        '"' + createHash("sha256").update(row.content).digest("hex") + '"';
+        variant?.etag ||
+        '"' + createHash("sha256").update(content).digest("hex") + '"';
       reply.header("ETag", etag);
       const matches = String(req.headers["if-none-match"] || "")
         .split(",")
@@ -192,7 +231,7 @@ export function registerMediaRoutes(
         );
       if (matches) return reply.code(304).send();
     }
-    return reply.send(Buffer.from(row.content));
+    return reply.send(content);
   });
   app.get(
     "/api/journal/media/commons",

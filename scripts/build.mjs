@@ -1,5 +1,6 @@
 import { build } from "esbuild";
 import { mkdir, copyFile, cp, rm } from "node:fs/promises";
+import sharp from "sharp";
 await rm("dist/public", { recursive: true, force: true });
 await mkdir("dist/public", { recursive: true });
 await build({
@@ -41,6 +42,14 @@ await build({
 });
 await copyFile("src/index.html", "dist/public/index.html");
 await cp("public", "dist/public", { recursive: true });
+await Promise.all(
+  [640, 1200, 1440].map((width) =>
+    sharp("public/journal-tide.webp")
+      .resize({ width, withoutEnlargement: true })
+      .webp({ quality: 78, effort: 6 })
+      .toFile(`dist/public/journal-tide-${width}.webp`),
+  ),
+);
 await mkdir("dist/public/fonts", { recursive: true });
 await copyFile(
   "node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2",

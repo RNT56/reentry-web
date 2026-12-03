@@ -1011,9 +1011,20 @@ export function registerJournalRoutes(
         .redirect(markdown.href, 303);
     }
     reply.header("Content-Language", article.language);
+    const imageDimensions = /"type"\s*:\s*"image"/.test(article.body)
+      ? Object.fromEntries(
+          db
+            .prepare(
+              "SELECT m.id,m.width,m.height FROM journal_media m JOIN article_revision_media rm ON rm.media_id=m.id JOIN article_revisions r ON r.id=rm.revision_id JOIN articles a ON a.id=r.article_id WHERE a.slug=? AND r.revision=? AND a.published_revision IS NOT NULL",
+            )
+            .all(article.slug, article.revision)
+            .map(({ id, width, height }) => [id, { width, height }]),
+        )
+      : undefined;
     return readingResponse(reply, user).send(
       publicDocument({
         article,
+        imageDimensions,
         authorName,
         origin,
         preserveLanguagePreference: language !== article.language,
