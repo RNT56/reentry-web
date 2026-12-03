@@ -322,6 +322,7 @@
 }
 .journal-asset-actions ul {
   list-style: none;
+  max-width: 100%;
   margin: 0;
   padding: 0;
   display: flex;
@@ -335,7 +336,13 @@
   gap: 0.42rem;
 }
 .journal-asset-actions li {
-  gap: 0.75rem;
+  flex-wrap: wrap;
+  max-width: 100%;
+  gap: 0 0.75rem;
+}
+.journal-asset-actions strong,
+.journal-entry-actions strong {
+  overflow-wrap: anywhere;
 }
 .journal-asset-actions strong {
   font-size: 0.78rem;
@@ -363,6 +370,7 @@
   display: grid;
   align-content: start;
   gap: 8px;
+  overflow-wrap: anywhere;
 }
 .journal-related a:hover span {
   color: var(--accent-ink, #bbec91);
@@ -477,8 +485,9 @@
 }
 .journal-entry-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.9rem;
+  gap: 0.125rem 0.9rem;
   padding: 0 0 14px;
   font-size: 0.79rem;
 }

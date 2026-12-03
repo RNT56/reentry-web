@@ -64,7 +64,7 @@ test("macro readers expose localized geography links and full prose without asse
     assert.match(html, /The rate outlook depends on inflation and investment/);
     assert.doesNotMatch(
       html,
-      /class="journal-asset-actions"|class="journal-linked-asset"|id="scenario-map"|data-private-copy|class="journal-private-link"|\/logos\/symbol\//,
+      /class="journal-asset-actions"|class="edition-assets\b|id="scenario-map"|data-private-copy|class="journal-private-link"|assets\.parqet\.com\/logos\//,
     );
     const related = html.match(
       /<nav class="journal-related"[\s\S]*?<\/nav>/,

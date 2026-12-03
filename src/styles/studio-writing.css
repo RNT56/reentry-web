@@ -1047,14 +1047,6 @@
 .editor-geography [hidden] {
   display: none !important;
 }
-.publication-geography {
-  border-block: 1px solid var(--border);
-  padding-block: 12px;
-  margin-block: 12px;
-}
-.publication-geography p {
-  margin-bottom: 0;
-}
 .article-geography {
   border-block: 1px solid var(--border);
   padding: 14px 0;

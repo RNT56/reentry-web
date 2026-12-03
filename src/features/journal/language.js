@@ -41,6 +41,7 @@ const german = {
   "No qualifying evidence yet.": "Noch keine bestätigenden Belege.",
   "Related asset": "Weiterer Vermögenswert",
   "Primary asset": "Hauptvermögenswert",
+  Primary: "Hauptwert",
   Related: "Weitere",
   "No published editions yet.": "Noch keine veröffentlichten Ausgaben.",
   Edition: "Ausgabe",

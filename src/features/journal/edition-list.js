@@ -2,6 +2,7 @@ import { assetRoute } from "../../app/router.js";
 import { journalText, journalTopicsFor } from "./language.js";
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
+import { monogram } from "../../shared/ui.js";
 import {
   journalCountries,
   journalCountryName,
@@ -26,16 +27,29 @@ export function editionDate(value, language = "en") {
     : editionDates[language === "de" ? "de" : "en"].format(date);
 }
 
-const mark = (symbol) =>
-  `<span class="journal-asset"><img src="https://assets.parqet.com/logos/symbol/${encodeURIComponent(symbol)}?format=png&amp;size=128" alt="" loading="lazy"><span>${esc(symbol)}</span></span>`;
-export const assetMarks = (article, language = article.language || "en") =>
-  (article.assets || [{ symbol: article.symbol }])
-    .filter((asset) => asset.symbol)
-    .map(
-      (asset, index) =>
-        `<span class="journal-linked-asset" title="${esc([asset.name, asset.exchange, journalText(language, index ? "Related asset" : "Primary asset")].filter(Boolean).join(" · "))}">${mark(asset.symbol)}${index ? `<small>${journalText(language, "Related")}</small>` : ""}</span>`,
-    )
-    .join("");
+export function assetMarks(
+  article,
+  language = article.language || "en",
+  { showNames = false } = {},
+) {
+  const [primary, ...related] = (
+    article.assets || [{ symbol: article.symbol }]
+  ).filter((asset) => asset?.symbol);
+  if (!primary) return "";
+  const t = (value) => journalText(language, value);
+  function tag(asset, role) {
+    const title = [asset.name, asset.exchange, t(role)]
+      .filter(Boolean)
+      .join(" · ");
+    const name = showNames && asset.name !== asset.symbol ? asset.name : "";
+    return `<span class="journal-asset" title="${esc(title)}">${monogram(asset)}<span class="journal-asset-text">${esc(asset.symbol)}${name ? ` <span class="journal-asset-name">${esc(name)}</span>` : ""}</span></span>`;
+  }
+  return `<dl class="edition-assets${related.length ? " has-related" : ""}">
+    <dt${related.length || showNames ? "" : ' class="sr-only"'}>${t("Primary")}</dt>
+    <dd>${tag(primary, "Primary asset")}</dd>
+    ${related.length ? `<dt>${t("Related")}</dt><dd>${related.map((asset) => tag(asset, "Related asset")).join(" ")}</dd>` : ""}
+  </dl>`;
+}
 
 export function editionGeography(
   article,
@@ -182,8 +196,8 @@ export function editionList(
             ${geography ? `<p class="edition-geography" aria-label="${t("Geographic coverage")}">${esc(geography)}</p>` : ""}
             <h2>${esc(a.title)}</h2>
             ${a.excerpt ? `<p>${esc(a.excerpt)}</p>` : ""}
-            <div class="edition-colophon">${marks ? `<div class="edition-assets">${marks}</div>` : ""}
-              <span>${details.map(esc).join(" · ")}</span>
+            <div class="edition-colophon">${marks}
+              ${details.length ? `<span>${details.map(esc).join(" · ")}</span>` : ""}
             </div>
           </div>
           <span class="journal-entry-arrow" aria-hidden="true">${icon("arrowUpRight")}</span>
@@ -194,17 +208,4 @@ export function editionList(
     })
     .join("");
   return `<div class="edition-timeline">${index}<ol class="edition-list" data-edition-list>${stops}</ol></div>`;
-}
-
-export function bindEditionLogos(root) {
-  root.querySelectorAll(".journal-asset img").forEach((img) => {
-    img.addEventListener(
-      "error",
-      () => {
-        img.hidden = true;
-      },
-      { once: true },
-    );
-    if (img.complete && !img.naturalWidth) img.hidden = true;
-  });
 }

@@ -319,6 +319,13 @@
   border: 0;
   gap: clamp(12px, 3vw, 45px);
 }
+.journal-library .journal-public-card:focus-visible {
+  outline: none;
+}
+.journal-public-card:focus-visible .journal-entry-arrow {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
 .journal-library .edition-list .journal-entry-copy h2 {
   font: 400 clamp(30px, 3.4vw, 49px) / 1.09 var(--archive-serif);
   letter-spacing: -0.041em;
@@ -359,15 +366,8 @@
   font-size: 0.79rem;
   color: var(--ink-muted);
 }
-.edition-colophon .edition-assets {
-  margin: 0;
-}
-.edition-colophon .journal-asset img[hidden] {
-  display: none;
-}
-.edition-colophon .journal-asset {
-  font: 550 0.78rem/1.5 var(--font-numbers);
-  color: var(--ink);
+.edition-colophon > .edition-assets.has-related {
+  flex-basis: 100%;
 }
 .edition-list .journal-entry-actions {
   padding: 8px 0 0;

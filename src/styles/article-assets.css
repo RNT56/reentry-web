@@ -208,21 +208,6 @@ dialog#modal:has(#new-article) {
   line-height: 1.7;
   color: var(--accent-ink, #c9d58e);
 }
-.journal-linked-asset {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.journal-entry-meta {
-  flex-wrap: wrap;
-  row-gap: 10px;
-}
-.journal-linked-asset > small {
-  font-size: var(--type-caption);
-  color: var(--journal-dim);
-  text-transform: none;
-  letter-spacing: 0;
-}
 @media (max-width: 600px) {
   .article-asset-search input {
     font-size: 16px;

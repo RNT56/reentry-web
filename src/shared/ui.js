@@ -1,5 +1,5 @@
 import { brandMark } from "./brand.js";
-import { assetInfo, logoURL } from "../domain/assets.js";
+import { logoURL } from "../domain/assets.js";
 import { $, esc } from "./format.js";
 import { icon } from "./icons.js";
 import {
@@ -11,13 +11,15 @@ export { icon } from "./icons.js";
 export function logo() {
   return brandMark();
 }
-export function monogram(h) {
-  const a = assetInfo(h),
-    url = logoURL(a);
-  return `<span class="stock-icon asset-logo" style="--stock:#adc8ba"><span>${esc(h.symbol.replace(/[^A-Z]/g, "").slice(0, 2))}</span>${url ? `<img src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</span>`;
+export function monogram(asset) {
+  const url = logoURL(asset);
+  const initials = (
+    asset.symbol.replace(/[^a-z0-9]/gi, "") || asset.symbol
+  ).slice(0, 2);
+  return `<span class="stock-icon asset-logo" aria-hidden="true" style="--stock:#adc8ba"><span>${esc(initials)}</span>${url ? `<img src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}</span>`;
 }
-export function bindLogos() {
-  document.querySelectorAll(".asset-logo img").forEach((img) => {
+export function bindLogos(root = document) {
+  root.querySelectorAll(".asset-logo img").forEach((img) => {
     img.onerror = () => img.remove();
     if (img.complete && !img.naturalWidth) img.remove();
   });

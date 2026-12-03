@@ -11,6 +11,8 @@ import {
   journalReturnURL,
 } from "../src/features/journal/archive-view.js";
 import { formatArticle } from "../src/domain/article-format.js";
+import { assetMarks } from "../src/features/journal/edition-list.js";
+import { journalEntry } from "../src/features/portfolio/context-views.js";
 
 const branch = {
   title: "Range",
@@ -79,6 +81,60 @@ test("public reading is complete without JavaScript and preserves safe passage/s
   assert.match(html, /src="\/journal.js"/);
   assert.match(html, /aria-label="Published editions"/);
   assert.match(html, /data-reading-focus/);
+});
+test("readers, previews and archive cards label the related listings once in publication order", () => {
+  for (const [language, primary, related] of [
+    ["en", "Primary", "Related"],
+    ["de", "Hauptwert", "Weitere"],
+  ]) {
+    const edition = {
+      ...article,
+      language,
+      assets: [
+        { symbol: "INTC" },
+        { symbol: "NVD.DE", exchange: "XETRA" },
+        { symbol: "9988.HK" },
+      ],
+    };
+    const archive = {
+      articles: [edition],
+      total: 1,
+      filters: { lang: language },
+    };
+    for (const html of [
+      publicDocument({ article: edition, authorName: "RNT" }),
+      publicDocument({ article: edition, authorName: "RNT", preview: true }),
+      archiveView(archive),
+      archiveView(archive, { workspace: true, signedIn: true }),
+      journalEntry(edition),
+    ]) {
+      const tags = html.match(
+        /<dl class="edition-assets[^"]*">([\s\S]*?)<\/dl>/,
+      )[1];
+      assert.deepEqual(
+        [...tags.matchAll(/<dt>([^<]+)<\/dt>/g)].map((m) => m[1]),
+        [primary, related],
+      );
+      const groups = [...tags.matchAll(/<dd>(.*?)<\/dd>/gs)].map(([, group]) =>
+        [...group.matchAll(/class="journal-asset-text">([^<]+)</g)].map(
+          (m) => m[1],
+        ),
+      );
+      assert.deepEqual(groups, [["INTC"], ["NVD.DE", "9988.HK"]]);
+    }
+  }
+});
+test("legacy single-asset editions keep a compact tag and the publication review retains company names", () => {
+  const single = assetMarks(article);
+  assert.match(single, /class="journal-asset-text">INTC</);
+  assert.doesNotMatch(single, />Related</);
+  const named = assetMarks(
+    { assets: [{ symbol: "INTC", name: "Intel & Co." }] },
+    "en",
+    { showNames: true },
+  );
+  assert.match(named, /<dt>Primary<\/dt>/);
+  assert.match(named, /class="journal-asset-name">Intel &amp; Co\.</);
 });
 test("journal index renders actual published content and escapes public fields", () => {
   const html = publicDocument({

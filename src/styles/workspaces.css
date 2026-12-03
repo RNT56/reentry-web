@@ -702,17 +702,6 @@ details.owner-section > summary {
   line-height: 1.55;
   max-width: 60ch;
 }
-.edition-assets {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 18px;
-  margin-top: 20px;
-  color: var(--accent-ink, #cbdbc3);
-}
-.edition-assets .journal-asset img {
-  width: 20px;
-  height: 20px;
-}
 .edition-list .journal-entry-arrow {
   display: grid;
   place-items: center;

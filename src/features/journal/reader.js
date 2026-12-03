@@ -1,4 +1,4 @@
-import { bindEditionLogos } from "./edition-list.js";
+import { bindLogos } from "../../shared/ui.js";
 import { installTooltips } from "../../shared/tooltips.js";
 import { journalText } from "./language.js";
 import "./appearance.js";
@@ -7,7 +7,7 @@ import { icon } from "../../shared/icons.js";
 import { installArticleMedia } from "../../shared/article-media-runtime.js";
 const language = document.documentElement.lang;
 const t = (value) => journalText(language, value);
-bindEditionLogos(document);
+bindLogos();
 installTooltips();
 installArticleMedia();
 

@@ -3,6 +3,7 @@ import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
 import { formatArticle } from "../../domain/article-format.js";
 import { journalText } from "../journal/language.js";
+import { assetMarks } from "../journal/edition-list.js";
 import { scenarioCards } from "../intelligence/shared.js";
 import { avatar, chamber } from "../politics/people.js";
 import { contextDestination, contextSections } from "./context-reader.js";
@@ -58,7 +59,7 @@ export function journalEntry(article) {
   const language = article.language || "en";
   const formatted = formatArticle(article.body, { language });
   const t = (value) => journalText(language, value);
-  return `${back(language)}<article class="drawer-article"><header class="drawer-article-heading"><div>${esc(article.author)} · ${esc(contextDate(article.publishedAt, language))}<span>${formatted.minutes} min</span></div><h2>${esc(article.title)}</h2><span>${t("Edition")} ${article.revision}</span></header><div class="journal-prose drawer-prose" data-motion-static>${formatted.html}</div>${article.scenario?.branches?.length ? `<section class="drawer-scenarios"><div class="drawer-section-heading"><h2>${t("Scenario map")}</h2></div>${scenarioCards(article.scenario, false, { language })}</section>` : ""}${citations(article.sources, language)}</article>`;
+  return `${back(language)}<article class="drawer-article"><header class="drawer-article-heading">${assetMarks(article, language)}<div>${esc(article.author)} · ${esc(contextDate(article.publishedAt, language))}<span>${formatted.minutes} min</span></div><h2>${esc(article.title)}</h2><span>${t("Edition")} ${article.revision}</span></header><div class="journal-prose drawer-prose" data-motion-static>${formatted.html}</div>${article.scenario?.branches?.length ? `<section class="drawer-scenarios"><div class="drawer-section-heading"><h2>${t("Scenario map")}</h2></div>${scenarioCards(article.scenario, false, { language })}</section>` : ""}${citations(article.sources, language)}</article>`;
 }
 
 export function researchEntry(job) {

@@ -102,7 +102,7 @@ test("macro editions show geographic context without empty asset logos or worksp
   assert.match(html, /Economy &amp; policy/);
   assert.doesNotMatch(
     html,
-    /journal-entry-actions|journal-linked-asset|logos\/symbol|class="edition-assets"|undefined/,
+    /journal-entry-actions|class="edition-assets\b|assets\.parqet\.com\/logos\/|undefined/,
   );
   assert.equal(assetReadingLinks(macro), "");
   const related = relatedReading([macro]);

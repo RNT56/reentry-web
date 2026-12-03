@@ -9,11 +9,11 @@ import {
 import { archiveURL, archiveView, assetReadingLinks } from "./archive-view.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
-import { icon } from "../../shared/ui.js";
+import { bindLogos, icon } from "../../shared/ui.js";
 import { assetRoute, routeParams, workspaceURL } from "../../app/router.js";
 import { action } from "../intelligence/shared.js";
 
-import { editionPath, bindEditionLogos } from "./edition-list.js";
+import { assetMarks, editionPath } from "./edition-list.js";
 import { installArchiveSearch } from "./live-search.js";
 export function mountJournal(
   root,
@@ -81,6 +81,7 @@ export function mountJournal(
         const a = data;
         if (controller.signal.aborted) return;
         const path = editionPath(a.slug, a.revision, undefined, language);
+        const articleHeading = `${assetMarks(a, language)}<h2>${esc(a.title)}</h2>`;
         const reviewHeading =
           heading +
           languageSwitch(
@@ -92,7 +93,7 @@ export function mountJournal(
         if (!a.symbol || !a.scenario.branches.length) {
           root.innerHTML =
             reviewHeading +
-            `<article class="edition-review"><h2>${esc(a.title)}</h2><a class="link" href="${esc(path)}">${t("Read article")} ${icon("arrowRight")}</a></article>`;
+            `<article class="edition-review">${articleHeading}<a class="link" href="${esc(path)}">${t("Read article")} ${icon("arrowRight")}</a></article>`;
         } else {
           const key = params.get("branch");
           const branch = key
@@ -102,8 +103,7 @@ export function mountJournal(
             throw Error(t("This edition has no matching mapped condition."));
           root.innerHTML =
             reviewHeading +
-            `<article class="edition-review"><a class="link" href="${path}#scenario-${a.scenario.branches.indexOf(branch) + 1}">${icon("arrowLeft")} ${esc(a.author)} · ${t("Edition")} ${a.revision}</a><h2>${esc(a.title)}</h2>${assetReadingLinks(a)}<blockquote>${esc(branch.passage)}</blockquote><span class="eyebrow">${esc(a.symbol)} · ${t("Mapped condition")}</span><h3>${esc(branch.title)}</h3><p>${esc(branch.condition)}</p><p class="small">${esc(branch.currency)} ${esc(branch.low)}–${esc(branch.high)} · ${esc(branch.horizonDays)} ${t("days")}</p><button class="primary" data-private-copy>${t("Open in my scenarios")} ${icon("arrowRight")}</button><p class="small">${t("Creates a private copy of this edition’s map on your first visit here.")}</p></article>`;
-          bindEditionLogos(root);
+            `<article class="edition-review"><a class="link" href="${path}#scenario-${a.scenario.branches.indexOf(branch) + 1}">${icon("arrowLeft")} ${esc(a.author)} · ${t("Edition")} ${a.revision}</a>${articleHeading}${assetReadingLinks(a)}<blockquote>${esc(branch.passage)}</blockquote><span class="eyebrow">${esc(a.symbol)} · ${t("Mapped condition")}</span><h3>${esc(branch.title)}</h3><p>${esc(branch.condition)}</p><p class="small">${esc(branch.currency)} ${esc(branch.low)}–${esc(branch.high)} · ${esc(branch.horizonDays)} ${t("days")}</p><button class="primary" data-private-copy>${t("Open in my scenarios")} ${icon("arrowRight")}</button><p class="small">${t("Creates a private copy of this edition’s map on your first visit here.")}</p></article>`;
           root.querySelector("[data-private-copy]").onclick = (event) =>
             action(event.currentTarget, async () => {
               const { id } = await request(
@@ -122,6 +122,7 @@ export function mountJournal(
                 );
             });
         }
+        bindLogos(root);
       }
       ready();
       if (!slug && params.has("entry")) {

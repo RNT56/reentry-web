@@ -1,5 +1,5 @@
 import { archiveURL } from "./archive-view.js";
-import { bindEditionLogos } from "./edition-list.js";
+import { bindLogos } from "../../shared/ui.js";
 import { journalText } from "./language.js";
 import { installEditionTimeline } from "./timeline.js";
 
@@ -49,7 +49,7 @@ export function installArchiveSearch(root, { load, commit, navigate }) {
   let pending;
   let pendingCountries;
   let stopTimeline = installEditionTimeline(library);
-  bindEditionLogos(library);
+  bindLogos(library);
   function syncCountries() {
     if (!pendingCountries || !country) return;
     const value = pendingCountries.value;
@@ -82,7 +82,7 @@ export function installArchiveSearch(root, { load, commit, navigate }) {
       pendingCountries = result.library.querySelector("#journal-country");
       if (library.ownerDocument.activeElement !== country) syncCountries();
       result.sync?.();
-      bindEditionLogos(library);
+      bindLogos(library);
       commit(filters);
       stopTimeline = installEditionTimeline(library);
       accepted = q;

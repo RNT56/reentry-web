@@ -17,6 +17,7 @@ import {
   geographyLabel,
 } from "./article-geography.js";
 import { createWritingAssistant } from "./writing-assistant.js";
+import { assetMarks } from "../journal/edition-list.js";
 import { openArticlePreview } from "./article-preview.js";
 import { openMediaComposer } from "./media-composer.js";
 import { mediaMarkdown } from "../../domain/article-media.js";
@@ -96,9 +97,9 @@ export function createStudio({
       lang: language,
     };
   }
-  function publicationText(value, label) {
-    const locale = label === "Deutsch" ? "de" : "en";
-    return `<details open class="publication-text" lang="en"><summary>${label}</summary><h3 lang="${locale}">${esc(value.title)}</h3><article class="journal-prose" lang="${locale}">${formatArticle(value.body, { language: locale }).html}</article><h4>Public source links · ${value.sources.length}</h4>${value.sources.length ? value.sources.map((source) => `<a lang="${locale}" href="${esc(externalURL(source.url))}" target="_blank" rel="noopener noreferrer">${esc(source.title)} ${icon("arrowUpRight")}</a>`).join("") : "<p>No public source links.</p>"}${value.coverage === "macro" ? "" : `<h4>Scenario map · ${value.branches.length}</h4>${value.branches.length ? value.branches.map((branch) => `<article class="publication-branch"><h4 lang="${locale}">${esc(branch.title)}</h4><blockquote lang="${locale}">${esc(branch.passage)}</blockquote><p><strong>Condition</strong> <span lang="${locale}">${esc(branch.condition)}</span></p><p><strong>Conditional range</strong> ${esc(branch.low)}–${esc(branch.high)} ${esc(branch.currency)} · ${branch.horizonDays} days</p><p><strong>Invalidation</strong> ${branch.invalidation ? `<span lang="${locale}">${esc(branch.invalidation)}</span>` : "None specified"}</p></article>`).join("") : "<p>No mapped scenarios.</p>"}`}</details>`;
+  function publicationText(value, locale) {
+    const formatted = formatArticle(value.body, { language: locale });
+    return `<h3 lang="${locale}">${esc(value.title)}</h3><article class="journal-prose" lang="${locale}">${formatted.html}</article><h4>Public source links · ${value.sources.length}</h4>${value.sources.length ? value.sources.map((source) => `<a lang="${locale}" href="${esc(externalURL(source.url))}" target="_blank" rel="noopener noreferrer">${esc(source.title)} ${icon("arrowUpRight")}</a>`).join("") : "<p>No public source links.</p>"}${value.coverage === "macro" ? "" : `<h4>Scenario map · ${value.branches.length}</h4>${value.branches.length ? value.branches.map((branch) => `<article class="publication-branch"><h4 lang="${locale}">${esc(branch.title)}</h4><blockquote lang="${locale}">${esc(branch.passage)}</blockquote><p><strong>Condition</strong> <span lang="${locale}">${esc(branch.condition)}</span></p><p><strong>Conditional range</strong> ${esc(branch.low)}–${esc(branch.high)} ${esc(branch.currency)} · ${branch.horizonDays} days</p><p><strong>Invalidation</strong> ${branch.invalidation ? `<span lang="${locale}">${esc(branch.invalidation)}</span>` : "None specified"}</p></article>`).join("") : "<p>No mapped scenarios.</p>"}`}`;
   }
   function branchesHTML(branches) {
     return branches
@@ -756,22 +757,74 @@ export function createStudio({
       action(b, async () => {
         if (dirty) await save();
         const reviewed = structuredClone(draft);
+        const assets = reviewed.assets || [];
+        const linkedAssets = assets.length
+          ? `<details class="publication-assets"><summary>Article assets<small>${esc(assets[0].symbol)}${assets.length > 1 ? ` +${assets.length - 1}` : ""}</small></summary>${assetMarks(reviewed, "en", { showNames: true })}</details>`
+          : "";
+        const editions = [
+          { locale: "en", label: "English", value: reviewed },
+          {
+            locale: "de",
+            label: "Deutsch",
+            value: localizedDraft(reviewed, "de"),
+          },
+        ];
+        const editionRows = editions
+          .map(
+            ({ locale, label, value }) =>
+              `<details name="publication-edition" class="publication-text"><summary><span lang="${locale}">${label}</span><small>${value.sources.length} ${value.sources.length === 1 ? "source" : "sources"}</small></summary></details>`,
+          )
+          .join("");
         modal(
-          `<span class="eyebrow">PUBLIC JOURNAL</span><h2>Review publication</h2><p class="sub">This edition publishes the saved revision ${reviewed.revision} in English and German with its text, visuals, geographic coverage, ${reviewed.coverage === "macro" ? "and sources" : "assets, sources and scenario map"}.</p><section class="publication-review"><h3>${esc(reviewed.title)}</h3><div class="publication-assets"><h4>${reviewed.coverage === "macro" ? "Economies, policy & events" : "Article assets"}</h4>${reviewed.assets.map((asset, index) => `<span>${esc(asset.symbol)} · ${esc(asset.name || asset.symbol)} · ${index ? "Related" : "Primary"}</span>`).join("")}</div><div class="publication-geography"><h4>Geographic coverage</h4><p>${esc(geographyLabel(reviewed.resolvedGeography || reviewed.geography) || "No geographic coverage selected")}</p></div>${publicationText(reviewed, "English")}${publicationText(localizedDraft(reviewed, "de"), "Deutsch")}<div class="publication-confirm"><label class="consent-line"><input id="publication-reviewed" type="checkbox"> I reviewed both language editions, including the text, visuals, geographic coverage, ${reviewed.coverage === "macro" ? "and sources" : "assets, sources and conditions"}.</label><button class="primary" id="confirm-publish" disabled>Publish this edition ${icon("arrow")}</button></div></section>`,
+          `<span class="eyebrow">PUBLIC JOURNAL</span><h2>Review publication</h2>
+          <section class="publication-review">
+            <header><p class="publication-revision">Saved revision ${reviewed.revision}${reviewed.coverage === "macro" ? " · Economies, policy &amp; events" : ""}</p><h3>${esc(reviewed.title)}</h3></header>
+            <div class="publication-geography"><h4>Geographic coverage</h4><p>${esc(geographyLabel(reviewed.resolvedGeography || reviewed.geography) || "No geographic coverage selected")}</p></div>
+            ${linkedAssets}
+            <section class="publication-editions" aria-label="Language editions"><h4>Language editions</h4>
+              ${editionRows}
+            </section>
+          </section>
+          <footer class="publication-confirm"><label class="consent-line"><input id="publication-reviewed" type="checkbox"> I reviewed both editions and their publication details.</label>
+            <button type="button" class="primary" id="confirm-publish" disabled>Publish this edition ${icon("arrow")}</button>
+          </footer>`,
         );
-        document.querySelector("#publication-reviewed").onchange = (event) => {
-          document.querySelector("#confirm-publish").disabled =
-            !event.target.checked;
+        document
+          .querySelectorAll("#modal .publication-text")
+          .forEach((panel, index) => {
+            panel.ontoggle = () => {
+              if (!panel.open) return;
+              const { value, locale } = editions[index];
+              panel.insertAdjacentHTML(
+                "beforeend",
+                publicationText(value, locale),
+              );
+              panel.ontoggle = null;
+            };
+          });
+        const consent = document.querySelector("#publication-reviewed");
+        const publish = document.querySelector("#confirm-publish");
+        consent.onchange = () => {
+          publish.disabled = !consent.checked;
         };
-        document.querySelector("#confirm-publish").onclick = (event) =>
-          action(event.currentTarget, async () => {
-            if (!document.querySelector("#publication-reviewed").checked)
+        publish.onclick = () =>
+          action(publish, async () => {
+            if (!consent.checked)
               throw Error("Confirm your review before publishing.");
-            await request("/api/journal/" + reviewed.id + "/publish", "POST", {
-              reviewed: true,
-              revision: reviewed.revision,
-            });
-            close();
+            consent.disabled = true;
+            try {
+              await request(
+                "/api/journal/" + reviewed.id + "/publish",
+                "POST",
+                {
+                  reviewed: true,
+                  revision: reviewed.revision,
+                },
+              );
+            } finally {
+              consent.disabled = false;
+            }
+            if (publish.closest("dialog[open]")) close();
             await load(reviewed.id);
             refreshJournal();
             toast("Edition published to the Journal.");
