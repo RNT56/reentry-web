@@ -13,7 +13,7 @@ export const ArticleMediaNode = Node.create({
   selectable: true,
   priority: 1000,
   addAttributes() {
-    return { media: { default: null, rendered: false } };
+    return { media: { default: undefined, isRequired: true, rendered: false } };
   },
   parseHTML() {
     return [

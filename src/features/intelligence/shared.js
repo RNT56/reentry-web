@@ -1,3 +1,4 @@
+import { journalText } from "../journal/language.js";
 import { externalURL } from "../../shared/external-url.js";
 import { loadingSurface } from "../../shared/motion.js";
 import { esc } from "../../shared/format.js";
@@ -70,8 +71,9 @@ export function sourceLinks(ids, sources) {
 export function scenarioCards(
   set,
   interactive = true,
-  { selectedKey = null } = {},
+  { selectedKey = null, language = "en" } = {},
 ) {
+  const t = (value) => journalText(language, value);
   const chartJob =
     set.provenance?.kind === "ai-chart" ? set.provenance.jobId : null;
   let edition = set.provenance;
@@ -80,7 +82,9 @@ export function scenarioCards(
     ? "/journal/" +
       encodeURIComponent(edition.slug) +
       "?v=" +
-      encodeURIComponent(edition.revision)
+      encodeURIComponent(edition.revision) +
+      "&lang=" +
+      (language === "de" ? "de" : "en")
     : "";
   function latestEvidence(branch) {
     const observation = [...(set.observations || [])]
@@ -90,9 +94,9 @@ export function scenarioCards(
       set.createdAt && Number.isFinite(branch.horizonDays)
         ? new Date(
             set.createdAt + branch.horizonDays * 86400000,
-          ).toLocaleDateString()
-        : "Unspecified";
-    return `<div class="scenario-evidence-summary"><span>Deadline <b>${esc(deadline)}</b></span>${observation ? `<span>Latest evidence <b>${esc(observation.source)}</b><time>${esc(when(observation.occurredAt))}</time></span>` : "<span>Evidence <b>Awaiting qualifying evidence</b></span>"}</div>`;
+          ).toLocaleDateString(language === "de" ? "de-DE" : undefined)
+        : t("Unspecified");
+    return `<div class="scenario-evidence-summary"><span>${t("Deadline")} <b>${esc(deadline)}</b></span>${observation ? `<span>${t("Latest evidence")} <b>${esc(observation.source)}</b><time>${esc(when(observation.occurredAt))}</time></span>` : `<span>${t("Evidence")} <b>${t("Awaiting qualifying evidence")}</b></span>`}</div>`;
   }
   function citations(branch, index) {
     if (!origin) return "";
@@ -110,19 +114,20 @@ export function scenarioCards(
       : target
         ? "Original condition"
         : "Original edition";
-    return `<div class="edition-citations"><a class="link" href="${esc(origin + target)}">${label} · Edition ${esc(edition.revision)} ${icon("arrow")}</a>${sources.length ? `<span class="small">Edition sources</span>${sources.map((s) => `<a href="${esc(externalURL(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title)} ${icon("arrow")}</a>`).join("")}` : ""}</div>`;
+    return `<div class="edition-citations"><a class="link" href="${esc(origin + target)}">${t(label)} · ${t("Edition")} ${esc(edition.revision)} ${icon("arrow")}</a>${sources.length ? `<span class="small">${t("Edition sources")}</span>${sources.map((s) => `<a href="${esc(externalURL(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title)} ${icon("arrow")}</a>`).join("")}` : ""}</div>`;
   }
   return `<div class="scenario-root"><span class="root-dot"></span><span>${esc(set.symbol)}</span><b>${esc(set.title)}</b></div><div class="scenario-branches ${set.branches.length > 3 ? "many-branches" : ""}" style="--branches:${Math.min(3, set.branches.length)}">${set.branches
     .map(
       (b, i) =>
-        `<article class="scenario-node branch-${esc(b.status.status)} ${b.eventKey === selectedKey ? "is-focused" : ""}" data-state="${esc(b.status.status)}" data-scenario-key="${esc(b.eventKey)}"><span class="node-status state-${esc(b.status.status)}"><i></i>${esc(labels[b.status.status])}${b.status.invalidatedAfterOutcome ? " · later invalidated" : ""}</span><h3>${esc(b.title)}</h3><p class="branch-condition">${esc(b.condition)}</p>${latestEvidence(b)}<div class="node-range">${b.low.toLocaleString()}<span>–</span>${b.high.toLocaleString()}<small>${esc(b.currency)}</small></div><span class="node-footer">Conditional range · ${b.horizonDays} days${set.createdAt ? " · through " + esc(new Date(set.createdAt + b.horizonDays * 86400000).toLocaleDateString()) : ""}</span>${interactive && chartJob ? `<div class="scenario-actions"><button class="link" data-ai-chart="${esc(chartJob)}" data-ai-symbol="${esc(set.symbol)}" data-event-key="${esc(b.eventKey)}">View on chart ${icon("arrow")}</button><span class="chart-condition-tag">Daily close</span></div>` : interactive ? `<div class="scenario-actions"><button class="link" data-verify="${esc(set.id)}" data-key="${esc(b.eventKey)}">Verify condition ${icon("arrow")}</button><button class="link muted" data-verify="${esc(set.id)}" data-key="${esc(b.eventKey)}-invalidated">Invalidate</button></div>` : ""}<details ${b.eventKey === selectedKey ? "open" : ""}><summary>${chartJob ? "Levels & evidence" : "Passage & evidence"}</summary>${b.passage ? `<blockquote>${esc(b.passage)}</blockquote>` : ""}${citations(b, i)}<p class="small">Invalidation: ${esc(b.invalidation || "Not specified")}</p>${chartJob && b.invalidationRationale ? `<p class="small">${esc(b.invalidationRationale)}</p>` : ""}${
+        `<article class="scenario-node branch-${esc(b.status.status)} ${b.eventKey === selectedKey ? "is-focused" : ""}" data-state="${esc(b.status.status)}" data-scenario-key="${esc(b.eventKey)}"><span class="node-status state-${esc(b.status.status)}"><i></i>${esc(t(labels[b.status.status]))}${b.status.invalidatedAfterOutcome ? " · " + t("later invalidated") : ""}</span><h3>${esc(b.title)}</h3><p class="branch-condition">${esc(b.condition)}</p>${latestEvidence(b)}<div class="node-range">${b.low.toLocaleString(language === "de" ? "de-DE" : undefined)}<span>–</span>${b.high.toLocaleString(language === "de" ? "de-DE" : undefined)}<small>${esc(b.currency)}</small></div><span class="node-footer">${t("Conditional range")} · ${b.horizonDays} ${t("days")}${set.createdAt ? " · " + t("through") + " " + esc(new Date(set.createdAt + b.horizonDays * 86400000).toLocaleDateString(language === "de" ? "de-DE" : undefined)) : ""}</span>${interactive && chartJob ? `<div class="scenario-actions"><button class="link" data-ai-chart="${esc(chartJob)}" data-ai-symbol="${esc(set.symbol)}" data-event-key="${esc(b.eventKey)}">View on chart ${icon("arrow")}</button><span class="chart-condition-tag">Daily close</span></div>` : interactive ? `<div class="scenario-actions"><button class="link" data-verify="${esc(set.id)}" data-key="${esc(b.eventKey)}">Verify condition ${icon("arrow")}</button><button class="link muted" data-verify="${esc(set.id)}" data-key="${esc(b.eventKey)}-invalidated">Invalidate</button></div>` : ""}<details ${b.eventKey === selectedKey ? "open" : ""}><summary>${t(chartJob ? "Levels & evidence" : "Passage & evidence")}</summary>${b.passage ? `<blockquote>${esc(b.passage)}</blockquote>` : ""}${citations(b, i)}<p class="small">${t("Invalidation")}: ${esc(b.invalidation || t("Not specified"))}</p>${chartJob && b.invalidationRationale ? `<p class="small">${esc(b.invalidationRationale)}</p>` : ""}${
           set.observations
             .filter((o) => b.status.evidence.includes(o.id))
             .map(
               (o) =>
                 `<p class="small"><a href="${esc(externalURL(o.url) || "#")}" target="_blank" rel="noopener noreferrer">${esc(o.source)}</a> · ${esc(when(o.occurredAt))}${o.kind === "price" ? ` · ${o.value.toLocaleString()} ${esc(o.currency)}` : ""}</p>`,
             )
-            .join("") || '<p class="small">No qualifying evidence yet.</p>'
+            .join("") ||
+          `<p class="small">${t("No qualifying evidence yet.")}</p>`
         }</details></article>`,
     )
     .join("")}</div>`;

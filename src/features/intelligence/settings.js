@@ -3,7 +3,7 @@ import { esc } from "../../shared/format.js";
 import { aiProviders } from "../../shared/ai-providers.js";
 import { icon, modal, close, toast } from "../../shared/ui.js";
 import { usd, when, empty, loading, download, action } from "./shared.js";
-export function mountAISettings(root) {
+export function mountAISettings(root, { ready = () => {} } = {}) {
   let alive = true,
     info,
     costs,
@@ -28,6 +28,7 @@ export function mountAISettings(root) {
       if (!alive || !root.isConnected || version !== loadVersion) return;
       [info, costs] = values;
       render(preferredProvider, drafts);
+      ready();
     } catch (e) {
       if (alive && root.isConnected && version === loadVersion) {
         if (info) {
@@ -43,6 +44,7 @@ export function mountAISettings(root) {
           e.message,
           '<button class="secondary" data-ai-retry>Retry</button>',
         );
+        ready();
       }
     }
   }

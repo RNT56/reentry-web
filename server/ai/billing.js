@@ -43,13 +43,19 @@ export function reserve(
   prompt,
   now = Date.now(),
   additionalInput = "",
+  requestInputs = null,
 ) {
   return transaction(db, () => {
     const p = preferences(db, job.user_id);
     if (!p.enabled || !p.consent_at)
       throw fail("Enable AI and approve data sharing in AI settings.", 409);
     const pricing = modelPrice(db, job.user_id, job.provider, job.model, now),
-      reserved = reservationFor(prompt + additionalInput, pricing),
+      reserved = requestInputs
+        ? requestInputs.reduce(
+            (total, input) => total + reservationFor(input, pricing),
+            0,
+          )
+        : reservationFor(prompt + additionalInput, pricing),
       totals = spending(db, job.user_id, now);
     if (
       reserved > p.run_limit ||
@@ -72,7 +78,7 @@ export function reserve(
     return { pricing, reserved };
   });
 }
-export function settle(db, job, response, pricing) {
+function responsePrice(job, response, pricing) {
   const totalInput =
     response.usage.input +
     response.usage.cached +
@@ -86,14 +92,6 @@ export function settle(db, job, response, pricing) {
     : !pricing.tiers && totalInput > 100000
       ? priceFor(job.model, Date.now(), totalInput)
       : pricing;
-  db.prepare(
-    "UPDATE ai_ledger SET usage=?,request_id=?,response_model=? WHERE job_id=? AND state='reserved'",
-  ).run(
-    JSON.stringify({ ...response.usage, reported: response.reportedUsage }),
-    response.requestId,
-    response.responseModel,
-    job.id,
-  );
   // Never silently price a different model returned by provider routing.
   if (
     response.responseModel !== job.model &&
@@ -107,7 +105,18 @@ export function settle(db, job, response, pricing) {
       "Provider routed to an unpriced model. Usage needs reconciliation.",
       409,
     );
-  const cost = costFor(response.usage, priced);
+  return { priced, cost: costFor(response.usage, priced) };
+}
+export function settle(db, job, response, pricing) {
+  db.prepare(
+    "UPDATE ai_ledger SET usage=?,request_id=?,response_model=? WHERE job_id=? AND state='reserved'",
+  ).run(
+    JSON.stringify({ ...response.usage, reported: response.reportedUsage }),
+    response.requestId,
+    response.responseModel,
+    job.id,
+  );
+  const { priced, cost } = responsePrice(job, response, pricing);
   db.prepare(
     "UPDATE ai_ledger SET state='settled',cost=?,usage=?,request_id=?,response_model=?,pricing=?,settled_at=? WHERE job_id=? AND state='reserved'",
   ).run(
@@ -143,4 +152,74 @@ export function release(db, jobId, uncertain) {
     uncertain ? null : Date.now(),
     jobId,
   );
+}
+
+// A translation reserves all its calls together and keeps that hold until the
+// complete result is ready. Confirmed partial usage survives a worker restart.
+export function recordBatchUsage(db, job, response, pricing) {
+  const row = db
+    .prepare(
+      "SELECT usage,cost,reserved FROM ai_ledger WHERE job_id=? AND state='reserved'",
+    )
+    .get(job.id);
+  if (!row) throw fail("Translation reservation is unavailable.", 409);
+  const previous = JSON.parse(row.usage || "{}");
+  const usage = {};
+  for (const key of [
+    "input",
+    "output",
+    "cached",
+    "write5m",
+    "write1h",
+    "write30m",
+    "write12h",
+    "reasoning",
+    "imageOutput",
+  ])
+    usage[key] = (previous[key] || 0) + (response.usage[key] || 0);
+  usage.batches = [
+    ...(previous.batches || []),
+    {
+      requestId: response.requestId,
+      responseModel: response.responseModel,
+      usage: response.usage,
+      reported: response.reportedUsage,
+    },
+  ];
+  usage.confirmedCost = row.cost || 0;
+  db.prepare(
+    "UPDATE ai_ledger SET usage=?,request_id=?,response_model=? WHERE job_id=? AND state='reserved'",
+  ).run(
+    JSON.stringify(usage),
+    response.requestId,
+    response.responseModel,
+    job.id,
+  );
+  const { cost } = responsePrice(job, response, pricing);
+  usage.confirmedCost += cost;
+  db.prepare(
+    "UPDATE ai_ledger SET cost=?,usage=? WHERE job_id=? AND state='reserved'",
+  ).run(usage.confirmedCost, JSON.stringify(usage), job.id);
+  if (usage.confirmedCost > row.reserved) {
+    db.prepare("UPDATE ai_preferences SET enabled=0 WHERE user_id=?").run(
+      job.user_id,
+    );
+    audit(db, job.user_id, "reservation-overrun", {
+      job: job.id,
+      cost: usage.confirmedCost,
+      reserved: row.reserved,
+    });
+    throw Object.assign(
+      fail(
+        "Translation exceeded its reservation. Further calls were stopped.",
+        409,
+      ),
+      { uncertain: false },
+    );
+  }
+}
+export function finishBatchBilling(db, job) {
+  db.prepare(
+    "UPDATE ai_ledger SET state='settled',cost=COALESCE(cost,0),settled_at=? WHERE job_id=? AND state='reserved'",
+  ).run(Date.now(), job.id);
 }

@@ -76,6 +76,7 @@ export function createWritingAssistant(
       requestedContext,
       payload: {
         revision: data.revision,
+        language: data.language || "en",
         title: data.title,
         symbol: data.symbol,
         assets: data.assets,
@@ -137,8 +138,9 @@ export function createWritingAssistant(
     const r = job.result;
     const stale =
       getWriter().getBody() !== job.article.body ||
-      getDraft().symbol !== job.article.symbol;
-    resultRoot.innerHTML = `<section class="writing-proposal"><div class="writing-result-heading"><span class="eyebrow">${esc(tasks[job.writing.task])}</span><span>${esc(job.model)}</span></div><p class="writing-result-summary">${esc(r.summary)}</p>${applied ? '<p class="writing-review-clear">Applied · Undo to revert</p>' : stale ? '<p class="writing-stale">The article has changed since this request. Copy the suggestion or run a new check against the current text.</p>' : ""}${r.content ? `<div class="writing-proposal-text">${formatArticle(r.content).html}</div><div class="writing-apply-actions"><button type="button" class="secondary" data-writing-apply="append" ${stale || applied ? "disabled" : ""}>Append to article</button>${context ? `<button type="button" class="secondary" data-writing-apply="selection" ${stale || applied ? "disabled" : ""}>${context.text ? "Replace selection" : "Insert at cursor"}</button>` : ""}<button type="button" class="secondary" data-writing-apply="replace" ${stale || applied ? "disabled" : ""}>Replace article</button><button type="button" class="link" data-writing-copy>Copy suggestion</button></div>${r.title ? `<div class="writing-suggested-title"><span>Suggested title</span><b>${esc(r.title)}</b><button type="button" class="link" data-writing-title>Use title</button></div>` : ""}` : ""}<button type="button" class="link" data-inspect-writing-job="${esc(job.id)}">Inspect the context and prompt used</button>${r.issues.length ? `<div class="writing-review-issues">${r.issues.map((issue, i) => `<article class="writing-review-issue"><span class="eyebrow">${esc(issue.category)}</span>${issue.quote ? `<blockquote>${esc(issue.quote)}</blockquote>` : ""}<p>${esc(issue.explanation)}</p>${issue.replacement ? `<div class="writing-correction">${esc(issue.replacement)}</div><button type="button" class="link" data-writing-correct="${i}" ${stale ? "disabled" : ""}>Apply correction ${icon("arrow")}</button>` : ""}</article>`).join("")}</div>` : !r.content ? '<p class="writing-review-clear">No issues identified in this check.</p>' : ""}</section>`;
+      getDraft().symbol !== job.article.symbol ||
+      (getDraft().language || "en") !== (job.article.language || "en");
+    resultRoot.innerHTML = `<section class="writing-proposal"><div class="writing-result-heading"><span class="eyebrow">${esc(tasks[job.writing.task])}</span><span>${esc(job.model)}</span></div><p class="writing-result-summary">${esc(r.summary)}</p>${applied ? '<p class="writing-review-clear">Applied · Undo to revert</p>' : stale ? '<p class="writing-stale">The article has changed since this request. Copy the suggestion or run a new check against the current text.</p>' : ""}${r.content ? `<div class="writing-proposal-text">${formatArticle(r.content).html}</div><div class="writing-apply-actions"><button type="button" class="secondary" data-writing-apply="append" ${stale || applied ? "disabled" : ""}>Append to article</button>${context ? `<button type="button" class="secondary" data-writing-apply="selection" ${stale || applied ? "disabled" : ""}>${context.text ? "Replace selection" : "Insert at cursor"}</button>` : ""}<button type="button" class="secondary" data-writing-apply="replace" ${stale || applied ? "disabled" : ""}>Replace article</button><button type="button" class="link" data-writing-copy>Copy suggestion</button></div>${r.title ? `<div class="writing-suggested-title"><span>Suggested title</span><b>${esc(r.title)}</b><button type="button" class="link" data-writing-title ${stale || applied ? "disabled" : ""}>Use title</button></div>` : ""}` : ""}<button type="button" class="link" data-inspect-writing-job="${esc(job.id)}">Inspect the context and prompt used</button>${r.issues.length ? `<div class="writing-review-issues">${r.issues.map((issue, i) => `<article class="writing-review-issue"><span class="eyebrow">${esc(issue.category)}</span>${issue.quote ? `<blockquote>${esc(issue.quote)}</blockquote>` : ""}<p>${esc(issue.explanation)}</p>${issue.replacement ? `<div class="writing-correction">${esc(issue.replacement)}</div><button type="button" class="link" data-writing-correct="${i}" ${stale ? "disabled" : ""}>Apply correction ${icon("arrow")}</button>` : ""}</article>`).join("")}</div>` : !r.content ? '<p class="writing-review-clear">No issues identified in this check.</p>' : ""}</section>`;
   }
   async function history() {
     const data = await request(`/api/journal/${articleId}/assist`);
@@ -196,11 +198,14 @@ export function createWritingAssistant(
     const b = event.target.closest("button");
     if (!b || !live()) return;
     if (
-      (b.dataset.writingApply || b.dataset.writingCorrect !== undefined) &&
-      job?.article.symbol !== getDraft().symbol
+      (b.dataset.writingApply ||
+        b.dataset.writingCorrect !== undefined ||
+        b.hasAttribute("data-writing-title")) &&
+      (job?.article.symbol !== getDraft().symbol ||
+        (job?.article.language || "en") !== (getDraft().language || "en"))
     )
       return toast(
-        "The primary asset changed. Run a new writing task for this asset.",
+        "The article language or primary asset changed. Run a new writing task for this edition.",
       );
     if (
       (b.hasAttribute("data-writing-generate") ||

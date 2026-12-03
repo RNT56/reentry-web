@@ -567,6 +567,28 @@ test("publication is explicit, versioned, XSS-safe and independent of user forks
         sources: [
           { title: "Company filing", url: "https://example.com/report" },
         ],
+        translations: {
+          de: {
+            title: "Eine bedingte These",
+            body: "Wird der Start bestätigt, verändert sich die Nachfrage.",
+            branches: [
+              {
+                eventKey: branch.eventKey,
+                title: "Start",
+                condition: "Der Start wird bestätigt",
+                invalidation: "Der Start wird abgesagt",
+                passage:
+                  "Wird der Start bestätigt, verändert sich die Nachfrage.",
+              },
+            ],
+            sources: [
+              {
+                title: "Unternehmensbericht",
+                url: "https://example.com/report",
+              },
+            ],
+          },
+        },
       })
     ).status,
     200,

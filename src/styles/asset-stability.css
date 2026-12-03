@@ -45,10 +45,14 @@
   min-height: 94px;
 }
 .analysis-chart:not(.chart-fullscreen) .ta-slots {
-  display: grid;
-  grid-template-columns: 36px repeat(3, minmax(0, 1fr));
-  flex: 1;
+  display: flex;
+  flex: 0 0 auto;
   max-width: 580px;
+}
+@media (max-width: 400px) {
+  .analysis-chart .ta-analysis-identity {
+    flex-wrap: wrap;
+  }
 }
 @media (max-width: 600px) {
   .asset-chart.has-reference-space .asset-reference-legend {

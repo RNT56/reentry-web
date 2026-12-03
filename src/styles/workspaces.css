@@ -1126,12 +1126,6 @@ details.owner-section > summary {
   }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .workspace-heading h1,
-  .macro-heading h1,
-  .capitol-title h1,
-  .edition-review {
-    animation: workspace-arrive 170ms ease-out both;
-  }
   .disclosure-detail:not([hidden]),
   .research-picker[open] .watchlist-bar {
     animation: workspace-arrive 150ms ease-out;

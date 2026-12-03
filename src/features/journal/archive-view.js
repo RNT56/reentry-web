@@ -1,16 +1,30 @@
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
-import { journalTopics } from "../../domain/journal-topics.js";
+import {
+  journalLanguage,
+  journalText,
+  journalTopicsFor,
+  languageSwitch,
+} from "./language.js";
 import { chartAndAnalysis, editionList, editionPath } from "./edition-list.js";
 
 export function archiveURL(filters = {}, workspace = false) {
   const values = new URLSearchParams();
-  for (const key of ["q", "symbol", "category", "sort", "portfolio", "page"]) {
+  for (const key of [
+    "q",
+    "symbol",
+    "category",
+    "sort",
+    "portfolio",
+    "page",
+    "lang",
+  ]) {
     const v = filters[key];
     if (
       v &&
       !(key === "page" && Number(v) === 1) &&
-      !(key === "sort" && v === "relevance")
+      !(key === "sort" && v === "relevance") &&
+      !(key === "lang" && v !== "de")
     )
       values.set(key, key === "portfolio" ? "1" : v);
   }
@@ -19,22 +33,28 @@ export function archiveURL(filters = {}, workspace = false) {
   );
 }
 
-export function journalReturnURL(value) {
+export function journalReturnURL(value, language) {
   if (typeof value !== "string") return "/journal";
   const match = /^(\/journal|#\/journal)(?:\?([^#]*))?$/.exec(value);
   if (!match) return "/journal";
   const filters = Object.fromEntries(new URLSearchParams(match[2] || ""));
+  if (language !== undefined) filters.lang = journalLanguage(language);
   const path = archiveURL(filters, match[1].startsWith("#"));
   return path.startsWith("#") ? "/" + path : path;
 }
 
-export function assetReadingLinks(article) {
-  return `<nav class="journal-asset-actions" aria-label="Asset charts and analysis"><h2>Explore in Reentry</h2><ul>${(article.assets || [{ symbol: article.symbol }]).map((a) => `<li><strong>${esc(a.symbol)}</strong>${chartAndAnalysis(a.symbol)}</li>`).join("")}</ul></nav>`;
+export function assetReadingLinks(
+  article,
+  language = article.language || "en",
+) {
+  const t = (value) => journalText(language, value);
+  return `<nav class="journal-asset-actions" aria-label="${t("Asset charts and analysis")}"><h2>${t("Explore in Reentry")}</h2><ul>${(article.assets || [{ symbol: article.symbol }]).map((a) => `<li><strong>${esc(a.symbol)}</strong>${chartAndAnalysis(a.symbol, language)}</li>`).join("")}</ul></nav>`;
 }
 
-export function relatedReading(articles, { returnTo } = {}) {
+export function relatedReading(articles, { returnTo, language = "en" } = {}) {
+  const t = (value) => journalText(language, value);
   if (!articles?.length) return "";
-  return `<nav class="journal-related" aria-label="Related reading"><h2>Related reading</h2>${articles.map((a) => `<a href="${esc(editionPath(a.slug, a.revision, returnTo))}"><small>${esc(a.symbol)} · ${a.minutes} min read</small><span>${esc(a.title)} ${icon("arrowUpRight")}</span></a>`).join("")}</nav>`;
+  return `<nav class="journal-related" aria-label="${t("Related reading")}"><h2>${t("Related reading")}</h2>${articles.map((a) => `<a href="${esc(editionPath(a.slug, a.revision, returnTo, language))}"><small>${esc(a.symbol)} · ${a.minutes} ${t("min read")}</small><span>${esc(a.title)} ${icon("arrowUpRight")}</span></a>`).join("")}</nav>`;
 }
 
 export function archiveView(
@@ -50,6 +70,9 @@ export function archiveView(
     pages = 1,
     countBeforeCategory = total,
   } = data;
+  const language = journalLanguage(filters.lang);
+  const t = (value) => journalText(language, value);
+  const journalTopics = journalTopicsFor(language);
   const {
     q = "",
     category = "",
@@ -62,43 +85,44 @@ export function archiveView(
     esc(archiveURL({ ...filters, page: 1, ...changes }, workspace));
   const active = q || category || symbol || portfolio || sort !== "relevance";
   const sortOptions = [
-    ["relevance", "Best match"],
-    ["newest", "Newest first"],
-    ["oldest", "Oldest first"],
+    ["relevance", t("Best match")],
+    ["newest", t("Newest first")],
+    ["oldest", t("Oldest first")],
   ];
   const hidden = (name, val) =>
     val ? `<input type="hidden" name="${name}" value="${esc(val)}">` : "";
-  const search = `<form class="journal-search" action="/journal" method="get" role="search" aria-label="Search articles" data-journal-search>${hidden("category", category)}${hidden("symbol", symbol)}${hidden("sort", sort !== "relevance" && sort)}${hidden("portfolio", portfolio && "1")}<label for="journal-query">Search the Journal</label><div>${icon("research")}<input type="search" id="journal-query" name="q" value="${esc(q)}" maxlength="160" placeholder="Ticker or keyword"><button type="submit">Search</button></div></form>`;
+  const search = `<form class="journal-search" action="/journal" method="get" role="search" aria-label="${t("Search articles")}" data-journal-search>${hidden("lang", language === "de" && language)}${hidden("category", category)}${hidden("symbol", symbol)}${hidden("sort", sort !== "relevance" && sort)}${hidden("portfolio", portfolio && "1")}<label for="journal-query">${t("Search the Journal")}</label><div>${icon("research")}<input type="search" id="journal-query" name="q" value="${esc(q)}" maxlength="160" placeholder="${t("Ticker or keyword")}"><button type="submit">${t("Search")}</button></div></form>`;
   const categoryLink = (id, label, n) =>
     `<a href="${href({ category: id })}"${category === id ? ' aria-current="true"' : ""}>${esc(label)} <small>${n || 0}</small></a>`;
-  const categories = `<nav aria-label="Journal categories" class="journal-categories">${categoryLink("", "All categories", countBeforeCategory)}${Object.entries(
+  const categories = `<nav aria-label="${t("Journal categories")}" class="journal-categories">${categoryLink("", t("All categories"), countBeforeCategory)}${Object.entries(
     journalTopics,
   )
     .filter(([id]) => facets[id] || id === category)
     .map(([id, label]) => categoryLink(id, label, facets[id]))
     .join("")}</nav>`;
   const portfolioLink = signedIn
-    ? `<a href="${href({ portfolio: !portfolio })}" class="journal-holdings-filter" ${portfolio ? 'aria-current="true"' : ""}>${icon(portfolio ? "check" : "portfolio")} My holdings</a>`
+    ? `<a href="${href({ portfolio: !portfolio })}" class="journal-holdings-filter" ${portfolio ? 'aria-current="true"' : ""}>${icon(portfolio ? "check" : "portfolio")} ${t("My holdings")}</a>`
     : "";
-  const sorting = `<form class="journal-sort" action="/journal" method="get" data-journal-search data-journal-sort>${hidden("q", q)}${hidden("category", category)}${hidden("symbol", symbol)}${hidden("portfolio", portfolio && "1")}<label for="journal-order">Sort</label><select name="sort" id="journal-order">${sortOptions.map(([v, label]) => `<option value="${v}" ${sort === v ? "selected" : ""}>${label}</option>`).join("")}</select><button type="submit">Apply</button></form>`;
-  const summary = `${total} ${total === 1 ? "article" : "articles"}${category ? " · " + esc(journalTopics[category] || category) : ""}${sort !== "relevance" ? " · " + esc(sortOptions.find(([value]) => value === sort)?.[1] || sort) : ""}${q ? ` for “${esc(q)}”` : ""}${symbol ? ` · ${esc(symbol)}` : ""}${portfolio ? " · My holdings" : ""}`;
+  const sorting = `<form class="journal-sort" action="/journal" method="get" data-journal-search data-journal-sort>${hidden("q", q)}${hidden("lang", language === "de" && language)}${hidden("category", category)}${hidden("symbol", symbol)}${hidden("portfolio", portfolio && "1")}<label for="journal-order">${t("Sort")}</label><select name="sort" id="journal-order">${sortOptions.map(([v, label]) => `<option value="${v}" ${sort === v ? "selected" : ""}>${label}</option>`).join("")}</select><button type="submit">${t("Apply")}</button></form>`;
+  const summary = `${total} ${t(total === 1 ? "article" : "articles")}${category ? " · " + esc(journalTopics[category] || category) : ""}${sort !== "relevance" ? " · " + esc(sortOptions.find(([value]) => value === sort)?.[1] || sort) : ""}${q ? ` ${language === "de" ? "für" : "for"} “${esc(q)}”` : ""}${symbol ? ` · ${esc(symbol)}` : ""}${portfolio ? " · " + t("My holdings") : ""}`;
   const results = articles.length
     ? editionList(articles, authorName, {
         lead: !active && page === 1,
         signedIn,
+        language,
         returnTo:
-          workspace || active || page > 1
+          workspace || active || page > 1 || language === "de"
             ? archiveURL(filters, workspace)
             : undefined,
       })
     : active
-      ? `<div class="journal-no-matches"><h2>${portfolio && !signedIn ? "Sign in to browse your holdings" : "No matching articles"}</h2><p>${portfolio && !signedIn ? "Your portfolio filter is available in your workspace." : portfolio ? "Try browsing all editions or removing a search term. Holdings match the primary and related assets on each edition by ticker or ISIN." : "Try another company, ticker or keyword, or clear the filters."}</p><a href="${portfolio && !signedIn ? "/" + esc(archiveURL(filters, true)) : esc(archiveURL({}, workspace))}">${portfolio && !signedIn ? "Sign in to Reentry" : "Browse all articles"} ${icon("arrowRight")}</a></div>`
-      : editionList([]);
+      ? `<div class="journal-no-matches"><h2>${portfolio && !signedIn ? t("Sign in to browse your holdings") : t("No matching articles")}</h2><p>${portfolio && !signedIn ? t("Your portfolio filter is available in your workspace.") : portfolio ? t("Try browsing all editions or removing a search term. Holdings match the primary and related assets on each edition by ticker or ISIN.") : t("Try another company, ticker or keyword, or clear the filters.")}</p><a href="${portfolio && !signedIn ? "/" + esc(archiveURL(filters, true)) : esc(archiveURL({ lang: language }, workspace))}">${portfolio && !signedIn ? t("Sign in to Reentry") : t("Browse all articles")} ${icon("arrowRight")}</a></div>`
+      : editionList([], undefined, { language });
   const pagination =
     pages > 1
-      ? `<nav class="journal-pages" aria-label="Journal pages">${page > 1 ? `<a rel="prev" href="${href({ page: page - 1 })}">← Previous</a>` : ""}<span>Page ${page} of ${pages}</span>${page < pages ? `<a rel="next" href="${href({ page: page + 1 })}">Next →</a>` : ""}</nav>`
+      ? `<nav class="journal-pages" aria-label="${t("Journal pages")}">${page > 1 ? `<a rel="prev" href="${href({ page: page - 1 })}">← ${t("Previous")}</a>` : ""}<span>${t("Page")} ${page} ${t("of")} ${pages}</span>${page < pages ? `<a rel="next" href="${href({ page: page + 1 })}">${t("Next")} →</a>` : ""}</nav>`
       : "";
-  return `<div class="journal-library"><div class="journal-library-top">${workspace ? "" : '<header class="journal-cover"><h1>Reentry <em>Journal</em></h1></header>'}</div><section class="journal-filter-bar" aria-label="Find Journal articles">${search}<details class="journal-filter-options"><summary>Filters${[category, symbol, portfolio].filter(Boolean).length ? ` · ${[category, symbol, portfolio].filter(Boolean).length} active` : ""}</summary><div class="journal-filters">${categories}${portfolioLink}</div></details>${sorting}</section><div class="journal-results-bar"><p role="status">${summary}</p>${active ? `<a class="journal-clear" href="${esc(archiveURL({}, workspace))}">Clear filters</a>` : ""}</div><div id="journal-results">${results}</div>${pagination}</div>`;
+  return `<div class="journal-library" lang="${language}"><div class="journal-library-top">${workspace ? languageSwitch(language, (lang) => archiveURL({ ...filters, lang }, workspace)) : '<header class="journal-cover"><h1>Reentry <em>Journal</em></h1></header>'}</div><section class="journal-filter-bar" aria-label="${t("Find Journal articles")}">${search}<details class="journal-filter-options"><summary>${t("Filters")}${[category, symbol, portfolio].filter(Boolean).length ? ` · ${[category, symbol, portfolio].filter(Boolean).length} ${t("active")}` : ""}</summary><div class="journal-filters">${categories}${portfolioLink}</div></details>${sorting}</section><div class="journal-results-bar"><p role="status">${summary}</p>${active ? `<a class="journal-clear" href="${esc(archiveURL({ lang: language }, workspace))}">${t("Clear filters")}</a>` : ""}</div><div id="journal-results">${results}</div>${pagination}</div>`;
 }
 
 export function bindArchive(root, navigate) {

@@ -14,7 +14,11 @@ export function installArticleMedia(root = document) {
       media.type === "youtube"
     ) {
       const frame = document.createElement("iframe");
-      frame.title = media.title || "YouTube video";
+      frame.title =
+        media.title ||
+        (figure.closest("[lang]")?.lang === "de"
+          ? "YouTube-Video"
+          : "YouTube video");
       frame.src = `https://www.youtube-nocookie.com/embed/${media.videoId}?start=${media.start}&playsinline=1`;
       frame.allow =
         "accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen";

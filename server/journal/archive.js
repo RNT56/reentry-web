@@ -3,6 +3,12 @@ import {
   journalTopics,
   suggestedTopics,
 } from "../../src/domain/journal-topics.js";
+import {
+  articleTranslations,
+  journalLanguage,
+  localizeArticle,
+} from "./translations.js";
+import { journalTopicsFor } from "../../src/features/journal/language.js";
 import { articleAssets } from "./assets.js";
 import { fail, integer, symbol, text } from "../platform/util.js";
 
@@ -43,6 +49,7 @@ export function archiveFilters(query) {
     throw fail("Invalid portfolio filter.");
   return {
     q,
+    lang: journalLanguage(query.lang),
     category,
     sort,
     symbol: query.symbol ? symbol(query.symbol) : "",
@@ -100,26 +107,45 @@ export function createJournalArchive(db) {
   // Edition IDs are immutable. Re-read the live publication pointers on every request
   // so an unpublish or external Studio update takes effect immediately.
   const current = db.prepare(
-    "SELECT r.id,a.slug FROM articles a JOIN article_revisions r ON r.article_id=a.id AND r.revision=a.published_revision ORDER BY r.published_at DESC,a.slug",
+    `SELECT r.id, a.slug, (t.id IS NOT NULL) AS hasGerman
+     FROM articles a JOIN article_revisions r ON r.article_id = a.id AND r.revision = a.published_revision
+     LEFT JOIN journal_edition_translations t ON t.id = r.id
+     ORDER BY r.published_at DESC, a.slug`,
   );
   const edition = db.prepare("SELECT * FROM article_revisions WHERE id=?");
   const docs = new Map();
-  function entries() {
+  function entries(language = "en") {
+    const topicNames = journalTopicsFor(language);
     const rows = current.all();
     const visible = new Set(rows.map((r) => r.id));
-    for (const id of docs.keys()) if (!visible.has(id)) docs.delete(id);
-    return rows.map(({ id, slug }) => {
-      if (!docs.has(id)) {
-        const r = edition.get(id),
-          formatted = formatArticle(r.body),
-          assets = articleAssets(db, id, r.symbol, true);
+    for (const [key, doc] of docs) if (!visible.has(doc.id)) docs.delete(key);
+    return rows
+      .filter(({ hasGerman }) => language !== "de" || hasGerman)
+      .map(({ id, slug, hasGerman }) => {
+        const key = id + ":" + language;
+        const cached = docs.get(key);
+        if (cached?.hasGerman === hasGerman) return cached;
+        const original = edition.get(id);
+        const r = localizeArticle(
+          {
+            ...original,
+            sources: JSON.parse(original.sources),
+            scenario: { branches: JSON.parse(original.branches) },
+          },
+          hasGerman ? articleTranslations(db, id, true) : {},
+          language,
+        );
+        const formatted = formatArticle(r.body, { language });
+        const assets = articleAssets(db, id, r.symbol, true);
         const manual = topicsFor(db, id, true);
         const categories = manual.length
           ? manual
           : suggestedTopics({
-              symbol: r.symbol,
-              title: r.title,
-              sections: formatted.sections,
+              ...original,
+              sections:
+                language === "en"
+                  ? formatted.sections
+                  : formatArticle(original.body).sections,
             });
         const card = {
           slug,
@@ -127,6 +153,8 @@ export function createJournalArchive(db) {
           assets,
           categories,
           title: r.title,
+          language: r.language,
+          availableLanguages: r.availableLanguages,
           author: r.author,
           excerpt: formatted.excerpt,
           minutes: formatted.minutes,
@@ -140,26 +168,24 @@ export function createJournalArchive(db) {
           [18, assets.map((a) => a.symbol).join(" ")],
           [12, r.title],
           [9, assets.map((a) => a.name).join(" ")],
-          [6, categories.map((k) => journalTopics[k]).join(" ")],
+          [6, categories.map((k) => topicNames[k]).join(" ")],
           [5, formatted.sections.map((s) => s.text).join(" ")],
           [2, formatted.plainText],
           [
             1,
             r.author +
               " " +
-              JSON.parse(r.sources)
-                .map((s) => s.title)
-                .join(" ") +
+              r.sources.map((s) => s.title).join(" ") +
               " " +
-              JSON.parse(r.branches)
+              r.scenario.branches
                 .map((b) => b.title + " " + b.condition)
                 .join(" "),
           ],
         ].map(([w, s]) => [w, field(s)]);
-        docs.set(id, { card, fields, paragraphs });
-      }
-      return docs.get(id);
-    });
+        const doc = { id, hasGerman, card, fields, paragraphs };
+        docs.set(key, doc);
+        return doc;
+      });
   }
   return {
     search(filters, { holdings, pageSize = 12 } = {}) {
@@ -167,7 +193,7 @@ export function createJournalArchive(db) {
       const facets = {},
         matches = [];
       let countBeforeCategory = 0;
-      for (const doc of entries()) {
+      for (const doc of entries(filters.lang)) {
         const { card } = doc;
         if (
           filters.symbol &&
@@ -221,7 +247,7 @@ export function createJournalArchive(db) {
     },
     related(article) {
       const symbols = new Set(article.assets.map((a) => a.symbol));
-      return entries()
+      return entries(article.language)
         .filter(({ card }) => card.slug !== article.slug)
         .map(({ card }) => ({
           card,

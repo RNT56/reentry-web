@@ -1,5 +1,7 @@
+import { journalText } from "./language.js";
 // The server renders complete, visible text. Animation never determines visibility.
 export function installReadingMotion(doc = document, win = window) {
+  const t = (value) => journalText(doc.documentElement.lang, value);
   const media = win.matchMedia("(prefers-reduced-motion: reduce)");
   const control = doc.querySelector("[data-reading-motion]");
   let preference = "system";
@@ -14,10 +16,10 @@ export function installReadingMotion(doc = document, win = window) {
     doc.documentElement.dataset.readingMotion = quiet ? "reduce" : "full";
     if (control) {
       control.setAttribute("aria-pressed", String(quiet));
-      control.textContent = quiet ? "Reduced motion" : "Reduce motion";
+      control.textContent = quiet ? t("Reduced motion") : t("Reduce motion");
       control.title = media.matches
-        ? "Reduced motion follows your device preference"
-        : "Toggle reading animations";
+        ? t("Reduced motion follows your device preference")
+        : t("Toggle reading animations");
       control.disabled = media.matches;
     }
   }

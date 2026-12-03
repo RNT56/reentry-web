@@ -10,9 +10,15 @@ let installed = false;
 
 export function themePicker(
   theme = globalThis.document?.documentElement.dataset.theme,
+  language = "en",
 ) {
   const current = normalizeTheme(theme);
-  return `<label class="theme-picker"><span class="theme-picker-label">Appearance</span><select data-theme-picker data-native aria-label="Appearance">${themes.map((value) => `<option value="${value}"${value === current ? " selected" : ""}>${value[0].toUpperCase() + value.slice(1)}</option>`).join("")}</select></label>`;
+  const label = language === "de" ? "Darstellung" : "Appearance";
+  const names =
+    language === "de"
+      ? { dark: "Dunkel", light: "Hell", paper: "Papier" }
+      : { dark: "Dark", light: "Light", paper: "Paper" };
+  return `<label class="theme-picker"><span class="theme-picker-label">${label}</span><select data-theme-picker data-native aria-label="${label}">${themes.map((value) => `<option value="${value}"${value === current ? " selected" : ""}>${names[value]}</option>`).join("")}</select></label>`;
 }
 
 export function setTheme(value, { persist = true } = {}) {

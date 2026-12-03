@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { setAnimatedText, revealChart } from "../src/shared/motion.js";
+import {
+  setAnimatedText,
+  revealChart,
+  moveNavigationSelection,
+} from "../src/shared/motion.js";
 function field(value = "1,00 €") {
   const calls = [];
   const element = {
@@ -54,4 +58,14 @@ test("reduced motion keeps financial text current and suppresses chart reveal", 
     if (previous) globalThis.matchMedia = previous;
     else delete globalThis.matchMedia;
   }
+});
+test("navigation acknowledges its destination without stretching or moving the selection", () => {
+  const { element, calls } = field();
+  element.getBoundingClientRect = () => ({ left: 220, top: 20, width: 120 });
+  moveNavigationSelection({ left: 10, top: 20, width: 60 }, element);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0].frames, [{ opacity: 0.72 }, { opacity: 1 }]);
+  assert.equal(calls[0].options.fill, undefined);
+  moveNavigationSelection({ left: 10, top: 500, width: 60 }, element);
+  assert.equal(calls.length, 1, "layout changes skip navigation effects");
 });

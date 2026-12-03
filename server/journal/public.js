@@ -1,3 +1,10 @@
+import {
+  journalLanguage,
+  journalText,
+  journalTopicsFor,
+  languageSwitch,
+} from "../../src/features/journal/language.js";
+import { editionPath } from "../../src/features/journal/edition-list.js";
 import { themePicker } from "../../src/shared/theme.js";
 import {
   archiveView,
@@ -6,7 +13,6 @@ import {
   assetReadingLinks,
   relatedReading,
 } from "../../src/features/journal/archive-view.js";
-import { journalTopics } from "../../src/domain/journal-topics.js";
 import { journalMetadata, journalDescription } from "./discovery.js";
 import {
   formatArticle,
@@ -18,7 +24,7 @@ import { icon } from "../../src/shared/icons.js";
 import { esc } from "../../src/shared/format.js";
 import {
   assetMarks,
-  editionDate as date,
+  editionDate,
 } from "../../src/features/journal/edition-list.js";
 const external = (url) => {
   try {
@@ -49,18 +55,38 @@ export function publicDocument({
   signedIn = false,
   related = [],
   returnTo,
+  language: selectedLanguage,
+  readingError,
+  preserveLanguagePreference = false,
 }) {
-  const backTo = journalReturnURL(returnTo);
+  const language = journalLanguage(
+    article?.language || selectedLanguage || archive?.filters?.lang,
+  );
+  const t = (value) => journalText(language, value);
+  const journalTopics = journalTopicsFor(language);
+  const date = (value) => editionDate(value, language);
+  const backTo = returnTo
+    ? journalReturnURL(returnTo, language)
+    : archiveURL({ lang: language });
   const category = archive?.filters?.category;
-  const title = article
-    ? `${article.title} · Reentry Journal`
-    : `${category ? journalTopics[category] + " · Reentry Journal" : "Reentry Journal · Investment research by " + authorName}${page > 1 ? " · Page " + page : ""}`;
+  const title = readingError
+    ? `${t(readingError.title)} · Reentry Journal`
+    : article
+      ? `${article.title} · Reentry Journal`
+      : `${category ? journalTopics[category] + " · Reentry Journal" : "Reentry Journal · " + (language === "de" ? "Investmentanalysen von " : "Investment research by ") + authorName}${page > 1 ? " · " + t("Page") + " " + page : ""}`;
   let content;
   let description = category
-    ? `Explore ${journalTopics[category].toLowerCase()} research in Reentry Journal, including the companies, valuation assumptions and sources behind each edition.`
-    : journalDescription;
-  if (article) {
-    const formatted = formatArticle(article.body);
+    ? language === "de"
+      ? `Analysen zum Thema ${journalTopics[category]} im Reentry Journal mit Unternehmen, Bewertungsannahmen und Quellen zu jeder Ausgabe.`
+      : `Explore ${journalTopics[category].toLowerCase()} research in Reentry Journal, including the companies, valuation assumptions and sources behind each edition.`
+    : language === "de"
+      ? "Unabhängige Investmentanalysen mit nachvollziehbaren Szenarien, Bewertungsannahmen und Quellen."
+      : journalDescription;
+  if (readingError) {
+    description = t(readingError.message);
+    content = `<section class="journal-no-matches" role="alert"><h1>${t(readingError.title)}</h1><p>${t(readingError.message)}</p>${readingError.englishURL ? `<p><a href="${esc(readingError.englishURL)}">${t("Read this edition in English")} ${icon("arrowRight")}</a></p>` : ""}<a href="${esc(archiveURL({ lang: language }))}">${t("Back to the journal")} ${icon("arrowRight")}</a></section>`;
+  } else if (article) {
+    const formatted = formatArticle(article.body, { language });
     description = formatted.excerpt || description;
     const sections = formatted.sections.map((s) => ({ ...s, label: s.text }));
     const passageAnchors = new Map(
@@ -78,25 +104,28 @@ export function publicDocument({
             article: article.slug,
             edition: article.revision,
             branch: b.eventKey,
+            lang: language === "de" ? language : undefined,
           }),
       );
     const branch = (b, i) =>
-      `<section class="journal-scenario" data-state="${esc(b.status.status)}" id="scenario-${i + 1}"><div class="journal-scenario-top"><span>${String(i + 1).padStart(2, "0")}</span><span class="state-${esc(b.status.status)}">${esc(stateLabels[b.status.status])}</span></div><h3>${esc(b.title)}</h3><div class="journal-scenario-range">${Number(b.low).toLocaleString("en-GB")}<span>–</span>${Number(b.high).toLocaleString("en-GB")}<small>${esc(b.currency)}</small></div><p>${esc(b.condition)}</p><div class="journal-scenario-horizon">${b.horizonDays}d</div>${b.passage && passageId(b.passage) ? `<a class="journal-passage-link" href="#${passageId(b.passage)}"><blockquote>${esc(b.passage)}</blockquote><span>${icon("arrowUpLeft")} Passage</span></a>` : ""}<details><summary>Evidence</summary><div class="journal-invalidation"><span>Invalidation</span><p>${esc(b.invalidation)}</p></div>${
+      `<section class="journal-scenario" data-state="${esc(b.status.status)}" id="scenario-${i + 1}"><div class="journal-scenario-top"><span>${String(i + 1).padStart(2, "0")}</span><span class="state-${esc(b.status.status)}">${esc(t(stateLabels[b.status.status]))}</span></div><h3>${esc(b.title)}</h3><div class="journal-scenario-range">${Number(b.low).toLocaleString(language === "de" ? "de-DE" : "en-GB")}<span>–</span>${Number(b.high).toLocaleString(language === "de" ? "de-DE" : "en-GB")}<small>${esc(b.currency)}</small></div><p>${esc(b.condition)}</p><div class="journal-scenario-horizon">${b.horizonDays}d</div>${b.passage && passageId(b.passage) ? `<a class="journal-passage-link" href="#${passageId(b.passage)}"><blockquote>${esc(b.passage)}</blockquote><span>${icon("arrowUpLeft")} ${t("Passage")}</span></a>` : ""}<details><summary>${t("Evidence")}</summary><div class="journal-invalidation"><span>${t("Invalidation")}</span><p>${esc(b.invalidation)}</p></div>${
         article.scenario.observations
           .filter((o) => b.status.evidence.includes(o.id))
           .map(
             (o) =>
-              `<a class="journal-evidence" href="${external(o.url)}" rel="noopener noreferrer" target="_blank"><span>${esc(o.source)}</span><time>${date(o.occurredAt)}</time><b>${o.kind === "price" ? esc(o.value) + " " + esc(o.currency) : "Verified event"} ${icon("arrow")}</b></a>`,
+              `<a class="journal-evidence" href="${external(o.url)}" rel="noopener noreferrer" target="_blank"><span>${esc(o.source)}</span><time>${date(o.occurredAt)}</time><b>${o.kind === "price" ? esc(o.value) + " " + esc(o.currency) : t("Verified event")} ${icon("arrow")}</b></a>`,
           )
           .join("") ||
-        '<span class="journal-evidence-empty">0 observations</span>'
-      }</details>${preview ? "" : `<a class="journal-private-link" href="${privateLink(b)}">Create private copy ${icon("arrowRight")}</a>`}</section>`;
+        `<span class="journal-evidence-empty">${t("0 observations")}</span>`
+      }</details>${preview ? "" : `<a class="journal-private-link" href="${privateLink(b)}">${t("Create private copy")} ${icon("arrowRight")}</a>`}</section>`;
     const contents =
       sections.map((s) => `<a href="#${s.id}">${esc(s.label)}</a>`).join("") +
       (article.scenario.branches.length
-        ? '<a href="#scenario-map">Scenario map</a>'
+        ? `<a href="#scenario-map">${t("Scenario map")}</a>`
         : "") +
-      (article.sources.length ? '<a href="#article-sources">Sources</a>' : "");
+      (article.sources.length
+        ? `<a href="#article-sources">${t("Sources")}</a>`
+        : "");
     const blockStarts = formatted.blocks.map((block) =>
       formatted.html.lastIndexOf(
         "<",
@@ -117,20 +146,35 @@ export function publicDocument({
         if (!claims.length) return content;
         return (
           content +
-          `<nav class="passage-conditions" aria-label="Mapped claim provenance"><span class="claim-byline">${esc(article.author)} · ${preview ? "Private draft" : "Edition " + article.revision} · ${date(article.publishedAt)}</span>${claims.map(({ item, branchIndex }) => `<div class="claim-condition"><a href="#scenario-${branchIndex + 1}"><span>Mapped condition</span>${esc(item.title)}</a>${preview ? "" : `<a class="claim-private" href="${privateLink(item)}">Create private copy ${icon("arrowRight")}</a>`}</div>`).join("")}${article.sources.length ? `<details class="claim-sources"><summary>Edition source links · ${article.sources.length}</summary>${article.sources.map((source) => `<a href="${external(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.title)} ${icon("arrowUpRight")}</a>`).join("")}</details>` : ""}</nav>`
+          `<nav class="passage-conditions" aria-label="${t("Mapped claim provenance")}"><span class="claim-byline">${esc(article.author)} · ${preview ? t("Private draft") : t("Edition") + " " + article.revision} · ${date(article.publishedAt)}</span>${claims.map(({ item, branchIndex }) => `<div class="claim-condition"><a href="#scenario-${branchIndex + 1}"><span>${t("Mapped condition")}</span>${esc(item.title)}</a>${preview ? "" : `<a class="claim-private" href="${privateLink(item)}">${t("Create private copy")} ${icon("arrowRight")}</a>`}</div>`).join("")}${article.sources.length ? `<details class="claim-sources"><summary>${t("Edition source links")} · ${article.sources.length}</summary>${article.sources.map((source) => `<a href="${external(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.title)} ${icon("arrowUpRight")}</a>`).join("")}</details>` : ""}</nav>`
         );
       })
       .join("");
     const categoryLinks = article.categories?.length
-      ? `<nav aria-label="Article categories" class="journal-story-topics">${article.categories.map((k) => `<a href="${esc(archiveURL({ category: k }))}">${esc(journalTopics[k])}</a>`).join("")}</nav>`
+      ? `<nav aria-label="${t("Article categories")}" class="journal-story-topics">${article.categories.map((k) => `<a href="${esc(archiveURL({ category: k, lang: language }))}">${esc(journalTopics[k])}</a>`).join("")}</nav>`
       : "";
 
-    content = `<div class="journal-reading-tools" role="group" aria-label="Reading controls"><a class="journal-back" data-back-to-journal href="${esc(backTo)}">${icon("arrowLeft")} Journal</a><span class="journal-reading-title" data-reading-title aria-hidden="true">${esc(article.title)}</span><div><button type="button" data-reading-focus aria-pressed="false" aria-label="Enable focused reading">Focus</button>${preview ? "" : `<button type="button" data-reading-share aria-label="Share article">Share ${icon("arrow")}</button>`}<button type="button" data-reading-motion aria-pressed="false" title="Reduce reading animations">Reduce motion</button></div></div><article class="journal-story"><header class="journal-story-head"><div class="journal-story-meta">${assetMarks(article)}<span>${!preview && article.author === authorName ? `<a href="/journal/about">${esc(article.author)}</a>` : esc(article.author)}</span><time datetime="${new Date(article.publishedAt).toISOString()}">${date(article.publishedAt)}</time><span>${minutes} min</span></div>${categoryLinks}<h1>${esc(article.title)}</h1>${signedIn && !preview ? assetReadingLinks(article) : ""}<div class="journal-story-rule"><span>${preview ? "Private draft preview" : "Edition " + article.revision}</span><span>${article.scenario.branches.length ? `${article.scenario.branches.length} scenario${article.scenario.branches.length === 1 ? "" : "s"}` : ""}</span></div></header><div class="journal-reading-layout"><nav class="journal-reading-rail" aria-label="Article sections">${contents}</nav>${contents ? `<details class="journal-mobile-contents"><summary>On this page ${icon("chevron")}</summary><nav aria-label="Jump to a section">${contents}</nav></details>` : ""}<div class="journal-prose" data-motion-static id="article-prose" tabindex="-1">${prose}</div></div>${article.scenario.branches.length ? `<section class="journal-map" id="scenario-map"><div class="journal-section-heading"><h2>The scenario map</h2><span>${article.scenario.branches.length.toString().padStart(2, "0")}</span></div><div class="journal-scenarios">${article.scenario.branches.map(branch).join("")}</div></section>` : ""}${article.sources.length ? `<section class="journal-source-list" id="article-sources"><div class="journal-section-heading"><h2>Sources</h2><span>${article.sources.length.toString().padStart(2, "0")}</span></div>${article.sources.map((s, i) => `<a href="${external(s.url)}" target="_blank" rel="noopener noreferrer"><span>${String(i + 1).padStart(2, "0")}</span><b>${esc(s.title)}</b><span>${icon("arrow")}</span></a>`).join("")}</section>` : ""}${preview ? "" : `<nav class="journal-editions" aria-label="Published editions"><span>Editions</span>${article.editions.map((e) => `<a href="/journal/${esc(article.slug)}?v=${e.revision}&amp;from=${esc(encodeURIComponent(backTo.replace(/^\/#/, "#")))}" ${e.revision === article.revision ? 'aria-current="page"' : ""}>${String(e.revision).padStart(2, "0")}<time>${date(e.published_at)}</time></a>`).join("")}</nav>`}${preview ? "" : relatedReading(related, { returnTo: backTo === "/journal" ? undefined : backTo.replace(/^\/#/, "#") })}<a class="journal-return" href="${esc(backTo)}"><span>More from ${esc(authorName)}</span><b>Back to the journal ${icon("arrow")}</b></a></article>`;
+    const editionLinks = article.editions
+      .map((edition) => {
+        const available = edition.availableLanguages || ["en", "de"];
+        const selected = available.includes(language) ? language : "en";
+        let href = editionPath(
+          article.slug,
+          edition.revision,
+          backTo.replace(/^\/#/, "#"),
+          selected,
+        );
+        if (selected !== language)
+          href += (href.includes("?") ? "&" : "?") + "lang=" + selected;
+        return `<a href="${esc(href)}" hreflang="${selected}" ${edition.revision === article.revision ? 'aria-current="page"' : ""}>${String(edition.revision).padStart(2, "0")}<time>${date(edition.published_at)}</time>${selected !== language ? '<small lang="en">English</small>' : ""}</a>`;
+      })
+      .join("");
+    content = `<div class="journal-reading-tools" role="group" aria-label="${t("Reading controls")}"><a class="journal-back" data-back-to-journal href="${esc(backTo)}">${icon("arrowLeft")} Journal</a><span class="journal-reading-title" data-reading-title aria-hidden="true">${esc(article.title)}</span><div><button type="button" data-reading-focus aria-pressed="false" aria-label="${t("Enable focused reading")}">${t("Focus")}</button>${preview ? "" : `<button type="button" data-reading-share aria-label="${t("Share article")}">${t("Share")} ${icon("arrow")}</button>`}<button type="button" data-reading-motion aria-pressed="false" title="${t("Reduce reading animations")}">${t("Reduce motion")}</button></div></div><article class="journal-story"><header class="journal-story-head"><div class="journal-story-meta">${assetMarks(article, language)}<span>${!preview && article.author === authorName ? `<a href="/journal/about?lang=${language}">${esc(article.author)}</a>` : esc(article.author)}</span><time datetime="${new Date(article.publishedAt).toISOString()}">${date(article.publishedAt)}</time><span>${minutes} min</span></div>${categoryLinks}<h1>${esc(article.title)}</h1>${signedIn && !preview ? assetReadingLinks(article) : ""}<div class="journal-story-rule"><span>${preview ? t("Private draft preview") : t("Edition") + " " + article.revision}</span><span>${article.scenario.branches.length ? `${article.scenario.branches.length} ${t(article.scenario.branches.length === 1 ? "scenario" : "scenarios")}` : ""}</span></div></header><div class="journal-reading-layout"><nav class="journal-reading-rail" aria-label="${t("Article sections")}">${contents}</nav>${contents ? `<details class="journal-mobile-contents"><summary>${t("On this page")} ${icon("chevron")}</summary><nav aria-label="${t("Jump to a section")}">${contents}</nav></details>` : ""}<div class="journal-prose" data-motion-static id="article-prose" tabindex="-1">${prose}</div></div>${article.scenario.branches.length ? `<section class="journal-map" id="scenario-map"><div class="journal-section-heading"><h2>${t("The scenario map")}</h2><span>${article.scenario.branches.length.toString().padStart(2, "0")}</span></div><div class="journal-scenarios">${article.scenario.branches.map(branch).join("")}</div></section>` : ""}${article.sources.length ? `<section class="journal-source-list" id="article-sources"><div class="journal-section-heading"><h2>${t("Sources")}</h2><span>${article.sources.length.toString().padStart(2, "0")}</span></div>${article.sources.map((s, i) => `<a href="${external(s.url)}" target="_blank" rel="noopener noreferrer"><span>${String(i + 1).padStart(2, "0")}</span><b>${esc(s.title)}</b><span>${icon("arrow")}</span></a>`).join("")}</section>` : ""}${preview ? "" : `<nav class="journal-editions" aria-label="${t("Published editions")}"><span>${t("Editions")}</span>${editionLinks}</nav>`}${preview ? "" : relatedReading(related, { language, returnTo: backTo === "/journal" ? undefined : backTo.replace(/^\/#/, "#") })}<a class="journal-return" href="${esc(backTo)}"><span>${language === "de" ? "Mehr von" : "More from"} ${esc(authorName)}</span><b>${t("Back to the journal")} ${icon("arrow")}</b></a></article>`;
   } else {
     content = archiveView(
       archive || { articles, authorName, total: articles.length },
       { signedIn },
     );
   }
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark light">${preview ? '<meta name="robots" content="noindex,nofollow,noarchive">' : ""}<title>${esc(title)}</title><meta name="description" content="${esc(description)}">${origin && !preview ? journalMetadata({ origin, article, articles, authorName, title, description, filtered, category, page, archived: article?.currentRevision != null && article.currentRevision !== article.revision }) : ""}<link rel="icon" href="/favicon.svg?v=wave"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>${article ? '<link rel="preload" href="/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>' : ""}<link rel="preload" href="/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin><meta name="theme-color" content="#101212"><script src="/theme-init.js"></script><link rel="stylesheet" href="/style.css"><script type="module" src="${article ? "/journal.js" : "/journal-cover.js"}"></script></head><body class="journal-experience${preview ? " journal-preview" : ""}">${article ? '<a class="journal-skip" href="#article-prose">Skip to article</a>' : ""}${article ? '<div class="journal-progress" aria-hidden="true"></div>' : ""}<div class="shell journal-shell"><header class="journal-masthead"><a class="brand" href="/journal">${brandMark()}reentry<span> / ${esc(authorName)}</span></a><div class="journal-masthead-tools">${themePicker()}<a href="/">Workspace ${icon("arrow")}</a></div></header><main>${content}<footer class="journal-footer"><a href="/journal">${article ? esc(authorName) + " · Reentry" : "Independent conviction."}</a>${preview ? "" : '<a href="/journal/about">About the research</a><a href="/journal/feed.xml">RSS</a>'}<a href="#">${icon("arrowUp")} Top</a></footer></main></div>${article ? '<span class="sr-only" role="status" id="journal-announcement"></span>' : ""}</body></html>`;
+  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark light">${preview ? '<meta name="robots" content="noindex,nofollow,noarchive">' : ""}<title>${esc(title)}</title><meta name="description" content="${esc(description)}">${origin && !preview ? journalMetadata({ origin, language, article, articles, authorName, title, description, filtered, category, page, archived: article?.currentRevision != null && article.currentRevision !== article.revision }) : ""}<link rel="icon" href="/favicon.svg?v=wave"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>${article ? '<link rel="preload" href="/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>' : ""}<link rel="preload" href="/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin><meta name="theme-color" content="#101212"><script src="/theme-init.js"></script><link rel="stylesheet" href="/style.css"><script type="module" src="${article ? "/journal.js" : "/journal-cover.js"}"></script></head><body class="journal-experience${preview ? " journal-preview" : ""}"${preserveLanguagePreference ? " data-preserve-journal-language" : ""}>${article ? `<a class="journal-skip" href="#article-prose">${t("Skip to article")}</a>` : ""}${article ? '<div class="journal-progress" aria-hidden="true"></div>' : ""}<div class="shell journal-shell"><header class="journal-masthead"><a class="brand" href="${esc(archiveURL({ lang: language }))}">${brandMark()}reentry<span> / ${esc(authorName)}</span></a><div class="journal-masthead-tools">${preview ? "" : languageSwitch(language, (lang) => (article ? editionPath(article.slug, article.revision, returnTo, lang) : archiveURL({ ...archive?.filters, lang })), article?.availableLanguages)}${themePicker(undefined, language)}<a href="/">${t("Workspace")} ${icon("arrow")}</a></div></header><main>${content}<footer class="journal-footer"><a href="${esc(archiveURL({ lang: language }))}">${article ? esc(authorName) + " · Reentry" : t("Independent conviction.")}</a>${preview ? "" : `<a href="/journal/about?lang=${language}">${t("About the research")}</a><a href="/journal/feed.xml">RSS</a>`}<a href="#">${icon("arrowUp")} ${t("Top")}</a></footer></main></div>${article ? '<span class="sr-only" role="status" id="journal-announcement"></span>' : ""}</body></html>`;
 }

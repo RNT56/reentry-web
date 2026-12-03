@@ -1,5 +1,6 @@
 import { request } from "../../shared/http.js";
 import { assetRoute } from "../../app/router.js";
+import { preferredJournalLanguage } from "../journal/language.js";
 
 export const contextSections = Object.freeze({
   journal: "Journal",
@@ -7,11 +8,22 @@ export const contextSections = Object.freeze({
   scenarios: "Scenarios",
   capitol: "Capitol",
 });
-export function contextDestination(symbol, section, entry = "") {
-  if (section === "journal")
-    return entry
-      ? `/journal/${encodeURIComponent(entry)}`
-      : `/journal?symbol=${encodeURIComponent(symbol)}`;
+export function contextDestination(
+  symbol,
+  section,
+  entry = "",
+  language = preferredJournalLanguage(),
+) {
+  if (section === "journal") {
+    const query = new URLSearchParams();
+    if (!entry) query.set("symbol", symbol);
+    query.set("lang", language === "de" ? "de" : "en");
+    return (
+      "/journal" +
+      (entry ? "/" + encodeURIComponent(entry) : "") +
+      (query.size ? "?" + query : "")
+    );
+  }
   return assetRoute(section === "capitol" ? "politics" : "explore", symbol, {
     ...(section === "scenarios"
       ? { tab: "scenarios", ...(entry ? { scenario: entry } : {}) }
@@ -35,6 +47,7 @@ export function openContextReader(options) {
             options.asset.symbol,
             options.section,
             options.entry,
+            options.language || preferredJournalLanguage(),
           ),
         );
     });
@@ -52,7 +65,14 @@ export function createContextReader(symbol, { read = request } = {}) {
     generation = 0,
     destroyed = false;
   return {
-    async load({ section, entry = "", days = 90, offset = 0, version } = {}) {
+    async load({
+      section,
+      entry = "",
+      days = 90,
+      offset = 0,
+      version,
+      language = "en",
+    } = {}) {
       if (destroyed) return null;
       if (!Object.hasOwn(contextSections, section))
         throw Error("Unknown context section.");
@@ -80,6 +100,11 @@ export function createContextReader(symbol, { read = request } = {}) {
             : section === "research"
               ? "/api/research/jobs/"
               : "/api/scenarios/") + encodeURIComponent(entry);
+      if (section === "journal")
+        path +=
+          (path.includes("?") ? "&" : "?") +
+          "lang=" +
+          (language === "de" ? "de" : "en");
       try {
         const data = await read(path, "GET", undefined, options);
         if (destroyed || generation !== epoch) return null;

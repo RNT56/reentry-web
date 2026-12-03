@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { getSchema } from "@tiptap/core";
+import StarterKit from "@tiptap/starter-kit";
+import { ArticleMediaNode } from "../src/features/intelligence/media-node.js";
 import { randomUUID, randomBytes, createHash } from "node:crypto";
 import { putSource } from "../server/intelligence/sources.js";
 import { createApp } from "../server/app.js";
@@ -18,6 +21,11 @@ import {
 } from "../src/domain/article-format.js";
 
 const origin = "http://localhost:4173";
+test("an empty rich article starts with an editable paragraph instead of an empty media atom", () => {
+  const schema = getSchema([StarterKit, ArticleMediaNode]);
+  assert.equal(schema.nodes.doc.createAndFill().firstChild.type.name, "paragraph");
+  assert.equal(schema.nodes.articleMedia.hasRequiredAttrs(), true);
+});
 const body =
   "## The thesis\n\nThe **launch** could change demand.\n\nThis are a grammar example.";
 const proposal = {
@@ -253,6 +261,21 @@ test("formatted visible passages can be mapped, saved and published", async (t) 
     draft = (await f.call(f.url)).json();
   const response = await f.call(f.url, "PUT", {
     ...draft,
+    translations: {
+      de: {
+        title: "Eine These",
+        body: "Der Start könnte die Nachfrage verändern.",
+        branches: [
+          {
+            eventKey: "launch",
+            title: "Start",
+            condition: "Der Start wird bestätigt",
+            invalidation: "Der Start wird abgesagt",
+            passage: "Der Start könnte die Nachfrage verändern.",
+          },
+        ],
+      },
+    },
     branches: [
       {
         title: "Launch",
@@ -612,4 +635,162 @@ test("changed context requires a fresh preview before any new billable writing r
       .statusCode,
     200,
   );
+});
+
+test("German writing preserves language and accepts an unfinished translated title", () => {
+  const article = {
+    id: "bilingual-draft",
+    revision: 1,
+    title: "The launch thesis",
+    symbol: "INTC",
+    body: "The launch could change demand.",
+    sources: "[]",
+  };
+  const writing = writingRequest(
+    {
+      task: "paragraph",
+      language: "de",
+      title: "",
+      body: "Der Produktstart könnte die Nachfrage verändern.",
+      prompt: "Entwickle die zentrale These.",
+    },
+    article,
+  );
+  assert.equal(writing.language, "de");
+  assert.equal(writing.article.language, "de");
+  assert.equal(writing.article.title, "");
+  assert.equal(
+    writing.article.body,
+    "Der Produktstart könnte die Nachfrage verändern.",
+  );
+  assert.match(
+    makeWritingPrompt({ article: writing.article, writing }),
+    /German \(de\)/,
+  );
+  assert.match(
+    makeWritingPrompt({ article: writing.article, writing }),
+    /in German/,
+  );
+  assert.throws(
+    () => writingRequest({ task: "paragraph", language: "fr" }, article),
+    /English or German/,
+  );
+});
+
+test("German-first editing keeps the original title and complete German map before English exists", async () => {
+  const {
+    journalDraftInLanguage,
+    journalDraftLanguage,
+    journalDraftTitle,
+    updateJournalDraftLanguage,
+  } = await import("../src/domain/journal-draft.js");
+  const draft = {
+    id: "german-first",
+    title: "",
+    body: "",
+    branches: [],
+    sources: [],
+    translations: {
+      de: { title: "Eine neue These", body: "", branches: [], sources: [] },
+    },
+  };
+  assert.equal(journalDraftLanguage(draft), "de");
+  assert.equal(journalDraftTitle(draft), "Eine neue These");
+  const german = journalDraftInLanguage(draft, "de");
+  german.body = "Der Produktstart könnte die Nachfrage verändern.";
+  german.branches = [
+    {
+      eventKey: "launch",
+      title: "Produktstart",
+      condition: "Der Produktstart wird bestätigt",
+      invalidation: "Der Produktstart wird abgesagt",
+      passage: german.body,
+      low: 20,
+      high: 30,
+      currency: "USD",
+      horizonDays: 90,
+    },
+  ];
+  german.sources = [
+    { title: "Geschäftsbericht", url: "https://example.com/filing" },
+  ];
+  const saved = updateJournalDraftLanguage(draft, german, "de");
+  assert.equal(saved.title, "");
+  assert.equal(saved.body, "");
+  assert.deepEqual(saved.branches[0], {
+    ...german.branches[0],
+    title: "",
+    condition: "",
+    invalidation: "",
+    passage: "",
+  });
+  assert.equal(saved.sources[0].title, "");
+  assert.equal(saved.sources[0].url, german.sources[0].url);
+  assert.equal(saved.translations.de.branches[0].passage, german.body);
+  assert.deepEqual(
+    journalDraftInLanguage(saved, "de").branches,
+    german.branches,
+  );
+  assert.deepEqual(journalDraftInLanguage(saved, "de").sources, german.sources);
+});
+
+test("German source edits preserve existing English text and carry shared structural changes", async () => {
+  const { journalDraftInLanguage, updateJournalDraftLanguage } = await import(
+    "../src/domain/journal-draft.js"
+  );
+  const draft = {
+    title: "English thesis",
+    body: "English body",
+    branches: [
+      {
+        eventKey: "launch",
+        title: "Launch",
+        condition: "Launch confirmed",
+        invalidation: "Launch cancelled",
+        passage: "English body",
+        low: 20,
+        high: 30,
+        currency: "USD",
+        horizonDays: 90,
+      },
+    ],
+    sources: [{ title: "English filing", url: "https://example.com/filing" }],
+    translations: {
+      de: {
+        title: "Deutsche These",
+        body: "Deutscher Text",
+        branches: [
+          {
+            eventKey: "launch",
+            title: "Start",
+            condition: "Start bestätigt",
+            invalidation: "Start abgesagt",
+            passage: "Deutscher Text",
+          },
+        ],
+        sources: [{ title: "Bericht", url: "https://example.com/filing" }],
+      },
+    },
+  };
+  const german = journalDraftInLanguage(draft, "de");
+  german.title = "Überarbeitete deutsche These";
+  german.branches[0].low = 22;
+  german.branches[0].passage = "Überarbeiteter deutscher Text";
+  german.sources.push({
+    title: "Neue Mitteilung",
+    url: "https://example.com/new",
+  });
+  const saved = updateJournalDraftLanguage(draft, german, "de");
+  assert.equal(saved.title, draft.title);
+  assert.equal(saved.body, draft.body);
+  assert.equal(saved.branches[0].title, "Launch");
+  assert.equal(saved.branches[0].passage, "English body");
+  assert.equal(saved.branches[0].low, 22);
+  assert.equal(saved.sources[0].title, "English filing");
+  assert.equal(saved.sources[1].title, "");
+  assert.equal(saved.translations.de.sources[1].title, "Neue Mitteilung");
+  german.branches = [];
+  const removed = updateJournalDraftLanguage(saved, german, "de");
+  assert.deepEqual(removed.branches, []);
+  assert.deepEqual(removed.translations.de.branches, []);
 });

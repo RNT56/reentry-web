@@ -13,11 +13,13 @@ markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
   if (tokens[index].info.trim() !== "reentry-media")
     return renderFence(tokens, index, options, env, self);
   try {
-    const html = renderMedia(JSON.parse(tokens[index].content));
+    const html = renderMedia(JSON.parse(tokens[index].content), {
+      language: env.language,
+    });
     const id = tokens[index].attrGet("id");
     return id ? html.replace("<figure ", `<figure id="${escape(id)}" `) : html;
   } catch {
-    return '<p class="media-empty">Invalid media block</p>';
+    return `<p class="media-empty">${env.language === "de" ? "Ungültiger Medienblock" : "Invalid media block"}</p>`;
   }
 };
 export function articleMedia(body) {
@@ -52,13 +54,24 @@ markdown.validateLink = safeArticleLink;
 markdown.renderer.rules.image = (tokens, index) =>
   escape(tokens[index].content);
 markdown.renderer.rules.link_open = (tokens, index, options, env, self) => {
-  tokens[index].attrSet("rel", "noopener noreferrer");
-  if (/^https?:/.test(tokens[index].attrGet("href") || ""))
-    tokens[index].attrSet("target", "_blank");
+  const link = tokens[index];
+  const href = link.attrGet("href") || "";
+  link.attrSet("rel", "noopener noreferrer");
+  if (/^https?:/.test(href)) link.attrSet("target", "_blank");
+  if (env.language === "de" && /^\/journal(?:\/|\?|$)/.test(href)) {
+    const url = new URL(href, "https://journal.invalid");
+    if (
+      /^\/journal(?:\/|$)/.test(url.pathname) &&
+      !url.searchParams.has("lang")
+    ) {
+      url.searchParams.set("lang", "de");
+      link.attrSet("href", url.pathname + url.search + url.hash);
+    }
+  }
   return self.renderToken(tokens, index, options);
 };
 markdown.renderer.rules.table_open = (tokens, index, options, env, self) =>
-  `<div class="journal-table" role="region" aria-label="Article table" tabindex="0">${self.renderToken(tokens, index, options)}`;
+  `<div class="journal-table" role="region" aria-label="${env.language === "de" ? "Artikeltabelle" : "Article table"}" tabindex="0">${self.renderToken(tokens, index, options)}`;
 markdown.renderer.rules.table_close = () => "</table></div>\n";
 
 const inlineText = (tokens) =>
@@ -78,7 +91,7 @@ const normalized = (text) =>
     .replace(/\s+/g, " ")
     .trim();
 
-export function formatArticle(body = "") {
+export function formatArticle(body = "", { language = "en" } = {}) {
   const tokens = markdown.parse(String(body), {}),
     blocks = [],
     sections = [];
@@ -133,7 +146,7 @@ export function formatArticle(body = "") {
           .replace(/\s+\S*$/, "")
           .trimEnd() + "…";
   return {
-    html: markdown.renderer.render(tokens, markdown.options, {}),
+    html: markdown.renderer.render(tokens, markdown.options, { language }),
     excerpt,
     blocks,
     sections,

@@ -50,6 +50,7 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
     returnEstimate = null,
     chartTicker = null,
     returnMember = null,
+    renderedMember = null,
     appliedFilters = null,
     renderedOnce = false,
     data = null,
@@ -289,6 +290,13 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
       memory.view === "returns" && returnMember === data.member?.id
         ? result.querySelector(".political-returns")
         : null;
+    const retainMember = renderedMember && renderedMember === data.member?.id;
+    const retainedFocus = retainMember
+      ? result.querySelector(".politician-focus")
+      : null;
+    const retainedViews = retainMember
+      ? result.querySelector(".filer-views")
+      : null;
     const overviewOpen = result.querySelector(".capitol-overview")?.open;
     const railScroll = sameQuery
       ? result.querySelector(".politician-rail")?.scrollLeft || 0
@@ -348,6 +356,18 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
     ${asset ? powerView(data.power, asset.symbol, Number(memory.days)) : ""}
     <section class="disclosure-ledger"><header class="capitol-section-title"><h2>Disclosures <span>${count(s.count)}</span></h2><span><i class="buy">${count(s.buys)} buys</i> · <i class="sell">${count(s.sells)} sells</i></span></header><div class="disclosure-columns" aria-hidden="true"><span>Filer</span><span>Asset</span><span>Action</span><span>Reported value</span><span>Filed</span><span></span></div><button class="link" data-earlier ${firstOffset ? "" : "hidden"}>Previous disclosures</button><div data-trade-rows>${rows.map(tradeRow).join("") || `<div class="capitol-empty"><span>${icon("layers")}</span><h3>${data.coverage ? "No matching disclosures" : "The disclosure feed is unavailable"}</h3><button class="link" ${data.coverage ? "data-reset" : "data-retry"}>${data.coverage ? "Reset filters" : "Retry"} ${icon("arrow")}</button></div>`}</div><button class="disclosure-more link" data-more ${data.nextOffset === null ? "hidden" : ""}>Load more ${icon("plus")}</button></section>
     <details class="capitol-coverage"><summary data-tooltip="House Clerk, Senate eFD and Office of Government Ethics filings. Reported USD ranges and filing dates; archive coverage may be partial. Filing date can differ from first publication.">Sources & coverage ${icon("chevron")}</summary><div><p><a href="https://huggingface.co/datasets/austin-starks/congressional-stock-trades" target="_blank" rel="noopener noreferrer">NexusTrade · historical archive ${icon("arrow")}</a></p><p><a href="https://github.com/kadoa-org/congress-trading-monitor" target="_blank" rel="noopener noreferrer">Kadoa · Congress Trading Monitor ${icon("arrow")}</a></p>${data.coverage ? `<dl><div><dt>Available filing history</dt><dd>${date(data.coverage.from)} – ${date(data.coverage.through)}</dd></div><div><dt>Disclosed transactions</dt><dd>${count(data.coverage.rows)}</dd></div><div><dt>Last checked</dt><dd data-last-checked>${data.checkedAt ? new Date(data.checkedAt).toLocaleString() : "Not verified yet"}</dd></div><div><dt>Source published</dt><dd>${data.publishedAt ? new Date(data.publishedAt).toLocaleString() : "—"}</dd></div><div><dt>Automatic checks</dt><dd>Every 12 hours</dd></div></dl>` : ""}${(data.sources || []).map((source) => `<dl><div><dt>${esc(source.name)} · ${esc(source.status)}</dt><dd>Published ${source.publishedAt ? new Date(source.publishedAt).toLocaleString() : "—"}</dd></div><div><dt>Checked</dt><dd>${source.checkedAt ? new Date(source.checkedAt).toLocaleString() : "—"}</dd></div></dl>`).join("")}<p>Portraits: <a href="/people/credits.html" target="_blank" rel="noopener noreferrer">Sources & credits</a></p></div></details>`;
+    if (retainedFocus)
+      result.querySelector(".politician-focus").replaceWith(retainedFocus);
+    if (retainedViews) {
+      result.querySelector(".filer-views").replaceWith(retainedViews);
+      retainedViews.querySelectorAll("[data-filer-view]").forEach((button) => {
+        const selected =
+          button.dataset.filerView ===
+          (memory.view === "returns" ? "returns" : "records");
+        button.setAttribute("aria-current", selected ? "page" : "false");
+      });
+    }
+    renderedMember = data.member?.id || null;
     const ledger = result.querySelector(".disclosure-ledger");
     const views = result.querySelector(".filer-views");
     if (views) {
@@ -615,7 +635,16 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
         view: "returns",
       });
     } else if (b.dataset.filerView) {
-      subject({ view: b.dataset.filerView === "returns" ? "returns" : null });
+      const view = b.dataset.filerView === "returns" ? "returns" : null;
+      if ((memory.view || null) === view) {
+        b.focus({ preventScroll: true });
+        return;
+      }
+      if (chart?.canLeave?.() === false) return;
+      memory.view = view;
+      writeContext("politics", routeValues());
+      render({ sameQuery: true });
+      b.focus({ preventScroll: true });
     } else if (b.hasAttribute("data-clear-person")) {
       subject({ member: "" });
     } else if (b.dataset.ticker) {

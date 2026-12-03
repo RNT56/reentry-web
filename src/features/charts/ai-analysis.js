@@ -70,6 +70,7 @@ export function mountAIAnalysis(
 
   const body = root.querySelector("[data-aic-body]"),
     noticeNode = root.querySelector("[data-aic-notice]");
+  let renderedBody = "";
   if (bodyRoot) {
     bodyRoot.append(body, noticeNode);
     bodyRoot.hidden = true;
@@ -299,10 +300,15 @@ export function mountAIAnalysis(
     } else if (!loaded) content = "";
     if (listError)
       content = `<div class="aic-run-error"><p>${esc(listError)}</p><button class="link" data-aic-retry>Retry</button></div>`;
-    body.innerHTML =
+    const markup =
       (open || resultsOpen || !!active ? jobChoices : "") +
       preview +
       (r && !resultsOpen && !listError ? "" : content);
+    // Status polling must preserve focused controls and open native selects.
+    if (markup !== renderedBody) {
+      body.innerHTML = markup;
+      renderedBody = markup;
+    }
     body.classList.toggle("is-collapsed", !open && !resultsOpen && !active);
     syncBodyVisibility();
     if (pollCount >= 120 && active)
@@ -548,6 +554,7 @@ export function mountAIAnalysis(
       if (resultsOpen) revealDetails();
     } else if (button.hasAttribute("data-aic-settings")) onSettings();
     else if (button.dataset.aicRange) {
+      if (range === button.dataset.aicRange) return;
       range = button.dataset.aicRange;
       invalidateQuote();
       render();

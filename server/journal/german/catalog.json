@@ -1,0 +1,74 @@
+[
+  {
+    "slug": "amd-growth-has-to-survive-the-share-count-2026-11-15",
+    "revision": 3,
+    "sha256": "1d3e0fd3ebac4828bee93290aa4f3693d3edc949d689be719363d304c845bafd",
+    "file": "amd-v3.json"
+  },
+  {
+    "slug": "amd-growth-has-to-survive-the-share-count-2026-11-15",
+    "revision": 4,
+    "sha256": "3c57fabce182e0e3e03f3f041e141dacd6d660e744de32957713bd78a99e3d7f",
+    "file": "amd-v4.json"
+  },
+  {
+    "slug": "what-must-anthropic-earn-on-its-compute-commitments-6e36b9a8",
+    "revision": 2,
+    "sha256": "8dfbafaf73b0f7ef6041083e70fd9fc7b0d65a3f3efbdc59c7a7c5c157f0faf5",
+    "file": "ant-v2.json"
+  },
+  {
+    "slug": "what-happens-to-arm-s-royalties-when-it-sells-its-own-chips-7f9248ea",
+    "revision": 2,
+    "sha256": "241561ad7c77f678cdb71d27bbf17b7722ba24603501b5a9093a810a2bad56e8",
+    "file": "arm-v2.json"
+  },
+  {
+    "slug": "intel-a-recovery-has-to-reach-the-shareholder-2026-11-15",
+    "revision": 3,
+    "sha256": "c7135fd6139c5aef0d6ebda1120b01f0913b36fc7af83af850b114bc3d0b0831",
+    "file": "intc-v3.json"
+  },
+  {
+    "slug": "intel-a-recovery-has-to-reach-the-shareholder-2026-11-15",
+    "revision": 4,
+    "sha256": "116fce83de5467de0e9a669f57331b36a11c4904d78318b4e2b0c5785728bf3e",
+    "file": "intc-v4.json"
+  },
+  {
+    "slug": "when-does-microsoft-s-ai-buildout-start-paying-for-itself-ac1d6e48",
+    "revision": 2,
+    "sha256": "6e8b4a3a3de9c07dece291122668408a938069c2a007a8683279565021204701",
+    "file": "msft-v2.json"
+  },
+  {
+    "slug": "what-one-strategy-share-owns-after-the-preferred-holders-are-paid-e63f2c90",
+    "revision": 2,
+    "sha256": "f9423d40bb5914d0d6e70586b074e47b228a7795e0e64a80bbcb70593f1b5eb0",
+    "file": "mstr-v2.json"
+  },
+  {
+    "slug": "huang-is-back-what-does-the-export-control-inquiry-mean-for-nvidia-shareholders-6e3f0cf3",
+    "revision": 2,
+    "sha256": "c46f9a4138a78eabfb70be9fc6910e8f211caaeb2abcf8ffe7de09bf6f4e2639",
+    "file": "nvidia-export-v2.json"
+  },
+  {
+    "slug": "nvidia-the-platform-has-to-outlast-its-founder-2026-11-15",
+    "revision": 3,
+    "sha256": "88e3eccb2063c2da802fc8489834c373d43fde8e29a4356a20ae071ef3698e7f",
+    "file": "nvidia-earnings-v3.json"
+  },
+  {
+    "slug": "nvidia-the-platform-has-to-outlast-its-founder-2026-11-15",
+    "revision": 4,
+    "sha256": "604b82353ec6834e5572fbe285cb78f72a1c133deafa28beac927dbb04d1d557",
+    "file": "nvidia-earnings-v4.json"
+  },
+  {
+    "slug": "palantir-s-commercial-business-has-caught-up-can-earnings-catch-the-share-price-51bb6458",
+    "revision": 2,
+    "sha256": "7d1c680533abc80b02903fcb67960d3a7881a9160b181c9fd971e7434f3f7c17",
+    "file": "pltr-v2.json"
+  }
+]

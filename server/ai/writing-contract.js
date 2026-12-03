@@ -49,6 +49,9 @@ export function writingRequest(value, article) {
     throw fail("Choose a writing task.");
   // Validate without trimming: proposal application compares this exact snapshot
   // and selection offsets must still point into the author's unsaved text.
+  const language = value.language ?? "en";
+  if (!["en", "de"].includes(language))
+    throw fail("Choose English or German for the writing task.");
   const body = value.body ?? article.body;
   const selection = value.selection || "";
   text(body, 40000, 0);
@@ -85,6 +88,7 @@ export function writingRequest(value, article) {
     throw fail("Add some article text first.");
   return {
     task: value.task,
+    language,
     format,
     prompt,
     selection,
@@ -97,7 +101,8 @@ export function writingRequest(value, article) {
     article: {
       id: article.id,
       revision: article.revision,
-      title: text(value.title ?? article.title, 200),
+      language,
+      title: text(value.title ?? article.title, 200, 0),
       symbol: article.symbol,
       ...(article.assets ? { assets: article.assets } : {}),
       body,
@@ -110,6 +115,7 @@ export function writingRequest(value, article) {
 }
 export function makeWritingPrompt(input) {
   return `You are the author's writing assistant in Reentry Studio. Return only the supplied JSON schema.
+ARTICLE LANGUAGE: ${input.writing.language === "de" ? "German (de). Write the title, content, summary, explanations and proposed corrections in German. Preserve source URLs, proper names and exact draft quotes." : "English (en). Write the title, content, summary, explanations and proposed corrections in English. Preserve source URLs, proper names and exact draft quotes."}
 AUTHOR INSTRUCTIONS (editable by the author): ${JSON.stringify(input.writing.prompt)}
 RESPONSE FORMAT: ${(input.writing.format || writingPresets[input.writing.task]?.format) === "review" ? "Review: proposed corrections and advice in issues, with empty content and title." : "Text suggestion: proposed Markdown in content, with an optional title and issues for limitations."}
 VOICE: ${JSON.stringify(input.writing.style)}

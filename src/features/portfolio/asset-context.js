@@ -2,7 +2,12 @@ import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
 import { assetRoute } from "../../app/router.js";
-import { contextEntryFromURL, openContextReader } from "./context-reader.js";
+import { preferredJournalLanguage } from "../journal/language.js";
+import {
+  contextDestination,
+  contextEntryFromURL,
+  openContextReader,
+} from "./context-reader.js";
 
 const date = (value) =>
   value
@@ -20,6 +25,7 @@ const item = (href, title, meta) =>
 
 export function mountAssetContext(root, { symbol, name = symbol }) {
   const aborter = new AbortController();
+  const language = preferredJournalLanguage();
   let alive = true,
     drawer = null,
     context = null,
@@ -27,7 +33,7 @@ export function mountAssetContext(root, { symbol, name = symbol }) {
     contextError = false,
     capitolError = false;
   const hrefs = {
-    journal: `/journal?symbol=${encodeURIComponent(symbol)}`,
+    journal: contextDestination(symbol, "journal", "", language),
     research: assetRoute("explore", symbol),
     scenarios: assetRoute("explore", symbol, { tab: "scenarios" }),
     capitol: assetRoute("politics", symbol),
@@ -70,7 +76,7 @@ export function mountAssetContext(root, { symbol, name = symbol }) {
           .map((entry) => {
             if (key === "journal")
               return item(
-                `/journal/${encodeURIComponent(entry.slug)}`,
+                contextDestination(symbol, "journal", entry.slug, language),
                 entry.title,
                 `${entry.author} · ${date(entry.at)}`,
               );
@@ -114,7 +120,7 @@ export function mountAssetContext(root, { symbol, name = symbol }) {
     contextError = false;
     try {
       context = await request(
-        "/api/asset-context?" + new URLSearchParams({ symbol }),
+        "/api/asset-context?" + new URLSearchParams({ symbol, lang: language }),
         "GET",
         undefined,
         { signal: aborter.signal },

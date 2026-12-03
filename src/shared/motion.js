@@ -33,16 +33,11 @@ export function moveNavigationSelection(from, marker) {
   if (!from || !marker?.animate || reduced()) return;
   const to = marker.getBoundingClientRect();
   if (!to.width || !from.width || Math.abs(from.top - to.top) > 4) return;
-  const dx = from.left - to.left;
-  if (Math.abs(dx) < 1) return;
-  animate(
-    marker,
-    [
-      { transform: `translateX(${dx}px) scaleX(${from.width / to.width})` },
-      { transform: "none" },
-    ],
-    { duration: 190, easing: "cubic-bezier(.2,.72,.24,1)" },
-  );
+  if (Math.abs(from.left - to.left) < 1) return;
+  animate(marker, [{ opacity: 0.72 }, { opacity: 1 }], {
+    duration: 150,
+    easing: "ease-out",
+  });
 }
 
 function acknowledge(element) {

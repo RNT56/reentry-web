@@ -8,7 +8,7 @@ import { download } from "../intelligence/shared.js";
 import { mountChartFullscreen } from "../../shared/chart-fullscreen.js";
 import { esc } from "../../shared/format.js";
 import { modal, close, toast, icon } from "../../shared/ui.js";
-import { setAnimatedText, revealChart } from "../../shared/motion.js";
+import { setAnimatedText } from "../../shared/motion.js";
 import {
   fetchPriceHistory,
   loadChartHistory,
@@ -534,15 +534,19 @@ export function mountAnalysisChart(
       placeFullscreenSettings(active);
       updateChrome();
       cancelAnimationFrame(resizeFrame);
-      resizeFrame = requestAnimationFrame(() => {
-        if (live() && data && !busy) draw();
-      });
+      resizeFrame = 0;
+      root.style.setProperty(
+        "--ta-fs-toolbar-height",
+        root.querySelector(".ta-toolbar").offsetHeight + "px",
+      );
+      // Fullscreen changes the SVG's aspect ratio. Recalculate before paint.
+      if (live() && data) draw();
     },
   });
   function message(value = "") {
     if (live()) root.querySelector(".ta-message").textContent = value;
   }
-  function draw(reveal = false) {
+  function draw() {
     if (!data || !live()) return;
     const width = plot.clientWidth;
     const activeAI =
@@ -588,7 +592,6 @@ export function mountAnalysisChart(
         : data.points.length) +
       " bars";
     selectPoint(data.points.length - 1, false);
-    if (reveal) revealChart(plot.querySelector(".ta-price-line"));
     updateChrome();
     queueMicrotask(() => historyBrowser?.update());
   }
@@ -690,7 +693,7 @@ export function mountAnalysisChart(
       indicators = technicalIndicators(data.points);
       busy = false;
       if (!remote) remember();
-      draw(true);
+      draw();
       return true;
     } catch (e) {
       if (!live() || generation !== fetchGeneration) return false;
@@ -806,7 +809,7 @@ export function mountAnalysisChart(
       indicators = technicalIndicators(result.points);
       busy = false;
       mark();
-      draw(true);
+      draw();
     } catch (e) {
       if (!live() || generation !== fetchGeneration) return;
       state = previous;
@@ -1523,6 +1526,7 @@ export function mountAnalysisChart(
       !b.hasAttribute("data-ta-scale")
     )
       return;
+    if (b.dataset.taRange === state.range) return;
     const previous = clone(state),
       previousUndo = [...undo],
       previousRedo = [...redo];

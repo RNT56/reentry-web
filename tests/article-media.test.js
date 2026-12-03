@@ -76,6 +76,29 @@ test("visual blocks round-trip safely through Markdown and retain source values"
     /1\.23456789/,
   );
 });
+test("German articles localize chart controls and formats while retaining source data", () => {
+  const body = mediaMarkdown({
+    ...chart,
+    transform: "index",
+    basis: "calculated",
+  });
+  const english = formatArticle(body).html;
+  const german = formatArticle(body, { language: "de" }).html;
+  assert.match(german, /Erster Wert = 100/);
+  assert.match(german, /Daten · berechnet/);
+  assert.match(german, /CSV herunterladen/);
+  assert.match(german, /Jeder Wert ÷ erster verfügbarer Wert/);
+  assert.match(english, /First value = 100/);
+  assert.match(english, /Data · calculated/);
+  assert.deepEqual(articleMedia(body)[0].rows, chart.rows);
+  const statistics = renderMedia(
+    { ...chart, type: "statistics", rows: [["2026", 1234.5]] },
+    { language: "de" },
+  );
+  assert.match(statistics, /1\.234,5/);
+  assert.match(statistics, /Letzter verfügbarer Wert/);
+});
+
 test("CSV quoting, missing observations, index bases and deterministic statistics", () => {
   const data = parseData('"Period","Revenue, USD"\r\n"2025",100\r\n"2026",125');
   assert.equal(data.columns[1], "Revenue, USD");
@@ -492,7 +515,16 @@ test("publication freezes visual data and image references across edits and unpu
       fileId: im.id,
       alt: "Evidence illustration",
     });
-  const saved = await f.call(f.url, "PUT", { ...draft, body });
+  const saved = await f.call(f.url, "PUT", {
+    ...draft,
+    body,
+    translations: {
+      de: {
+        title: "Eine bildliche These",
+        body: "Die Abbildungen zeigen die Annahmen dieser These.",
+      },
+    },
+  });
   assert.equal(saved.statusCode, 200, saved.body);
   draft = (await f.call(f.url)).json();
   const pub = await f.call(f.url + "/publish", "POST", {

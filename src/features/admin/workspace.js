@@ -56,7 +56,7 @@ export function ownerException(d) {
 }
 export function mountAdmin(
   root,
-  { onStudio = () => {}, navigate = () => {} } = {},
+  { onStudio = () => {}, navigate = () => {}, ready = () => {} } = {},
 ) {
   let alive = true,
     timer,
@@ -76,6 +76,7 @@ export function mountAdmin(
       if (!alive || !root.isConnected) return;
       lastData = d;
       render(d);
+      ready();
       return true;
     } catch (e) {
       if (alive && lastData) {
@@ -85,6 +86,7 @@ export function mountAdmin(
       if (alive)
         root.innerHTML = `<div class="owner-error">${esc(e.message)}<button class="link" data-owner-retry>Retry ${icon("arrow")}</button></div>`;
       root.querySelector("[data-owner-retry]")?.addEventListener("click", load);
+      if (alive && root.isConnected) ready();
     }
   }
   function render(d) {

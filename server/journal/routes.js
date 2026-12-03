@@ -1,3 +1,4 @@
+import { translatedSources } from "../../src/domain/journal-translations.js";
 import {
   archiveFilters,
   createJournalArchive,
@@ -34,6 +35,21 @@ import { writingRequest } from "../ai/writing-contract.js";
 import { collectWritingContext } from "../ai/writing-context.js";
 import { registerMediaRoutes } from "./media-routes.js";
 import { validateArticleMedia, snapshotArticleMedia } from "./media-store.js";
+import {
+  journalLanguage,
+  articleTranslations,
+  saveTranslations,
+  validateTranslations,
+  requireGermanTranslation,
+  reconcileTranslations,
+  localizeArticle,
+  completeTranslation,
+  validateDraftBranches,
+  validateDraftSources,
+  requireDistinctArticleProse,
+} from "./translations.js";
+import { registerTranslationRoutes } from "./translation-jobs.js";
+import { requirePublicationLanguages } from "./publication-language.js";
 export function registerJournalRoutes(
   app,
   {
@@ -47,6 +63,22 @@ export function registerJournalRoutes(
     origin = "http://localhost:4173",
   },
 ) {
+  const languageFor = (req) =>
+    journalLanguage(
+      req.query?.lang ?? req.cookies?.["reentry-journal-language"],
+    );
+  function languageResponse(req, reply, remember = false) {
+    const language = languageFor(req);
+    reply.header("Vary", "Cookie").header("Content-Language", language);
+    if (remember && req.query?.lang !== undefined)
+      reply.setCookie?.("reentry-journal-language", language, {
+        path: "/",
+        sameSite: "lax",
+        maxAge: 31536000,
+        secure: origin.startsWith("https:"),
+      });
+    return language;
+  }
   const auth = { preHandler: app.requireUser };
   const author = {
     preHandler: async (req, reply) => {
@@ -63,6 +95,7 @@ export function registerJournalRoutes(
     if (!a) throw fail("Article not found.", 404);
     return a;
   }
+  registerTranslationRoutes(app, { db, engine, author, owned });
   registerMediaRoutes(app, {
     db,
     engine,
@@ -84,6 +117,7 @@ export function registerJournalRoutes(
     assets: articleAssets(db, a.id, a.symbol),
     title: a.title,
     body: a.body,
+    translations: articleTranslations(db, a.id),
     branches: JSON.parse(a.branches),
     sources: JSON.parse(a.sources),
     revision: a.revision,
@@ -120,7 +154,7 @@ export function registerJournalRoutes(
       )
       .header("Referrer-Policy", "same-origin");
   }
-  function published(slug, version) {
+  function published(slug, version, language = "en") {
     const a = db
       .prepare(
         "SELECT id,slug,published_revision FROM articles WHERE slug=? AND published_revision IS NOT NULL",
@@ -142,32 +176,50 @@ export function registerJournalRoutes(
       db.prepare("SELECT * FROM scenario_sets WHERE id=?").get(r.set_id),
     );
     // An explicit public projection. No account IDs, private job IDs, keys or prompts.
-    return {
-      slug: a.slug,
-      currentRevision: a.published_revision,
-      categories: editionTopics(r, topicsFor(db, r.id, true)),
-      symbol: r.symbol,
-      assets: articleAssets(db, r.id, r.symbol, true),
-      title: r.title,
-      body: r.body,
-      author: r.author,
-      revision: r.revision,
-      sources: JSON.parse(r.sources),
-      publishedAt: r.published_at,
-      scenario: {
-        symbol: raw.symbol,
-        title: raw.title,
-        branches: raw.branches,
-        createdAt: raw.createdAt,
-        lastCheck: raw.lastCheck,
-        observations: raw.observations,
+    return localizeArticle(
+      {
+        slug: a.slug,
+        currentRevision: a.published_revision,
+        categories: editionTopics(r, topicsFor(db, r.id, true)),
+        symbol: r.symbol,
+        assets: articleAssets(db, r.id, r.symbol, true),
+        title: r.title,
+        body: r.body,
+        author: r.author,
+        revision: r.revision,
+        sources: JSON.parse(r.sources),
+        publishedAt: r.published_at,
+        scenario: {
+          symbol: raw.symbol,
+          title: raw.title,
+          branches: raw.branches,
+          createdAt: raw.createdAt,
+          lastCheck: raw.lastCheck,
+          observations: raw.observations,
+        },
+        editions: db
+          .prepare(
+            "SELECT id,revision,published_at,branches,sources FROM article_revisions WHERE article_id=? ORDER BY revision",
+          )
+          .all(a.id)
+          .map(({ id, revision, published_at, branches, sources }) => ({
+            revision,
+            published_at,
+            availableLanguages: [
+              "en",
+              ...(completeTranslation(
+                articleTranslations(db, id, true).de,
+                JSON.parse(branches),
+                JSON.parse(sources),
+              )
+                ? ["de"]
+                : []),
+            ],
+          })),
       },
-      editions: db
-        .prepare(
-          "SELECT revision,published_at FROM article_revisions WHERE article_id=? ORDER BY revision",
-        )
-        .all(a.id),
-    };
+      articleTranslations(db, r.id, true),
+      language,
+    );
   }
   app.get("/api/journal", author, async (req) => ({
     articles: db
@@ -189,8 +241,15 @@ export function registerJournalRoutes(
           .get(user).n >= 1000
       )
         throw fail("Article limit reached.");
+      const translations = validateTranslations(b.translations ?? {});
+      const title = text(b.title ?? "", 200, 0);
+      const sourceLanguage = journalLanguage(b.lang);
+      const slugTitle =
+        sourceLanguage === "de"
+          ? translations.de?.title || title
+          : title || translations.de?.title;
       const slug =
-        text(b.title, 200)
+        (slugTitle || "draft")
           .toLowerCase()
           .replace(/[^a-z0-9]+/g, "-")
           .replace(/^-|-$/g, "")
@@ -198,20 +257,34 @@ export function registerJournalRoutes(
         "-" +
         a.slice(0, 8);
       const assets = validateArticleAssets(b.assets, b.symbol);
-      validateArticleMedia(db, user, b.body || "");
+      const branches = validateDraftBranches(b.branches ?? []);
+      const sources = validateDraftSources(b.sources ?? []);
+      const body = text(b.body || "", 40000, 0);
+      if (
+        branches.some(
+          (branch) =>
+            branch.passage && !articleContainsPassage(body, branch.passage),
+        )
+      )
+        throw fail("Each mapped passage must appear in the article.");
+      validateArticleMedia(db, user, body);
       db.prepare(
-        "INSERT INTO articles(id,user_id,slug,symbol,title,body,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)",
+        "INSERT INTO articles(id,user_id,slug,symbol,title,body,branches,sources,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
       ).run(
         a,
         user,
         slug,
         symbol(b.symbol),
-        text(b.title, 200),
-        text(b.body || "", 40000, 0),
+        title,
+        body,
+        JSON.stringify(branches),
+        JSON.stringify(sources),
         now,
         now,
       );
       saveArticleAssets(db, a, assets);
+      if (translations.de) validateArticleMedia(db, user, translations.de.body);
+      saveTranslations(db, a, translations);
       if (b.categories !== undefined)
         saveTopics(db, a, validateTopics(b.categories));
       return { id: a };
@@ -221,6 +294,7 @@ export function registerJournalRoutes(
   app.post("/api/journal/:id/preview", author, async (req) => {
     const a = owned(req),
       b = req.body || {};
+    const language = journalLanguage(b.lang);
     const body = text(b.body ?? a.body, 40000, 0);
     validateArticleMedia(db, req.auth.user_id, body);
     const warnings = [];
@@ -229,7 +303,9 @@ export function registerJournalRoutes(
       throw fail("Use at most twelve scenario branches.");
     const branches = rawBranches.flatMap((branch) => {
       try {
-        return validateBranches([branch]);
+        return language === "de"
+          ? validateDraftBranches([branch])
+          : validateBranches([branch]);
       } catch {
         warnings.push("An unfinished scenario was omitted from this preview.");
         return [];
@@ -249,7 +325,9 @@ export function registerJournalRoutes(
       throw fail("Use at most twenty source references.");
     const sources = rawSources.flatMap((source) => {
       try {
-        return validatePublicSources([source]);
+        return language === "de"
+          ? validateDraftSources([source])
+          : validatePublicSources([source]);
       } catch {
         warnings.push(
           "An unfinished source reference was omitted from this preview.",
@@ -257,9 +335,9 @@ export function registerJournalRoutes(
         return [];
       }
     });
-    const article = {
+    let article = {
       slug: a.slug,
-      title: text(b.title || a.title, 200),
+      title: text(b.title ?? a.title, 200, 0) || "Untitled draft",
       symbol: symbol(b.symbol || a.symbol),
       assets: validateArticleAssets(
         b.assets,
@@ -286,6 +364,59 @@ export function registerJournalRoutes(
         ? topicsFor(db, a.id)
         : validateTopics(b.categories),
     );
+    const translations =
+      b.translations === undefined
+        ? articleTranslations(db, a.id)
+        : validateTranslations(b.translations);
+    if (language === "de") {
+      const translated = translations.de || {
+        title: "",
+        body: "",
+        branches: [],
+        sources: [],
+      };
+      validateArticleMedia(db, req.auth.user_id, translated.body);
+      const branches = article.scenario.branches.flatMap((branch) => {
+        const item = translated.branches.find(
+          (item) => item.eventKey === branch.eventKey,
+        );
+        if (
+          !item?.title ||
+          !item.condition ||
+          !item.passage ||
+          !articleContainsPassage(translated.body, item.passage)
+        ) {
+          warnings.push(
+            "An unfinished German scenario was omitted from this preview.",
+          );
+          return [];
+        }
+        return [{ ...branch, ...item }];
+      });
+      const sourceTranslations = translatedSources(
+        article.sources,
+        translated.sources,
+      );
+      const sources = article.sources.flatMap((source, index) => {
+        const item = sourceTranslations[index];
+        if (!item?.title) {
+          warnings.push(
+            "An unfinished German source title was omitted from this preview.",
+          );
+          return [];
+        }
+        return [{ ...source, title: item.title }];
+      });
+      article = {
+        ...article,
+        title: translated.title || "Unbenannter Entwurf",
+        body: translated.body,
+        language,
+        availableLanguages: ["en", "de"],
+        sources,
+        scenario: { ...article.scenario, branches },
+      };
+    } else article = localizeArticle(article, translations, language);
     return {
       html: publicDocument({ article, authorName, preview: true }),
       warnings: [...new Set(warnings)],
@@ -402,9 +533,9 @@ export function registerJournalRoutes(
     transaction(db, () => {
       const a = owned(req),
         b = req.body || {},
-        branches = validateBranches(b.branches),
+        branches = validateDraftBranches(b.branches),
         body = text(b.body, 40000, 0),
-        sources = validatePublicSources(b.sources),
+        sources = validateDraftSources(b.sources),
         assets = validateArticleAssets(
           b.assets,
           b.symbol,
@@ -423,7 +554,7 @@ export function registerJournalRoutes(
         )
         .run(
           symbol(b.symbol),
-          text(b.title, 200),
+          text(b.title, 200, 0),
           body,
           JSON.stringify(branches),
           JSON.stringify(sources),
@@ -438,6 +569,16 @@ export function registerJournalRoutes(
           409,
         );
       saveArticleAssets(db, a.id, assets);
+      const translations = reconcileTranslations(
+        b.translations === undefined
+          ? articleTranslations(db, a.id)
+          : validateTranslations(b.translations),
+        branches,
+        sources,
+      );
+      if (translations.de)
+        validateArticleMedia(db, req.auth.user_id, translations.de.body);
+      saveTranslations(db, a.id, translations);
       if (b.categories !== undefined)
         saveTopics(db, a.id, validateTopics(b.categories));
       return draft(db.prepare("SELECT * FROM articles WHERE id=?").get(a.id));
@@ -465,9 +606,24 @@ export function registerJournalRoutes(
       const a = owned(req);
       if (req.body?.reviewed !== true || req.body?.revision !== a.revision)
         throw fail("Review and save the latest draft before publishing.", 409);
-      if (a.body.trim().length < 20)
-        throw fail("Add the article text before publishing.");
-      const branches = validateBranches(JSON.parse(a.branches));
+      if (!a.title.trim() || a.body.trim().length < 20)
+        throw fail(
+          "Complete the English title and article text before publishing.",
+        );
+      let branches;
+      try {
+        branches = validateBranches(JSON.parse(a.branches));
+        validatePublicSources(JSON.parse(a.sources));
+      } catch {
+        throw fail(
+          "Complete the English scenario titles, conditions and source titles before publishing.",
+        );
+      }
+      const translations = articleTranslations(db, a.id);
+      requireGermanTranslation(translations, branches, JSON.parse(a.sources));
+      requireDistinctArticleProse(a.body, translations.de.body);
+      requirePublicationLanguages(a.body, translations.de.body);
+      validateArticleMedia(db, req.auth.user_id, translations.de.body);
       if (
         branches.some(
           (b) => !b.passage || !articleContainsPassage(a.body, b.passage),
@@ -510,6 +666,13 @@ export function registerJournalRoutes(
         );
         saveArticleAssets(db, edition, articleAssets(db, a.id, a.symbol), true);
         snapshotArticleMedia(db, req.auth.user_id, edition, a.body);
+        snapshotArticleMedia(
+          db,
+          req.auth.user_id,
+          edition,
+          translations.de.body,
+        );
+        saveTranslations(db, edition, translations, true);
         saveTopics(db, edition, editionTopics(a, topicsFor(db, a.id)), true);
       }
       db.prepare("UPDATE articles SET published_revision=? WHERE id=?").run(
@@ -523,6 +686,51 @@ export function registerJournalRoutes(
       return { url: "/journal/" + a.slug };
     }),
   );
+  app.put(
+    "/api/journal/:id/editions/:revision/translations/de",
+    author,
+    async (req) =>
+      transaction(db, () => {
+        const a = owned(req);
+        const edition = db
+          .prepare(
+            "SELECT * FROM article_revisions WHERE article_id=? AND revision=?",
+          )
+          .get(a.id, integer(Number(req.params.revision), 1, 100000));
+        if (!edition) throw fail("Published edition not found.", 404);
+        const translations = validateTranslations({ de: req.body });
+        requireGermanTranslation(
+          translations,
+          JSON.parse(edition.branches),
+          JSON.parse(edition.sources),
+        );
+        validateArticleMedia(db, req.auth.user_id, translations.de.body);
+        const existing = articleTranslations(db, edition.id, true);
+        if (
+          existing.de &&
+          JSON.stringify(existing) !== JSON.stringify(translations)
+        )
+          throw fail(
+            "This edition already has a German translation. Publish a new edition to revise it.",
+            409,
+          );
+        if (!existing.de) {
+          saveTranslations(db, edition.id, translations, true);
+          snapshotArticleMedia(
+            db,
+            req.auth.user_id,
+            edition.id,
+            translations.de.body,
+          );
+          audit(db, req.auth.user_id, "article-translation-added", {
+            article: a.id,
+            revision: edition.revision,
+            language: "de",
+          });
+        }
+        return { ok: true };
+      }),
+  );
   app.delete("/api/journal/:id/publication", author, async (req) => {
     const a = owned(req);
     db.prepare("UPDATE articles SET published_revision=NULL WHERE id=?").run(
@@ -531,16 +739,26 @@ export function registerJournalRoutes(
     audit(db, req.auth.user_id, "article-unpublished", { article: a.id });
     return { ok: true };
   });
-  app.get("/api/public/journal", async (req) => browse(req.query, null, 100));
+  app.get("/api/public/journal", async (req, reply) => {
+    const lang = languageResponse(req, reply);
+    return browse({ ...req.query, lang }, null, 100);
+  });
   app.get("/api/journal-reader/archive", auth, async (req, reply) => {
     reply.header("Cache-Control", "private, no-store");
-    return browse(req.query, req.auth, 12);
+    return browse(
+      { ...req.query, lang: languageResponse(req, reply) },
+      req.auth,
+      12,
+    );
   });
-  app.get("/api/public/journal/:slug", async (req) =>
-    published(req.params.slug, req.query.v),
+  app.get("/api/public/journal/:slug", async (req, reply) =>
+    published(req.params.slug, req.query.v, languageResponse(req, reply)),
   );
   app.post("/api/public/journal/:slug/fork", auth, async (req) => {
-    const a = published(req.params.slug, req.body?.revision),
+    const language = journalLanguage(
+      req.body?.lang ?? req.cookies?.["reentry-journal-language"],
+    );
+    const a = published(req.params.slug, req.body?.revision, language),
       user = req.auth.user_id;
     let existing;
     if (req.body?.resume === true) {
@@ -549,9 +767,10 @@ export function registerJournalRoutes(
           `SELECT id,provenance FROM scenario_sets WHERE user_id=?
         AND json_extract(provenance,'$.kind')='public-fork'
         AND json_extract(provenance,'$.slug')=? AND json_extract(provenance,'$.revision')=?
+        AND COALESCE(json_extract(provenance,'$.language'),'en')=?
         ORDER BY created_at DESC LIMIT 1`,
         )
-        .get(user, a.slug, a.revision);
+        .get(user, a.slug, a.revision, language);
       if (existing && Array.isArray(JSON.parse(existing.provenance).passages))
         return { id: existing.id };
     }
@@ -569,6 +788,7 @@ export function registerJournalRoutes(
       slug: a.slug,
       revision: a.revision,
       author: a.author,
+      ...(language === "de" ? { language } : {}),
       sources: a.sources,
       passages: branches.map((branch) => ({
         key: branch.eventKey,
@@ -592,7 +812,11 @@ export function registerJournalRoutes(
   });
   app.get("/journal", async (req, reply) => {
     const user = await app.readSession?.(req);
-    const result = browse(req.query, user, 12);
+    const result = browse(
+      { ...req.query, lang: languageResponse(req, reply, true) },
+      user,
+      12,
+    );
     const { q, category, symbol, portfolio, sort, page } = result.filters;
     return readingResponse(reply, user, portfolio).send(
       publicDocument({
@@ -613,13 +837,58 @@ export function registerJournalRoutes(
     );
   });
   app.get("/journal/:slug", async (req, reply) => {
-    const article = published(req.params.slug, req.query.v);
+    const language = languageResponse(req, reply, true);
     const user = await app.readSession?.(req);
+    let article;
+    try {
+      article = published(req.params.slug, req.query.v, language);
+    } catch (error) {
+      if (error.statusCode !== 404) throw error;
+      let english;
+      if (language === "de") {
+        try {
+          english = published(req.params.slug, req.query.v, "en");
+        } catch (fallbackError) {
+          if (fallbackError.statusCode !== 404) throw fallbackError;
+        }
+      }
+      if (english && req.query.lang === undefined) article = english;
+      else {
+        const englishQuery = new URLSearchParams({ lang: "en" });
+        if (req.query.v !== undefined) englishQuery.set("v", req.query.v);
+        if (req.query.from !== undefined)
+          englishQuery.set("from", req.query.from);
+        return readingResponse(reply, user)
+          .code(404)
+          .send(
+            publicDocument({
+              authorName,
+              language,
+              readingError: {
+                title: english
+                  ? "German translation unavailable"
+                  : "Edition unavailable",
+                message: english
+                  ? "This edition is currently available in English."
+                  : "The requested edition could not be found.",
+                englishURL: english
+                  ? "/journal/" +
+                    encodeURIComponent(req.params.slug) +
+                    "?" +
+                    englishQuery
+                  : undefined,
+              },
+            }),
+          );
+      }
+    }
+    reply.header("Content-Language", article.language);
     return readingResponse(reply, user).send(
       publicDocument({
         article,
         authorName,
         origin,
+        preserveLanguagePreference: language !== article.language,
         signedIn: !!user,
         related: archive.related(article),
         returnTo: req.query.from,

@@ -223,3 +223,57 @@ test("Capitol distinguishes a refresh from a new filter without including naviga
   assert.equal(sameCapitolFilters(null, filters), false);
   assert.equal("returnTo" in snapshot, false);
 });
+
+test("journal drawer languages scope requests and full-page destinations", async () => {
+  const paths = [];
+  const reader = createContextReader("SAP.DE", {
+    read: async (path) => {
+      paths.push(path);
+      return { symbol: "SAP.DE", language: "de", items: [] };
+    },
+  });
+  await reader.load({ section: "journal", language: "de", offset: 20 });
+  await reader.load({
+    section: "journal",
+    entry: "sap-thesis",
+    language: "de",
+  });
+  assert.equal(
+    paths[0],
+    "/api/asset-context/journal?symbol=SAP.DE&offset=20&lang=de",
+  );
+  assert.equal(paths[1], "/api/public/journal/sap-thesis?lang=de");
+  assert.equal(
+    contextDestination("SAP.DE", "journal", "sap-thesis", "de"),
+    "/journal/sap-thesis?lang=de",
+  );
+  const rendered = journalEntry({
+    title: "Ertragskraft",
+    body: "Die operative Ertragskraft wächst langfristig.",
+    language: "de",
+    author: "RNT",
+    revision: 1,
+    publishedAt: 1,
+    sources: [{ title: "Geschäftsbericht", url: "https://example.org/report" }],
+    scenario: {
+      branches: [
+        {
+          title: "Wachstum",
+          condition: "Die Marge steigt.",
+          low: 10,
+          high: 20,
+          currency: "EUR",
+          horizonDays: 90,
+          invalidation: "Die Marge sinkt.",
+          status: { status: "triggered", evidence: [] },
+        },
+      ],
+      observations: [],
+    },
+  });
+  assert.match(rendered, /Alle Einträge/);
+  assert.match(rendered, /Szenariokarte/);
+  assert.match(rendered, /Bedingung bestätigt/);
+  assert.match(rendered, /Geschäftsbericht/);
+  assert.match(rendered, /Quellen/);
+});

@@ -332,7 +332,8 @@ export function priceDataset(history) {
     rows: points.map((p) => [date(p), p.price]),
     title: history.symbol + " closing prices",
     unit: history.currency,
-    asOf: "Retrieved " + new Date(history.retrievedAt).toISOString().slice(0, 10),
+    asOf:
+      "Retrieved " + new Date(history.retrievedAt).toISOString().slice(0, 10),
     basis: "reported",
     caption:
       cadence +
@@ -350,10 +351,47 @@ export function priceDataset(history) {
     ],
   };
 }
-const number = (value) =>
+const germanMedia = {
+  Unavailable: "Nicht verfügbar",
+  "Source data": "Quelldaten",
+  "No numeric values": "Keine Zahlenwerte",
+  "(indexed)": "(indexiert)",
+  "First value = 100": "Erster Wert = 100",
+  "Change from first value · %": "Veränderung seit dem ersten Wert · %",
+  "Data chart": "Diagramm",
+  "Invalid media block. Open Markdown to correct it.":
+    "Ungültiger Medienblock. Öffnen Sie Markdown, um ihn zu korrigieren.",
+  "Load the YouTube player": "YouTube-Player laden",
+  "Watch video": "Video ansehen",
+  Scenario: "Szenario",
+  Data: "Daten",
+  "Download CSV": "CSV herunterladen",
+  Source: "Quelle",
+  reported: "berichtet",
+  calculated: "berechnet",
+  scenario: "Szenario",
+  illustration: "Illustration",
+  "Latest available value per series.":
+    "Letzter verfügbarer Wert je Datenreihe.",
+  "Sum of available values in each series.":
+    "Summe der verfügbaren Werte jeder Datenreihe.",
+  "Arithmetic mean of available values in each series.":
+    "Arithmetischer Mittelwert der verfügbaren Werte jeder Datenreihe.",
+  "(Last − first) ÷ absolute first value × 100. A zero baseline is unavailable.":
+    "(Letzter − erster Wert) ÷ Betrag des ersten Werts × 100. Bei einem Ausgangswert von null nicht verfügbar.",
+  "Each value ÷ first available value × 100. A zero baseline is unavailable.":
+    "Jeder Wert ÷ erster verfügbarer Wert × 100. Bei einem Ausgangswert von null nicht verfügbar.",
+  "(Value − first) ÷ absolute first value × 100. A zero baseline is unavailable.":
+    "(Wert − erster Wert) ÷ Betrag des ersten Werts × 100. Bei einem Ausgangswert von null nicht verfügbar.",
+  "Original source values. Missing observations remain empty.":
+    "Ursprüngliche Quelldaten. Fehlende Beobachtungen bleiben leer.",
+};
+const mediaLabel = (language, value) =>
+  language === "de" ? germanMedia[value] || value : value;
+const number = (value, language = "en") =>
   value === null
-    ? "Unavailable"
-    : new Intl.NumberFormat("en-US", {
+    ? mediaLabel(language, "Unavailable")
+    : new Intl.NumberFormat(language === "de" ? "de-DE" : "en-US", {
         maximumFractionDigits: 2,
         notation: Math.abs(value) >= 1e7 ? "compact" : "standard",
       }).format(value);
@@ -366,15 +404,17 @@ const colors = [
   "var(--chart-blue, #99b7ff)",
   "var(--chart-gold, #e5d87e)",
 ];
-function table(m) {
-  return `<div class="journal-table" tabindex="0" role="region" aria-label="${escape(m.title || "Source data")}"><table><thead><tr>${m.columns.map((c) => `<th scope="col">${escape(c)}</th>`).join("")}</tr></thead><tbody>${m.rows.map((r) => `<tr>${r.map((c) => `<td>${c === null ? "—" : escape(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+function table(m, language) {
+  return `<div class="journal-table" tabindex="0" role="region" aria-label="${escape(m.title || mediaLabel(language, "Source data"))}"><table><thead><tr>${m.columns.map((c) => `<th scope="col">${escape(c)}</th>`).join("")}</tr></thead><tbody>${m.rows.map((r) => `<tr>${r.map((c) => `<td>${c === null ? "—" : escape(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
-function chart(m) {
+function chart(m, language) {
+  const t = (value) => mediaLabel(language, value);
   const rows = chartRows(m),
     values = rows
       .flatMap((r) => r.slice(1))
       .filter((v) => typeof v === "number");
-  if (!values.length) return '<p class="media-empty">No numeric values</p>';
+  if (!values.length)
+    return `<p class="media-empty">${t("No numeric values")}</p>`;
   const min = Math.min(0, ...values),
     max = Math.max(0, ...values),
     span = max - min || 1;
@@ -385,7 +425,7 @@ function chart(m) {
   let svg = ticks
     .map(
       (v) =>
-        `<path d="M64 ${y(v)}H800" class="media-grid"/><text x="54" y="${y(v) + 4}" text-anchor="end">${escape(number(v))}</text>`,
+        `<path d="M64 ${y(v)}H800" class="media-grid"/><text x="54" y="${y(v) + 4}" text-anchor="end">${escape(number(v, language))}</text>`,
     )
     .join("");
   const stride = Math.max(1, Math.ceil(rows.length / 5));
@@ -407,7 +447,7 @@ function chart(m) {
         return;
       }
       const hint = escape(
-        `${r[0]} · ${m.columns[c]}: ${number(v)} ${m.transform === "change" ? "%" : m.transform === "index" ? "(indexed)" : m.unit}`,
+        `${r[0]} · ${m.columns[c]}: ${number(v, language)} ${m.transform === "change" ? "%" : m.transform === "index" ? t("(indexed)") : m.unit}`,
       );
       if (m.chart === "bar") {
         const width = (step * 0.8) / (m.columns.length - 1),
@@ -430,7 +470,7 @@ function chart(m) {
     )
     .join(
       "",
-    )}<small>${escape(m.transform === "index" ? "First value = 100" : m.transform === "change" ? "Change from first value · %" : m.unit)}</small></div><svg class="media-chart" viewBox="0 0 840 340" role="group" aria-label="${escape(m.title || "Data chart")}">${svg}</svg>`;
+    )}<small>${escape(m.transform === "index" ? t("First value = 100") : m.transform === "change" ? t("Change from first value · %") : m.unit)}</small></div><svg class="media-chart" viewBox="0 0 840 340" role="group" aria-label="${escape(m.title || t("Data chart"))}">${svg}</svg>`;
 }
 export function mediaText(m) {
   return [
@@ -441,32 +481,33 @@ export function mediaText(m) {
     .filter(Boolean)
     .join("\n");
 }
-export function renderMedia(value, { editor = false } = {}) {
+export function renderMedia(value, { editor = false, language = "en" } = {}) {
+  const t = (value) => mediaLabel(language, value);
   let m;
   try {
     m = validateMedia(value);
   } catch {
-    return '<p class="media-empty">Invalid media block. Open Markdown to correct it.</p>';
+    return `<p class="media-empty">${t("Invalid media block. Open Markdown to correct it.")}</p>`;
   }
   let body;
   if (m.type === "image")
     body = `<img class="article-media-image" src="/journal-media/${m.fileId}" alt="${escape(m.alt)}" width="${m.pixelWidth}" height="${m.pixelHeight}" loading="lazy" decoding="async" style="object-fit:${m.fit};object-position:${m.focalX}% ${m.focalY}%;${m.ratio !== "original" ? "aspect-ratio:" + m.ratio.replace(":", "/") : ""}">`;
   else if (m.type === "youtube")
-    body = `<div class="media-video" data-youtube="${m.videoId}" data-start="${m.start}"><button type="button" class="media-video-play" data-play-youtube data-tooltip="Load the YouTube player${m.start ? " at " + m.start + " seconds" : ""}"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span><b>${escape(m.title || "Watch video")}</b></button><a href="https://www.youtube.com/watch?v=${m.videoId}&amp;t=${m.start}s" target="_blank" rel="noopener noreferrer">YouTube ${icon("arrow")}</a></div>`;
-  else if (m.type === "chart") body = chart(m);
-  else if (m.type === "table") body = table(m);
+    body = `<div class="media-video" data-youtube="${m.videoId}" data-start="${m.start}"><button type="button" class="media-video-play" data-play-youtube data-tooltip="${t("Load the YouTube player")}${m.start ? (language === "de" ? " bei " + m.start + " Sekunden" : " at " + m.start + " seconds") : ""}"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span><b>${escape(m.title || t("Watch video"))}</b></button><a href="https://www.youtube.com/watch?v=${m.videoId}&amp;t=${m.start}s" target="_blank" rel="noopener noreferrer">YouTube ${icon("arrow")}</a></div>`;
+  else if (m.type === "chart") body = chart(m, language);
+  else if (m.type === "table") body = table(m, language);
   else if (m.type === "statistics")
     body = `<div class="media-stat-values">${statisticValues(m)
       .map(
         (v) =>
-          `<div><span>${escape(v.label)}</span><strong>${escape(number(v.value))}<small>${escape(v.unit)}</small></strong></div>`,
+          `<div><span>${escape(v.label)}</span><strong>${escape(number(v.value, language))}<small>${escape(v.unit)}</small></strong></div>`,
       )
       .join("")}</div>`;
   else
     body = `<ol class="media-steps ${m.type === "timeline" ? "media-timeline" : ""}">${m.nodes.map((n, i) => `<li><span>${escape(n.tag || String(i + 1).padStart(2, "0"))}</span><b>${escape(n.label)}</b>${n.detail ? `<p>${escape(n.detail)}</p>` : ""}</li>`).join("")}</ol>`;
   const metadata = [
     m.basis === "scenario" && !["chart", "statistics"].includes(m.type)
-      ? "Scenario"
+      ? t("Scenario")
       : "",
     m.type === "table" ? m.unit : "",
     m.asOf,
@@ -487,5 +528,5 @@ export function renderMedia(value, { editor = false } = {}) {
         : m.transform === "change"
           ? "(Value − first) ÷ absolute first value × 100. A zero baseline is unavailable."
           : "Original source values. Missing observations remain empty.";
-  return `<figure class="article-media media-${m.type} media-width-${m.width}" data-article-media="${escape(JSON.stringify(m))}" data-motion-static${editor ? ' contenteditable="false"' : ""}>${(m.title || metadata) && m.type !== "youtube" ? `<div class="media-heading">${m.title ? `<h3>${escape(m.title)}</h3>` : ""}${metadata ? `<span class="media-meta">${escape(metadata)}</span>` : ""}</div>` : ""}${body}${m.caption || m.credit ? `<figcaption>${escape(m.caption)}${m.credit ? `<span>${escape(m.credit)}</span>` : ""}</figcaption>` : ""}${["chart", "statistics"].includes(m.type) ? `<details class="media-data"><summary data-tooltip="${escape(calculation)}">Data · ${escape(m.basis)}</summary>${table(m)}<button type="button" class="link" data-download-media>Download CSV</button></details>` : ""}${m.sources.length ? `<div class="media-sources">${m.sources.map((s, i) => `<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer" data-tooltip="${escape(s.title)}">${escape(s.title || "Source " + (i + 1))} ${icon("arrow")}</a>`).join("")}</div>` : ""}</figure>`;
+  return `<figure class="article-media media-${m.type} media-width-${m.width}" data-article-media="${escape(JSON.stringify(m))}" data-motion-static${editor ? ' contenteditable="false"' : ""}>${(m.title || metadata) && m.type !== "youtube" ? `<div class="media-heading">${m.title ? `<h3>${escape(m.title)}</h3>` : ""}${metadata ? `<span class="media-meta">${escape(metadata)}</span>` : ""}</div>` : ""}${body}${m.caption || m.credit ? `<figcaption>${escape(m.caption)}${m.credit ? `<span>${escape(m.credit)}</span>` : ""}</figcaption>` : ""}${["chart", "statistics"].includes(m.type) ? `<details class="media-data"><summary data-tooltip="${escape(t(calculation))}">${t("Data")} · ${escape(t(m.basis))}</summary>${table(m, language)}<button type="button" class="link" data-download-media>${t("Download CSV")}</button></details>` : ""}${m.sources.length ? `<div class="media-sources">${m.sources.map((s, i) => `<a href="${escape(s.url)}" target="_blank" rel="noopener noreferrer" data-tooltip="${escape(s.title)}">${escape(s.title || t("Source") + " " + (i + 1))} ${icon("arrow")}</a>`).join("")}</div>` : ""}</figure>`;
 }

@@ -1,3 +1,8 @@
+import {
+  languageSwitch,
+  journalText,
+} from "../../src/features/journal/language.js";
+import { journalLanguage } from "./translations.js";
 import { themePicker } from "../../src/shared/theme.js";
 import { archiveURL } from "../../src/features/journal/archive-view.js";
 import { journalTopics } from "../../src/domain/journal-topics.js";
@@ -64,10 +69,15 @@ export function journalMetadata({
   filtered,
   category,
   page = 1,
+  language = article?.language || "en",
 }) {
-  const path = article
+  let path = article
     ? editionPath(article.slug, archived ? article.revision : null)
-    : archiveURL(filtered ? {} : { category, page });
+    : archiveURL(
+        filtered ? { lang: language } : { category, page, lang: language },
+      );
+  if (article?.language === "de")
+    path += (path.includes("?") ? "&" : "?") + "lang=de";
   const url = origin + path;
   const person = (name) => ({
     "@type": "Person",
@@ -88,7 +98,7 @@ export function journalMetadata({
         headline: article.title,
         articleSection: article.categories?.map((id) => journalTopics[id]),
         description,
-        inLanguage: "en",
+        inLanguage: article.language || "en",
         author: person(article.author),
         isPartOf: journal,
         datePublished: iso(
@@ -109,7 +119,7 @@ export function journalMetadata({
         url,
         name: title,
         description,
-        inLanguage: "en",
+        inLanguage: language,
         author: person(authorName),
         mainEntity: {
           "@type": "ItemList",
@@ -125,9 +135,10 @@ export function journalMetadata({
     ? origin +
       editionPath(article.slug) +
       "/markdown" +
-      (archived ? "?v=" + article.revision : "")
+      (archived ? "?v=" + article.revision : "") +
+      (article.language === "de" ? (archived ? "&" : "?") + "lang=de" : "")
     : undefined;
-  return pageMetadata({
+  const metadata = pageMetadata({
     origin,
     path,
     title,
@@ -137,6 +148,21 @@ export function journalMetadata({
     markdown,
     noindex: archived || filtered,
   });
+  const alternates =
+    article?.availableLanguages
+      ?.map((lang) => {
+        const path = editionPath(
+          article.slug,
+          archived ? article.revision : null,
+        );
+        const href =
+          origin +
+          path +
+          (lang === "de" ? (path.includes("?") ? "&" : "?") + "lang=de" : "");
+        return `<link rel="alternate" hreflang="${lang}" href="${esc(href)}">`;
+      })
+      .join("") || "";
+  return metadata + alternates;
 }
 
 export function registerDiscovery(
@@ -190,35 +216,88 @@ export function registerDiscovery(
         `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Reentry Journal</title><link>${xml(origin)}/journal</link><description>${xml(journalDescription)}</description><language>en</language>${items}</channel></rss>`,
       );
   });
-  app.get("/journal/about", (_req, reply) => {
-    const title = "How to read Reentry Journal",
-      description =
-        "A guide to the research, valuation scenarios, sources and dated editions published by " +
+  app.get("/journal/about", (req, reply) => {
+    const language = journalLanguage(
+      req.query.lang ?? req.cookies?.["reentry-journal-language"],
+    );
+    const t = (value) => journalText(language, value);
+    const german = language === "de";
+    const path = "/journal/about" + (german ? "?lang=de" : "");
+    const archive = "/journal?lang=" + language;
+    const title = german
+      ? "Das Reentry Journal lesen"
+      : "How to read Reentry Journal";
+    const description = german
+      ? "Ein Leitfaden zu den Analysen, Bewertungsszenarien, Quellen und datierten Ausgaben von " +
+        authorName +
+        "."
+      : "A guide to the research, valuation scenarios, sources and dated editions published by " +
         authorName +
         ".";
+    const sections = german
+      ? [
+          [
+            "Analysen von " + authorName,
+            authorName +
+              " schreibt über operative Ergebnisse und finanzielle Annahmen hinter Aktienbewertungen. Jede Ausgabe nennt den Autor und das Veröffentlichungsdatum. Der Recherchestichtag kennzeichnet die Informationen, die dem Autor zu diesem Zeitpunkt vorlagen.",
+          ],
+          [
+            "Ein Szenario lesen",
+            "Beginnen Sie mit den Modellannahmen. Eine Wertspanne beschreibt, was eine Aktie wert sein könnte, wenn diese Annahmen zutreffen. Die Szenariokarte verknüpft eine Bedingung mit der Passage, die sie definiert. Öffnen Sie die Belege, um zu sehen, was das Szenario widerlegen würde und welche Beobachtungen erfasst wurden.",
+          ],
+          [
+            "Eine Ausgabe prüfen und zitieren",
+            "Prüfen Sie berichtete Zahlen anhand der verlinkten Berichte oder Mitteilungen. Verwenden Sie zum Zitieren der gelesenen Fassung den Link zur nummerierten Ausgabe. Die Hauptadresse eines Artikels öffnet die aktuell veröffentlichte Ausgabe.",
+          ],
+        ]
+      : [
+          [
+            "Research by " + authorName,
+            authorName +
+              " writes about the operating results and financial assumptions behind equity valuations. Each edition carries a byline and publication date. Its research cutoff identifies the evidence available to the author at the time.",
+          ],
+          [
+            "Reading a scenario",
+            "Start with the model inputs. A range describes what a share could be worth if those assumptions hold. The scenario map links a condition to the passage that defines it. Open Evidence to see what would invalidate the case and which observations have been recorded.",
+          ],
+          [
+            "Checking and citing an edition",
+            "Follow the sources to check a reported figure against its filing or release. To cite the version you read, use its numbered edition link. The main article address opens the current published edition.",
+          ],
+        ];
     const meta = pageMetadata({
       origin,
-      path: "/journal/about",
+      path,
       title,
       description,
       graph: {
         "@type": "AboutPage",
         name: title,
-        url: origin + "/journal/about",
+        url: origin + path,
         description,
+        inLanguage: language,
         about: {
           "@type": "Periodical",
           name: "Reentry Journal",
-          url: origin + "/journal",
+          url: origin + archive,
           author: { "@type": "Person", name: authorName },
         },
       },
     });
+    if (req.query.lang !== undefined)
+      reply.setCookie?.("reentry-journal-language", language, {
+        path: "/",
+        sameSite: "lax",
+        maxAge: 31536000,
+        secure: origin.startsWith("https:"),
+      });
     return reply
       .type("text/html; charset=utf-8")
       .header("Cache-Control", "no-cache")
+      .header("Vary", "Cookie")
+      .header("Content-Language", language)
       .send(
-        `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}">${meta}<link rel="icon" href="/favicon.svg"><meta name="theme-color" content="#101212"><script src="/theme-init.js"></script><link rel="stylesheet" href="/style.css"><script type="module" src="/journal-cover.js"></script></head><body class="journal-experience"><div class="shell journal-shell"><header class="journal-masthead"><a href="/journal">Reentry Journal</a><div class="journal-masthead-tools">${themePicker()}<a href="/">Workspace</a></div></header><main><article class="journal-story"><header class="journal-story-head"><h1>${esc(title)}</h1></header><div class="journal-prose"><h2>Research by ${esc(authorName)}</h2><p>${esc(authorName)} writes about the operating results and financial assumptions behind equity valuations. Each edition carries a byline and publication date. Its research cutoff identifies the evidence available to the author at the time.</p><h2>Reading a scenario</h2><p>Start with the model inputs. A range describes what a share could be worth if those assumptions hold. The scenario map links a condition to the passage that defines it. Open Evidence to see what would invalidate the case and which observations have been recorded.</p><h2>Checking and citing an edition</h2><p>Follow the sources to check a reported figure against its filing or release. To cite the version you read, use its numbered edition link. The main article address opens the current published edition.</p><p><a href="/journal">Browse the journal</a> · <a href="/journal/feed.xml">Subscribe via RSS</a></p></div></article></main></div></body></html>`,
+        `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(title)}</title><meta name="description" content="${esc(description)}">${meta}<link rel="alternate" hreflang="en" href="${esc(origin)}/journal/about?lang=en"><link rel="alternate" hreflang="de" href="${esc(origin)}/journal/about?lang=de"><link rel="icon" href="/favicon.svg"><meta name="theme-color" content="#101212"><script src="/theme-init.js"></script><link rel="stylesheet" href="/style.css"><script type="module" src="/journal-cover.js"></script></head><body class="journal-experience"><div class="shell journal-shell"><header class="journal-masthead"><a href="${archive}">Reentry Journal</a><div class="journal-masthead-tools">${languageSwitch(language, () => "/journal/about")}${themePicker(undefined, language)}<a href="/">${t("Workspace")}</a></div></header><main><article class="journal-story journal-guide"><header class="journal-story-head"><h1>${esc(title)}</h1></header><div class="journal-prose">${sections.map(([heading, paragraph]) => `<h2>${esc(heading)}</h2><p>${esc(paragraph)}</p>`).join("")}<p><a href="${archive}">${german ? "Journal durchsuchen" : "Browse the journal"}</a> · <a href="/journal/feed.xml">${german ? "Per RSS abonnieren" : "Subscribe via RSS"}</a></p></div></article></main></div></body></html>`,
       );
   });
   app.get("/llms.txt", (_req, reply) => {
@@ -257,31 +336,40 @@ export function registerDiscovery(
       .send(lines.join("\n") + "\n");
   });
   app.get("/journal/:slug/markdown", (req, reply) => {
-    const a = published(req.params.slug, req.query.v);
-    const canonical =
+    const a = published(
+      req.params.slug,
+      req.query.v,
+      journalLanguage(
+        req.query.lang ?? req.cookies?.["reentry-journal-language"],
+      ),
+    );
+    let canonical =
       origin +
       editionPath(a.slug, a.revision !== a.currentRevision ? a.revision : null);
+    if (a.language === "de")
+      canonical += (canonical.includes("?") ? "&" : "?") + "lang=de";
     const lines = [
       "# " + a.title,
       "",
       `${a.author} · ${a.symbol} · Edition ${a.revision} · ${iso(a.publishedAt).slice(0, 10)}`,
       "",
-      `Source: ${canonical}`,
+      `${a.language === "de" ? "Quelle" : "Source"}: ${canonical}`,
       "",
       markdownBody(a.body, origin),
     ];
     if (a.scenario.branches.length) {
-      lines.push("", "## Scenario map");
+      lines.push("", a.language === "de" ? "## Szenarien" : "## Scenario map");
       for (const b of a.scenario.branches)
         lines.push(
           "",
           "### " + b.title,
           "",
-          `${b.low}–${b.high} ${b.currency} · ${b.horizonDays} days · ${b.status.status}`,
+          `${b.low}–${b.high} ${b.currency} · ${b.horizonDays} ${a.language === "de" ? "Tage" : "days"} · ${b.status.status}`,
           "",
           b.condition,
           "",
-          "Invalidation: " + b.invalidation,
+          (a.language === "de" ? "Ungültig wenn: " : "Invalidation: ") +
+            b.invalidation,
           "",
           "> " + b.passage,
         );
@@ -289,12 +377,14 @@ export function registerDiscovery(
     if (a.sources.length)
       lines.push(
         "",
-        "## Sources",
+        a.language === "de" ? "## Quellen" : "## Sources",
         "",
         ...a.sources.map((s) => `- ${s.title}: ${s.url}`),
       );
     return reply
       .type("text/markdown; charset=utf-8")
+      .header("Vary", "Cookie")
+      .header("Content-Language", a.language)
       .header("X-Robots-Tag", "noindex, follow")
       .header("Cache-Control", "no-cache")
       .header("Link", `<${canonical}>; rel="canonical"`)

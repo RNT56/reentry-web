@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import Fastify from "fastify";
 import { openStore } from "../server/store.js";
 import { migratePlatform } from "../server/platform/schema.js";
+import { saveTranslations } from "../server/journal/translations.js";
 import { createSet } from "../server/intelligence/scenarios.js";
 import {
   assetContext,
@@ -278,4 +279,33 @@ test("context lists paginate exact assets, preserve privacy and validate all pag
     assert.ok([400, 404].includes(res.statusCode), suffix);
   }
   assert.equal(db.prepare("SELECT total_changes() AS n").get().n, before);
+});
+
+test("German context lists use the published translation and retain asset pagination", async (t) => {
+  const db = fixture(t);
+  saveTranslations(
+    db,
+    "edition",
+    {
+      de: {
+        title: "Apple auf lange Sicht",
+        body: "Die veröffentlichte deutsche Analyse zur langfristigen Ertragskraft.",
+        branches: [],
+        sources: [],
+      },
+    },
+    true,
+  );
+  const page = assetContextList(db, "alice", "AAPL", "journal", 0, 20, "de");
+  assert.equal(page.count, 1);
+  assert.equal(page.items[0].title, "Apple auf lange Sicht");
+  assert.equal(page.items[0].language, "de");
+  assert.match(page.items[0].excerpt, /deutsche Analyse/);
+  assert.deepEqual(page.items[0].availableLanguages, ["en", "de"]);
+  db.prepare("DELETE FROM journal_edition_translations").run();
+  assert.equal(
+    assetContextList(db, "alice", "AAPL", "journal", 0, 20, "de").count,
+    0,
+  );
+  assert.equal(assetContextList(db, "alice", "AAPL", "journal").count, 1);
 });

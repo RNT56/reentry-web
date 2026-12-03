@@ -29,7 +29,7 @@ function content(model, services) {
     const count = model.state.sales.filter(
       (s) => s.status === "waiting",
     ).length;
-    return `<header class="workspace-heading portfolio-heading"><h1>${page === "activity" ? "Buybacks" : "Portfolio"}</h1><nav class="section-nav" aria-label="Portfolio views"><a href="#/portfolio" ${page === "portfolio" ? 'aria-current="page"' : ""}>Holdings</a><a href="#/activity" ${page === "activity" ? 'aria-current="page"' : ""}>Buybacks${count ? ` <span title="Open buybacks">${count} open</span>` : ""}</a></nav>${page === "portfolio" && model.state.holdings.length ? `<button class="secondary small-button" id="add">${icon("plus")} Add holding</button>` : ""}</header>
+    return `<header class="workspace-heading portfolio-heading"><h1>${page === "activity" ? "Buybacks" : "Portfolio"}</h1><nav class="section-nav" data-workspace-tabs="portfolio" aria-label="Portfolio views"><a href="#/portfolio" ${page === "portfolio" ? 'aria-current="page"' : ""}>Holdings</a><a href="#/activity" ${page === "activity" ? 'aria-current="page"' : ""}>Buybacks${count ? ` <span title="Open buybacks">${count} open</span>` : ""}</a></nav>${page === "portfolio" && model.state.holdings.length ? `<button class="secondary small-button" id="add">${icon("plus")} Add holding</button>` : ""}</header>
       ${page === "portfolio" ? portfolioView(model, services) : services.activity(routeParams(location.hash).get("sale"))}`;
   }
   if (page === "explore")
@@ -53,7 +53,7 @@ function content(model, services) {
   const returnLink = origin
     ? `<a class="link workspace-return" href="${esc(from)}">${icon("arrowLeft")} Back to ${origin}</a>`
     : "";
-  return `<header class="workspace-heading"><h1>Account</h1>${returnLink}${currentUser.author ? '<nav class="workspace-tools" aria-label="Author workspaces"><a class="link" href="#/studio">Studio</a><a class="link" href="#/owner">Owner</a></nav>' : ""}</header><nav class="section-nav" aria-label="Account settings">${accountSections.map(([id, label]) => `<a href="${workspaceURL("settings", { section: id })}" ${id === section ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>${section === "ai" ? `<section id="ai-settings" class="ai-settings">${opening(page)}</section>` : services.settings(section)}`;
+  return `<header class="workspace-heading"><h1>Account</h1>${returnLink}${currentUser.author ? '<nav class="workspace-tools" aria-label="Author workspaces"><a class="link" href="#/studio">Studio</a><a class="link" href="#/owner">Owner</a></nav>' : ""}</header><nav class="section-nav" data-workspace-tabs="settings" aria-label="Account settings">${accountSections.map(([id, label]) => `<a href="${workspaceURL("settings", { section: id })}" ${id === section ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>${section === "ai" ? `<section id="ai-settings" class="ai-settings">${opening(page)}</section>` : services.settings(section)}`;
 }
 export function workspaceView(model, services) {
   const { saveProblem, pendingSave, saving } = services.sync;

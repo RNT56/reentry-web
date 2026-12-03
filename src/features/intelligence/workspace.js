@@ -699,7 +699,7 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
     }
     if (!active()) memory.symbol = assets[0]?.symbol || null;
     await loadAsset();
-    if (live()) {
+    if (live() && generation === loadGeneration && mutation === assetMutation) {
       render();
       ready();
       if (memory.entryPending) {
@@ -1108,15 +1108,19 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
       <nav class="intelligence-tabs section-nav" aria-label="Research views">${views.map(([id, label]) => `<button data-tab="${id}" aria-current="${selectedView === id ? "page" : "false"}">${label}</button>`).join("")}</nav>
       <div id="intelligence-content">${memory.tab === "scenarios" ? scenarios() : memory.tab === "strategies" && asset ? '<div id="strategy-workspace"></div>' : research()}</div>
       <div class="intelligence-footer"><button class="link" data-export-research>Export my research ${icon("download")}</button></div>`;
-    const keepShell =
-      root.dataset.renderedTab === selectedView &&
-      root.querySelector("#intelligence-content");
+    const keepShell = root.querySelector("#intelligence-content");
     if (keepShell) {
       const template = document.createElement("template");
       template.innerHTML = markup;
       keepShell.replaceWith(
         template.content.querySelector("#intelligence-content"),
       );
+      root.querySelectorAll(".intelligence-tabs [data-tab]").forEach((button) => {
+        button.setAttribute(
+          "aria-current",
+          button.dataset.tab === selectedView ? "page" : "false",
+        );
+      });
       patchAssetChips();
       root.querySelector("[data-picker-name]").textContent =
         asset?.name || asset?.symbol || "Choose an asset";
@@ -1133,7 +1137,7 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
         root.querySelector(".research-picker").open = !asset;
       }
     } else root.innerHTML = markup;
-    if (keepShell && root.dataset.renderedSymbol !== memory.symbol) {
+    if (keepShell && root.dataset.renderedSymbol !== (memory.symbol || "")) {
       const search = root.querySelector("#research-search");
       if (search) search.value = "";
       root.querySelector("#research-search-results")?.replaceChildren();
@@ -1558,6 +1562,10 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
       return;
     }
     if (b.dataset.tab) {
+      if (b.dataset.tab === choice()) {
+        b.focus({ preventScroll: true });
+        return;
+      }
       if (!canLeave()) return;
       navigationEpoch++;
       memory.tab = b.dataset.tab === "chart" ? "research" : b.dataset.tab;
@@ -1837,12 +1845,14 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
       load().catch((e) => toast(e.message));
   };
   load().catch((e) => {
-    if (live())
+    if (live()) {
       root.innerHTML = empty(
         "Research is temporarily unavailable.",
         e.message,
         '<button class="secondary" data-retry-intelligence>Retry</button>',
       );
+      ready();
+    }
   });
   sourcePoll = setInterval(async () => {
     if (
@@ -1870,19 +1880,45 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
       !jobs.some((j) => ["queued", "running"].includes(j.status))
     )
       return;
+    const operation = navigationEpoch,
+      selectedSymbol = memory.symbol;
     try {
       const previous = JSON.stringify(jobs);
-      jobs = (await request("/api/research/jobs")).jobs.filter((j) =>
+      const nextJobs = (await request("/api/research/jobs")).jobs.filter((j) =>
         ["research", "map-article"].includes(j.kind),
       );
+      if (
+        !live() ||
+        navigationEpoch !== operation ||
+        memory.symbol !== selectedSymbol ||
+        choice() !== "research"
+      )
+        return;
+      jobs = nextJobs;
       if (
         previous !== JSON.stringify(jobs) &&
         !root.querySelector("#research-search")?.value
       ) {
         await loadAsset();
-        if (choice() === "research" && live()) {
-          info = await request("/api/intelligence");
-          sets = (await request("/api/scenarios")).sets;
+        if (
+          choice() === "research" &&
+          live() &&
+          navigationEpoch === operation &&
+          memory.symbol === selectedSymbol
+        ) {
+          const [nextInfo, nextSets] = await Promise.all([
+            request("/api/intelligence"),
+            request("/api/scenarios"),
+          ]);
+          if (
+            !live() ||
+            navigationEpoch !== operation ||
+            memory.symbol !== selectedSymbol ||
+            choice() !== "research"
+          )
+            return;
+          info = nextInfo;
+          sets = nextSets.sets;
           render();
         }
       }

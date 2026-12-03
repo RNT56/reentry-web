@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import Fastify from "fastify";
+import cookie from "@fastify/cookie";
 import { openStore } from "../server/store.js";
 import { migratePlatform } from "../server/platform/schema.js";
 import { registerJournalRoutes } from "../server/journal/routes.js";
+import { completeTranslation } from "../server/journal/translations.js";
 import { assetContext } from "../server/intelligence/asset-context.js";
 import { createAssetLookup } from "../src/features/intelligence/article-assets.js";
 
@@ -50,6 +52,7 @@ async function fixture(t) {
       1,
     );
   const app = Fastify();
+  await app.register(cookie);
   app.decorate("requireUser", async (req, reply) => {
     if (!req.headers.authorization)
       return reply.code(401).send({ error: "Sign in" });
@@ -91,6 +94,12 @@ async function fixture(t) {
       assets,
       title: "One thesis",
       body,
+      translations: {
+        de: {
+          title: "Eine These",
+          body: "Eine bessere Lieferung stärkt die operative These.",
+        },
+      },
     });
     assert.equal(r.statusCode, 200, r.body);
     return "/api/journal/" + r.json().id;
@@ -139,7 +148,27 @@ test("published asset links are immutable per edition and exact listing filters 
   const f = await fixture(t),
     url = await f.create();
   let draft = (await f.call(url)).json();
-  draft = (await f.call(url, "PUT", { ...draft, branches: [branch] })).json();
+  draft = (
+    await f.call(url, "PUT", {
+      ...draft,
+      branches: [branch],
+      translations: {
+        de: {
+          title: "Eine These",
+          body: "Eine bessere Lieferung stärkt die operative These.",
+          branches: [
+            {
+              eventKey: branch.eventKey,
+              title: "Lieferung",
+              condition: "Die Lieferung verbessert sich",
+              invalidation: "Wiederholte Verzögerungen",
+              passage: "Eine bessere Lieferung stärkt die operative These.",
+            },
+          ],
+        },
+      },
+    })
+  ).json();
   const published = await f.call(url + "/publish", "POST", {
     revision: draft.revision,
     reviewed: true,
@@ -535,5 +564,391 @@ test("Journal filters and sort apply to the entire archive before pagination", a
   assert.equal(
     (await f.call("/journal" + filters + "&page=3")).statusCode,
     404,
+  );
+});
+
+test("German editions preserve scenario identity, remain immutable and are searchable by their translated prose", async (t) => {
+  const f = await fixture(t),
+    url = await f.create();
+  const draft = (await f.call(url)).json();
+  const translated = {
+    title: "Eine Halbleiterthese",
+    body: "## Lieferung\n\nEine bessere Lieferung stärkt die operative These.",
+    branches: [
+      {
+        eventKey: branch.eventKey,
+        title: "Lieferung",
+        condition: "Die Lieferung verbessert sich",
+        invalidation: "Wiederholte Verzögerungen",
+        passage: "Eine bessere Lieferung stärkt die operative These.",
+      },
+    ],
+    sources: [{ url: "https://example.com/report", title: "Geschäftsbericht" }],
+  };
+  const preview = await f.call(url + "/preview", "POST", {
+    ...draft,
+    branches: [branch],
+    sources: [{ url: "https://example.com/report", title: "Annual report" }],
+    lang: "de",
+    translations: { de: { title: "", body: translated.body } },
+  });
+  assert.equal(preview.statusCode, 200, preview.body);
+  assert.match(preview.json().html, /Unbenannter Entwurf/);
+  assert.equal(preview.json().warnings.length, 2);
+  const saved = await f.call(url, "PUT", {
+    ...draft,
+    branches: [branch],
+    sources: [{ url: "https://example.com/report", title: "Annual report" }],
+    translations: { de: translated },
+  });
+  assert.equal(saved.statusCode, 200, saved.body);
+  const publication = await f.call(url + "/publish", "POST", {
+    revision: saved.json().revision,
+    reviewed: true,
+  });
+  assert.equal(publication.statusCode, 200, publication.body);
+  const publicUrl = "/api/public/journal/" + draft.slug;
+  const en = (await f.call(publicUrl)).json();
+  const de = (await f.call(publicUrl + "?lang=de")).json();
+  assert.equal(de.language, "de");
+  assert.deepEqual(de.availableLanguages, ["en", "de"]);
+  assert.equal(de.body, translated.body);
+  assert.equal(de.sources[0].title, "Geschäftsbericht");
+  assert.equal(de.sources[0].url, en.sources[0].url);
+  assert.equal(de.scenario.branches[0].low, en.scenario.branches[0].low);
+  assert.equal(de.scenario.branches[0].eventKey, branch.eventKey);
+  assert.equal(de.scenario.branches[0].passage, translated.branches[0].passage);
+  const preferred = await f.app.inject({
+    url: publicUrl,
+    headers: { cookie: "reentry-journal-language=de" },
+  });
+  assert.equal(preferred.json().language, "de");
+  assert.equal(preferred.headers["content-language"], "de");
+  const background = await f.call(publicUrl + "?lang=de");
+  assert.equal(background.headers["set-cookie"], undefined);
+  assert.equal(
+    (await f.call("/api/public/journal?lang=de")).headers["set-cookie"],
+    undefined,
+  );
+  const choice = await f.call("/journal/" + draft.slug + "?lang=de");
+  assert.match(choice.headers["set-cookie"], /reentry-journal-language=de/);
+  const englishFork = (
+    await f.call(publicUrl + "/fork", "POST", {
+      revision: en.revision,
+      lang: "en",
+      resume: true,
+    })
+  ).json();
+  const germanFork = (
+    await f.call(publicUrl + "/fork", "POST", {
+      revision: en.revision,
+      lang: "de",
+      resume: true,
+    })
+  ).json();
+  assert.notEqual(germanFork.id, englishFork.id);
+  assert.equal(
+    (
+      await f.call(publicUrl + "/fork", "POST", {
+        revision: en.revision,
+        lang: "de",
+        resume: true,
+      })
+    ).json().id,
+    germanFork.id,
+  );
+  const germanSet = f.db
+    .prepare("SELECT branches,provenance FROM scenario_sets WHERE id=?")
+    .get(germanFork.id);
+  assert.equal(JSON.parse(germanSet.provenance).language, "de");
+  assert.equal(
+    JSON.parse(germanSet.branches)[0].passage,
+    translated.branches[0].passage,
+  );
+  assert.equal((await f.call(publicUrl + "?lang=fr")).statusCode, 400);
+  const archive = (
+    await f.call("/api/public/journal?lang=de&q=Halbleiterthese")
+  ).json();
+  assert.equal(archive.total, 1);
+  assert.equal(archive.articles[0].title, translated.title);
+  assert.equal(archive.filters.lang, "de");
+  const markdown = await f.call("/journal/" + draft.slug + "/markdown?lang=de");
+  assert.match(markdown.body, /Eine Halbleiterthese/);
+  assert.match(markdown.headers.link, /lang=de/);
+  await f.call(url, "PUT", {
+    ...saved.json(),
+    translations: { de: { ...translated, title: "Privater Entwurf" } },
+  });
+  assert.equal(
+    (await f.call(publicUrl + "?lang=de")).json().title,
+    translated.title,
+  );
+});
+
+test("publication requires complete German passages and an older edition can receive its German translation once", async (t) => {
+  const f = await fixture(t),
+    url = await f.create();
+  const draft = (await f.call(url)).json();
+  let saved = (await f.call(url, "PUT", { ...draft, translations: {} })).json();
+  const missing = await f.call(url + "/publish", "POST", {
+    revision: saved.revision,
+    reviewed: true,
+  });
+  assert.equal(missing.statusCode, 400);
+  assert.match(missing.body, /German/);
+  saved = (
+    await f.call(url, "PUT", { ...saved, translations: draft.translations })
+  ).json();
+  assert.equal(
+    (
+      await f.call(url + "/publish", "POST", {
+        revision: saved.revision,
+        reviewed: true,
+      })
+    ).statusCode,
+    200,
+  );
+  const edition = f.db
+    .prepare("SELECT id FROM article_revisions WHERE article_id=?")
+    .get(draft.id);
+  f.db
+    .prepare("DELETE FROM journal_edition_translations WHERE id=?")
+    .run(edition.id);
+  const publicUrl = "/api/public/journal/" + draft.slug;
+  assert.equal((await f.call(publicUrl + "?lang=de")).statusCode, 404);
+  assert.deepEqual(
+    (await f.call(publicUrl)).json().editions[0].availableLanguages,
+    ["en"],
+  );
+  assert.equal((await f.call("/api/public/journal?lang=de")).json().total, 0);
+  const missingGermanPage = await f.call("/journal/" + draft.slug + "?lang=de");
+  assert.equal(missingGermanPage.statusCode, 404);
+  assert.match(missingGermanPage.headers["content-type"], /text\/html/);
+  assert.match(missingGermanPage.body, /Deutsche Übersetzung nicht verfügbar/);
+  assert.match(missingGermanPage.body, /Diese Ausgabe auf Englisch lesen/);
+  assert.match(
+    missingGermanPage.body,
+    new RegExp('href="/journal/' + draft.slug + '\\?lang=en"'),
+  );
+  const implicitGermanPage = await f.app.inject({
+    url: "/journal/" + draft.slug,
+    headers: { cookie: "reentry-journal-language=de" },
+  });
+  assert.equal(implicitGermanPage.statusCode, 200);
+  assert.equal(implicitGermanPage.headers["content-language"], "en");
+  assert.match(implicitGermanPage.body, /<html lang="en">/);
+  assert.match(implicitGermanPage.body, /data-preserve-journal-language/);
+  assert.doesNotMatch(implicitGermanPage.body, /class="journal-language"/);
+  const backfillUrl = url + "/editions/" + saved.revision + "/translations/de";
+  assert.equal(
+    (await f.call(backfillUrl, "PUT", draft.translations.de, "other"))
+      .statusCode,
+    404,
+  );
+  assert.equal(
+    (await f.call(backfillUrl, "PUT", draft.translations.de)).statusCode,
+    200,
+  );
+  assert.equal(
+    (await f.call(backfillUrl, "PUT", draft.translations.de)).statusCode,
+    200,
+  );
+  assert.equal(
+    (
+      await f.call(backfillUrl, "PUT", {
+        ...draft.translations.de,
+        title: "Andere Fassung",
+      })
+    ).statusCode,
+    409,
+  );
+  assert.equal(
+    (await f.call(publicUrl + "?lang=de")).json().title,
+    "Eine These",
+  );
+  assert.deepEqual(
+    (await f.call(publicUrl)).json().editions[0].availableLanguages,
+    ["en", "de"],
+  );
+  assert.equal((await f.call("/api/public/journal?lang=de")).json().total, 1);
+  assert.equal(
+    f.db
+      .prepare("SELECT COUNT(*) n FROM article_revisions WHERE article_id=?")
+      .get(draft.id).n,
+    1,
+  );
+});
+
+test("public Journal guide is bilingual and preserves language without JavaScript", async (t) => {
+  const f = await fixture(t);
+  const german = await f.call("/journal/about?lang=de");
+  assert.equal(german.statusCode, 200);
+  assert.equal(german.headers["content-language"], "de");
+  assert.equal(german.headers.vary, "Cookie");
+  assert.match(german.body, /<html lang="de">/);
+  assert.match(german.body, /<h1>Das Reentry Journal lesen<\/h1>/);
+  assert.match(german.body, /Eine Ausgabe prüfen und zitieren/);
+  assert.match(german.body, /href="\/journal\?lang=de"/);
+  assert.match(german.body, /href="\/journal\/about\?lang=en" lang="en"/);
+  assert.doesNotMatch(german.body, /Reading a scenario|Research by RNT/);
+  const english = await f.call("/journal/about?lang=en");
+  assert.equal(english.headers["content-language"], "en");
+  assert.match(english.body, /How to read Reentry Journal/);
+  assert.match(english.body, /href="\/journal\/about\?lang=de" lang="de"/);
+});
+
+test("bilingual source occurrences survive reorder and changed draft references can be repaired", async (t) => {
+  const f = await fixture(t),
+    url = await f.create();
+  const draft = (await f.call(url)).json();
+  const repeated = "https://example.com/repeated";
+  const other = "https://example.com/other";
+  const translatedBody = "Eine bessere Lieferung stärkt die operative These.";
+  const translatedBranch = {
+    eventKey: branch.eventKey,
+    title: "Lieferung",
+    condition: "Die Lieferung verbessert sich",
+    invalidation: "",
+    passage: translatedBody,
+  };
+  const longTitle = "Ä".repeat(300);
+  let response = await f.call(url, "PUT", {
+    ...draft,
+    branches: [
+      { ...branch, invalidation: "" },
+      { ...branch, eventKey: "removed", invalidation: "" },
+    ],
+    sources: [
+      { url: repeated, title: "First reference" },
+      { url: other, title: "Other reference" },
+      { url: repeated, title: "Second reference" },
+    ],
+    translations: {
+      de: {
+        title: "Eine These",
+        body: translatedBody,
+        branches: [
+          translatedBranch,
+          { ...translatedBranch, eventKey: "removed" },
+        ],
+        sources: [
+          { url: other, title: longTitle },
+          { url: repeated, title: "Erster Verweis" },
+          { url: repeated, title: "Zweiter Verweis" },
+        ],
+      },
+    },
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  let saved = response.json();
+  assert.equal(
+    completeTranslation(
+      {
+        ...saved.translations.de,
+        sources: [
+          saved.translations.de.sources[0],
+          saved.translations.de.sources[1],
+          { url: other, title: "Ein weiterer anderer Verweis" },
+        ],
+      },
+      saved.branches,
+      saved.sources,
+    ),
+    false,
+    "Each repeated URL needs its own translated occurrence",
+  );
+  let publication = await f.call(url + "/publish", "POST", {
+    revision: saved.revision,
+    reviewed: true,
+  });
+  assert.equal(publication.statusCode, 200, publication.body);
+  const publicUrl = "/api/public/journal/" + draft.slug + "?lang=de";
+  assert.deepEqual(
+    (await f.call(publicUrl)).json().sources.map((s) => s.title),
+    ["Erster Verweis", longTitle, "Zweiter Verweis"],
+  );
+  const preview = await f.call(url + "/preview", "POST", {
+    ...saved,
+    lang: "de",
+  });
+  assert.equal(preview.statusCode, 200, preview.body);
+  assert.ok(
+    preview.json().html.indexOf("Erster Verweis") <
+      preview.json().html.indexOf("Zweiter Verweis"),
+  );
+
+  const english = { ...saved };
+  delete english.translations;
+  response = await f.call(url, "PUT", {
+    ...english,
+    branches: [saved.branches[0]],
+    sources: [saved.sources[1], saved.sources[0], saved.sources[2]],
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  saved = response.json();
+  assert.deepEqual(
+    saved.translations.de.branches.map((b) => b.eventKey),
+    [branch.eventKey],
+  );
+  assert.deepEqual(
+    saved.translations.de.sources.map((s) => s.title),
+    [longTitle, "Erster Verweis", "Zweiter Verweis"],
+  );
+  publication = await f.call(url + "/publish", "POST", {
+    revision: saved.revision,
+    reviewed: true,
+  });
+  assert.equal(publication.statusCode, 200, publication.body);
+  assert.deepEqual(
+    (await f.call(publicUrl)).json().sources.map((s) => s.title),
+    [longTitle, "Erster Verweis", "Zweiter Verweis"],
+  );
+
+  response = await f.call(url, "PUT", {
+    ...saved,
+    branches: [{ ...saved.branches[0], eventKey: "replacement" }],
+    sources: [
+      ...saved.sources.slice(0, 2),
+      { url: "https://example.com/new", title: "New reference" },
+    ],
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  saved = response.json();
+  assert.deepEqual(saved.translations.de.branches, []);
+  assert.equal(saved.translations.de.sources.length, 2);
+  assert.equal(
+    (
+      await f.call(url + "/publish", "POST", {
+        revision: saved.revision,
+        reviewed: true,
+      })
+    ).statusCode,
+    400,
+  );
+  response = await f.call(url, "PUT", {
+    ...saved,
+    translations: {
+      de: {
+        ...saved.translations.de,
+        branches: [{ ...translatedBranch, eventKey: "replacement" }],
+        sources: [
+          ...saved.translations.de.sources,
+          { url: "https://example.com/new", title: "Neuer Verweis" },
+        ],
+      },
+    },
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  saved = response.json();
+  publication = await f.call(url + "/publish", "POST", {
+    revision: saved.revision,
+    reviewed: true,
+  });
+  assert.equal(publication.statusCode, 200, publication.body);
+  const localized = (await f.call(publicUrl)).json();
+  assert.equal(localized.scenario.branches[0].eventKey, "replacement");
+  assert.deepEqual(
+    localized.sources.map((s) => s.title),
+    [longTitle, "Erster Verweis", "Neuer Verweis"],
   );
 });

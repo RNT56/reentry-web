@@ -89,6 +89,47 @@
     padding-top: calc(8px + env(safe-area-inset-top, 0px));
   }
 }
+@media screen and (max-width: 680px) {
+  .journal-masthead {
+    height: auto;
+    padding-top: calc(8px + env(safe-area-inset-top, 0px));
+  }
+  .journal-experience:not(.journal-focused)
+    .journal-masthead:has(.journal-language) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "brand theme" "language workspace";
+    gap: 2px 6px;
+  }
+  .journal-masthead:has(.journal-language) > a {
+    grid-area: brand;
+    justify-self: start;
+  }
+  .journal-masthead:has(.journal-language) > .brand {
+    grid-column: 1 / -1;
+    max-width: calc(100% - 96px);
+  }
+  .journal-masthead .brand span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .journal-masthead-tools:has(.journal-language) {
+    display: contents;
+  }
+  .journal-masthead-tools .journal-language {
+    grid-area: language;
+    justify-self: start;
+  }
+  .journal-masthead-tools .theme-picker {
+    grid-area: theme;
+    justify-self: end;
+  }
+  .journal-masthead-tools > a {
+    grid-area: workspace;
+    justify-self: end;
+  }
+}
 @media (pointer: coarse) {
   .auth-links .link,
   .auth-footer a,

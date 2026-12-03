@@ -1,3 +1,6 @@
+import { journalText } from "./language.js";
+const language = document.documentElement.lang;
+const t = (value) => journalText(language, value);
 import "./cover.js";
 import { mountChartFullscreen } from "../../shared/chart-fullscreen.js";
 import { icon } from "../../shared/icons.js";
@@ -24,7 +27,7 @@ for (const link of document.querySelectorAll(".journal-passage-link")) {
   if (!group?.classList.contains("passage-conditions")) {
     group = document.createElement("nav");
     group.className = "passage-conditions";
-    group.setAttribute("aria-label", "Conditions mapped to this passage");
+    group.setAttribute("aria-label", t("Conditions mapped to this passage"));
     passage.after(group);
   }
   if (group.querySelector(`a[href="#${branch.id}"]`)) continue;
@@ -32,7 +35,7 @@ for (const link of document.querySelectorAll(".journal-passage-link")) {
   anchor.href = "#" + branch.id;
   anchor.textContent = branch.querySelector("h3").textContent;
   const label = document.createElement("span");
-  label.textContent = "Mapped condition";
+  label.textContent = t("Mapped condition");
   anchor.prepend(label);
   group.append(anchor);
 }
@@ -44,7 +47,7 @@ for (const map of document.querySelectorAll(".journal-map")) {
   );
   const fullscreen = mountChartFullscreen(map, {
     label: () =>
-      `${document.querySelector(".journal-story-head h1")?.textContent || "Journal"} · scenarios`,
+      `${document.querySelector(".journal-story-head h1")?.textContent || "Journal"} · ${t("scenarios")}`,
     buttonHost: map.querySelector(".journal-section-heading"),
     native: true,
   });
@@ -60,6 +63,16 @@ for (const map of document.querySelectorAll(".journal-map")) {
 const progress = document.querySelector(".journal-progress");
 const prose = document.querySelector(".journal-prose");
 const tools = document.querySelector(".journal-reading-tools");
+if (tools && typeof ResizeObserver !== "undefined") {
+  const observer = new ResizeObserver(() => {
+    document.body.style.setProperty(
+      "--journal-tools-height",
+      `${tools.getBoundingClientRect().height}px`,
+    );
+    queueReading();
+  });
+  observer.observe(tools);
+}
 const storyHead = document.querySelector(".journal-story-head");
 const sectionLinks = [...document.querySelectorAll(".journal-reading-rail a")];
 const sections = sectionLinks
@@ -122,9 +135,9 @@ document
     button.setAttribute("aria-pressed", String(focused));
     button.setAttribute(
       "aria-label",
-      focused ? "Exit focused reading" : "Enable focused reading",
+      focused ? t("Exit focused reading") : t("Enable focused reading"),
     );
-    button.textContent = focused ? "Exit focus" : "Focus";
+    button.textContent = focused ? t("Exit focus") : t("Focus");
     if (anchor)
       scrollBy({
         top: anchor.getBoundingClientRect().top - previousTop,
@@ -142,16 +155,17 @@ document
       else {
         await navigator.clipboard.writeText(location.href);
         document.querySelector("#journal-announcement").textContent =
-          "Link copied";
-        button.innerHTML = `Copied ${icon("check")}`;
+          t("Link copied");
+        button.innerHTML = `${t("Copied")} ${icon("check")}`;
         setTimeout(() => {
-          button.innerHTML = `Share ${icon("arrow")}`;
+          button.innerHTML = `${t("Share")} ${icon("arrow")}`;
         }, 2200);
       }
     } catch (error) {
       if (error.name !== "AbortError")
-        document.querySelector("#journal-announcement").textContent =
-          "Sharing unavailable";
+        document.querySelector("#journal-announcement").textContent = t(
+          "Sharing unavailable",
+        );
     }
   });
 
@@ -178,8 +192,10 @@ if (
     from.pathname === "/journal" &&
     from.search
   ) {
+    if (language === "de") from.searchParams.set("lang", "de");
+    else from.searchParams.delete("lang");
     back.href = from.pathname + from.search;
-    back.lastChild.textContent = " Results";
-    back.setAttribute("aria-label", "Back to Journal results");
+    back.lastChild.textContent = " " + t("Results");
+    back.setAttribute("aria-label", t("Back to Journal results"));
   }
 }

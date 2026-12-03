@@ -2,17 +2,18 @@ import { externalURL as external } from "../../shared/external-url.js";
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
 import { formatArticle } from "../../domain/article-format.js";
+import { journalText } from "../journal/language.js";
 import { scenarioCards } from "../intelligence/shared.js";
 import { avatar, chamber } from "../politics/people.js";
 import { contextDestination, contextSections } from "./context-reader.js";
 
-export const contextDate = (value) =>
+export const contextDate = (value, language) =>
   value
     ? new Date(
         typeof value === "string" && value.length === 10
           ? value + "T12:00:00Z"
           : value,
-      ).toLocaleDateString(undefined, {
+      ).toLocaleDateString(language === "de" ? "de-DE" : undefined, {
         day: "numeric",
         month: "short",
         year: "numeric",
@@ -31,30 +32,35 @@ const sourceLink = (s) => {
     ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.source || "Source")}${icon("arrow")}</a>`
     : `<span>${esc(s.title || "Source")}</span>`;
 };
-const citations = (sources) =>
+const citations = (sources, language = "en") =>
   sources?.length
-    ? `<details class="drawer-sources"><summary>Sources <span>${sources.length}</span>${icon("plus")}</summary><div>${sources.map(sourceLink).join("")}</div></details>`
+    ? `<details class="drawer-sources"><summary>${journalText(language, "Sources")} <span>${sources.length}</span>${icon("plus")}</summary><div>${sources.map(sourceLink).join("")}</div></details>`
     : "";
-const back = () =>
-  `<button class="drawer-back" data-drawer-list>${icon("arrowLeft")}<span>All entries</span></button>`;
+const back = (language = "en") =>
+  `<button class="drawer-back" data-drawer-list>${icon("arrowLeft")}<span>${language === "de" ? "Alle Einträge" : "All entries"}</span></button>`;
 export function contextLoading(detail = false) {
   return `<div class="drawer-loading" role="status" aria-label="Loading ${detail ? "entry" : "entries"}"><span class="drawer-skeleton skeleton-short"></span><span class="drawer-skeleton skeleton-title"></span>${Array.from({ length: detail ? 6 : 4 }, () => `<div class="drawer-skeleton-block"><span class="drawer-skeleton"></span><span class="drawer-skeleton skeleton-short"></span></div>`).join("")}</div>`;
 }
-export function contextListItems(symbol, section, items) {
+export function contextListItems(symbol, section, items, language = "en") {
   return items
     .map((entry) => {
       const id = entry.slug || entry.id;
-      return `<a class="drawer-entry" href="${esc(contextDestination(symbol, section, id))}" data-drawer-entry="${esc(id)}"><span class="drawer-entry-meta">${esc(contextDate(entry.at))}${section === "journal" ? ` · Edition ${entry.revision}` : section === "scenarios" ? ` · ${entry.branches} branches` : ""}</span><h3>${esc(entry.title)}</h3>${entry.excerpt ? `<p>${esc(entry.excerpt)}</p>` : ""}<span class="drawer-entry-arrow">${icon("arrow")}</span></a>`;
+      return `<a class="drawer-entry" href="${esc(contextDestination(symbol, section, id, language))}" data-drawer-entry="${esc(id)}"><span class="drawer-entry-meta">${esc(contextDate(entry.at, language))}${section === "journal" ? ` · ${journalText(language, "Edition")} ${entry.revision}` : section === "scenarios" ? ` · ${entry.branches} branches` : ""}</span><h3>${esc(entry.title)}</h3>${entry.excerpt ? `<p>${esc(entry.excerpt)}</p>` : ""}<span class="drawer-entry-arrow">${icon("arrow")}</span></a>`;
     })
     .join("");
 }
 export function contextList(symbol, section, data) {
-  return `<header class="drawer-section-heading"><span>${scope(section)}</span><h2>${contextSections[section]}<small>${count(data.count)}</small></h2></header><div data-drawer-entries>${contextListItems(symbol, section, data.items)}</div>${!data.items.length ? `<div class="drawer-empty">${icon("layers")}<h3>${section === "journal" ? "No published articles" : section === "research" ? "No completed briefs" : "No scenario trees"}</h3><a href="${esc(contextDestination(symbol, section))}" target="_blank" rel="noopener noreferrer">Open ${contextSections[section]} ${icon("arrow")}</a></div>` : ""}<button class="drawer-more" data-drawer-more ${data.nextOffset === null ? "hidden" : ""}>More entries ${icon("plus")}</button>`;
+  const language = section === "journal" ? data.language || "en" : "en";
+  const german = language === "de";
+  return `<header class="drawer-section-heading"><span>${german ? "RNT · Öffentlich" : scope(section)}</span><h2>${contextSections[section]}<small>${count(data.count)}</small></h2></header><div data-drawer-entries>${contextListItems(symbol, section, data.items, language)}</div>${!data.items.length ? `<div class="drawer-empty">${icon("layers")}<h3>${section === "journal" ? (german ? "Keine veröffentlichten Artikel" : "No published articles") : section === "research" ? "No completed briefs" : "No scenario trees"}</h3><a href="${esc(contextDestination(symbol, section, "", language))}" target="_blank" rel="noopener noreferrer">${german ? "Journal öffnen" : "Open " + contextSections[section]} ${icon("arrow")}</a></div>` : ""}<button class="drawer-more" data-drawer-more ${data.nextOffset === null ? "hidden" : ""}>${german ? "Weitere Einträge" : "More entries"} ${icon("plus")}</button>`;
 }
 export function journalEntry(article) {
-  const formatted = formatArticle(article.body);
-  return `${back()}<article class="drawer-article"><header class="drawer-article-heading"><div>${esc(article.author)} · ${esc(contextDate(article.publishedAt))}<span>${formatted.minutes} min</span></div><h2>${esc(article.title)}</h2><span>Edition ${article.revision}</span></header><div class="journal-prose drawer-prose" data-motion-static>${formatted.html}</div>${article.scenario?.branches?.length ? `<section class="drawer-scenarios"><div class="drawer-section-heading"><h2>Scenario map</h2></div>${scenarioCards(article.scenario, false)}</section>` : ""}${citations(article.sources)}</article>`;
+  const language = article.language || "en";
+  const formatted = formatArticle(article.body, { language });
+  const t = (value) => journalText(language, value);
+  return `${back(language)}<article class="drawer-article"><header class="drawer-article-heading"><div>${esc(article.author)} · ${esc(contextDate(article.publishedAt, language))}<span>${formatted.minutes} min</span></div><h2>${esc(article.title)}</h2><span>${t("Edition")} ${article.revision}</span></header><div class="journal-prose drawer-prose" data-motion-static>${formatted.html}</div>${article.scenario?.branches?.length ? `<section class="drawer-scenarios"><div class="drawer-section-heading"><h2>${t("Scenario map")}</h2></div>${scenarioCards(article.scenario, false, { language })}</section>` : ""}${citations(article.sources, language)}</article>`;
 }
+
 export function researchEntry(job) {
   const r = job.result;
   const sample = r.sentiment || [];

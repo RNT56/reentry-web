@@ -447,6 +447,16 @@ export function registerIntelligenceRoutes(
         "SELECT aa.* FROM article_revision_assets aa JOIN article_revisions r ON r.id=aa.revision_id JOIN articles a ON a.id=r.article_id WHERE a.user_id=?",
       )
       .all(user);
+    result.journal_draft_translations = db
+      .prepare(
+        "SELECT t.* FROM journal_draft_translations t JOIN articles a ON a.id=t.id WHERE a.user_id=?",
+      )
+      .all(user);
+    result.journal_edition_translations = db
+      .prepare(
+        "SELECT t.* FROM journal_edition_translations t JOIN article_revisions r ON r.id=t.id JOIN articles a ON a.id=r.article_id WHERE a.user_id=?",
+      )
+      .all(user);
     return result;
   });
 }

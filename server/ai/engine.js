@@ -1,3 +1,4 @@
+import { createTranslationJobs } from "./translation-engine.js";
 import { createHash } from "node:crypto";
 import {
   collectWritingContext,
@@ -52,6 +53,15 @@ export function createEngine({
   const chartQuotes = new Map();
   const chartSchemaInput = JSON.stringify(chartResultSchema);
   const sourceMonitor = createSourceMonitor({ db, vault, enabled, paused });
+  const translations = createTranslationJobs({
+    db,
+    vault,
+    generate,
+    modelDiscovery,
+    access: (user) => chartAccess(user, { scenario: false }),
+    paused,
+    stopped: () => stopped,
+  });
   function chartAccess(user, { scenario = true } = {}) {
     if (paused()) throw fail("AI is paused by the owner.", 503);
     const p = preferences(db, user);
@@ -497,6 +507,10 @@ export function createEngine({
     aborter = new AbortController();
     let dispatched = false;
     try {
+      if (job.kind === "studio-translation") {
+        await translations.execute(job, JSON.parse(job.input), aborter.signal);
+        return;
+      }
       if (paused()) throw fail("AI is paused by the owner.", 503);
       const catalog = readModelCatalog(db, job.user_id, job.provider);
       if (catalog && job.kind !== "studio-image")
@@ -913,6 +927,8 @@ export function createEngine({
     enqueueChart,
     enqueueWriting,
     previewWriting,
+    previewTranslation: translations.previewTranslation,
+    enqueueTranslation: translations.enqueueTranslation,
     previewMedia,
     enqueueMedia,
     tick,

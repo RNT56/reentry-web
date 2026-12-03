@@ -1,5 +1,10 @@
 import { openSlideOver } from "../../shared/slide-over.js";
 import { esc } from "../../shared/format.js";
+import {
+  journalLanguage,
+  preferredJournalLanguage,
+  rememberJournalLanguage,
+} from "../journal/language.js";
 import { icon, monogram, bindLogos } from "../../shared/ui.js";
 import {
   contextSections,
@@ -21,6 +26,7 @@ export function openAssetContextDrawer({
   asset,
   section,
   entry = "",
+  language = preferredJournalLanguage(),
   onClose,
 }) {
   const reader = createContextReader(asset.symbol),
@@ -41,7 +47,7 @@ export function openAssetContextDrawer({
       )
       .join(
         "",
-      )}</nav><div class="drawer-reading-track" aria-hidden="true"><i></i></div><div id="asset-drawer-body" class="asset-drawer-body" role="tabpanel" tabindex="0"></div>`,
+      )}</nav><div class="drawer-journal-language" role="group" aria-label="Article language"><button data-drawer-language="en" lang="en" aria-pressed="false">English</button><button data-drawer-language="de" lang="de" aria-pressed="false">Deutsch</button></div><div class="drawer-reading-track" aria-hidden="true"><i></i></div><div id="asset-drawer-body" class="asset-drawer-body" role="tabpanel" tabindex="0"></div>`,
     onClose: () => {
       alive = false;
       epoch++;
@@ -53,7 +59,7 @@ export function openAssetContextDrawer({
   const { dialog } = surface,
     body = dialog.querySelector(".asset-drawer-body");
   const key = (r) =>
-    `${r.section}:${r.entry || "list"}:${r.section === "capitol" ? r.days : ""}`;
+    `${r.section}:${r.entry || "list"}:${r.section === "capitol" ? r.days : r.section === "journal" ? r.language : ""}`;
   const progress = () => {
     const distance = body.scrollHeight - body.clientHeight;
     dialog.style.setProperty(
@@ -100,7 +106,23 @@ export function openAssetContextDrawer({
         body.focus({ preventScroll: true });
     };
     if (current) current.scroll = body.scrollTop;
-    route = { entry: "", days: 90, ...next };
+    route = { entry: "", days: 90, language, ...next };
+    if (route.section === "journal") {
+      language = journalLanguage(route.language);
+      rememberJournalLanguage(language);
+    }
+    const languageTools = dialog.querySelector(".drawer-journal-language");
+    languageTools.hidden = route.section !== "journal";
+    languageTools.setAttribute(
+      "aria-label",
+      language === "de" ? "Artikelsprache" : "Article language",
+    );
+    for (const button of languageTools.querySelectorAll("button"))
+      button.setAttribute(
+        "aria-pressed",
+        String(button.dataset.drawerLanguage === language),
+      );
+    body.lang = route.section === "journal" ? language : "en";
     tabs.set(route.section, { ...route });
     const navigation = ++epoch;
     reader.cancel();
@@ -112,7 +134,12 @@ export function openAssetContextDrawer({
     }
     body.setAttribute("aria-labelledby", "drawer-tab-" + route.section);
     const full = dialog.querySelector("[data-drawer-full]");
-    full.href = contextDestination(asset.symbol, route.section, route.entry);
+    full.href = contextDestination(
+      asset.symbol,
+      route.section,
+      route.entry,
+      language,
+    );
     full.setAttribute(
       "aria-label",
       `Open ${contextSections[route.section]} in a new tab`,
@@ -181,7 +208,12 @@ export function openAssetContextDrawer({
           "beforeend",
           destination.section === "capitol"
             ? disclosureItems(added)
-            : contextListItems(asset.symbol, destination.section, added),
+            : contextListItems(
+                asset.symbol,
+                destination.section,
+                added,
+                destination.language,
+              ),
         );
       record.data = { ...data, [field]: [...record.data[field], ...added] };
       button.hidden = data.nextOffset === null;
@@ -208,7 +240,10 @@ export function openAssetContextDrawer({
   dialog.addEventListener("click", (event) => {
     const control = event.target.closest("button,a");
     if (!control || !dialog.contains(control)) return;
-    if (control.dataset.drawerSection) {
+    if (control.dataset.drawerLanguage) {
+      if (language !== control.dataset.drawerLanguage)
+        void go({ ...route, language: control.dataset.drawerLanguage });
+    } else if (control.dataset.drawerSection) {
       const section = control.dataset.drawerSection;
       if (route?.section !== section) void go(tabs.get(section) || { section });
     } else if (control.dataset.drawerEntry) {

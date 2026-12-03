@@ -86,6 +86,12 @@ async function fixture(t) {
         symbol: "INTC",
         title: "Disposable draft",
         body: "If the launch is confirmed, this thesis becomes relevant.",
+        translations: {
+          de: {
+            title: "Eine vorläufige These",
+            body: "Wird der Start bestätigt, wird diese These relevant.",
+          },
+        },
       });
       assert.equal(response.statusCode, 200, response.body);
       return response.json().id;

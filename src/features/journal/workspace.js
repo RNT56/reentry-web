@@ -1,3 +1,10 @@
+import {
+  journalLanguage,
+  journalText,
+  languageSwitch,
+  preferredJournalLanguage,
+  rememberJournalLanguage,
+} from "./language.js";
 import { archiveView, bindArchive, assetReadingLinks } from "./archive-view.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
@@ -8,19 +15,29 @@ import { action } from "../intelligence/shared.js";
 import { editionPath, bindEditionLogos } from "./edition-list.js";
 export function mountJournal(root, { model, params, go, ready }) {
   const controller = new AbortController();
+  const language = journalLanguage(
+    params.get("lang") || preferredJournalLanguage(),
+  );
+  rememberJournalLanguage(language);
+  root.lang = language;
+  const t = (value) => journalText(language, value);
   const read = (url) =>
     request(url, "GET", undefined, { signal: controller.signal });
-  const heading = `<header class="workspace-heading"><h1>Journal</h1><nav class="workspace-tools" aria-label="Journal tools"><a class="link" href="/journal">Public journal ${icon("arrow")}</a>${model.currentUser.author ? '<a class="secondary small-button" href="#/studio">Open Studio</a>' : ""}</nav></header>`;
+  const heading = `<header class="workspace-heading"><h1>Journal</h1><nav class="workspace-tools" aria-label="${t("Journal tools")}"><a class="link" href="/journal${language === "de" ? "?lang=de" : ""}">${t("Public journal")} ${icon("arrow")}</a>${model.currentUser.author ? `<a class="secondary small-button" href="#/studio">${t("Open Studio")}</a>` : ""}</nav></header>`;
   async function load() {
     root.setAttribute("aria-busy", "true");
     root.innerHTML =
-      heading + '<p class="small" role="status">Loading editions…</p>';
+      heading + `<p class="small" role="status">${t("Loading editions…")}</p>`;
     try {
       const slug = params.get("article"),
         revision = params.get("edition");
       if (!slug) {
         const data = await read(
-          "/api/journal-reader/archive?" + params.toString(),
+          "/api/journal-reader/archive?" +
+            new URLSearchParams({
+              ...Object.fromEntries(params),
+              lang: language,
+            }),
         );
         if (controller.signal.aborted) return;
         root.innerHTML =
@@ -31,7 +48,11 @@ export function mountJournal(root, { model, params, go, ready }) {
         const a = await read(
           "/api/public/journal/" +
             encodeURIComponent(slug) +
-            (revision ? "?v=" + encodeURIComponent(revision) : ""),
+            "?" +
+            new URLSearchParams({
+              ...(revision ? { v: revision } : {}),
+              lang: language,
+            }),
         );
         if (controller.signal.aborted) return;
         const key = params.get("branch");
@@ -39,17 +60,23 @@ export function mountJournal(root, { model, params, go, ready }) {
           ? a.scenario.branches.find((b) => b.eventKey === key)
           : a.scenario.branches[0];
         if (!branch)
-          throw Error("This edition has no matching mapped condition.");
-        const path = editionPath(a.slug, a.revision);
+          throw Error(t("This edition has no matching mapped condition."));
+        const path = editionPath(a.slug, a.revision, undefined, language);
         root.innerHTML =
           heading +
-          `<article class="edition-review"><a class="link" href="${path}#scenario-${a.scenario.branches.indexOf(branch) + 1}">${icon("arrowLeft")} ${esc(a.author)} · Edition ${a.revision}</a><h2>${esc(a.title)}</h2>${assetReadingLinks(a)}<blockquote>${esc(branch.passage)}</blockquote><span class="eyebrow">${esc(a.symbol)} · Mapped condition</span><h3>${esc(branch.title)}</h3><p>${esc(branch.condition)}</p><p class="small">${esc(branch.currency)} ${esc(branch.low)}–${esc(branch.high)} · ${esc(branch.horizonDays)} days</p><button class="primary" data-private-copy>Open in my scenarios ${icon("arrowRight")}</button><p class="small">Creates a private copy of this edition’s map on your first visit here.</p></article>`;
+          languageSwitch(
+            language,
+            (lang) =>
+              workspaceURL("journal", { ...Object.fromEntries(params), lang }),
+            a.availableLanguages,
+          ) +
+          `<article class="edition-review"><a class="link" href="${path}#scenario-${a.scenario.branches.indexOf(branch) + 1}">${icon("arrowLeft")} ${esc(a.author)} · ${t("Edition")} ${a.revision}</a><h2>${esc(a.title)}</h2>${assetReadingLinks(a)}<blockquote>${esc(branch.passage)}</blockquote><span class="eyebrow">${esc(a.symbol)} · ${t("Mapped condition")}</span><h3>${esc(branch.title)}</h3><p>${esc(branch.condition)}</p><p class="small">${esc(branch.currency)} ${esc(branch.low)}–${esc(branch.high)} · ${esc(branch.horizonDays)} ${t("days")}</p><button class="primary" data-private-copy>${t("Open in my scenarios")} ${icon("arrowRight")}</button><p class="small">${t("Creates a private copy of this edition’s map on your first visit here.")}</p></article>`;
         root.querySelector("[data-private-copy]").onclick = (event) =>
           action(event.currentTarget, async () => {
             const { id } = await request(
               "/api/public/journal/" + encodeURIComponent(a.slug) + "/fork",
               "POST",
-              { revision: a.revision, resume: true },
+              { revision: a.revision, resume: true, lang: a.language },
               { ownerId: model.currentUser.id },
             );
             if (!controller.signal.aborted)
@@ -67,12 +94,18 @@ export function mountJournal(root, { model, params, go, ready }) {
       if (controller.signal.aborted) return;
       root.innerHTML =
         heading +
-        `<p role="alert">${esc(error.message)}</p><button class="secondary" data-retry>Retry</button> <a class="link" href="${workspaceURL("journal")}">All editions</a>`;
+        `<p role="alert">${esc(t(error.message))}</p><button class="secondary" data-retry>${t("Retry")}</button> <a class="link" href="${workspaceURL("journal", { lang: language === "de" ? language : undefined })}">${t("All editions")}</a>`;
       root.querySelector("[data-retry]").onclick = load;
+      ready();
     } finally {
       if (!controller.signal.aborted) root.removeAttribute("aria-busy");
     }
   }
   load();
-  return { destroy: () => controller.abort() };
+  return {
+    destroy: () => {
+      controller.abort();
+      root.removeAttribute("lang");
+    },
+  };
 }

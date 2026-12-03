@@ -5,6 +5,7 @@
   --mobile-navigation-height: 76px;
 }
 html {
+  scrollbar-gutter: stable;
   scroll-padding-top: calc(var(--app-header-height) + 24px);
   scrollbar-color: var(--border-strong, #4c5c50) var(--canvas, #101212);
   scrollbar-width: thin;
@@ -60,6 +61,9 @@ html {
 .workspace-main,
 .workspace > section {
   min-width: 0;
+}
+.workspace-main {
+  min-height: calc(100dvh - var(--app-header-height));
 }
 #intelligence :is(input, textarea, .select-trigger, summary) {
   scroll-margin-top: 76px;

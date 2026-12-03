@@ -367,7 +367,11 @@ export function mountAssetChart(
     beforeOpen: () => gestures.finish(),
     onChange: () => {
       chartHelp.close();
-      resize();
+      cancelAnimationFrame(frame);
+      frame = 0;
+      // Rebuild geometry before the expanded or restored chart can paint.
+      gestures.finish();
+      draw();
     },
   });
   const observer = new ResizeObserver(resize);
@@ -529,6 +533,7 @@ export function mountAssetChart(
       !busy &&
       (b.dataset.assetRange || b.hasAttribute("data-asset-currency"))
     ) {
+      if (b.dataset.assetRange === state.range) return;
       const next = {
         ...state,
         viewport: null,

@@ -159,7 +159,6 @@ dialog.asset-drawer #asset-drawer-title {
 }
 .drawer-page {
   min-width: 0;
-  animation: drawer-content-in 0.16s ease-out;
 }
 .drawer-section-heading {
   margin: 4px 0 26px;
@@ -685,14 +684,6 @@ dialog.asset-drawer .drawer-filing > summary {
 .drawer-skeleton-block .skeleton-short {
   margin-top: 15px;
 }
-@keyframes drawer-content-in {
-  from {
-    opacity: 0.65;
-  }
-  to {
-    opacity: 1;
-  }
-}
 @media (max-width: 680px) {
   dialog.asset-drawer {
     --drawer-placement: bottom;
@@ -780,4 +771,24 @@ dialog.asset-drawer .drawer-filing > summary {
 }
 .drawer-filing-amount .sell {
   color: var(--chart-negative, #cca091);
+}
+
+.drawer-journal-language {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 6px;
+  padding: 8px 26px;
+  border-bottom: 1px solid var(--border);
+}
+.drawer-journal-language[hidden] {
+  display: none;
+}
+.drawer-journal-language button {
+  padding: 6px 10px;
+  font-size: var(--type-detail);
+  color: var(--ink-muted);
+}
+.drawer-journal-language button[aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--panel-subtle, #ffffff0a);
 }

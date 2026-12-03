@@ -1,3 +1,5 @@
+import { installGermanEditions } from "../journal/german-backfill.js";
+
 // Additive module migrations intentionally leave the core PRAGMA user_version unchanged.
 // Portfolio-only rollback images can ignore these tables. Append steps; do not rewrite them.
 export const platformMigrations = [
@@ -97,6 +99,14 @@ export const platformMigrations = [
       CREATE TABLE IF NOT EXISTS journal_edition_topics(id TEXT PRIMARY KEY REFERENCES article_revisions(id) ON DELETE CASCADE, topics TEXT NOT NULL);
     `,
   },
+  {
+    version: 13,
+    apply: installGermanEditions,
+    sql: `
+      CREATE TABLE IF NOT EXISTS journal_draft_translations(id TEXT PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE, content TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS journal_edition_translations(id TEXT PRIMARY KEY REFERENCES article_revisions(id) ON DELETE CASCADE, content TEXT NOT NULL);
+    `,
+  },
 ];
 export function migratePlatform(db) {
   db.exec(
@@ -128,6 +138,7 @@ export function migratePlatform(db) {
     ).run();
     for (const step of platformMigrations.filter((s) => s.version > version)) {
       db.exec(step.sql);
+      step.apply?.(db);
       db.prepare(
         "INSERT INTO module_migrations VALUES('intelligence',?) ON CONFLICT(module) DO UPDATE SET version=excluded.version",
       ).run(step.version);

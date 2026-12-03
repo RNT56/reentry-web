@@ -40,6 +40,10 @@ The author allowlist grants publishing rights, not access to other users’ acco
 
 ## Studio writing and article presentation
 
+An author can start a draft in English or German. Publication requires a title and article text in both languages, with translated source labels and an exact passage in each language for every mapped scenario. The two versions share source URLs, asset identities and scenario values. Readers can switch languages within a published edition.
+
+In Studio, open the language you wrote in and choose **Translate article**. The preview shows the destination language, model and maximum cost under your Account → AI settings. Confirming starts the translation of the saved draft. The worker saves the completed translation directly into the other language and keeps the article private until you review and publish it. You can leave Studio while it runs. If someone edits the saved draft first, Studio keeps that edit and makes the translation result available for review.
+
 New drafts and existing articles share an asset autocomplete. Search by name, symbol or ISIN, then choose a listing with its exchange visible. Arrow keys, Enter and Escape work alongside pointer selection. Unconfirmed primary searches cannot be saved, previewed or sent for AI work; late search responses are discarded. Existing draft symbols remain usable if search is unavailable.
 
 Each article has one primary asset for its scenario map and up to seven related assets for discovery. Selection stores exact provider symbols and descriptive metadata. Draft links and published-edition links live in separate additive tables. Editing a draft never changes public asset associations until a new edition is explicitly published. Journal filters and portfolio article context match both primary and related assets from the published snapshot. Related assets do not inherit the primary asset's price targets. The private research export includes both association tables, and deleting a never-published draft cascades to its asset links.

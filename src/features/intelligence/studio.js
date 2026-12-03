@@ -1,3 +1,10 @@
+import {
+  journalDraftInLanguage,
+  journalDraftTitle,
+  journalDraftLanguage,
+  updateJournalDraftLanguage,
+} from "../../domain/journal-draft.js";
+import { createArticleTranslation } from "./article-translation.js";
 import { formatArticle } from "../../domain/article-format.js";
 import { externalURL } from "../../shared/external-url.js";
 import { journalTopics } from "../../domain/journal-topics.js";
@@ -16,6 +23,7 @@ export function createStudio({
   onMapped,
   refreshJournal,
   initialId,
+  initialLanguage,
   onSelect = () => {},
   ready = () => {},
 }) {
@@ -31,10 +39,13 @@ export function createStudio({
     newAssetPicker,
     writer,
     assistant,
+    translation,
+    translationPending = false,
     preview,
     mediaComposer,
     assistOpen = false,
-    editorDraftId = null;
+    editorDraftId = null,
+    language = "en";
   const warn = (e) => {
     if (dirty || saving || deleting) {
       e.preventDefault();
@@ -44,11 +55,37 @@ export function createStudio({
   window.addEventListener("beforeunload", warn);
   const field = (label, name, value = "", type = "text", extra = "") =>
     `<div class="field"><label>${label}</label><input name="${name}" type="${type}" value="${esc(value)}" ${extra}></div>`;
+  const localizedDraft = (value, locale = language) =>
+    journalDraftInLanguage(value, locale);
+  function lockTranslation(pending) {
+    translationPending = pending;
+    for (const element of root.querySelectorAll(
+      "[data-draft-fields], .studio-language, .writing-assistant",
+    ))
+      element.inert = pending;
+  }
+  function activeDraft() {
+    const value = read();
+    const active = localizedDraft(value);
+    return {
+      ...active,
+      sources: active.sources.map((source, index) => ({
+        ...source,
+        title: source.title || value.sources[index]?.title || source.url,
+      })),
+      language,
+      lang: language,
+    };
+  }
+  function publicationText(value, label) {
+    const locale = label === "Deutsch" ? "de" : "en";
+    return `<details open class="publication-text" lang="en"><summary>${label}</summary><h3 lang="${locale}">${esc(value.title)}</h3><article class="journal-prose" lang="${locale}">${formatArticle(value.body, { language: locale }).html}</article><h4>Public source links · ${value.sources.length}</h4>${value.sources.length ? value.sources.map((source) => `<a lang="${locale}" href="${esc(externalURL(source.url))}" target="_blank" rel="noopener noreferrer">${esc(source.title)} ${icon("arrowUpRight")}</a>`).join("") : "<p>No public source links.</p>"}<h4>Scenario map · ${value.branches.length}</h4>${value.branches.length ? value.branches.map((branch) => `<article class="publication-branch"><h4 lang="${locale}">${esc(branch.title)}</h4><blockquote lang="${locale}">${esc(branch.passage)}</blockquote><p><strong>Condition</strong> <span lang="${locale}">${esc(branch.condition)}</span></p><p><strong>Conditional range</strong> ${esc(branch.low)}–${esc(branch.high)} ${esc(branch.currency)} · ${branch.horizonDays} days</p><p><strong>Invalidation</strong> ${branch.invalidation ? `<span lang="${locale}">${esc(branch.invalidation)}</span>` : "None specified"}</p></article>`).join("") : "<p>No mapped scenarios.</p>"}</details>`;
+  }
   function branchesHTML(branches) {
     return branches
       .map(
         (b, i) =>
-          `<fieldset class="editor-branch" data-branch-index="${i}"><legend>Branch ${i + 1}</legend>${field("Title", "title", b.title, "text", 'maxlength="120" required')}${field("Condition to verify", "condition", b.condition, "text", 'maxlength="600" required')}<div class="form-row">${field("Low", "low", b.low, "number", 'min="0" step="any" required')}${field("High", "high", b.high, "number", 'min="0" step="any" required')}${field("Currency", "currency", b.currency || "USD", "text", 'pattern="[A-Z]{3}" maxlength="3" required')}${field("Days", "horizonDays", b.horizonDays || 90, "number", 'min="1" max="730" required')}</div>${field("Invalidated if…", "invalidation", b.invalidation, "text", 'maxlength="400"')}<label>Exact article passage</label><textarea name="passage" maxlength="2000" required>${esc(b.passage)}</textarea><input type="hidden" name="eventKey" value="${esc(b.eventKey)}"><button class="link" type="button" data-remove-branch="${i}">Remove branch</button></fieldset>`,
+          `<fieldset class="editor-branch" data-branch-index="${i}"><legend>Branch ${i + 1}</legend>${field("Title", "title", b.title, "text", 'maxlength="120"')}${field("Condition to verify", "condition", b.condition, "text", 'maxlength="600"')}<div class="form-row">${field("Low", "low", b.low, "number", 'min="0" step="any" required')}${field("High", "high", b.high, "number", 'min="0" step="any" required')}${field("Currency", "currency", b.currency || "USD", "text", 'pattern="[A-Z]{3}" maxlength="3" required')}${field("Days", "horizonDays", b.horizonDays || 90, "number", 'min="1" max="730" required')}</div>${field("Invalidated if…", "invalidation", b.invalidation, "text", 'maxlength="400"')}<label>Exact article passage</label><textarea name="passage" maxlength="2000">${esc(b.passage)}</textarea><input type="hidden" name="eventKey" value="${esc(b.eventKey)}"><button class="link" type="button" data-remove-branch="${i}">Remove branch</button></fieldset>`,
       )
       .join("");
   }
@@ -71,7 +108,7 @@ export function createStudio({
         };
       },
     );
-    return {
+    const current = {
       ...draft,
       title: form.elements.namedItem("article-title").value,
       body: writer?.getBody() ?? form.elements.namedItem("article-body").value,
@@ -88,23 +125,27 @@ export function createStudio({
         }))
         .filter((s) => s.url.trim()),
     };
+    return updateJournalDraftLanguage(draft, current, language);
   }
+
   function editor() {
     if (destroyed || !root.isConnected) return;
     const retainedSelection =
-      editorDraftId === draft?.id ? writer?.selection() : null;
+      editorDraftId === `${draft?.id}:${language}` ? writer?.selection() : null;
+    const current = draft ? localizedDraft(draft) : null;
     const expanded = [
       ...root.querySelectorAll("#article-form details[open]"),
     ].map((element) => element.dataset.editorSection);
     writer?.destroy();
     mediaComposer?.destroy();
     assistant?.destroy();
+    translation?.destroy();
     assetPicker?.destroy();
     writer = null;
     assistant = null;
-    root.innerHTML = `<div class="studio-layout"><details class="studio-list" ${draft ? "" : "open"}><summary class="disclosure-summary">Articles <span>${items.length}</span></summary><div class="draft-index"><button class="secondary" data-new-article>${icon("plus")} New article</button>${items.map((a) => `<div class="studio-card"><button type="button" class="studio-item ${draft?.id === a.id ? "selected" : ""} ${a.canDelete ? "deletable" : ""}" data-edit-article="${esc(a.id)}"><span class="eyebrow">${esc(a.symbol)} / ${a.publishedRevision ? "Published" : a.canDelete ? "Draft" : "Unpublished"}</span><b>${esc(a.title)}</b><small>${esc(when(a.updatedAt))}</small></button>${a.canDelete ? `<button type="button" class="studio-delete" data-delete-article="${esc(a.id)}" aria-label="Delete draft: ${esc(a.title)}" title="Delete draft">${icon("close")}</button>` : ""}</div>`).join("")}</div></details><div class="studio-workbench ${assistOpen ? "" : "assistant-hidden"}"><div class="studio-editor">${
+    root.innerHTML = `<div class="studio-layout"><details class="studio-list" ${draft ? "" : "open"}><summary class="disclosure-summary">Articles <span>${items.length}</span></summary><div class="draft-index"><button class="secondary" data-new-article>${icon("plus")} New article</button>${items.map((a) => `<div class="studio-card"><button type="button" class="studio-item ${draft?.id === a.id ? "selected" : ""} ${a.canDelete ? "deletable" : ""}" data-edit-article="${esc(a.id)}"><span class="eyebrow">${esc(a.symbol)} / ${a.publishedRevision ? "Published" : a.canDelete ? "Draft" : "Unpublished"}</span><b>${esc(journalDraftTitle(a))}</b><small>${esc(when(a.updatedAt))}</small></button>${a.canDelete ? `<button type="button" class="studio-delete" data-delete-article="${esc(a.id)}" aria-label="Delete draft: ${esc(journalDraftTitle(a))}" title="Delete draft">${icon("close")}</button>` : ""}</div>`).join("")}</div></details><div class="studio-workbench ${assistOpen ? "" : "assistant-hidden"}"><div class="studio-editor">${
       draft
-        ? `<form id="article-form"><div class="section-line"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span></div><div class="article-heading-fields"><label class="sr-only" for="draft-title">Article title</label><textarea id="draft-title" name="article-title" rows="2" maxlength="200" required>${esc(draft.title)}</textarea></div><div class="editor-toolbar"><span id="draft-status" role="status" aria-live="polite" data-state="${dirty ? "unsaved" : "saved"}">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview ${icon("arrow")}</button><button type="button" class="secondary" data-toggle-writing aria-pressed="${assistOpen}">${icon("sparkles")} Writing partner</button><button type="button" class="secondary" data-publish>Review publication ${icon("arrow")}</button>${draft.publishedRevision ? `<details class="edition-actions"><summary class="disclosure-summary">Edition ${draft.publishedRevision}</summary><a class="link" href="/journal/${esc(draft.slug)}?v=${draft.publishedRevision}" target="_blank" rel="noopener">View published edition ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button></details>` : ""}</div>${writingEditorMarkup(draft.body)}<details class="studio-listings" data-editor-section="assets"><summary class="disclosure-summary">Article listings · ${esc(draft.symbol)}</summary>${articleAssetsMarkup("studio")}</details><details class="editor-scenarios" data-editor-section="categories"><summary class="disclosure-summary">Journal categories</summary><fieldset class="journal-topic-editor"><legend>Choose categories or leave them empty for automatic classification.</legend>${Object.entries(
+        ? `<form id="article-form" lang="en"><div class="section-line"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span><div class="writing-mode studio-language" role="group" aria-label="Article language"><button type="button" data-article-language="en" aria-pressed="${language === "en"}">English</button><button type="button" data-article-language="de" aria-pressed="${language === "de"}" lang="de">Deutsch</button></div></div><p class="studio-language-note">Publication includes English and German text. Scenario values and source URLs are shared between the editions.</p><div data-article-translation></div><div data-draft-fields><div class="article-heading-fields"><label class="sr-only" for="draft-title">Article title</label><textarea id="draft-title" lang="${language}" name="article-title" rows="2" maxlength="200">${esc(current.title)}</textarea></div><div class="editor-toolbar"><span id="draft-status" role="status" aria-live="polite" data-state="${dirty ? "unsaved" : "saved"}">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview ${icon("arrow")}</button><button type="button" class="secondary" data-toggle-writing aria-pressed="${assistOpen}">${icon("sparkles")} Writing partner</button><button type="button" class="secondary" data-publish>Review publication ${icon("arrow")}</button>${draft.publishedRevision ? `<details class="edition-actions"><summary class="disclosure-summary">Edition ${draft.publishedRevision}</summary><a class="link" href="/journal/${esc(draft.slug)}?v=${draft.publishedRevision}&amp;lang=${language}" target="_blank" rel="noopener">View published edition ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button></details>` : ""}</div>${writingEditorMarkup(current.body)}<details class="studio-listings" data-editor-section="assets"><summary class="disclosure-summary">Article listings · ${esc(draft.symbol)}</summary>${articleAssetsMarkup("studio")}</details><details class="editor-scenarios" data-editor-section="categories"><summary class="disclosure-summary">Journal categories</summary><fieldset class="journal-topic-editor"><legend>Choose categories or leave them empty for automatic classification.</legend>${Object.entries(
             journalTopics,
           )
             .map(
@@ -113,7 +154,7 @@ export function createStudio({
             )
             .join(
               "",
-            )}</fieldset></details><details class="editor-scenarios" data-editor-section="scenarios"><summary>Scenario map · ${draft.branches.length} ${draft.branches.length === 1 ? "branch" : "branches"}</summary><button type="button" class="secondary" data-map-article>${icon("sparkles")} Map with AI</button><div id="branch-editor">${branchesHTML(draft.branches)}</div><button class="secondary" type="button" data-add-branch>${icon("plus")} Map selected passage</button></details><details class="editor-sources" data-editor-section="sources"><summary>Public source links · ${draft.sources.length}</summary><div id="source-editor">${draft.sources.map((s) => `<div class="form-row" data-source-row>${field("Source title", "source-title", s.title, "text", 'maxlength="300"')}${field("HTTPS link", "source-url", s.url, "url", 'maxlength="2000"')}</div>`).join("")}</div><button class="secondary" type="button" data-add-public-source>${icon("plus")} Source link</button></details></form>`
+            )}</fieldset></details><details class="editor-scenarios" data-editor-section="scenarios"><summary>Scenario map · ${draft.branches.length} ${draft.branches.length === 1 ? "branch" : "branches"}</summary>${language === "en" ? `<button type="button" class="secondary" data-map-article>${icon("sparkles")} Map with AI</button>` : ""}<div id="branch-editor">${branchesHTML(current.branches)}</div><button class="secondary" type="button" data-add-branch>${icon("plus")} Map selected passage</button></details><details class="editor-sources" data-editor-section="sources"><summary>Public source links · ${draft.sources.length}</summary><div id="source-editor">${current.sources.map((s) => `<div class="form-row" data-source-row>${field("Source title", "source-title", s.title, "text", 'maxlength="300"')}${field("HTTPS link", "source-url", s.url, "url", 'maxlength="2000"')}</div>`).join("")}</div><button class="secondary" type="button" data-add-public-source>${icon("plus")} Source link</button></details></div></form>`
         : empty(
             "New article",
             "",
@@ -123,9 +164,14 @@ export function createStudio({
     associateLabels(root);
     const form = root.querySelector("#article-form");
     if (form) {
+      for (const input of form.querySelectorAll(
+        '#branch-editor input[type="text"], #branch-editor textarea, [name="source-title"]',
+      ))
+        input.lang = language;
       const markDirty = () => {
         dirty = true;
         assistant?.invalidateRequest();
+        translation?.invalidate();
         root.querySelector("#draft-status").textContent = "Unsaved changes";
         root.querySelector("#draft-status").dataset.state = "unsaved";
       };
@@ -146,14 +192,14 @@ export function createStudio({
         },
       );
       writer = createWritingEditor(root.querySelector(".writing-surface"), {
-        body: draft.body,
+        body: current.body,
         onChange: markDirty,
         onSelection: () => assistant?.refreshScope(),
         onMedia: (initial, context) => {
           if (!assetPicker.validate()) return;
           mediaComposer?.destroy();
           mediaComposer = openMediaComposer({
-            getDraft: read,
+            getDraft: activeDraft,
             initial,
             context,
             onInsert: (media) => {
@@ -168,7 +214,9 @@ export function createStudio({
           });
         },
       });
-      editorDraftId = draft.id;
+      root.querySelector(".writing-prose").lang = language;
+      root.querySelector("#article-body").lang = language;
+      editorDraftId = `${draft.id}:${language}`;
       if (retainedSelection) writer.restore(retainedSelection);
       for (const element of form.querySelectorAll("details"))
         if (expanded.includes(element.dataset.editorSection))
@@ -178,10 +226,11 @@ export function createStudio({
         assistant = createWritingAssistant(
           root.querySelector(".writing-assistant"),
           {
-            getDraft: read,
+            getDraft: activeDraft,
             validate: () => assetPicker.validate(),
             getWriter: () => writer,
-            canEdit: () => !saving && !deleting && !selecting,
+            canEdit: () =>
+              !saving && !deleting && !selecting && !translationPending,
             onTitle: (title) => {
               form.elements.namedItem("article-title").value = title;
               markDirty();
@@ -194,7 +243,11 @@ export function createStudio({
         .addEventListener("click", startAssistant, { once: true });
       if (assistOpen) startAssistant();
       form.oninput = (event) => {
-        if (!event.target.closest(".writing-surface,.article-assets"))
+        if (
+          !event.target.closest(
+            ".writing-surface,.article-assets,.article-translation",
+          )
+        )
           markDirty();
       };
       form.onkeydown = (event) => {
@@ -210,9 +263,55 @@ export function createStudio({
         e.preventDefault();
         action(form.querySelector('[type="submit"]'), save);
       };
+      translation = createArticleTranslation(
+        root.querySelector("[data-article-translation]"),
+        {
+          getDraft: read,
+          getLanguage: () => language,
+          isDirty: () => dirty,
+          save,
+          validate: () => assetPicker.validate(),
+          onPending: lockTranslation,
+          onApplied: async (targetLanguage, discard, translated = true) => {
+            if (dirty && !discard) return false;
+            const id = draft.id;
+            const version = ++loadVersion;
+            const current = await request(
+              "/api/journal/" + encodeURIComponent(id),
+            );
+            if (destroyed || version !== loadVersion || draft?.id !== id)
+              return false;
+            if (dirty && !discard) return false;
+            draft = current;
+            dirty = false;
+            language = targetLanguage;
+            translationPending = false;
+            items = items.map((item) =>
+              item.id === current.id ? current : item,
+            );
+            onSelect(current.id, true, language);
+            editor();
+            root
+              .querySelector(`[data-article-language="${language}"]`)
+              ?.focus({ preventScroll: true });
+            toast(
+              translated
+                ? "Translation saved. Review the " +
+                    (language === "de" ? "German" : "English") +
+                    " version of this draft before publishing."
+                : "Latest saved draft loaded.",
+            );
+            return true;
+          },
+        },
+      );
     }
   }
   async function save() {
+    if (translationPending)
+      throw Error(
+        "Wait for the translation to finish before changing this draft.",
+      );
     if (saving) throw Error("A draft save is already in progress.");
     if (deleting) throw Error("Wait for the draft deletion to finish.");
     loadVersion++;
@@ -220,7 +319,10 @@ export function createStudio({
     if (form && !form.reportValidity())
       throw Error("Complete the article and scenario fields first.");
     const data = read();
-    if (data.body.length > 40000)
+    if (
+      data.body.length > 40000 ||
+      (data.translations?.de?.body || "").length > 40000
+    )
       throw Error(
         "The article exceeds 40,000 characters. Shorten it before saving.",
       );
@@ -244,7 +346,7 @@ export function createStudio({
       if (card) {
         card.querySelector(".eyebrow").textContent =
           `${draft.symbol} / ${draft.publishedRevision ? "Published" : draft.canDelete ? "Draft" : "Unpublished"}`;
-        card.querySelector("b").textContent = draft.title;
+        card.querySelector("b").textContent = journalDraftTitle(draft);
         card.querySelector("small").textContent = when(draft.updatedAt);
       }
       root.querySelector("[data-asset-change-note]").hidden = true;
@@ -261,7 +363,7 @@ export function createStudio({
       if (form) form.inert = false;
     }
   }
-  async function load(id) {
+  async function load(id, requestedLanguage) {
     const version = ++loadVersion;
     const previousForm = root.querySelector("#article-form");
     selecting = true;
@@ -275,8 +377,17 @@ export function createStudio({
       if (destroyed || version !== loadVersion) return;
       const initial = !items.length;
       items = list;
+      if (draft?.id !== selected?.id)
+        language =
+          requestedLanguage ||
+          (initial && ["en", "de"].includes(initialLanguage)
+            ? initialLanguage
+            : selected
+              ? journalDraftLanguage(selected)
+              : "en");
       draft = selected;
-      onSelect(draft?.id, initial);
+      translationPending = false;
+      onSelect(draft?.id, initial, language);
       editor();
       ready();
     } catch (e) {
@@ -287,6 +398,7 @@ export function createStudio({
             '<p role="alert">Draft unavailable.</p><button class="secondary" data-retry-drafts>Open article list</button>';
           root.querySelector("[data-retry-drafts]").onclick = () => load();
         }
+        ready();
       }
     } finally {
       if (version === loadVersion) selecting = false;
@@ -341,6 +453,17 @@ export function createStudio({
   root.onclick = (e) => {
     const b = e.target.closest("button");
     if (!b) return;
+    if (
+      translationPending &&
+      !b.hasAttribute("data-new-article") &&
+      !b.dataset.editArticle &&
+      !b.dataset.deleteArticle
+    ) {
+      toast(
+        "The article is being translated. You can open another draft while it finishes.",
+      );
+      return;
+    }
     if (saving || deleting || selecting) {
       toast(
         selecting
@@ -358,10 +481,22 @@ export function createStudio({
       !assetPicker.validate()
     )
       return;
+    if (b.dataset.articleLanguage) {
+      if (b.dataset.articleLanguage === language) return;
+      draft = read();
+      language = b.dataset.articleLanguage;
+      onSelect(draft.id, true, language);
+      preview?.close();
+      editor();
+      root
+        .querySelector(`[data-article-language="${language}"]`)
+        ?.focus({ preventScroll: true });
+      return;
+    }
     if (b.hasAttribute("data-preview-article")) {
       preview?.close();
       mediaComposer?.destroy();
-      preview = openArticlePreview(read);
+      preview = openArticlePreview(() => ({ ...read(), lang: language }));
       return;
     }
     if (b.hasAttribute("data-toggle-writing")) {
@@ -387,7 +522,7 @@ export function createStudio({
       }
       newAssetPicker?.destroy();
       modal(
-        `<h2>A new thesis.</h2><form id="new-article">${articleAssetsMarkup("new-article")}<div class="field"><label for="new-title">Title</label><input id="new-title" name="title" maxlength="200" placeholder="What has to be true" required></div><button type="submit" class="primary">Create private draft</button></form>`,
+        `<h2>A new thesis.</h2><form id="new-article">${articleAssetsMarkup("new-article")}<label for="new-article-language">Write first in</label><select id="new-article-language" name="lang"><option value="en">English</option><option value="de">Deutsch</option></select><div class="field"><label for="new-title">Title</label><input id="new-title" name="title" maxlength="200" placeholder="What has to be true" required></div><button type="submit" class="primary">Create private draft</button></form>`,
       );
       const picker = mountArticleAssets(
         document.querySelector("#new-article [data-article-assets]"),
@@ -396,20 +531,33 @@ export function createStudio({
       document
         .querySelector("#modal")
         .addEventListener("close", () => picker.destroy(), { once: true });
+      document.querySelector("#new-article-language").onchange = (event) => {
+        document.querySelector("#new-title").lang = event.target.value;
+      };
       document.querySelector("#new-article").onsubmit = (e) => {
         e.preventDefault();
         const f = e.target;
         action(
           f.querySelector('button[type="submit"],button:not([type])'),
           async () => {
+            const sourceLanguage = f.elements.namedItem("lang").value;
+            const title = f.elements.namedItem("title").value;
             const r = await request("/api/journal", "POST", {
               symbol: picker.values()[0]?.symbol,
               assets: picker.values(),
-              title: f.elements.namedItem("title").value,
+              lang: sourceLanguage,
+              title: sourceLanguage === "en" ? title : "",
               body: "",
+              ...(sourceLanguage === "de"
+                ? {
+                    translations: {
+                      de: { title, body: "", branches: [], sources: [] },
+                    },
+                  }
+                : {}),
             });
             close();
-            await load(r.id);
+            await load(r.id, sourceLanguage);
           },
         );
       };
@@ -437,17 +585,22 @@ export function createStudio({
         toast("Twelve branches is the maximum.");
         return;
       }
-      draft.branches.push({
-        title: "",
-        condition: "",
-        low: "",
-        high: "",
-        currency: "USD",
-        horizonDays: 90,
-        invalidation: "",
-        eventKey: "condition-" + crypto.randomUUID().slice(0, 8),
-        passage,
-      });
+      const current = localizedDraft(draft);
+      current.branches = [
+        ...current.branches,
+        {
+          title: "",
+          condition: "",
+          low: "",
+          high: "",
+          currency: "USD",
+          horizonDays: 90,
+          invalidation: "",
+          eventKey: "condition-" + crypto.randomUUID().slice(0, 8),
+          passage,
+        },
+      ];
+      draft = updateJournalDraftLanguage(draft, current, language);
       dirty = true;
       editor();
       root.querySelector('[data-editor-section="scenarios"]').open = true;
@@ -455,13 +608,19 @@ export function createStudio({
     }
     if (b.dataset.removeBranch !== undefined) {
       draft = read();
-      draft.branches.splice(Number(b.dataset.removeBranch), 1);
+      const current = localizedDraft(draft);
+      current.branches = current.branches.filter(
+        (_branch, index) => index !== Number(b.dataset.removeBranch),
+      );
+      draft = updateJournalDraftLanguage(draft, current, language);
       dirty = true;
       editor();
     }
     if (b.hasAttribute("data-add-public-source")) {
       draft = read();
-      draft.sources.push({ title: "", url: "" });
+      const current = localizedDraft(draft);
+      current.sources = [...current.sources, { title: "", url: "" }];
+      draft = updateJournalDraftLanguage(draft, current, language);
       dirty = true;
       editor();
       root.querySelector(".editor-sources").open = true;
@@ -480,7 +639,7 @@ export function createStudio({
         if (dirty) await save();
         const reviewed = structuredClone(draft);
         modal(
-          `<span class="eyebrow">PUBLIC JOURNAL</span><h2>Review publication</h2><p class="sub">This edition publishes the saved revision ${reviewed.revision} with its text, visuals, assets, sources and scenario map.</p><section class="publication-review"><h3>${esc(reviewed.title)}</h3><div class="publication-assets"><h4>Article assets</h4>${reviewed.assets.map((asset, index) => `<span>${esc(asset.symbol)} · ${esc(asset.name || asset.symbol)} · ${index ? "Related" : "Primary"}</span>`).join("")}</div><details open class="publication-text"><summary>Public text and visuals</summary><article class="journal-prose">${formatArticle(reviewed.body).html}</article></details><details open><summary>Public source links · ${reviewed.sources.length}</summary>${reviewed.sources.length ? reviewed.sources.map((source) => `<a href="${esc(externalURL(source.url))}" target="_blank" rel="noopener noreferrer">${esc(source.title)} ${icon("arrowUpRight")}</a>`).join("") : "<p>No public source links.</p>"}</details><details open><summary>Scenario map · ${reviewed.branches.length}</summary>${reviewed.branches.length ? reviewed.branches.map((branch) => `<article class="publication-branch"><h4>${esc(branch.title)}</h4><blockquote>${esc(branch.passage)}</blockquote><p><strong>Condition</strong> ${esc(branch.condition)}</p><p><strong>Conditional range</strong> ${esc(branch.low)}–${esc(branch.high)} ${esc(branch.currency)} · ${branch.horizonDays} days</p><p><strong>Invalidation</strong> ${esc(branch.invalidation || "None specified")}</p></article>`).join("") : "<p>No mapped scenarios.</p>"}</details><div class="publication-confirm"><label class="consent-line"><input id="publication-reviewed" type="checkbox"> I reviewed this edition’s text, visuals, assets, sources and conditions.</label><button class="primary" id="confirm-publish" disabled>Publish this edition ${icon("arrow")}</button></div></section>`,
+          `<span class="eyebrow">PUBLIC JOURNAL</span><h2>Review publication</h2><p class="sub">This edition publishes the saved revision ${reviewed.revision} in English and German with its text, visuals, assets, sources and scenario map.</p><section class="publication-review"><h3>${esc(reviewed.title)}</h3><div class="publication-assets"><h4>Article assets</h4>${reviewed.assets.map((asset, index) => `<span>${esc(asset.symbol)} · ${esc(asset.name || asset.symbol)} · ${index ? "Related" : "Primary"}</span>`).join("")}</div>${publicationText(reviewed, "English")}${publicationText(localizedDraft(reviewed, "de"), "Deutsch")}<div class="publication-confirm"><label class="consent-line"><input id="publication-reviewed" type="checkbox"> I reviewed both language editions, including the text, visuals, assets, sources and conditions.</label><button class="primary" id="confirm-publish" disabled>Publish this edition ${icon("arrow")}</button></div></section>`,
         );
         document.querySelector("#publication-reviewed").onchange = (event) => {
           document.querySelector("#confirm-publish").disabled =
@@ -512,7 +671,7 @@ export function createStudio({
   return {
     isDirty: () => dirty || saving || deleting,
     async apply(job) {
-      if (deleting || saving)
+      if (deleting || saving || translationPending)
         throw Error("Wait for the current draft change to finish.");
       const version = ++loadVersion;
       const current = await request("/api/journal/" + job.article.id);
@@ -543,6 +702,8 @@ export function createStudio({
       newAssetPicker?.destroy();
       writer?.destroy();
       assistant?.destroy();
+      translation?.destroy();
+      mediaComposer?.destroy();
       preview?.close();
       loadVersion++;
       window.removeEventListener("beforeunload", warn);

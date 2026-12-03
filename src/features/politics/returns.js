@@ -150,7 +150,8 @@ export function mountReturnEstimate(
       return;
     }
     const button = e.target.closest("[data-return-variant]");
-    if (!button) return;
+    if (!button || button.disabled || button.dataset.returnVariant === variant)
+      return;
     e.stopPropagation();
     variant = button.dataset.returnVariant;
     onVariant(variant);

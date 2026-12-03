@@ -43,6 +43,8 @@ import { mountBuybackChart } from "../features/activity/chart.js";
 import { createActivity } from "../features/activity/controller.js";
 import { createSettings } from "../features/settings/controller.js";
 export function startWorkspace() {
+  // Route content mounts asynchronously, so the workspace restores its own position.
+  if ("scrollRestoration" in history) history.scrollRestoration = "manual";
   mountViewport($("#app"));
   installMotion();
   const model = createWorkspaceModel();
@@ -95,7 +97,9 @@ export function startWorkspace() {
     syncTimer,
     restoreY = 0,
     activeHash = "",
+    positionId = "",
     workspacePaths = {};
+  const positions = new Map();
   // An intentional interaction takes priority over a delayed route restoration.
   for (const event of ["pointerdown", "keydown", "wheel", "touchmove"])
     window.addEventListener(
@@ -115,6 +119,12 @@ export function startWorkspace() {
   }
   function remember(hash) {
     activeHash = hash;
+    if (!history.state?.reentryPosition)
+      history.replaceState(
+        { ...history.state, reentryPosition: crypto.randomUUID() },
+        "",
+      );
+    positionId = history.state.reentryPosition;
     const { page } = parseRoute(hash);
     workspacePaths[page] = hash;
     try {
@@ -123,21 +133,43 @@ export function startWorkspace() {
       /* Private browsing. */
     }
   }
-  function savePosition() {
-    if (activeHash !== location.hash) return;
+  function capturePosition() {
+    if (activeHash !== location.hash || restoreY) return;
     const filing = routeParams(activeHash).get("filing");
     const row =
       filing &&
       document.querySelector(`[data-disclosure="${CSS.escape(filing)}"]`);
-    history.replaceState(
-      {
-        ...history.state,
-        reentryY: window.scrollY,
-        rowTop: row ? row.getBoundingClientRect().top : null,
-      },
-      "",
-    );
+    const position = {
+      reentryY: window.scrollY,
+      rowTop: row ? row.getBoundingClientRect().top : null,
+    };
+    positions.set(positionId, position);
+    if (positions.size > 1000) positions.delete(positions.keys().next().value);
+    return position;
   }
+  function savePosition() {
+    const position = capturePosition();
+    if (position) history.replaceState({ ...history.state, ...position }, "");
+  }
+  function savedPosition() {
+    return positions.get(positionId)?.reentryY ?? history.state?.reentryY ?? 0;
+  }
+  let positionTimer;
+  window.addEventListener(
+    "scroll",
+    () => {
+      // Capture every scroll before a possible Back action, while bounding history writes.
+      capturePosition();
+      clearTimeout(positionTimer);
+      positionTimer = setTimeout(savePosition, 120);
+    },
+    { passive: true },
+  );
+  window.addEventListener("pagehide", savePosition);
+  window.addEventListener("pageshow", (event) => {
+    if (event.persisted && model.currentUser && activeHash === location.hash)
+      window.scrollTo({ top: savedPosition(), behavior: "instant" });
+  });
   function writeContext(page, values, { replace = false } = {}) {
     if (!model.currentUser || page !== model.page) return;
     const url = workspaceURL(page, values);
@@ -146,7 +178,11 @@ export function startWorkspace() {
       if (replace) history.replaceState(history.state, "", url);
       else
         history.pushState(
-          { ...history.state, reentryY: window.scrollY },
+          {
+            ...history.state,
+            reentryY: window.scrollY,
+            reentryPosition: crypto.randomUUID(),
+          },
           "",
           url,
         );
@@ -155,6 +191,9 @@ export function startWorkspace() {
   }
   function showRoute(url, { resume = false, holdingsChanged = false } = {}) {
     const before = model.page;
+    const focusedTab = document.activeElement?.closest(
+      "[data-workspace-tabs] a",
+    );
     const oldSelection = document
       .querySelector(".nav-selection")
       ?.getBoundingClientRect();
@@ -164,7 +203,7 @@ export function startWorkspace() {
     applyAssetRoute(model, url);
     remember(url);
     const withinPortfolio = before === "portfolio" && page === "portfolio";
-    restoreY = resume ? history.state?.reentryY || 0 : 0;
+    restoreY = resume ? savedPosition() : 0;
     render({ assetSwitch: withinPortfolio && !holdingsChanged });
     if (before !== page)
       moveNavigationSelection(
@@ -172,9 +211,10 @@ export function startWorkspace() {
         document.querySelector(".nav-selection"),
       );
     if (!withinPortfolio) {
-      document
-        .querySelector("#workspace-content")
-        ?.focus({ preventScroll: true });
+      if (!focusedTab?.isConnected)
+        document
+          .querySelector("#workspace-content")
+          ?.focus({ preventScroll: true });
       window.scrollTo({
         top: restoreY,
         behavior: "instant",
@@ -212,7 +252,11 @@ export function startWorkspace() {
           : { settingsFrom: activeHash, settingsOrigin: history.state };
     }
     if (returningFromSettings) nextState = history.state.settingsOrigin;
-    history.pushState(nextState, "", url);
+    history.pushState(
+      { ...nextState, reentryPosition: crypto.randomUUID() },
+      "",
+      url,
+    );
     showRoute(url, { resume: returningFromSettings, holdingsChanged });
   }
   document.addEventListener("click", (event) => {
@@ -259,7 +303,7 @@ export function startWorkspace() {
   });
   window.addEventListener("online", () => queue.flush());
   window.addEventListener("hashchange", () => {
-    if (!model.currentUser) return;
+    if (!model.currentUser || activeHash === location.hash) return;
     if (!canLeave()) {
       history.pushState(null, "", activeHash);
       return;
@@ -314,7 +358,7 @@ export function startWorkspace() {
       Object.assign(model, parseRoute(start));
       applyAssetRoute(model, start);
       remember(start);
-      restoreY = history.state?.reentryY || 0;
+      restoreY = savedPosition();
       render();
       if (
         model.state.holdings.length ||
@@ -510,7 +554,79 @@ export function startWorkspace() {
         button.classList.toggle("selected", selected);
         button.setAttribute("aria-pressed", String(selected));
       });
-    } else $("#app").innerHTML = markup;
+    } else {
+      const shell = document.querySelector("#app > .shell");
+      if (shell) {
+        const template = document.createElement("template");
+        template.innerHTML = markup;
+        const destination = template.content.querySelector(".shell");
+        shell.className = destination.className;
+        shell.dataset.view = destination.dataset.view;
+        const tabs = shell.querySelector("[data-workspace-tabs]");
+        const nextTabs =
+          tabs &&
+          destination.querySelector(
+            `[data-workspace-tabs="${tabs.dataset.workspaceTabs}"]`,
+          );
+        const tabFocused = tabs?.contains(document.activeElement);
+        const tabScroll = tabs?.scrollLeft || 0;
+        if (nextTabs) {
+          const nextLinks = new Map(
+            [...nextTabs.querySelectorAll("a")].map((link) => [
+              link.getAttribute("href"),
+              link,
+            ]),
+          );
+          for (const link of tabs.querySelectorAll("a")) {
+            const next = nextLinks.get(link.getAttribute("href"));
+            if (next.hasAttribute("aria-current"))
+              link.setAttribute(
+                "aria-current",
+                next.getAttribute("aria-current"),
+              );
+            else link.removeAttribute("aria-current");
+            if (link.innerHTML !== next.innerHTML)
+              link.innerHTML = next.innerHTML;
+          }
+          nextTabs.replaceWith(tabs);
+        }
+        shell
+          .querySelector("#workspace-content")
+          .replaceWith(destination.querySelector("#workspace-content"));
+        if (nextTabs) {
+          tabs.scrollLeft = tabScroll;
+          if (tabFocused)
+            tabs
+              .querySelector('[aria-current="page"]')
+              ?.focus({ preventScroll: true });
+        }
+        // Keep sticky and fixed navigation mounted across page and tab switches.
+        for (const link of shell.querySelectorAll(".nav [data-page]")) {
+          const next = destination.querySelector(
+            `.nav [data-page="${link.dataset.page}"]`,
+          );
+          link.href = next.getAttribute("href");
+          link.className = next.className;
+          if (next.hasAttribute("aria-current"))
+            link.setAttribute(
+              "aria-current",
+              next.getAttribute("aria-current"),
+            );
+          else link.removeAttribute("aria-current");
+          link.querySelector(".nav-selection")?.remove();
+          const marker = next.querySelector(".nav-selection");
+          if (marker) link.prepend(marker);
+        }
+        const account = shell.querySelector(".account-username");
+        const current = destination.querySelector(".account-username");
+        if (current.hasAttribute("aria-current"))
+          account.setAttribute(
+            "aria-current",
+            current.getAttribute("aria-current"),
+          );
+        else account.removeAttribute("aria-current");
+      } else $("#app").innerHTML = markup;
+    }
     document.title = workspaceLabel(model.page) + " · Reentry";
     const h = current();
     if (model.page === "portfolio" && h && $("#asset-context"))
@@ -691,8 +807,9 @@ export function startWorkspace() {
         const editor = createStudio({
           root: $("#author-studio"),
           initialId: params.get("draft"),
-          onSelect: (draft, replace) =>
-            writeContext("studio", { draft }, { replace }),
+          initialLanguage: params.get("lang"),
+          onSelect: (draft, replace, lang) =>
+            writeContext("studio", { draft, lang }, { replace }),
           onMapped: async (id) => {
             const job = await request(
               "/api/research/jobs/" + encodeURIComponent(id),
@@ -722,6 +839,7 @@ export function startWorkspace() {
           secondary = mountAdmin($("#owner-workspace"), {
             onStudio: () => go("#/studio"),
             navigate: () => go("#/settings?section=ai"),
+            ready,
           });
       } else if (model.page === "settings") {
         bindSettings();
@@ -729,9 +847,9 @@ export function startWorkspace() {
           const { mountAISettings } = await import(
             "../features/intelligence/settings.js"
           );
-          if (live()) secondary = mountAISettings($("#ai-settings"));
-        }
-      }
+          if (live()) secondary = mountAISettings($("#ai-settings"), { ready });
+        } else ready();
+      } else ready();
     }
     mountDestination().catch((error) => {
       if (edition !== version) return;
@@ -749,11 +867,13 @@ export function startWorkspace() {
       footer.previousElementSibling.querySelector(
         "[data-retry-workspace]",
       ).onclick = () => render();
+      ready();
     });
     if (model.page === "activity") {
       const saleId = params.get("sale");
       if (saleId)
         requestAnimationFrame(() => {
+          if (edition !== version) return;
           const row = document.querySelector(
             `[data-sale-id="${CSS.escape(saleId)}"]`,
           );
