@@ -9,27 +9,33 @@ export function installArticleMedia(root = document) {
     } catch {
       return;
     }
-    if (
-      event.target.closest("[data-play-youtube]") &&
-      media.type === "youtube"
-    ) {
-      const frame = document.createElement("iframe");
-      frame.title =
-        media.title ||
-        (figure.closest("[lang]")?.lang === "de"
-          ? "YouTube-Video"
-          : "YouTube video");
-      frame.src = `https://www.youtube-nocookie.com/embed/${media.videoId}?start=${media.start}&playsinline=1`;
-      frame.allow =
-        "accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen";
-      frame.referrerPolicy = "strict-origin-when-cross-origin";
-      frame.allowFullscreen = true;
-      const video = figure.querySelector(".media-video"),
-        link = video.querySelector("a");
-      video.replaceChildren(frame);
-      if (link) {
-        link.className = "media-video-source";
-        video.after(link);
+    if (media.type === "youtube") {
+      const video = figure.querySelector(".media-video");
+      const consent = video.querySelector(".media-video-consent");
+      const player = video.querySelector(".media-video-player");
+      const frameArea = video.querySelector(".media-video-frame");
+      if (event.target.closest("[data-play-youtube]") && player.hidden) {
+        const frame = figure.ownerDocument.createElement("iframe");
+        frame.title =
+          media.title ||
+          (video.dataset.videoLanguage === "de"
+            ? "YouTube-Video"
+            : "YouTube video");
+        frame.src = `https://www.youtube-nocookie.com/embed/${media.videoId}?start=${media.start}&playsinline=1`;
+        frame.allow =
+          "accelerometer; encrypted-media; gyroscope; picture-in-picture; fullscreen";
+        frame.referrerPolicy = "strict-origin-when-cross-origin";
+        frame.allowFullscreen = true;
+        frameArea.replaceChildren(frame);
+        consent.hidden = true;
+        player.hidden = false;
+        video.querySelector("[data-stop-youtube]").focus();
+      }
+      if (event.target.closest("[data-stop-youtube]")) {
+        frameArea.replaceChildren();
+        player.hidden = true;
+        consent.hidden = false;
+        video.querySelector("[data-play-youtube]").focus();
       }
     }
     if (event.target.closest("[data-download-media]") && media.columns) {

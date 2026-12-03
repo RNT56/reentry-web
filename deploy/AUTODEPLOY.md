@@ -70,3 +70,9 @@ python3 scripts/test-deploy-canary.py --image reentry-reentry
 ```
 
 It verifies that a healthy candidate preserves the fixture and that a healthy-looking destructive candidate is rejected. It never mounts the production data volume.
+
+## Public legal notices
+
+The web app serves `/impressum` and `/datenschutz` in German. Add `?lang=en` for English. The Journal, account pages and the hosted MCP use the same notices. Keep the approved public details in `/data/legal-notices.json` beside the application database, outside Git. `REENTRY_LEGAL_FILE` can override the file location for other installations. Replace the JSON file atomically when details change. The app reads it on request.
+
+Both notices need plain-text `name`, `address` (newlines permitted) and `email` for the actual operator. The same person and address are used for editorial responsibility unless a separate `editor` object provides its own `name` and `address`. Use `additionalImprint` with `de` and `en` only for applicable extra disclosures. The privacy notice also requires `hosting`, `retention` and `transfers`, each with approved `de` and `en` paragraphs specific to the installation. Describe recipients, actual locations, retention periods or criteria, and applicable international transfer safeguards and how to obtain them. Provide complete operator-approved details before rolling out the notice links. The routes return HTTP 503 for missing required details.

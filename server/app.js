@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { pageMetadata } from "./journal/discovery.js";
 import { registerCalculatorRoutes } from "./public/calculator.js";
+import { registerLegalRoutes } from "./legal/routes.js";
 import {
   homeDescription,
   homeTitle,
@@ -41,13 +42,9 @@ export async function createApp(options = {}) {
     registration:
       options.registration ?? process.env.REGISTRATION_OPEN !== "false",
   };
-  const db =
-    options.db ||
-    openStore(
-      options.databasePath ||
-        process.env.DATABASE_PATH ||
-        "data/reentry.sqlite",
-    );
+  const databasePath =
+    options.databasePath || process.env.DATABASE_PATH || "data/reentry.sqlite";
+  const db = options.db || openStore(databasePath);
   const app = Fastify({
     logger: options.logger ?? {
       level: "info",
@@ -129,6 +126,12 @@ export async function createApp(options = {}) {
   });
   registerPlatform(app, db, market, { ...options.platform, controls, origin });
   registerCalculatorRoutes(app, { origin });
+  registerLegalRoutes(
+    app,
+    options.legalDetailsPath ||
+      process.env.REENTRY_LEGAL_FILE ||
+      path.resolve(path.dirname(databasePath), "legal-notices.json"),
+  );
   app.get("/healthz", async () => {
     db.prepare("SELECT 1").get();
     return { ok: true, revision: process.env.REENTRY_REVISION || null };
