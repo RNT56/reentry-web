@@ -35,6 +35,38 @@ const article = {
   sources: [{ title: "<script>source</script>", url: "javascript:alert(1)" }],
   editions: [{ revision: 1, published_at: Date.UTC(2026, 10, 14) }],
 };
+test("archive and article footers link to legal pages in the reading language", () => {
+  for (const language of ["en", "de"]) {
+    const query = language === "de" ? "" : "?lang=en";
+    for (const selectedArticle of [undefined, { ...article, language }]) {
+      const html = publicDocument({
+        article: selectedArticle,
+        authorName: "RNT",
+        language,
+      });
+      const footer = html.match(
+        /<footer class="journal-footer">(.*?)<\/footer>/s,
+      )[1];
+      assert.ok(footer.includes(`href="/impressum${query}"`));
+      assert.ok(footer.includes(`href="/datenschutz${query}"`));
+      assert.ok(
+        footer.includes(
+          language === "de" ? ">Impressum</a>" : ">Legal notice</a>",
+        ),
+      );
+      assert.ok(
+        footer.includes(
+          language === "de" ? ">Datenschutz</a>" : ">Privacy policy</a>",
+        ),
+      );
+      assert.ok(
+        footer.includes(
+          `aria-label="${language === "de" ? "Rechtliches" : "Legal"}"`,
+        ),
+      );
+    }
+  }
+});
 test("public reading is complete without JavaScript and preserves safe passage/scenario navigation", () => {
   const html = publicDocument({ article, authorName: "RNT" });
   assert.match(html, /<h2 id="passage-1">Demand<\/h2>/);

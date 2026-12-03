@@ -947,6 +947,23 @@ summary::-webkit-details-marker {
   margin: 0 6px;
   color: var(--ink-subtle, #435144);
 }
+.legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 24px;
+}
+.legal-links a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.app-legal {
+  display: flex;
+  justify-content: center;
+  padding: 20px 24px;
+  font-size: var(--type-caption);
+  color: var(--ink-muted);
+}
 .status-dot {
   width: 4px;
   height: 4px;

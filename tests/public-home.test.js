@@ -41,6 +41,15 @@ test("the public home follows the publication pointer and caches only versioned 
   assert.equal(initial.headers["content-language"], "en");
   assert.ok(initial.body.includes(homeDescription));
   assert.match(initial.body, /href="\/journal\?lang=de"/);
+  assert.match(
+    initial.body,
+    /<\/div>\s*<footer class="app-legal">\s*<nav class="legal-links" aria-label="Legal">/,
+  );
+  assert.match(initial.body, /href="\/impressum\?lang=en">Legal notice<\/a>/);
+  assert.match(
+    initial.body,
+    /href="\/datenschutz\?lang=en">Privacy policy<\/a>/,
+  );
   assert.doesNotMatch(
     initial.body,
     /Private working title|Public &lt;edition|an-edition/,

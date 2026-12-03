@@ -524,9 +524,16 @@ export function renderMedia(
   let body;
   if (m.type === "image")
     body = `<img class="article-media-image" src="/journal-media/${m.fileId}"${imageSources(m, dimensions, priority)} alt="${escape(m.alt)}" width="${dimensions?.width || m.pixelWidth}" height="${dimensions?.height || m.pixelHeight}" loading="${priority ? "eager" : "lazy"}"${priority ? ' fetchpriority="high"' : ""} decoding="async" style="object-fit:${m.fit};object-position:${m.focalX}% ${m.focalY}%;${m.ratio !== "original" ? "aspect-ratio:" + m.ratio.replace(":", "/") : ""}">`;
-  else if (m.type === "youtube")
-    body = `<div class="media-video" data-youtube="${m.videoId}" data-start="${m.start}"><button type="button" class="media-video-play" data-play-youtube data-tooltip="${t("Load the YouTube player")}${m.start ? (language === "de" ? " bei " + m.start + " Sekunden" : " at " + m.start + " seconds") : ""}"><span aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M8 5v14l11-7z"/></svg></span><b>${escape(m.title || t("Watch video"))}</b></button><a href="https://www.youtube.com/watch?v=${m.videoId}&amp;t=${m.start}s" target="_blank" rel="noopener noreferrer">YouTube ${icon("arrow")}</a></div>`;
-  else if (m.type === "chart") body = chart(m, language);
+  else if (m.type === "youtube") {
+    const german = language === "de";
+    const disclosure = german
+      ? "Beim Laden verbindet sich Ihr Browser mit YouTube und übermittelt Ihre IP-Adresse und technische Anfragedaten. YouTube kann auch Wiedergabedaten verarbeiten."
+      : "Loading connects your browser to YouTube and transmits your IP address and technical request data. YouTube may also process playback data.";
+    const removal = german
+      ? "Entfernen beendet diesen eingebetteten Player. Für bereits übermittelte Daten gelten die Datenschutzbedingungen von YouTube."
+      : "Removing stops this embedded player. YouTube handles data already transmitted under its privacy terms.";
+    body = `<div class="media-video" data-youtube="${m.videoId}" data-start="${m.start}" data-video-language="${german ? "de" : "en"}"><div class="media-video-consent">${m.title ? `<b class="media-video-title">${escape(m.title)}</b>` : ""}<p>${disclosure}</p><button type="button" class="media-video-play" data-play-youtube>${german ? "YouTube-Video laden" : "Load YouTube video"}</button></div><div class="media-video-player" hidden><div class="media-video-frame"></div><div class="media-video-controls"><button type="button" class="media-video-stop" data-stop-youtube>${german ? "YouTube-Player entfernen" : "Remove YouTube player"}</button><p>${removal}</p></div></div></div><div class="media-video-links"><a href="/datenschutz${german ? "" : "?lang=en"}">${german ? "Datenschutzhinweise" : "Privacy notice"}</a><a href="https://www.youtube.com/watch?v=${m.videoId}&amp;t=${m.start}s" target="_blank" rel="noopener noreferrer">${german ? "Auf YouTube öffnen" : "Open on YouTube"} ${icon("arrow")}</a></div>`;
+  } else if (m.type === "chart") body = chart(m, language);
   else if (m.type === "table") body = table(m, language);
   else if (m.type === "statistics")
     body = `<div class="media-stat-values">${statisticValues(m)

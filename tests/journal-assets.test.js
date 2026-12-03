@@ -1079,11 +1079,18 @@ test("public Journal guide is bilingual and preserves language without JavaScrip
   assert.match(german.body, /Eine Ausgabe prüfen und zitieren/);
   assert.match(german.body, /href="\/journal\?lang=de"/);
   assert.match(german.body, /href="\/journal\/about\?lang=en" lang="en"/);
+  assert.match(german.body, /href="\/impressum">Impressum<\/a>/);
+  assert.match(german.body, /href="\/datenschutz">Datenschutz<\/a>/);
   assert.doesNotMatch(german.body, /Reading a scenario|Research by RNT/);
   const english = await f.call("/journal/about?lang=en");
   assert.equal(english.headers["content-language"], "en");
   assert.match(english.body, /How to read Reentry Journal/);
   assert.match(english.body, /href="\/journal\/about\?lang=de" lang="de"/);
+  assert.match(english.body, /href="\/impressum\?lang=en">Legal notice<\/a>/);
+  assert.match(
+    english.body,
+    /href="\/datenschutz\?lang=en">Privacy policy<\/a>/,
+  );
 });
 
 test("bilingual source occurrences survive reorder and changed draft references can be repaired", async (t) => {

@@ -587,6 +587,9 @@ html:has(> body.journal-experience) {
 }
 .journal-footer {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px 24px;
   justify-content: space-between;
   border-top: 1px solid var(--journal-rule);
   padding: 28px 0 35px;
