@@ -112,7 +112,7 @@ html {
   .planner > .panel-head {
     position: sticky;
     top: var(--app-header-height);
-    z-index: 8;
+    z-index: 16;
     background: var(--panel, #1a211bfa);
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);

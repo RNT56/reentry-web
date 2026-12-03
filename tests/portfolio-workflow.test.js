@@ -73,16 +73,25 @@ test("unpriced and non-EUR quotes stay outside valuation while retained quotes e
   assert.match(coverage, /EUR quote unavailable/);
   assert.match(coverage, /Quote feed unavailable/);
   assert.match(coverage, /asset=unpriced&amp;view=plan&amp;price=manual/);
-  const markup = portfolioView(m, {
-    current: () => h,
+});
+
+test("the position opens with price history and the sale planner opens with its estimate", () => {
+  const m = model();
+  const services = {
+    current: () => m.state.holdings[0],
     quoteInput: () => 50,
     quoteLabel: () => "Fixture",
-  });
+  };
+  const markup = portfolioView(m, services);
   assert.match(markup, /Priced subtotal/);
   assert.match(markup, /1 of 2 holdings priced/);
   assert.match(markup, /Valuation coverage/);
-  assert.match(markup, /data-position-value/);
-  assert.match(markup, /data-manual-price/);
+  assert.match(
+    markup,
+    /id="price-history".*data-position-value.*data-manual-price.*id="asset-context"/s,
+  );
+  const plan = portfolioView(m, { ...services, planning: true });
+  assert.match(plan, /id="sellprice".*id="price-history"/s);
 });
 
 test("sale actuals, open buyback and completed share change form a consistent recorded journey", () => {
