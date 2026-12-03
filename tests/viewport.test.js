@@ -224,7 +224,11 @@ function environment() {
     defaultView: win,
     activeElement: null,
   };
-  const root = { ownerDocument: doc, querySelector: () => null };
+  const root = {
+    ownerDocument: doc,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
   const flush = () => {
     const callbacks = [...frames.values()];
     frames.clear();
@@ -269,4 +273,43 @@ test("auth publishes visible viewport bounds, coalesces events and restores owne
   assert.equal(env.classes.has("keyboard-open"), false);
   controller.refresh();
   assert.equal(env.frames.size, 0);
+});
+
+test("selected rails reveal new selection and resizing without overriding manual exploration", () => {
+  const env = environment();
+  let selected;
+  const rail = {
+    clientWidth: 200,
+    scrollWidth: 500,
+    scrollLeft: 0,
+    querySelector: () => selected,
+    getBoundingClientRect: () => ({ left: 10, right: 210 }),
+  };
+  selected = {
+    getBoundingClientRect: () => ({ left: 220, right: 300, width: 80 }),
+  };
+  env.root.querySelectorAll = () => [rail];
+  const controller = mountViewport(env.root);
+  env.flush();
+  assert.equal(rail.scrollLeft, 102);
+  rail.scrollLeft = 0;
+  controller.refresh();
+  env.flush();
+  assert.equal(
+    rail.scrollLeft,
+    0,
+    "unrelated updates retain manual rail scrolling",
+  );
+  selected = {
+    getBoundingClientRect: () => ({ left: -40, right: 40, width: 80 }),
+  };
+  controller.refresh();
+  env.flush();
+  assert.equal(rail.scrollLeft, -62);
+  rail.scrollLeft = 0;
+  rail.clientWidth = 180;
+  controller.refresh();
+  env.flush();
+  assert.equal(rail.scrollLeft, -62);
+  controller.destroy();
 });

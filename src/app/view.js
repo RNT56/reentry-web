@@ -1,7 +1,14 @@
-import { navigation, parseRoute, routeParams, workspaceURL } from "./router.js";
+import {
+  navigation,
+  parseRoute,
+  routeParams,
+  workspaceLabel,
+  workspaceURL,
+} from "./router.js";
 import { esc } from "../shared/format.js";
 import { icon, logo } from "../shared/ui.js";
 import { portfolioView } from "../features/portfolio/view.js";
+import { themePicker } from "../shared/theme.js";
 
 export const accountSections = [
   ["security", "Security"],
@@ -13,6 +20,9 @@ export function settingsSection(hash) {
   const section = routeParams(hash).get("section");
   return accountSections.some(([id]) => id === section) ? section : "security";
 }
+function opening(page) {
+  return `<p class="workspace-opening" role="status">Opening ${workspaceLabel(page)}…</p>`;
+}
 function content(model, services) {
   const { page, currentUser } = model;
   if (page === "portfolio" || page === "activity") {
@@ -23,28 +33,27 @@ function content(model, services) {
       ${page === "portfolio" ? portfolioView(model, services) : services.activity(routeParams(location.hash).get("sale"))}`;
   }
   if (page === "explore")
-    return '<section class="intelligence-page" id="intelligence"></section>';
+    return `<section class="intelligence-page" id="intelligence">${opening(page)}</section>`;
   if (page === "markets")
-    return '<section id="macro-workspace" class="macro-workspace"></section>';
+    return `<section id="macro-workspace" class="macro-workspace">${opening(page)}</section>`;
   if (page === "politics")
-    return '<section id="capitol-workspace" class="capitol-workspace"></section>';
-  if (page === "journal") return '<section id="journal-workspace"></section>';
+    return `<section id="capitol-workspace" class="capitol-workspace">${opening(page)}</section>`;
+  if (page === "journal")
+    return `<section id="journal-workspace">${opening(page)}</section>`;
   if (page === "studio" || page === "owner") {
     const title = page === "studio" ? "Studio" : "Owner";
-    return `<header class="workspace-heading"><h1>${title}</h1><a class="link" href="#/settings">Account</a></header>${currentUser.author ? `<section id="${page === "studio" ? "author-studio" : "owner-workspace"}"></section>` : '<p class="sub">This workspace requires author access.</p>'}`;
+    return `<header class="workspace-heading"><h1>${title}</h1><a class="link" href="#/settings">Account</a></header>${currentUser.author ? `<section id="${page === "studio" ? "author-studio" : "owner-workspace"}">${opening(page)}</section>` : '<p class="sub">This workspace requires author access.</p>'}`;
   }
   const section = settingsSection(location.hash);
   const from = history.state?.settingsFrom;
   const origin =
     typeof from === "string" && from.startsWith("#/")
-      ? { explore: "Research", studio: "Studio", owner: "Owner" }[
-          parseRoute(from).page
-        ]
+      ? workspaceLabel(parseRoute(from).page)
       : "";
   const returnLink = origin
     ? `<a class="link workspace-return" href="${esc(from)}">${icon("arrowLeft")} Back to ${origin}</a>`
     : "";
-  return `<header class="workspace-heading"><h1>Account</h1>${returnLink}${currentUser.author ? '<nav class="workspace-tools" aria-label="Author workspaces"><a class="link" href="#/studio">Studio</a><a class="link" href="#/owner">Owner</a></nav>' : ""}</header><nav class="section-nav" aria-label="Account settings">${accountSections.map(([id, label]) => `<a href="${workspaceURL("settings", { section: id })}" ${id === section ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>${section === "ai" ? '<section id="ai-settings" class="ai-settings"></section>' : services.settings(section)}`;
+  return `<header class="workspace-heading"><h1>Account</h1>${returnLink}${currentUser.author ? '<nav class="workspace-tools" aria-label="Author workspaces"><a class="link" href="#/studio">Studio</a><a class="link" href="#/owner">Owner</a></nav>' : ""}</header><nav class="section-nav" aria-label="Account settings">${accountSections.map(([id, label]) => `<a href="${workspaceURL("settings", { section: id })}" ${id === section ? 'aria-current="page"' : ""}>${label}</a>`).join("")}</nav>${section === "ai" ? `<section id="ai-settings" class="ai-settings">${opening(page)}</section>` : services.settings(section)}`;
 }
 export function workspaceView(model, services) {
   const { saveProblem, pendingSave, saving } = services.sync;
@@ -55,8 +64,45 @@ export function workspaceView(model, services) {
         ? "journal"
         : model.page;
   const destination = (id) =>
-    (id !== model.page && id !== "journal" && services.workspacePaths?.[id]) ||
-    workspaceURL(id);
-  const account = ["settings", "owner"].includes(model.page);
-  return `<div class="shell" data-view="${model.page}"><a class="workspace-skip" href="#workspace-content">Skip to workspace</a><header class="app-header"><a class="brand" href="#/portfolio" aria-label="Reentry home">${logo()}<span>reentry</span></a><nav class="nav" aria-label="Main navigation">${navigation.map(({ id, label, icon: glyph }) => `<a href="${esc(destination(id))}" data-page="${id}" class="${active === id ? "active" : ""}" ${active === id ? 'aria-current="page"' : ""}>${active === id ? '<i class="nav-selection" aria-hidden="true"></i>' : ""}${icon(glyph)}<span>${label}</span></a>`).join("")}</nav><div class="header-right"><a class="account-username" href="#/settings" aria-label="Account settings" ${account ? 'aria-current="page"' : ""}>${icon("sliders")}<span>${esc(model.currentUser.username)}</span></a></div></header><main id="workspace-content" tabindex="-1" class="workspace-main">${content(model, services)}<footer class="foot"><span><button class="link" id="sync-status">${saveProblem ? "Not saved · retry" : pendingSave || saving ? "Saving…" : ""}</button></span><a class="logo-credit" href="https://parqet.com/api" target="_blank" rel="noopener">Logos provided by Parqet</a></footer></main></div>`;
+    (id !== model.page && services.workspacePaths?.[id]) || workspaceURL(id);
+  const links = navigation
+    .map(({ id, label, icon: glyph }) => {
+      const current = active === id;
+      const location = id === model.page ? "page" : "location";
+      return `<a href="${esc(destination(id))}" data-page="${id}"${current ? ` class="active" aria-current="${location}"` : ""}>
+      ${current ? '<i class="nav-selection" aria-hidden="true"></i>' : ""}${icon(glyph)}<span>${label}</span>
+    </a>`;
+    })
+    .join("");
+  const account =
+    model.page === "settings"
+      ? ' aria-current="page"'
+      : model.page === "owner"
+        ? ' aria-current="location"'
+        : "";
+  const syncText = saveProblem
+    ? saveProblem.status === 409
+      ? "Conflict · tap to resolve"
+      : "Not saved · retry"
+    : pendingSave || saving
+      ? "Saving…"
+      : "";
+  return `<div class="shell" data-view="${model.page}">
+    <a class="workspace-skip" href="#workspace-content">Skip to workspace</a>
+    <header class="app-header">
+      <a class="brand" href="#/portfolio" aria-label="Reentry home">${logo()}<span>reentry</span></a>
+      <nav class="nav" aria-label="Main navigation">${links}</nav>
+      <div class="header-right">
+        ${themePicker()}
+        <a class="account-username" href="#/settings" aria-label="Account settings" title="Account settings for ${esc(model.currentUser.username)}"${account}>${icon("sliders")}<span>Account</span></a>
+      </div>
+    </header>
+    <main id="workspace-content" tabindex="-1" class="workspace-main">
+      ${content(model, services)}
+      <footer class="foot">
+        <span aria-live="polite"><button class="link${saveProblem ? " sync-error" : ""}" id="sync-status"${saveProblem ? "" : " disabled"}>${syncText}</button></span>
+        <a class="logo-credit" href="https://parqet.com/api" target="_blank" rel="noopener">Logos provided by Parqet</a>
+      </footer>
+    </main>
+  </div>`;
 }

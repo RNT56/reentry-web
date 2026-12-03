@@ -9,7 +9,15 @@ import {
   renderChartInk,
   newChartInkId,
 } from "../../shared/chart-ink.js";
-const colors = ["#b9f68b", "#83bdf1", "#eeb884", "#bf9ef0"];
+const colors = [
+  "var(--chart-positive, #b9f68b)",
+  "var(--chart-blue, #83bdf1)",
+  "var(--chart-gold, #eeb884)",
+  "var(--chart-purple, #bf9ef0)",
+];
+const patterns = ["", "8 4", "2 4", "8 3 2 3"];
+const lineSample = (index) =>
+  `<svg class="strategy-line-sample" viewBox="0 0 32 12" aria-hidden="true"><path d="M1 6H31" fill="none" stroke="currentColor" stroke-width="2"${patterns[index] ? ` stroke-dasharray="${patterns[index]}"` : ""}/></svg>`;
 const pct = (n) => (n * 100).toFixed(1) + "%";
 export function structureChart(
   d,
@@ -49,13 +57,13 @@ export function structureChart(
   const markers = wave.pivots
     .map(
       (p) =>
-        `<g><circle cx="${x(p.time)}" cy="${y(p.price)}" r="4" fill="#bf9ef0"/><text x="${x(p.time)}" y="${y(p.price) + (p.kind === "high" ? -12 : 20)}" text-anchor="middle">${p.kind === "high" ? "H" : "L"}</text><title>${date(p.time)} · ${money(p.price)} · confirmed ${date(p.confirmedAt)}</title></g>`,
+        `<g><circle cx="${x(p.time)}" cy="${y(p.price)}" r="4" fill="var(--chart-purple, #bf9ef0)"/><text x="${x(p.time)}" y="${y(p.price) + (p.kind === "high" ? -12 : 20)}" text-anchor="middle">${p.kind === "high" ? "H" : "L"}</text><title>${date(p.time)} · ${money(p.price)} · confirmed ${date(p.confirmedAt)}</title></g>`,
     )
     .join("");
   const projection = wave.active
-    ? `<line x1="${right}" x2="${right}" y1="24" y2="${height - 35}" stroke="#bf9ef0" stroke-dasharray="3 7" opacity=".3"/><rect x="${right + 8}" y="${y(targets[1])}" width="${Math.max(1, width - right - 28)}" height="${y(targets[0]) - y(targets[1])}" fill="#bf9ef0" opacity=".07"/>${targets.map((v, i) => `<path d="M${right} ${y(points.at(-1).price)} L${width - 40} ${y(v)}" stroke="#bf9ef0" fill="none" stroke-dasharray="5 5"/><text x="${width - 40}" y="${y(v) - 8}" text-anchor="end">${i ? "1.618×" : "1×"} · ${esc(money(v))}</text>`).join("")}`
+    ? `<line x1="${right}" x2="${right}" y1="24" y2="${height - 35}" stroke="var(--chart-purple, #bf9ef0)" stroke-dasharray="3 7" opacity=".3"/><rect x="${right + 8}" y="${y(targets[1])}" width="${Math.max(1, width - right - 28)}" height="${y(targets[0]) - y(targets[1])}" fill="var(--chart-purple, #bf9ef0)" opacity=".07"/>${targets.map((v, i) => `<path d="M${right} ${y(points.at(-1).price)} L${width - 40} ${y(v)}" stroke="var(--chart-purple, #bf9ef0)" fill="none" stroke-dasharray="5 5"/><text x="${width - 40}" y="${y(v) - 8}" text-anchor="end">${i ? "1.618×" : "1×"} · ${esc(money(v))}</text>`).join("")}`
     : "";
-  return `<section class="strategy-structure"><div class="section-line"><h3>Asset structure</h3><div class="structure-expand-host"><span>${esc(d.currency)}</span></div></div><div class="strategy-structure-body"><div class="structure-legend"><span>Price</span><span>Power fit</span><span>Confirmed pivots</span>${wave.active ? "<span>Conditional targets</span>" : ""}</div><svg viewBox="0 0 ${width} ${height}" class="structure-chart" role="img" aria-label="Observed asset prices, descriptive window power fit and confirmed high low pivots${wave.active ? ", with conditional wave three levels" : ""}"><defs>${priceInk.defs}</defs><path d="M20 35H${width - 20} M20 ${height / 2}H${width - 20} M20 ${height - 35}H${width - 20}" stroke="currentColor" opacity=".09"/>${priceInk.markup}<path class="structure-fit-line chart-line-reveal" d="${fit.linePath}" fill="none" stroke="#eeb884" stroke-width="1.3" stroke-dasharray="6 5" vector-effect="non-scaling-stroke"/>${markers}${projection}<text x="20" y="20">${esc(money(high))}</text><text x="20" y="${height - 10}">${esc(money(low))}</text></svg><div class="strategy-dates"><span>${date(first)}</span><span>${date(last)}${wave.active ? " / conditional extensions" : ""}</span></div><div class="structure-source">${esc(d.source)} · ${esc(d.symbol)} · ${points.length} samples</div></div></section>`;
+  return `<section class="strategy-structure"><div class="section-line"><h3>Asset structure</h3><div class="structure-expand-host"><span>${esc(d.currency)}</span></div></div><div class="strategy-structure-body"><div class="structure-legend"><span>Price</span><span>Power fit</span><span>Confirmed pivots</span>${wave.active ? "<span>Conditional targets</span>" : ""}</div><svg viewBox="0 0 ${width} ${height}" class="structure-chart" role="img" aria-label="Observed asset prices, descriptive window power fit and confirmed high low pivots${wave.active ? ", with conditional wave three levels" : ""}"><defs>${priceInk.defs}</defs><path d="M20 35H${width - 20} M20 ${height / 2}H${width - 20} M20 ${height - 35}H${width - 20}" stroke="currentColor" opacity=".09"/>${priceInk.markup}<path class="structure-fit-line chart-line-reveal" d="${fit.linePath}" fill="none" stroke="var(--chart-gold, #eeb884)" stroke-width="1.3" stroke-dasharray="6 5" vector-effect="non-scaling-stroke"/>${markers}${projection}<text x="20" y="20">${esc(money(high))}</text><text x="20" y="${height - 10}">${esc(money(low))}</text></svg><div class="strategy-dates"><span>${date(first)}</span><span>${date(last)}${wave.active ? " / conditional extensions" : ""}</span></div><div class="structure-source">${esc(d.source)} · ${esc(d.symbol)} · ${points.length} samples</div></div></section>`;
 }
 export function strategyCurveInk(
   data,
@@ -94,7 +102,7 @@ export function strategyCurveInk(
     markup: order
       .map(
         (item) =>
-          `<g class="strategy-series${item.index === selected ? " is-selected" : ""}" data-strategy-series="${item.index}">${item.markup}</g>`,
+          `<g class="strategy-series${item.index === selected ? " is-selected" : ""}" data-strategy-series="${item.index}"${patterns[item.index] ? ` stroke-dasharray="${patterns[item.index]}"` : ""}>${item.markup}</g>`,
       )
       .join(""),
   };
@@ -120,10 +128,12 @@ export function mountStrategies(
     comparison = null,
     structure = null,
     currencyRefresh = null;
-  const controls = `<form class="strategy-controls"><label>Capital<input name="capital" type="number" min="100" max="10000000" value="10000" step="100"></label><label>Order fee<input name="fee" type="number" min="0" max="1000" value="1" step="0.1"></label><label>Spread · bp<input name="bps" type="number" min="0" max="500" value="0"></label><label>Currency<select name="currency"><option ${currency === "EUR" ? "selected" : ""}>EUR</option><option ${currency === "USD" ? "selected" : ""}>USD</option></select></label><button class="secondary">Compare ${icon("arrow")}</button></form>`;
-  root.innerHTML = `<section class="strategy-workspace"><div class="section-line"><h2>Historical comparison</h2><span class="small" data-comparison-period></span></div><details class="strategy-parameters"><summary>Parameters <span class="strategy-parameters-summary">10,000 ${esc(currency)}</span></summary>${controls}</details><div class="strategy-output" aria-live="polite" aria-busy="true">${loadingSurface("strategies")}</div></section>`;
+  const controls = `<form class="strategy-controls"><label>Starting capital<input name="capital" type="number" min="100" max="10000000" value="10000" step="any" required></label><label>Fee per order<input name="fee" type="number" min="0" max="1000" value="1" step="any" required></label><label>Spread · basis points<input name="bps" type="number" min="0" max="500" value="0" step="any" required></label><label>Currency<select name="currency"><option ${currency === "EUR" ? "selected" : ""}>EUR</option><option ${currency === "USD" ? "selected" : ""}>USD</option></select></label><button class="primary" type="submit">Compare ${icon("arrow")}</button></form>`;
+  root.innerHTML = `<section class="strategy-workspace"><div class="section-line"><h2>Historical comparison</h2><span class="small" data-comparison-period></span></div><details class="strategy-parameters" open><summary>Parameters <span class="strategy-parameters-summary">Set starting cash and costs</span></summary>${controls}</details><div class="strategy-request-state"><p data-comparison-status role="status">Loading comparison…</p><button class="secondary" type="button" data-compare-retry hidden>Retry comparison ${icon("refresh")}</button></div><p class="strategy-currency-notice" data-currency-notice hidden></p><div class="strategy-output" aria-busy="true">${loadingSurface("strategies")}</div></section>`;
   const output = root.querySelector(".strategy-output"),
-    form = root.querySelector("form");
+    form = root.querySelector("form"),
+    status = root.querySelector("[data-comparison-status]"),
+    retry = root.querySelector("[data-compare-retry]");
   for (const key of ["capital", "fee", "bps"]) {
     const field = form.elements.namedItem(key);
     if (initial[key] == null || initial[key] === "") continue;
@@ -161,11 +171,13 @@ export function mountStrategies(
         new Intl.NumberFormat("de-DE", {
           style: "currency",
           currency: d.currency,
-          maximumFractionDigits: 0,
+          minimumFractionDigits: 0,
+          maximumFractionDigits: 2,
         }).format(n),
       series = d.strategies.map((strategy, i) => ({
         points: strategy.curve.map((p) => ({ time: p.time, price: p.value })),
         color: colors[i],
+        dasharray: patterns[i],
         primary: i === selected,
       }));
     const s = d.strategies[selected];
@@ -177,6 +189,13 @@ export function mountStrategies(
       });
     root.querySelector("[data-comparison-period]").textContent =
       formatDate(d.start) + " – " + formatDate(d.end);
+    root.querySelector(".strategy-parameters-summary").textContent =
+      `${d.capital.toLocaleString(undefined, { maximumSignificantDigits: 21 })} ${d.currency} capital · ${d.fee.toLocaleString(undefined, { maximumSignificantDigits: 21 })} ${d.currency} / order · ${d.bps} bp`;
+    const currencyNotice = root.querySelector("[data-currency-notice]");
+    currencyNotice.hidden = !d.conversionUnavailable;
+    currencyNotice.textContent = d.conversionUnavailable
+      ? `${d.requestedCurrency} conversion is unavailable. Results, starting capital and costs below are shown in ${d.currency}.`
+      : "";
     const assetPrice = (n) =>
       new Intl.NumberFormat("de-DE", {
         style: "currency",
@@ -186,10 +205,7 @@ export function mountStrategies(
       }).format(n);
     if (!comparison) {
       output.innerHTML =
-        '<section class="strategy-comparison"><div class="strategy-comparison-parameters"></div><div class="strategy-comparison-chart"></div><div class="strategy-metrics"></div></section><section class="strategy-structure-chart"></section><div class="strategy-details"></div>';
-      output
-        .querySelector(".strategy-comparison-parameters")
-        .append(root.querySelector(".strategy-parameters"));
+        '<section class="strategy-comparison"><div class="strategy-comparison-chart"></div><div class="strategy-selected-path" data-selected-path></div><div class="strategy-metrics"></div></section><section class="strategy-structure-chart"></section><div class="strategy-details"></div>';
       comparison = mountAssetChart(
         output.querySelector(".strategy-comparison-chart"),
         {
@@ -212,21 +228,21 @@ export function mountStrategies(
           readout: false,
           onCurrency: changeCurrency,
           accessory:
-            '<div class="structure-legend"><span>Price</span><span>Power fit</span><span>Confirmed pivots</span></div>',
+            '<div class="structure-legend"><span>Observed price</span><span>Descriptive power fit</span><span>Confirmed high / low pivots</span></div>',
           references: () =>
             current.wave.active
               ? current.wave.projected.map((price, i) => ({
                   id: "wave-" + i,
                   label: "Conditional · " + (i ? "1.618×" : "1×"),
                   price,
-                  color: "#bf9ef0",
+                  color: "var(--chart-purple, #bf9ef0)",
                 }))
               : [],
           extra: (g) =>
             current.wave.pivots
               .map(
                 (p) =>
-                  `<g pointer-events="none"><circle cx="${g.timeX(p.time)}" cy="${g.y(p.price)}" r="3" fill="#bf9ef0"/><text class="asset-pivot-label" x="${g.timeX(p.time)}" y="${g.y(p.price) + (p.kind === "high" ? -10 : 18)}" text-anchor="middle">${p.kind === "high" ? "H" : "L"}</text><title>${new Date(p.time * 1000).toLocaleDateString()} · ${esc(assetPrice(p.price))} · confirmed ${new Date(p.confirmedAt * 1000).toLocaleDateString()}</title></g>`,
+                  `<g pointer-events="none"><circle cx="${g.timeX(p.time)}" cy="${g.y(p.price)}" r="3" fill="var(--chart-purple, #bf9ef0)"/><text class="asset-pivot-label" x="${g.timeX(p.time)}" y="${g.y(p.price) + (p.kind === "high" ? -10 : 18)}" text-anchor="middle">${p.kind === "high" ? "H" : "L"}</text><title>${new Date(p.time * 1000).toLocaleDateString()} · ${esc(assetPrice(p.price))} · confirmed ${new Date(p.confirmedAt * 1000).toLocaleDateString()}</title></g>`,
               )
               .join(""),
         },
@@ -236,7 +252,7 @@ export function mountStrategies(
       d.strategies
         .map(
           (item, i) =>
-            `<button class="strategy-score ${selected === i ? "selected" : ""}" data-strategy="${i}" aria-pressed="${selected === i}" style="--strategy-color:${colors[i]}"><span>${esc(item.name)}</span><strong>${money(item.value)}</strong><small>${pct(item.return)}</small></button>`,
+            `<button type="button" class="strategy-score ${selected === i ? "selected" : ""}" data-strategy="${i}" aria-pressed="${selected === i}" style="--strategy-color:${colors[i]}"><span class="strategy-score-name">${lineSample(i)}${esc(item.name)}</span><strong>${money(item.value)}</strong><small>${pct(item.return)} return</small><span class="strategy-selection">${selected === i ? `${icon("check")} Selected path` : "Inspect path"}</span></button>`,
         )
         .join("");
     comparison.setData({
@@ -257,14 +273,16 @@ export function mountStrategies(
         {
           points: d.structure.map((p) => ({ time: p.time, price: p.fit })),
           color: colors[2],
-          dashed: true,
+          dasharray: "8 4",
         },
       ],
     });
+    output.querySelector("[data-selected-path]").innerHTML =
+      `<h3>${esc(s.name)}</h3><span>${esc(d.currency)} · Pre-tax price return · Dividends excluded</span>`;
     output.querySelector(".strategy-metrics").innerHTML =
-      `<div><span>Drawdown</span><b>${pct(s.drawdown)}</b></div><div><span>Cash</span><b>${money(s.cash)}</b></div><div><span>Orders</span><b>${s.trades.length}</b></div><div><span>Fees</span><b>${money(s.fees)}</b></div>`;
+      `<div><span>Shares bought</span><b>${s.shares.toLocaleString(undefined, { maximumFractionDigits: 4 })}</b></div><div><span>Cash remaining</span><b>${money(s.cash)}</b></div><div><span>Maximum drawdown</span><b>${pct(s.drawdown)}</b></div><div><span>Trading costs · ${s.trades.length} orders</span><b>${money(s.fees)}</b></div>`;
     output.querySelector(".strategy-details").innerHTML =
-      `<div class="strategy-lenses"><section><span class="eyebrow">POWER LAW · LOG FIT</span><strong>R² ${d.power?.r2.toFixed(3) ?? "—"}</strong><span>Fit ${d.power ? assetPrice(d.power.fair) : "—"}</span></section><section><span class="eyebrow">ELLIOTT · WAVE 2 SCAN</span><strong>${d.wave.active ? "Setup detected" : "No active setup"}</strong><span>${d.wave.active ? d.wave.projected.map(assetPrice).join(" → ") : d.wave.pivots.length + " confirmed pivots"}</span></section></div><details class="strategy-method"><summary>Method & data ${icon("arrow")}</summary><dl><dt>Source</dt><dd>${esc(d.source)}</dd><dt>Capital</dt><dd>Equal starting cash · ${money(d.capital)}</dd><dt>Timing</dt><dd>Monthly tranches · next sampled close</dd><dt>Cash yield</dt><dd>0%</dd><dt>Costs</dt><dd>${money(d.fee)} / order + ${d.bps} bp</dd><dt>Basis</dt><dd>Pre-tax · price returns · dividends excluded</dd><dt>Power law</dt><dd>Observed-window log price / log elapsed days</dd><dt>Elliott</dt><dd>Wave 2 candidate · 38.2–78.6% retracement</dd><dt>Confirmation</dt><dd>2 later samples / pivot</dd><dt>Extension</dt><dd>1× / 1.618× prior impulse · conditional</dd>${d.conversionUnavailable ? `<dt>FX</dt><dd>${esc(d.requestedCurrency)} unavailable · ${esc(d.currency)} shown</dd>` : ""}</dl><a href="https://www.investor.gov/introduction-investing/investing-basics/glossary/dollar-cost-averaging" target="_blank" rel="noopener noreferrer">DCA ${icon("arrow")}</a> · <a href="https://www.elliottwave.com/wave-riffs/questions-we-get-questions/" target="_blank" rel="noopener noreferrer">Wave rules ${icon("arrow")}</a></details>`;
+      `<div class="strategy-lenses"><section><span class="eyebrow">DESCRIPTIVE POWER FIT</span><strong>R² ${d.power?.r2.toFixed(3) ?? "—"}</strong><span>Fit ${d.power ? assetPrice(d.power.fair) : "—"}</span></section><section><span class="eyebrow">CONDITIONAL WAVE SETUP</span><strong>${d.wave.active ? "Setup detected" : "No active setup"}</strong><span>${d.wave.active ? d.wave.projected.map(assetPrice).join(" → ") : d.wave.pivots.length + " confirmed pivots"}</span></section></div><details class="strategy-method" ${output.querySelector(".strategy-method")?.open ? "open" : ""}><summary>Method & data ${icon("arrow")}</summary><dl><dt>Source</dt><dd>${esc(d.source)}</dd><dt>Capital</dt><dd>Equal starting cash · ${money(d.capital)}</dd><dt>Timing</dt><dd>Monthly tranches · next sampled close</dd><dt>Cash yield</dt><dd>0%</dd><dt>Costs</dt><dd>${money(d.fee)} / order + ${d.bps} bp</dd><dt>Basis</dt><dd>Pre-tax · price returns · dividends excluded</dd><dt>Power law</dt><dd>Observed-window log price / log elapsed days</dd><dt>Elliott</dt><dd>Wave 2 candidate · 38.2–78.6% retracement</dd><dt>Confirmation</dt><dd>2 later samples / pivot</dd><dt>Extension</dt><dd>1× / 1.618× prior impulse · conditional</dd>${d.conversionUnavailable ? `<dt>FX</dt><dd>${esc(d.requestedCurrency)} unavailable · ${esc(d.currency)} shown</dd>` : ""}</dl><a href="https://www.investor.gov/introduction-investing/investing-basics/glossary/dollar-cost-averaging" target="_blank" rel="noopener noreferrer">DCA ${icon("arrow")}</a> · <a href="https://www.elliottwave.com/wave-riffs/questions-we-get-questions/" target="_blank" rel="noopener noreferrer">Wave rules ${icon("arrow")}</a></details>`;
     output.querySelectorAll("[data-strategy]").forEach(
       (b) =>
         (b.onclick = () => {
@@ -280,10 +298,12 @@ export function mountStrategies(
   async function load() {
     const id = ++epoch;
     output.setAttribute("aria-busy", "true");
+    status.textContent = current
+      ? "Updating comparison. The previous results remain visible."
+      : "Loading comparison…";
+    retry.hidden = true;
     const values = new FormData(form);
-    root.querySelector(".refresh-problem")?.remove();
-    form.querySelector('button[type="submit"],button:not([type])').disabled =
-      true;
+    form.querySelector('[type="submit"]').disabled = true;
     try {
       const data = await request(
         "/api/strategies?" +
@@ -297,38 +317,30 @@ export function mountStrategies(
         current = data;
         if (!current.strategies[selected]) selected = 0;
         rememberSelection();
-        root.querySelector(".strategy-parameters-summary").textContent =
-          new Intl.NumberFormat("de-DE", {
-            style: "currency",
-            currency: data.currency,
-            maximumFractionDigits: 0,
-          }).format(data.capital);
-        root.querySelector(".strategy-parameters").open = false;
         render();
+        status.textContent =
+          new URLSearchParams(new FormData(form)).toString() ===
+          new URLSearchParams(values).toString()
+            ? "Comparison updated. Parameters show the applied assumptions."
+            : "Comparison updated. Compare again to apply your newer parameter edits.";
       }
     } catch (e) {
       if (!disposed && id === epoch) {
         output.setAttribute("aria-busy", "false");
-        if (current) {
-          let notice = root.querySelector(".refresh-problem");
-          if (!notice) {
-            notice = document.createElement("p");
-            notice.className = "refresh-problem";
-            form.after(notice);
-          }
-          notice.textContent = e.message;
-        } else {
-          output.innerHTML = `<p role="alert">${esc(e.message)}</p><button class="secondary" data-compare-retry>Retry comparison</button>`;
-          output.querySelector("[data-compare-retry]").onclick = load;
-        }
+        status.textContent = `${current ? "The previous comparison is still shown. " : "Comparison unavailable. "}${e.message}`;
+        retry.hidden = false;
+        if (!current) output.innerHTML = "";
       }
     } finally {
       if (!disposed && id === epoch)
-        form.querySelector(
-          'button[type="submit"],button:not([type])',
-        ).disabled = false;
+        form.querySelector('[type="submit"]').disabled = false;
     }
   }
+  retry.onclick = load;
+  form.addEventListener("input", () => {
+    if (current && output.getAttribute("aria-busy") !== "true")
+      status.textContent = "Parameters edited. Compare to update the results.";
+  });
   form.onsubmit = (e) => {
     e.preventDefault();
     load();
@@ -346,7 +358,9 @@ export function mountStrategies(
       })
       .catch((e) => {
         if (!disposed) {
-          output.textContent = e.message;
+          output.innerHTML = "";
+          status.textContent = `Comparison unavailable. ${e.message}`;
+          retry.hidden = false;
           output.setAttribute("aria-busy", "false");
         }
       });

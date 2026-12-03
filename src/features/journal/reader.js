@@ -27,6 +27,7 @@ for (const link of document.querySelectorAll(".journal-passage-link")) {
     group.setAttribute("aria-label", "Conditions mapped to this passage");
     passage.after(group);
   }
+  if (group.querySelector(`a[href="#${branch.id}"]`)) continue;
   const anchor = document.createElement("a");
   anchor.href = "#" + branch.id;
   anchor.textContent = branch.querySelector("h3").textContent;
@@ -166,7 +167,11 @@ contents?.addEventListener("click", (e) => {
   }
 });
 const back = document.querySelector("[data-back-to-journal]");
-if (back && document.referrer) {
+if (
+  back &&
+  !new URLSearchParams(location.search).has("from") &&
+  document.referrer
+) {
   const from = new URL(document.referrer);
   if (
     from.origin === location.origin &&

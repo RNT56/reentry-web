@@ -52,6 +52,21 @@ export function createWritingAssistant(
     root.querySelector("[data-writing-context]"),
     { getDraft, articleId },
   );
+  function refreshScope() {
+    const writer = getWriter();
+    if (!writer) return;
+    const selected = writer.selection();
+    const review = root.querySelector("#writing-format").value === "review";
+    root.querySelector("[data-assistant-selection]").textContent =
+      !review && selected.text
+        ? "Selected passage · “" +
+          selected.text.slice(0, 180) +
+          (selected.text.length > 180 ? "…”" : "”")
+        : "Whole article · " +
+          (getDraft().assets || [{ symbol: getDraft().symbol }])
+            .map((asset) => asset.symbol)
+            .join(", ");
+  }
   function writingPayload() {
     const data = getDraft(),
       writer = getWriter(),
@@ -169,10 +184,12 @@ export function createWritingAssistant(
     root.querySelector("#writing-format").value = writingPresets[task].format;
     syncFormat();
     contextPanel.invalidatePreview();
+    refreshScope();
   };
   root.querySelector("#writing-format").onchange = () => {
     syncFormat();
     contextPanel.invalidatePreview();
+    refreshScope();
   };
   root.oninput = () => contextPanel.invalidatePreview();
   root.onclick = (event) => {
@@ -292,12 +309,14 @@ export function createWritingAssistant(
       toast("Title applied to the draft.");
     }
   };
+  refreshScope();
   settings();
   history().catch((error) => {
     if (live())
       root.querySelector("[data-writing-history]").textContent = error.message;
   });
   return {
+    refreshScope,
     invalidateRequest() {
       contextPanel.invalidatePreview();
     },

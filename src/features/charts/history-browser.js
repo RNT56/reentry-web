@@ -22,7 +22,7 @@ export function mountHistoryBrowser(
     const current = read(),
       paging = current.data?.paging;
     button.disabled = loading || current.busy || !paging?.before;
-    button.hidden = false;
+    button.hidden = !paging?.before && !failure && !loading;
     button.textContent = loading ? "Loading…" : failure ? "Retry" : "Earlier";
     button.title = failure || "Load earlier prices without changing this view";
     status.textContent = failure ? "Unavailable" : "";

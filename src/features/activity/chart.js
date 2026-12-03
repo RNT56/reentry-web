@@ -76,7 +76,10 @@ export function mountBuybackChart(
                   ...level,
                   id: sale.id,
                   label: `Target +${sale.targetGain || 0}%${plans.length > 1 ? " · " + sale.date : ""}`,
-                  color: i % 2 ? "#83bdf1" : "#b9f68b",
+                  color:
+                    i % 2
+                      ? "var(--chart-blue, #83bdf1)"
+                      : "var(--chart-positive, #b9f68b)",
                 }
               : null;
           })

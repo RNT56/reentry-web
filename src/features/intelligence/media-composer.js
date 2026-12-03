@@ -44,7 +44,7 @@ const empty = (type) => ({
 });
 const price = (n) => "$" + (Number(n || 0) / 1000000).toFixed(3);
 
-export function openMediaComposer({ getDraft, initial, onInsert }) {
+export function openMediaComposer({ getDraft, initial, onInsert, context }) {
   let block = initial ? structuredClone(initial) : empty("chart"),
     tab = "create",
     imageQuery = "",
@@ -65,7 +65,7 @@ export function openMediaComposer({ getDraft, initial, onInsert }) {
     activeJob = null,
     pendingRequest = null;
   modal(
-    `<h2>${initial ? "Edit visual" : "Insert visual"}</h2><section class="media-composer"><nav class="media-tabs" aria-label="Visual tools">${["create", "library", "find", "ai"].map((t) => `<button type="button" data-media-tab="${t}">${{ create: "Create", library: "Library", find: "Find images", ai: "AI studio" }[t]}</button>`).join("")}</nav><div class="media-workspace"><div class="media-controls"></div><div class="media-preview"><span class="eyebrow">ARTICLE PREVIEW</span><div data-media-preview></div><div data-media-proposals></div></div></div><footer><button type="button" class="media-mobile-preview secondary" data-media-action="toggle-preview" aria-pressed="false">Preview visual</button><span role="status" data-media-status></span><button type="button" class="primary" data-media-action="insert">${initial ? "Update visual" : "Insert visual"}</button></footer></section>`,
+    `<h2>${initial ? "Edit visual" : "Insert visual"}</h2><section class="media-composer"><div class="media-context"><strong data-media-current-type></strong><span data-media-edit-state role="status"></span>${context ? `<small class="media-insertion-scope">${context.text ? "Replace selected passage · “" + esc(context.text.slice(0, 140)) + (context.text.length > 140 ? "…”" : "”") : "Insert at the retained editor cursor"}</small>` : ""}</div><nav class="media-tabs" aria-label="Visual tools">${["create", "library", "find", "ai"].map((t) => `<button type="button" data-media-tab="${t}">${{ create: "Create", library: "Library", find: "Find images", ai: "AI studio" }[t]}</button>`).join("")}</nav><div class="media-workspace"><div class="media-controls"></div><div class="media-preview"><span class="eyebrow">LIVE ARTICLE PREVIEW</span><div data-media-preview></div><div data-media-proposals></div></div></div><footer><button type="button" class="media-mobile-preview secondary" data-media-action="toggle-preview" aria-pressed="false">Preview visual</button><span role="status" data-media-status></span><button type="button" class="primary" data-media-action="insert">${initial ? "Update visual" : "Insert visual"}</button></footer></section>`,
   );
   const root = document.querySelector(".media-composer"),
     dialog = root.closest("dialog"),
@@ -130,7 +130,7 @@ export function openMediaComposer({ getDraft, initial, onInsert }) {
     else if (tab === "find")
       controls.innerHTML = `<label>Wikimedia Commons<input name="image-query" type="search" value="${esc(imageQuery)}" placeholder="Search images"></label><button type="button" data-media-action="search">Search</button><div class="media-library">${matches.map((im, i) => `<article><img src="${esc(im.thumbnail)}" alt="${esc(im.title)}" loading="lazy"><b>${esc(im.title.replace(/^File:/, ""))}</b><small>${esc(im.license)}</small><a href="${esc(im.source)}" target="_blank" rel="noopener noreferrer">Source ${icon("arrow")}</a><button type="button" data-commons="${i}">Import image</button></article>`).join("")}</div>`;
     else
-      controls.innerHTML = `${select("Create with AI", "task", { suggest: "Suggest visuals", chart: "Chart", table: "Table", statistics: "Statistics", diagram: "Diagram", timeline: "Timeline", image: "Generate image" }, task)}<label>Your instructions<textarea class="media-prompt" name="prompt" maxlength="4000">${esc(prompt)}</textarea></label><button type="button" class="link" data-media-action="reset-prompt">Reset preset</button>${task === "image" ? select("Aspect ratio", "aspect", { "16:9": "Landscape", "1:1": "Square", "4:3": "4:3", "3:4": "Portrait" }, aspect) : ""}<div class="media-actions"><button type="button" data-media-action="prepare">Review request</button><button type="button" class="primary" data-media-action="generate" disabled>Generate</button></div><div data-request-review></div><details><summary>Recent generations</summary><div data-media-history>${historyMarkup()}</div></details>`;
+      controls.innerHTML = `${select("Create with AI", "task", { suggest: "Suggest visuals", chart: "Chart", table: "Table", statistics: "Statistics", diagram: "Diagram", timeline: "Timeline", image: "Generate image" }, task)}<label>Your instructions<textarea class="media-prompt" name="prompt" maxlength="4000">${esc(prompt)}</textarea></label><button type="button" class="link" data-media-action="reset-prompt">Reset preset</button>${task === "image" ? select("Aspect ratio", "aspect", { "16:9": "Landscape", "1:1": "Square", "4:3": "4:3", "3:4": "Portrait" }, aspect) : ""}<p class="media-ai-scope">${esc(task === "image" ? "Generate an image" : "Propose " + task)} for ${esc((getDraft().assets || [{ symbol: getDraft().symbol }]).map((asset) => asset.symbol).join(", "))}. Review the model, scope and spending cap before generation.</p><div class="media-actions"><button type="button" data-media-action="prepare">Review request & cost</button><button type="button" class="primary" data-media-action="generate" disabled>Generate</button></div><div data-request-review></div><details><summary>Recent generations</summary><div data-media-history>${historyMarkup()}</div></details>`;
     preview();
   }
   function historyMarkup() {
@@ -142,11 +142,16 @@ export function openMediaComposer({ getDraft, initial, onInsert }) {
       .join("");
   }
   function preview() {
+    root.querySelector("[data-media-current-type]").textContent =
+      mediaTypes[block.type];
+    const state = root.querySelector("[data-media-edit-state]");
     try {
       const m = validateMedia(block);
       root.querySelector("[data-media-preview]").innerHTML = renderMedia(m);
       root.querySelector('[data-media-action="insert"]').disabled = false;
+      state.textContent = "Ready to insert into private draft";
     } catch (e) {
+      state.textContent = "Complete the visual before inserting";
       root.querySelector("[data-media-preview]").innerHTML =
         `<div class="media-placeholder">${esc(e.message)}</div>`;
       root.querySelector('[data-media-action="insert"]').disabled = true;
@@ -307,7 +312,7 @@ export function openMediaComposer({ getDraft, initial, onInsert }) {
     prepared = data;
     preparedKey = key;
     root.querySelector("[data-request-review]").innerHTML =
-      `<div class="media-estimate"><b>${esc(data.model)}</b><span>Up to ${price(data.maximum)}</span></div><details><summary>Full request & asset context</summary><pre>${esc(data.prompt)}</pre></details>`;
+      `<div class="media-estimate"><b>${esc(data.model)}</b><span>Maximum cost ${price(data.maximum)}</span><span>${esc(task)} · ${esc((getDraft().assets || [{ symbol: getDraft().symbol }]).map((asset) => asset.symbol).join(", "))}</span><span>Result enters this private draft after you choose Insert visual.</span></div><details><summary>Full request & asset context</summary><pre>${esc(data.prompt)}</pre></details>`;
     root.querySelector('[data-media-action="generate"]').disabled = false;
     status("");
   }

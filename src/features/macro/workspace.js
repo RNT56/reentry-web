@@ -63,11 +63,17 @@ export function mountMacro(
     filter = params.get("group") || "All",
     observed = params.get("date"),
     shownSeries = null,
+    shownData = null,
     plot = null,
-    fullscreen = null;
+    fullscreen = null,
+    loading = false,
+    requestController = null;
+  const categorySelections = new Map();
   const inkId = newChartInkId("macro-focus");
   const activeSeries = () =>
     data.indicators.find((item) => item.id === selected);
+  const filteredSeries = () =>
+    data.indicators.filter((item) => filter === "All" || item.group === filter);
   function remember(replace = false) {
     writeContext(
       "markets",
@@ -82,7 +88,7 @@ export function mountMacro(
   function reading() {
     const active = activeSeries(),
       points = active.points;
-    const at = points.findIndex((p) => p.date === observed);
+    const at = points.findIndex((point) => point.date === observed);
     const index = at < 0 ? points.length - 1 : at;
     return {
       active,
@@ -98,34 +104,35 @@ export function mountMacro(
       ? number(point.value)
       : "—";
     root.querySelector("[data-observation-date]").textContent = point
-      ? "Observed " +
-        point.date +
-        (active.status === "stale" ? " · stale series" : "")
-      : "No observation";
+      ? "Observation · " + point.date
+      : "No observation available";
+    root.querySelector("[data-observation-mode]").textContent = observed
+      ? "Historical observation"
+      : "Latest observation";
     const compare = root.querySelector("[data-prior]");
     if (previous) {
       const difference = point.value - previous.value;
       const unit =
-        active.unit.includes("%") || active.unit === "pp" ? "pp" : active.unit;
-      compare.textContent =
-        (difference > 0 ? "+" : "") +
-        number(difference) +
-        " " +
-        unit +
-        " since " +
-        previous.date +
-        " (" +
-        number(previous.value) +
-        " " +
-        active.unit +
-        ")";
-    } else compare.textContent = "";
+        active.unit.includes("%") || active.unit === "pp"
+          ? "percentage points"
+          : active.unit;
+      compare.innerHTML = `<div><dt>Previous observation · ${esc(previous.date)}</dt><dd>${number(previous.value)} <small>${esc(active.unit)}</small></dd></div><div><dt>Change from previous</dt><dd>${difference > 0 ? "+" : ""}${number(difference)} <small>${esc(unit)}</small></dd></div>`;
+    } else
+      compare.innerHTML =
+        "<div><dt>Previous observation</dt><dd>Unavailable</dd></div>";
+    const latest = root.querySelector("[data-latest-observation]");
+    latest.hidden = !observed;
+    latest.onclick = () => {
+      observed = null;
+      updateReading();
+      remember();
+    };
     const slider = root.querySelector("[data-observation]");
     if (slider) {
       slider.value = index;
       slider.setAttribute(
         "aria-valuetext",
-        point.date + ", " + number(point.value) + " " + active.unit,
+        `${point.date}, ${number(point.value)} ${active.unit}`,
       );
       slider.oninput = () => {
         observed = points[Number(slider.value)].date;
@@ -152,8 +159,8 @@ export function mountMacro(
   const resize = new ResizeObserver(() => resizePlot());
   function resizePlot() {
     if (!alive || !root.isConnected) return;
-    const svg = root.querySelector(".macro-chart svg");
-    const active = data?.indicators.find((item) => item.id === selected);
+    const svg = root.querySelector(".macro-chart svg"),
+      active = data && activeSeries();
     if (!svg || !active) {
       plot = null;
       return;
@@ -177,151 +184,178 @@ export function mountMacro(
     const { point, index } = reading();
     positionGuide(point, index);
   }
+  function chooseSeries(id) {
+    selected = id;
+    observed = null;
+    categorySelections.set(activeSeries().group, id);
+    remember();
+    render();
+  }
   root.innerHTML = loadingSurface("macro");
   root.setAttribute("aria-busy", "true");
   function render() {
-    const previousStage = root
-      .querySelector(".macro-stage-content")
-      ?.closest(".macro-stage");
-    const active = data.indicators.find((i) => i.id === selected),
+    const active = activeSeries(),
       points = active.points;
-    if (!previousStage) {
-      root.innerHTML = `<header class="macro-heading"><div><h1>Markets</h1></div><span class="macro-provenance">FRED · retrieved ${esc(new Date(data.fetchedAt).toLocaleDateString())}</span></header><nav class="macro-filters" aria-label="Macro categories">${["All", ...new Set(data.indicators.map((i) => i.group))].map((group) => `<button data-filter="${esc(group)}" aria-pressed="${filter === group}">${esc(group)}</button>`).join("")}</nav><div class="macro-board"><div class="macro-stage"><div class="macro-stage-tools"><label class="macro-series-picker"><span class="sr-only">Market indicator</span><select aria-label="Market indicator">${data.indicators.map((item) => `<option value="${esc(item.id)}">${esc(item.label)}</option>`).join("")}</select></label></div><div class="macro-stage-content"></div></div><div class="macro-tape"></div></div>`;
+    if (!root.querySelector(".macro-stage-content")) {
+      root.innerHTML = `<header class="macro-heading"><h1>Markets</h1><button class="secondary" type="button" data-macro-refresh>${icon("refresh")} Refresh indicators</button></header><p class="macro-refresh-status" data-macro-status role="status"></p><nav class="macro-filters" aria-label="Market indicator categories">${["All", ...new Set(data.indicators.map((item) => item.group))].map((group) => `<button type="button" data-filter="${esc(group)}" aria-pressed="${filter === group}">${esc(group)}</button>`).join("")}</nav><div class="macro-board"><div class="macro-stage"><div class="macro-stage-tools"><label class="macro-series-picker"><span>Indicator</span><select aria-label="Market indicator"></select></label></div><div class="macro-stage-content"></div></div><section class="macro-indicator-list" aria-label="Indicators in selected category"><h2 data-category-heading></h2><div class="macro-tape"></div></section></div>`;
       const stage = root.querySelector(".macro-stage");
       fullscreen = mountChartFullscreen(stage, {
         native: true,
-        label: () =>
-          data.indicators.find((item) => item.id === selected)?.label ||
-          "Markets",
+        label: () => activeSeries()?.label || "Markets",
         buttonHost: stage.querySelector(".macro-stage-tools"),
         onChange: () => requestAnimationFrame(resizePlot),
       });
-      stage.querySelector("select").onchange = (event) => {
-        selected = event.target.value;
-        observed = null;
-        if (filter !== "All") filter = activeSeries().group;
-        remember();
-        render();
-      };
+      stage.querySelector("select").onchange = (event) =>
+        chooseSeries(event.target.value);
+      root.querySelector("[data-macro-refresh]").onclick = () => load();
     }
-    root.querySelector(".macro-tape").innerHTML = `${data.indicators
-      .filter((i) => filter === "All" || i.group === filter)
+    const indicators = filteredSeries();
+    root.querySelector("[data-category-heading]").textContent =
+      `${filter === "All" ? "All indicators" : filter} · ${indicators.length}`;
+    const picker = root.querySelector(".macro-series-picker select");
+    picker.innerHTML = indicators
       .map(
-        (i) =>
-          `<button class="macro-row" data-series="${i.id}" aria-pressed="${selected === i.id}"><span class="macro-identity"><small>${esc(i.region)}</small><b>${esc(i.label)}</b></span><svg viewBox="0 0 800 250" aria-hidden="true">${macroChartInk(i.points, { spark: true }).markup}</svg><span class="macro-reading"><strong>${i.latest ? number(i.latest.value) : "—"}</strong><small>${esc(i.unit)}</small></span><span class="macro-observed">${i.latest?.date || "Unavailable"}${i.status === "stale" ? " · stale" : ""}</span></button>`,
+        (item) =>
+          `<option value="${esc(item.id)}">${esc(item.label)} · ${esc(item.region)}</option>`,
       )
-      .join("")}`;
-    if (selected !== shownSeries) {
-      const values = points.map((p) => p.value).filter(Number.isFinite);
+      .join("");
+    picker.value = selected;
+    root.querySelector(".macro-tape").innerHTML = indicators
+      .map(
+        (item) =>
+          `<button type="button" class="macro-row" data-series="${esc(item.id)}" aria-pressed="${selected === item.id}"><span class="macro-identity"><small>${esc(item.region)}${selected === item.id ? " · Selected" : ""}</small><b>${esc(item.label)}</b></span><svg viewBox="0 0 800 250" aria-hidden="true">${macroChartInk(item.points, { spark: true }).markup}</svg><span class="macro-reading"><strong>${item.latest ? number(item.latest.value) : "—"}</strong><small>${esc(item.unit)}</small></span><span class="macro-observed">${item.latest ? "Observed " + esc(item.latest.date) : "No observations"}${item.status === "stale" ? " · Stale" : item.status === "unavailable" ? " · Unavailable" : ""}</span></button>`,
+      )
+      .join("");
+    if (selected !== shownSeries || data !== shownData) {
+      const values = points.map((point) => point.value).filter(Number.isFinite);
       const low = values.length ? Math.min(...values) : 0,
         high = values.length ? Math.max(...values) : 0;
       root.querySelector(".macro-stage-content").innerHTML =
-        `<div class="macro-focus"><span class="eyebrow">${esc(active.region)} / ${esc(active.group)}</span><h2>${esc(active.label)}</h2><div class="macro-large"><span data-number>${active.latest ? number(active.latest.value) : "—"}</span><small>${esc(active.unit)}</small></div><div class="macro-date"><a href="${active.source}" target="_blank" rel="noopener noreferrer">${active.id} ${icon("arrow")}</a><span data-observation-date></span></div><p class="macro-prior" data-prior></p></div><div class="macro-chart">${points.length ? `<div class="macro-y-axis" aria-hidden="true"><span>${number(high)}</span><span>${number((low + high) / 2)}</span><span>${number(low)}</span></div>` : ""}${points.length ? `<svg viewBox="0 0 800 250" role="img" aria-label="${esc(active.label)} history"></svg><div class="macro-axis"><span>${points[0].date}</span><span>${points.at(-1).date}</span></div><input class="observation-slider" type="range" min="0" max="${points.length - 1}" aria-label="Inspect historical observation" data-observation>` : '<div class="macro-unavailable">No observations</div>'}</div>`;
+        `<div class="macro-focus"><span class="eyebrow">${esc(active.region)} / ${esc(active.group)}</span><h2>${esc(active.label)}</h2><span class="macro-observation-mode" data-observation-mode></span><div class="macro-large"><span data-number>—</span><small>${esc(active.unit)}</small></div><p class="macro-observation-date" data-observation-date></p><dl class="macro-comparison" data-prior></dl>${active.status === "stale" || !points.length ? `<div class="macro-series-issue"><p>${points.length ? "Stale series. The last available dated observations are shown." : "This indicator has no available observations."}</p><button class="secondary" type="button" data-series-retry>Retry indicator data ${icon("refresh")}</button></div>` : ""}</div><div class="macro-chart">${points.length ? `<div class="macro-y-axis" aria-hidden="true"><span>${number(high)}</span><span>${number((low + high) / 2)}</span><span>${number(low)}</span></div><svg viewBox="0 0 800 250" role="img" aria-label="${esc(active.label)} historical observations in ${esc(active.unit)}"></svg><div class="macro-axis"><span>${esc(points[0].date)}</span><span>${esc(points.at(-1).date)}</span></div><label class="macro-inspection-label">Inspect an observation<input class="observation-slider" type="range" min="0" max="${points.length - 1}" aria-label="Inspect historical observation" data-observation></label>` : '<div class="macro-unavailable">History unavailable</div>'}<button type="button" class="link" data-latest-observation hidden>Return to latest observation ${icon("arrowRight")}</button></div><details class="macro-source-details"><summary>Source & retrieval details ${icon("chevron")}</summary><dl><div><dt>Provider</dt><dd>${esc(data.provider || "FRED")}</dd></div><div><dt>Series</dt><dd><a href="${esc(active.source)}" target="_blank" rel="noopener noreferrer">${esc(active.id)} · Original source ${icon("arrow")}</a></dd></div><div><dt>Retrieved</dt><dd>${new Date(active.fetchedAt || data.fetchedAt).toLocaleString()}</dd></div>${active.checkedAt ? `<div><dt>Last source check</dt><dd>${new Date(active.checkedAt).toLocaleString()}</dd></div>` : ""}<div><dt>Unit</dt><dd>${esc(active.unit)}</dd></div></dl></details>`;
+      root
+        .querySelector("[data-series-retry]")
+        ?.addEventListener("click", () => load());
       resize.disconnect();
-      const chart = root.querySelector(".macro-chart");
-      if (chart) resize.observe(chart);
+      plot = null;
+      resize.observe(root.querySelector(".macro-chart"));
       resizePlot();
       revealChart(root.querySelector(".macro-chart .macro-path"));
     }
     updateReading();
-    root
-      .querySelectorAll("[data-filter]")
-      .forEach((b) =>
-        b.setAttribute("aria-pressed", String(b.dataset.filter === filter)),
-      );
-    fullscreen?.refresh();
-    root.querySelector(".macro-series-picker select").value = selected;
     shownSeries = selected;
-    root.setAttribute("aria-busy", "false");
-    root.querySelectorAll("[data-filter]").forEach(
-      (button) =>
-        (button.onclick = () => {
-          const scroll = root.querySelector(".macro-filters").scrollLeft;
-          filter = button.dataset.filter;
-          if (filter !== "All" && activeSeries().group !== filter) {
-            selected = data.indicators.find((i) => i.group === filter).id;
-            observed = null;
-          }
-          remember();
-          render();
-          const rail = root.querySelector(".macro-filters");
-          rail.scrollLeft = scroll;
-          rail
-            .querySelectorAll("button")
-            .forEach((item) =>
-              item.setAttribute(
-                "aria-pressed",
-                String(item.dataset.filter === filter),
-              ),
-            );
-          [...rail.querySelectorAll("button")]
-            .find((item) => item.dataset.filter === filter)
-            ?.focus({ preventScroll: true });
-        }),
-    );
-    root.querySelectorAll("[data-series]").forEach(
-      (button) =>
-        (button.onclick = () => {
-          selected = button.dataset.series;
+    shownData = data;
+    fullscreen?.refresh();
+    root.querySelectorAll("[data-filter]").forEach((button) => {
+      button.setAttribute(
+        "aria-pressed",
+        String(button.dataset.filter === filter),
+      );
+      button.onclick = () => {
+        const scroll = root.querySelector(".macro-filters").scrollLeft;
+        categorySelections.set(activeSeries().group, selected);
+        filter = button.dataset.filter;
+        if (filter !== "All" && activeSeries().group !== filter) {
+          const candidates = filteredSeries();
+          selected =
+            candidates.find(
+              (item) => item.id === categorySelections.get(filter),
+            )?.id || candidates[0].id;
           observed = null;
-          remember();
-          render();
-          root
-            .querySelector(`[data-series="${selected}"]`)
-            ?.focus({ preventScroll: true });
-          if (
-            !fullscreen?.isActive() &&
-            window.matchMedia("(max-width: 1099px)").matches
-          )
-            root.querySelector(".macro-stage").scrollIntoView({
-              behavior: window.matchMedia("(prefers-reduced-motion: reduce)")
-                .matches
-                ? "instant"
-                : "smooth",
-              block: "start",
-            });
-        }),
-    );
-  }
-  function load() {
-    root.setAttribute("aria-busy", "true");
-    return request("/api/macro")
-      .then((result) => {
-        if (!alive || !root.isConnected) return;
-        data = result;
-        if (!data.indicators.some((i) => i.group === filter)) filter = "All";
-        if (
-          !activeSeries() ||
-          (filter !== "All" && activeSeries().group !== filter)
-        )
-          selected = data.indicators.find(
-            (i) => filter === "All" || i.group === filter,
-          ).id;
-        if (!activeSeries().points.some((p) => p.date === observed))
-          observed = null;
-        remember(true);
-        render();
-        ready();
-      })
-      .catch(() => {
-        if (alive && root.isConnected) {
-          fullscreen?.destroy();
-          fullscreen = null;
-          resize.disconnect();
-          shownSeries = null;
-          root.setAttribute("aria-busy", "false");
-          root.innerHTML = `<button class="secondary" data-retry>Retry market data ${icon("refresh")}</button>`;
-          root.querySelector("button").onclick = () => {
-            root.innerHTML = loadingSurface("macro");
-            load();
-          };
         }
+        remember();
+        render();
+        root.querySelector(".macro-filters").scrollLeft = scroll;
+        root.querySelectorAll("[data-filter]").forEach((item) => {
+          if (item.dataset.filter === filter)
+            item.focus({ preventScroll: true });
+        });
+      };
+    });
+    root.querySelectorAll("[data-series]").forEach((button) => {
+      button.onclick = () => {
+        chooseSeries(button.dataset.series);
+        root
+          .querySelector(`[data-series="${selected}"]`)
+          ?.focus({ preventScroll: true });
+        if (
+          !fullscreen?.isActive() &&
+          window.matchMedia("(max-width: 1099px)").matches
+        )
+          root.querySelector(".macro-stage").scrollIntoView({
+            behavior: window.matchMedia("(prefers-reduced-motion: reduce)")
+              .matches
+              ? "instant"
+              : "smooth",
+            block: "start",
+          });
+      };
+    });
+    updateLoading();
+  }
+  function updateLoading() {
+    root.setAttribute("aria-busy", String(loading));
+    root
+      .querySelectorAll("[data-macro-refresh],[data-series-retry]")
+      .forEach((button) => {
+        button.disabled = loading;
       });
+  }
+  async function load() {
+    if (loading) return;
+    loading = true;
+    updateLoading();
+    const status = root.querySelector("[data-macro-status]");
+    if (status)
+      status.textContent =
+        "Checking indicators. Dated observations remain visible.";
+    requestController = new AbortController();
+    try {
+      const result = await request("/api/macro", "GET", undefined, {
+        signal: requestController.signal,
+      });
+      if (!alive || !root.isConnected) return;
+      if (!result.indicators?.length)
+        throw Error("No market indicators are available.");
+      data = result;
+      if (
+        filter !== "All" &&
+        !data.indicators.some((item) => item.group === filter)
+      )
+        filter = "All";
+      if (
+        !activeSeries() ||
+        (filter !== "All" && activeSeries().group !== filter)
+      )
+        selected = filteredSeries()[0].id;
+      if (!activeSeries().points.some((point) => point.date === observed))
+        observed = null;
+      categorySelections.set(activeSeries().group, selected);
+      remember(true);
+      render();
+      root.querySelector("[data-macro-status]").textContent =
+        "Indicator check complete.";
+      ready();
+    } catch (error) {
+      if (!alive || !root.isConnected) return;
+      if (data) {
+        root.querySelector("[data-macro-status]").textContent =
+          `Unable to refresh. Previous dated observations remain visible. ${error.message}`;
+      } else {
+        root.innerHTML = `<header class="macro-heading"><h1>Markets</h1></header><div class="macro-load-error"><p role="alert">${esc(error.message)}</p><button class="secondary" type="button" data-retry>Retry market data ${icon("refresh")}</button></div>`;
+        root.querySelector("[data-retry]").onclick = () => load();
+        ready();
+      }
+    } finally {
+      loading = false;
+      requestController = null;
+      if (alive) updateLoading();
+    }
   }
   load();
   return {
     destroy() {
       alive = false;
+      requestController?.abort();
       fullscreen?.destroy();
       resize.disconnect();
     },

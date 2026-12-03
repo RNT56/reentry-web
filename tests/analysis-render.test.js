@@ -77,7 +77,7 @@ test("viewport trend color follows its own endpoints", () => {
     html = renderAnalysisPlot(d, s, i, g).html;
   assert.equal(g.from, 1);
   assert.equal(g.to, 3);
-  assert.match(html, /stop-color="#dca295"/);
+  assert.match(html, /stop-color="var\(--chart-negative, #dca295\)"/);
   assert.throws(() =>
     chartGeometry(
       data([10]),
@@ -191,7 +191,7 @@ test("selected tools and their touch handles render above overlaps without chang
     assert.match(
       html,
       new RegExp(
-        `r="12"[^>]+pointer-events="all"[^>]+data-drawing="first" data-anchor="${index}"`,
+        `r="22"[^>]+pointer-events="all"[^>]+data-drawing="first" data-anchor="${index}"`,
       ),
     );
   assert.equal(
@@ -234,7 +234,7 @@ test("measurement labels, note bodies and level labels are selectable while cros
     assert.match(html, new RegExp(`<text[^>]+data-drawing="${id}"`));
   assert.match(
     html,
-    /r="15" fill="transparent" pointer-events="all" data-drawing="note"/,
+    /r="22" fill="transparent" pointer-events="all" data-drawing="note"/,
   );
   assert.match(html, /class="ta-crosshair" opacity="0" pointer-events="none"/);
 });

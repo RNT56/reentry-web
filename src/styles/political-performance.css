@@ -8,8 +8,8 @@
   margin-bottom: 18px;
 }
 .political-performance .asset-chart-title {
-  font-size: 11px;
-  color: #87a390;
+  font-size: var(--type-detail);
+  color: var(--ink-muted, #87a390);
 }
 .performance-readings {
   display: grid;
@@ -44,8 +44,8 @@
   display: flex;
   align-items: center;
   gap: 7px;
-  color: #b3c3b8;
-  font-size: 11px;
+  color: var(--ink, #b3c3b8);
+  font-size: var(--type-detail);
   white-space: nowrap;
 }
 .performance-readings i {
@@ -62,8 +62,8 @@
   white-space: nowrap;
 }
 .performance-readings small {
-  color: #809889;
-  font-size: 10px;
+  color: var(--ink-muted, #809889);
+  font-size: var(--type-caption);
   min-height: 14px;
 }
 .performance-dates {
@@ -74,16 +74,16 @@
   gap: 6px 14px;
   padding: 16px 0 6px;
   min-height: 40px;
-  color: #819c8b;
-  font-size: 10px;
+  color: var(--ink-muted, #819c8b);
+  font-size: var(--type-caption);
 }
 .performance-dates [data-performance-hover] {
   font-family: var(--font-numbers);
-  font-size: 9px;
-  color: #a8c3af;
+  font-size: var(--type-caption);
+  color: var(--ink-muted, #a8c3af);
 }
 .performance-zero {
-  stroke: #b2cbb555;
+  stroke: var(--chart-grid, #b2cbb555);
   stroke-dasharray: 2 5;
   fill: none;
   pointer-events: none;
@@ -117,7 +117,7 @@
     font-size: clamp(21px, 6.2vw, 30px);
   }
   .performance-readings small {
-    font-size: 9px;
+    font-size: var(--type-caption);
   }
   .performance-dates {
     align-items: start;
@@ -145,7 +145,7 @@
     padding-block: 8px 4px;
   }
   .political-performance.chart-fullscreen .performance-readings button > span {
-    font-size: 9px;
+    font-size: var(--type-caption);
   }
   .political-performance.chart-fullscreen .performance-readings strong {
     font-size: 17px;
@@ -154,13 +154,13 @@
   .political-performance.chart-fullscreen .performance-readings small {
     grid-row: 2;
     align-self: end;
-    font-size: 8px;
+    font-size: var(--type-caption);
   }
   .political-performance.chart-fullscreen .performance-dates {
     flex-direction: row;
     min-height: 22px;
     padding: 4px 0 0;
-    font-size: 9px;
+    font-size: var(--type-caption);
   }
   .political-performance.chart-fullscreen .asset-chart-controls {
     overflow-x: auto;

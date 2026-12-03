@@ -2,16 +2,18 @@ import { money, number, esc } from "../../shared/format.js";
 import { icon, monogram } from "../../shared/ui.js";
 import { qty } from "../../domain/portfolio.js";
 import { reorderHandle } from "../../shared/reorder.js";
+import { holdingValuation } from "./valuation.js";
 
 export function holdingCard(asset, model) {
   const selected = asset.id === model.selected;
-  const price = model.quotes[asset.symbol]?.price;
+  const reading = holdingValuation(asset, model.quotes);
   return `<div class="holding-shell">
     <button type="button" data-holding="${esc(asset.id)}" class="holding ${selected ? "selected" : ""}" aria-pressed="${selected}">
-      <div class="row">${monogram(asset)}<div class="stock-info"><b>${esc(asset.name.replace(/\s+I$/, "").trim())}</b><span>${esc(asset.symbol)}${asset.demo ? " · Demo" : ""}</span></div><span class="holding-reorder-space" aria-hidden="true"></span></div>
-      <div class="holding-values"><span>${number(qty(asset))} shares</span><b>${price ? money(price) : "—"}</b></div>
+      <div class="row">${monogram(asset)}<div class="stock-info"><b>${esc(asset.name.replace(/\s+I$/, "").trim())}</b><span>${esc(asset.symbol)} · ${esc(asset.broker)}${asset.demo ? " · Demo" : ""}</span></div></div>
+      <div class="holding-position"><span>Position value</span><strong data-holding-value>${reading.priced ? money(reading.value) : "Unpriced"}</strong></div>
+      <div class="holding-values"><span>Shares <b>${number(qty(asset))}</b></span><span>Last price <b data-holding-price>${reading.priced ? money(reading.price) : "—"}</b></span></div>
+      <span class="holding-price-status" data-holding-source>${esc(reading.retained ? "Last known quote · refresh unavailable" : reading.priced ? reading.source : "EUR quote unavailable")}</span>
     </button>
-    <button type="button" class="holding-remove" data-remove-holding="${esc(asset.id)}" aria-label="Remove ${esc(asset.symbol)} from ${esc(asset.broker)}" title="Remove ${esc(asset.symbol)}">${icon("close")}</button>
-    ${reorderHandle(`Reorder ${asset.symbol} · ${asset.broker}`)}
+    <div class="holding-actions"><button type="button" data-manage-holding="${esc(asset.id)}" aria-label="Manage ${esc(asset.symbol)} in ${esc(asset.broker)}">${icon("sliders")} Manage position</button>${reorderHandle(`Reorder ${asset.symbol} · ${asset.broker}`).replace("data-reorder-handle", 'data-reorder-handle aria-description="Press Space to lift, use arrow keys to move, press Space to place or Escape to cancel."')}</div>
   </div>`;
 }

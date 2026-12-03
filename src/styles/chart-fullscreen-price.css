@@ -14,13 +14,13 @@
   min-height: 38px;
   display: grid;
   place-items: center;
-  color: #93a993;
-  border: 1px solid #ffffff0c;
+  color: var(--ink-muted, #93a993);
+  border: 1px solid var(--border, #ffffff0c);
   border-radius: 9px;
 }
 .history-expand-host button:hover {
-  background: #bddfb409;
-  color: #d7edd0;
+  background: var(--accent-soft, #bddfb409);
+  color: var(--accent-ink, #d7edd0);
 }
 .history-expand-host svg {
   width: 17px;
@@ -38,7 +38,7 @@
     max(20px, env(safe-area-inset-right, 0px))
     max(12px, var(--chart-fs-bottom-inset, env(safe-area-inset-bottom, 0px)))
     max(20px, env(safe-area-inset-left, 0px));
-  background: #101612;
+  background: var(--panel, #101612);
   border: 0;
   border-radius: 0;
   overflow: hidden;
@@ -82,8 +82,8 @@
 }
 .price-history.chart-fullscreen .history-asset-symbol {
   display: inline;
-  font-size: 10px;
-  color: #9bad9c;
+  font-size: var(--type-caption);
+  color: var(--ink-muted, #9bad9c);
   letter-spacing: 0.06em;
 }
 .price-history.chart-fullscreen .history-price {
@@ -92,7 +92,7 @@
   margin: 0;
 }
 .price-history.chart-fullscreen .history-change {
-  font-size: 11px;
+  font-size: var(--type-detail);
   white-space: nowrap;
 }
 .price-history.chart-fullscreen .history-currency-switch {
@@ -125,7 +125,7 @@
 }
 .price-history.chart-fullscreen .history-axis {
   max-width: 68px;
-  font-size: 10px;
+  font-size: var(--type-plot);
 }
 .price-history.chart-fullscreen .level-target {
   right: 74px;
@@ -133,7 +133,7 @@
 .price-history.chart-fullscreen .history-dates {
   padding-right: 72px;
   margin-top: 6px;
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .price-history.chart-fullscreen .history-placeholder {
   grid-row: 1 / -1;
@@ -162,7 +162,7 @@
   min-height: 16px;
   margin-top: 8px;
   gap: 6px 16px;
-  font-size: 10px;
+  font-size: var(--type-caption);
   flex-wrap: nowrap;
 }
 .price-history.chart-fullscreen .history-caption > span {
@@ -210,7 +210,7 @@
     font-size: 29px;
   }
   .price-history.chart-fullscreen .history-change {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
   .price-history.chart-fullscreen .history-plot,
   .price-history.chart-fullscreen .history-dates {
@@ -218,7 +218,7 @@
   }
   .price-history.chart-fullscreen .history-axis {
     max-width: 54px;
-    font-size: 9px;
+    font-size: var(--type-plot);
   }
   .price-history.chart-fullscreen .level-target {
     right: 60px;
@@ -240,7 +240,7 @@
     font-size: 25px;
   }
   .price-history.chart-fullscreen .history-change {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
   .price-history.chart-fullscreen .history-ranges button {
     min-height: 34px;
@@ -254,7 +254,7 @@
   }
   .price-history.chart-fullscreen .history-caption {
     margin-top: 5px;
-    font-size: 9px;
+    font-size: var(--type-caption);
   }
 }
 

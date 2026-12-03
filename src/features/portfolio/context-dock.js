@@ -11,12 +11,12 @@ export function mountAssetContextDock(root, asset) {
   let drawer = null;
   root.classList.add("asset-context-dock");
   root.setAttribute("aria-label", asset.symbol + " related content");
-  root.innerHTML = `<span class="context-dock-label">In focus</span>${Object.entries(
+  root.innerHTML = `<span class="context-dock-label">Preview</span>${Object.entries(
     contextSections,
   )
     .map(
       ([key, label]) =>
-        `<a data-context-section="${key}" aria-haspopup="dialog" href="${esc(contextDestination(asset.symbol, key))}"><span>${label}</span>${icon("arrow")}</a>`,
+        `<a data-context-section="${key}" aria-label="Preview ${label} for ${esc(asset.symbol)}" aria-haspopup="dialog" href="${esc(contextDestination(asset.symbol, key))}"><span>${label}</span>${icon("eye")}</a>`,
     )
     .join("")}`;
   root.onclick = (event) => {

@@ -111,6 +111,8 @@ export function createPurchases(model, services) {
         bindLogos();
       }
       function choose(r) {
+        clearTimeout(timer);
+        seq++;
         chosen = assetInfo(r);
         $("#search-results").innerHTML = "";
         $("#asset-filters").hidden = true;
@@ -260,10 +262,14 @@ export function createPurchases(model, services) {
     save();
     render();
   }
-  function manage() {
-    const h = current();
+  function manage(id) {
+    const h =
+      typeof id === "string"
+        ? model.state.holdings.find((asset) => asset.id === id)
+        : current();
+    if (!h) return;
     modal(
-      `<h2>Purchase history</h2><p class="sub">${esc(h.name)} · ${esc(h.broker)}</p>${[
+      `<h2>Manage position</h2><p class="sub">${esc(h.name)} · ${esc(h.symbol)} · ${esc(h.broker)}</p><h3 class="position-purchases-title">Purchase history</h3>${[
         ...h.lots,
       ]
         .sort((a, b) => a.date.localeCompare(b.date))

@@ -358,13 +358,13 @@ const number = (value) =>
         notation: Math.abs(value) >= 1e7 ? "compact" : "standard",
       }).format(value);
 const colors = [
-  "#c9f992",
-  "#85cddd",
-  "#dbb4ff",
-  "#f4bf8b",
-  "#f18ba3",
-  "#99b7ff",
-  "#e5d87e",
+  "var(--chart-positive, #c9f992)",
+  "var(--chart-teal, #85cddd)",
+  "var(--chart-purple, #dbb4ff)",
+  "var(--chart-orange, #f4bf8b)",
+  "var(--chart-negative, #f18ba3)",
+  "var(--chart-blue, #99b7ff)",
+  "var(--chart-gold, #e5d87e)",
 ];
 function table(m) {
   return `<div class="journal-table" tabindex="0" role="region" aria-label="${escape(m.title || "Source data")}"><table><thead><tr>${m.columns.map((c) => `<th scope="col">${escape(c)}</th>`).join("")}</tr></thead><tbody>${m.rows.map((r) => `<tr>${r.map((c) => `<td>${c === null ? "—" : escape(c)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;

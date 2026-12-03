@@ -15,7 +15,7 @@
 .macro-provenance {
   text-align: right;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-caption);
   line-height: 1.8;
 }
 .macro-filters {
@@ -26,7 +26,7 @@
   margin-bottom: 35px;
 }
 .macro-filters button {
-  font-size: 12px;
+  font-size: var(--type-detail);
   white-space: nowrap;
   min-height: 44px;
   color: var(--muted);
@@ -54,7 +54,7 @@
   font-family: Manrope, sans-serif;
 }
 .macro-large small {
-  font-size: 12px;
+  font-size: var(--type-detail);
   color: var(--muted);
   display: block;
   letter-spacing: 0;
@@ -64,7 +64,7 @@
   display: flex;
   gap: 14px;
   flex-wrap: wrap;
-  font-size: 10px;
+  font-size: var(--type-caption);
   color: var(--muted);
   margin-top: 24px;
 }
@@ -81,7 +81,7 @@
   overflow: visible;
 }
 .macro-grid {
-  stroke: #ffffff0c;
+  stroke: var(--chart-grid, #ffffff0c);
   fill: none;
   stroke-width: 1;
 }
@@ -94,7 +94,7 @@
 }
 .macro-spark {
   fill: none;
-  stroke: #9bd5aa;
+  stroke: var(--chart-positive, #9bd5aa);
   stroke-width: 1.25;
   vector-effect: non-scaling-stroke;
   stroke-linecap: round;
@@ -103,7 +103,7 @@
 .macro-axis {
   display: flex;
   justify-content: space-between;
-  font-size: 9px;
+  font-size: var(--type-plot);
   color: var(--muted);
   margin-top: 10px;
 }
@@ -120,18 +120,18 @@
 }
 .macro-row:hover,
 .macro-row[aria-pressed="true"] {
-  background: #b9f68b06;
+  background: var(--accent-soft, #b9f68b06);
 }
 .macro-identity b {
   display: block;
-  font-size: 14px;
+  font-size: var(--type-body-sm);
   font-weight: 450;
 }
 .macro-identity small,
 .macro-reading small {
   display: block;
   color: var(--muted);
-  font-size: 9px;
+  font-size: var(--type-caption);
   margin-bottom: 5px;
 }
 .macro-row svg {
@@ -153,7 +153,7 @@
 .macro-observed {
   text-align: right;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .macro-unavailable {
   color: var(--muted);
@@ -190,10 +190,10 @@
     grid-column: 1/-1;
     margin-top: -10px;
     text-align: left;
-    font-size: 9px;
+    font-size: var(--type-caption);
   }
   .macro-identity b {
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
   .macro-reading strong {
     font-size: 20px;
@@ -226,7 +226,7 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  font-size: 9px;
+  font-size: var(--type-plot);
   color: var(--muted);
   width: 35px;
   text-align: right;
@@ -239,7 +239,7 @@
   min-height: 54px;
   margin-bottom: 24px;
   padding-block: 3px;
-  background: #101212f5;
+  background: var(--canvas, #101212f5);
   backdrop-filter: blur(20px);
   scrollbar-width: none;
   overscroll-behavior-x: contain;
@@ -288,7 +288,7 @@
     grid-column: 1 / -1;
     text-align: left;
     margin-top: -8px;
-    font-size: 9px;
+    font-size: var(--type-caption);
   }
   .macro-large {
     font-size: 76px;
@@ -329,13 +329,13 @@
     letter-spacing: -0.03em;
   }
   .macro-reading small {
-    font-size: 9px;
+    font-size: var(--type-caption);
     max-width: 100px;
     margin-left: auto;
     line-height: 1.45;
   }
   .macro-identity b {
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
 }
 @media (max-height: 600px) {
@@ -343,4 +343,189 @@
     position: relative;
     top: auto;
   }
+}
+
+/* Category, indicator and dated observation form one inspection hierarchy. */
+.macro-workspace .macro-heading {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.macro-refresh-status {
+  min-height: 1.6em;
+  margin: 0 0 16px;
+  color: var(--ink-muted, #acb8ae);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.macro-workspace .macro-stage-tools {
+  justify-content: space-between;
+  align-items: end;
+  margin: 0 0 24px;
+  min-height: 46px;
+}
+.macro-workspace .macro-series-picker {
+  display: grid;
+  flex: 1;
+  gap: 7px;
+  margin: 0;
+  max-width: 400px;
+  font-size: 12px;
+}
+.macro-observation-mode,
+.macro-observation-date {
+  display: block;
+  color: var(--ink-muted, #acb8ae);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.macro-workspace .macro-large {
+  margin-top: 8px;
+  line-height: 1.1;
+}
+.macro-workspace .macro-large small {
+  margin-top: 8px;
+  font-size: 13px;
+}
+.macro-observation-date {
+  margin: 12px 0 0;
+}
+.macro-comparison {
+  display: grid;
+  gap: 14px;
+  margin: 20px 0 0;
+}
+.macro-comparison dt,
+.macro-source-details dt {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-muted, #acb8ae);
+}
+.macro-comparison dd {
+  margin: 4px 0 0;
+  font-family: var(--font-numbers);
+  font-size: 18px;
+  line-height: 1.5;
+}
+.macro-comparison small {
+  font: 12px/1.5 var(--font-ui);
+}
+.macro-series-issue {
+  padding-left: 12px;
+  margin-top: 20px;
+  border-left: 3px solid var(--warning-ink, #d7b27c);
+}
+.macro-series-issue p {
+  color: var(--ink-muted, #acb8ae);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.macro-workspace .macro-series-issue button {
+  white-space: normal;
+  text-align: left;
+  min-height: 44px;
+}
+.macro-inspection-label {
+  display: block;
+  margin: 12px 0 0;
+  font-size: 12px;
+}
+.macro-workspace [data-latest-observation] {
+  min-height: 44px;
+  font-size: 12px;
+}
+.macro-source-details {
+  grid-column: 1 / -1;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.macro-source-details summary {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: revert;
+}
+.macro-source-details dl {
+  display: grid;
+  gap: 14px;
+}
+.macro-source-details dd {
+  margin: 4px 0 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.macro-indicator-list > h2 {
+  margin: 16px 0 8px;
+  font-size: 16px;
+  font-weight: 500;
+}
+.macro-workspace .macro-row[aria-pressed="true"] {
+  box-shadow: inset 3px 0 0 var(--accent-ink, #b9f68b);
+}
+.macro-workspace .macro-identity small,
+.macro-workspace .macro-reading small,
+.macro-workspace .macro-observed,
+.macro-workspace .macro-axis,
+.macro-workspace .macro-y-axis {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.macro-workspace .macro-stage.chart-fullscreen {
+  overflow-y: auto;
+}
+.macro-workspace .macro-stage.chart-fullscreen .macro-stage-content {
+  flex: none;
+  grid-template-rows: auto auto auto;
+  gap: 20px;
+}
+.macro-workspace .macro-stage.chart-fullscreen .macro-focus {
+  display: block;
+}
+.macro-workspace .macro-stage.chart-fullscreen .macro-large {
+  text-align: left;
+}
+.macro-workspace .macro-stage.chart-fullscreen .macro-comparison {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.macro-workspace .macro-stage.chart-fullscreen .macro-chart svg {
+  min-height: 200px;
+  height: clamp(200px, 38dvh, 500px);
+  flex: none;
+}
+@media (min-width: 681px) and (max-width: 1099px) {
+  .macro-workspace .macro-stage-content {
+    grid-template-columns: minmax(200px, 0.8fr) minmax(0, 1fr);
+    gap: 24px;
+  }
+}
+@media (max-width: 600px) {
+  .macro-workspace .macro-heading > button {
+    font-size: 12px;
+  }
+  .macro-workspace .macro-stage-content {
+    gap: 24px;
+  }
+  .macro-workspace .macro-comparison {
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+  .macro-workspace .macro-comparison dd {
+    font-size: 16px;
+  }
+  .macro-workspace .macro-row {
+    grid-template-columns: minmax(0, 1fr) 44px minmax(84px, auto);
+  }
+}
+.macro-workspace [hidden] {
+  display: none !important;
+}
+.macro-source-details > summary .icon {
+  margin-left: auto;
+  width: 16px;
+  height: 16px;
+  transform: rotate(90deg);
+}
+.macro-source-details[open] > summary .icon {
+  transform: rotate(-90deg);
 }

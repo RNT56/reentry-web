@@ -1,0 +1,389 @@
+.capitol-hero {
+  min-height: 220px;
+  padding-block: 20px;
+}
+.capitol-title h1 {
+  margin-block: 12px;
+  font-size: clamp(44px, 5vw, 66px);
+}
+.capitol-stats {
+  margin-top: 20px;
+}
+.capitol-workspace.is-investigating .capitol-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 112px;
+  padding-block: 12px;
+}
+.capitol-workspace.is-investigating .capitol-architecture {
+  display: none;
+}
+.capitol-workspace.is-investigating .capitol-title h1 {
+  font-size: 34px;
+  margin-block: 6px;
+}
+.capitol-workspace.is-investigating .capitol-stats {
+  width: auto;
+  margin: 0;
+}
+.capitol-workspace.is-investigating .capitol-stats b {
+  font-size: 22px;
+}
+.capitol-filter-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.capitol-filter-summary:empty {
+  display: none;
+}
+.capitol-filter-summary button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 12px;
+  color: var(--ink-muted, #a5b7aa);
+}
+.capitol-filter-summary .icon {
+  width: 14px;
+  height: 14px;
+}
+.capitol-query-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--ink-muted, #a5b7aa);
+  font-size: 13px;
+}
+.capitol-query-status:empty {
+  display: none;
+}
+.capitol-query-status button {
+  min-height: 44px;
+}
+.capitol-overview {
+  margin-block: 24px;
+  border-top: 1px solid var(--border, #a0b1a522);
+}
+.capitol-overview > summary {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  color: var(--ink, #d2e0d4);
+  font-size: 14px;
+  cursor: pointer;
+  list-style: none;
+}
+.capitol-overview > summary > span {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--ink-muted, #a5b7aa);
+}
+.capitol-overview > summary > .icon {
+  width: 16px;
+  height: 16px;
+  transition: transform 160ms ease;
+}
+.capitol-overview[open] > summary > .icon {
+  transform: rotate(90deg);
+}
+.capitol-overview > div > section {
+  margin-block: 24px;
+}
+.capitol-workspace.is-investigating .politician-focus {
+  min-height: 0;
+  gap: 16px;
+  margin-block: 20px 12px;
+}
+.capitol-workspace.is-investigating .politician-focus > .political-avatar {
+  width: 52px;
+  height: 60px;
+  border-radius: 12px;
+}
+.capitol-workspace.is-investigating .politician-focus h2 {
+  font-size: 25px;
+  margin-block: 5px;
+}
+.capitol-workspace.is-investigating .politician-focus p {
+  margin-block: 5px;
+}
+.filer-views button {
+  min-height: 44px;
+  font-size: 14px;
+}
+.filer-views button[aria-current="page"] {
+  color: var(--accent-ink, #c2dda9);
+  border-bottom: 2px solid currentColor;
+}
+.capitol-workspace .disclosure-columns,
+.capitol-workspace .disclosure-row {
+  grid-template-columns:
+    minmax(140px, 1.3fr) minmax(120px, 1.2fr) 72px minmax(116px, 0.8fr)
+    110px 44px;
+  gap: 14px;
+}
+.disclosure-person,
+.disclosure-asset,
+.disclosure-expand,
+.disclosure-detail-actions > .link {
+  min-height: 44px;
+}
+.disclosure-person strong,
+.disclosure-asset strong {
+  font-size: 14px;
+}
+.disclosure-person small,
+.disclosure-asset small,
+.disclosure-dates,
+.disclosure-amount,
+.disclosure-side,
+.disclosure-detail dt,
+.disclosure-detail-actions > .link {
+  font-size: 12px;
+}
+.disclosure-amount {
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.disclosure-amount small,
+.disclosure-dates small {
+  font-size: 11px;
+}
+.disclosure-field-label {
+  display: none;
+}
+.disclosure-expand {
+  width: 44px;
+  height: 44px;
+}
+.disclosure-detail {
+  padding: 18px;
+  border: 1px solid var(--border, #a0b1a522);
+  border-radius: 12px;
+  background: var(--panel, #141c16);
+}
+.disclosure-detail dl {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 20px;
+}
+.disclosure-detail dd {
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.disclosure-detail .disclosure-instrument {
+  grid-column: 1 / -1;
+}
+.disclosure-detail-actions {
+  gap: 8px 24px;
+}
+.return-heading-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.return-heading-tools > button,
+.return-assumptions button {
+  min-height: 44px;
+  font-size: 12px;
+}
+.return-heading {
+  margin-bottom: 18px;
+}
+.return-scope {
+  max-width: 76ch;
+  margin: 0 0 20px;
+  color: var(--ink-muted, #a5b7aa);
+  font-size: 13px;
+  line-height: 1.6;
+}
+.return-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 32px;
+  margin: 0 0 20px;
+  padding-block: 14px;
+  border-block: 1px solid var(--border, #a0b1a522);
+}
+.return-context > div {
+  display: grid;
+  gap: 5px;
+}
+.return-context dt {
+  color: var(--ink-muted, #a5b7aa);
+  font-size: 12px;
+}
+.return-context dd {
+  margin: 0;
+  color: var(--ink, #d2e0d4);
+  font-size: 13px;
+}
+.political-returns.has-performance > .return-context {
+  display: none;
+}
+.performance-context {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  padding-bottom: 14px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-muted, #a5b7aa);
+}
+.performance-context b {
+  margin-left: 6px;
+  font-weight: 500;
+  color: var(--ink, #d2e0d4);
+}
+.performance-context [data-performance-gaps] {
+  flex-basis: 100%;
+}
+.performance-readings button > span,
+.performance-readings small,
+.performance-dates,
+.performance-dates [data-performance-hover] {
+  font-size: 12px;
+}
+.return-method-explanations {
+  display: grid;
+  gap: 20px;
+  margin-block: 24px;
+  max-width: 76ch;
+}
+.return-method-explanations h3 {
+  font-size: 15px;
+  color: var(--ink, #d2e0d4);
+  margin: 0 0 8px;
+}
+.return-method-explanations p {
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ink-muted, #a5b7aa);
+  margin: 0 0 12px;
+}
+.return-method-explanations a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-right: 20px;
+  font-size: 13px;
+}
+@media (max-width: 850px) {
+  .capitol-workspace.is-investigating .capitol-hero {
+    align-items: start;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .capitol-workspace.is-investigating .capitol-stats {
+    width: 100%;
+  }
+  .capitol-workspace.is-investigating .capitol-stats > div {
+    gap: 5px;
+  }
+  .capitol-workspace.is-investigating .capitol-stats b {
+    font-size: 18px;
+  }
+  .capitol-filters {
+    scrollbar-width: thin;
+  }
+  .capitol-period button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .capitol-period {
+    grid-column: 1 / -1;
+  }
+  .capitol-overview > summary > span {
+    display: none;
+  }
+  .capitol-workspace .disclosure-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 44px;
+    gap: 12px 8px;
+    padding-block: 18px;
+  }
+  .disclosure-person {
+    grid-column: 1 / 3;
+    grid-row: 1;
+  }
+  .disclosure-person strong {
+    white-space: normal;
+  }
+  .disclosure-expand {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .disclosure-asset {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding: 0;
+    gap: 12px;
+  }
+  .disclosure-asset small {
+    max-width: none;
+    white-space: normal;
+    line-height: 1.5;
+  }
+  .disclosure-side {
+    grid-column: 1;
+    grid-row: 3;
+    margin: 0;
+    padding: 0;
+  }
+  .disclosure-amount {
+    grid-column: 2 / -1;
+    grid-row: 3;
+    padding: 0;
+    font-size: 13px;
+  }
+  .disclosure-dates {
+    grid-column: 1 / -1;
+    grid-row: 4;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 8px;
+    text-align: left;
+  }
+  .disclosure-field-label {
+    display: inline;
+    color: var(--ink-muted, #a5b7aa);
+  }
+  .disclosure-detail {
+    grid-column: 1 / -1;
+    grid-row: 5;
+    padding: 16px;
+  }
+  .disclosure-detail dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .return-heading {
+    align-items: start;
+    flex-direction: column;
+  }
+  .return-heading-tools {
+    justify-content: start;
+  }
+  .return-context {
+    gap: 12px;
+    flex-direction: column;
+  }
+  .political-returns {
+    padding: 18px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .capitol-overview > summary > .icon {
+    transition: none;
+  }
+}

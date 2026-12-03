@@ -8,6 +8,7 @@ import { chooseWatchlists } from "../watchlists/controls.js";
 import { mountPriceChart } from "../charts/price-chart.js";
 import { avatar, chamber, party, choosePolitician } from "./people.js";
 import { careerView, powerView } from "./insights.js";
+import { disclosureRow } from "./disclosures.js";
 import { mountReturnEstimate } from "./returns.js";
 import {
   capitolLoading,
@@ -24,18 +25,6 @@ const date = (v) =>
         year: "numeric",
       })
     : "—";
-const compact = (n) =>
-  new Intl.NumberFormat("en-US", {
-    notation: "compact",
-    maximumFractionDigits: 2,
-  }).format(n);
-function band(r) {
-  return r.low !== null && r.high !== null
-    ? "$" + compact(r.low) + "–" + compact(r.high)
-    : r.low !== null
-      ? "$" + compact(r.low) + "+"
-      : r.amount || "Not specified";
-}
 function architecture() {
   return `<svg class="capitol-architecture" viewBox="180 12 800 400" fill="none" aria-hidden="true"><defs><radialGradient id="capitol-aura"><stop stop-color="#387e61" stop-opacity=".32"/><stop offset="1" stop-color="#17372b" stop-opacity="0"/></radialGradient><linearGradient id="capitol-lines" x2="0" y2="1"><stop stop-color="#9ac3a7" stop-opacity=".86"/><stop offset="1" stop-color="#568d74" stop-opacity=".34"/></linearGradient></defs><ellipse cx="690" cy="230" rx="380" ry="270" fill="url(#capitol-aura)"/><g stroke="url(#capitol-lines)" stroke-width="1"><path d="M210 392h760M245 380h690M270 367h640M290 350h600M310 338h560M335 320h510M355 280h470M355 275l235-65 235 65M548 210v-32h84v32M542 178h96M548 170c0-63 20-103 42-109 22 6 42 46 42 109M538 170h104M555 160c0-57 17-89 35-99 18 10 35 42 35 99M568 160c0-50 10-86 22-99 12 13 22 49 22 99M578 160l12-99 12 99M580 61V45h20v16M590 45V29m-5 0h10M365 280v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40"/><ellipse cx="590" cy="178" rx="48" ry="5"/><ellipse cx="590" cy="170" rx="52" ry="5"/><path d="M80 420 500 220m500 200L680 220M0 400h1000M70 430h930M270 440V320m50 120V300m550 140V300m50 140V320" stroke-dasharray="2 10"/></g><g fill="#8ec8a5"><circle cx="590" cy="29" r="2.5"/><circle cx="310" cy="338" r="2" opacity=".5"/><circle cx="870" cy="338" r="2" opacity=".5"/></g></svg>`;
 }
@@ -95,13 +84,20 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
     load();
   }
   function subject(extra) {
-    go(
-      workspaceURL(
-        "politics",
-        routeValues({ filing: null, view: null, band: null, ...extra }),
-      ),
-    );
+    go(workspaceURL("politics", routeValues({ filing: null, ...extra })));
   }
+  function investigation() {
+    const active = Boolean(
+      memory.member ||
+        memory.ticker ||
+        memory.filing ||
+        memory.q ||
+        ["chamber", "scope", "side"].some((key) => memory[key] !== "all"),
+    );
+    root.classList.toggle("is-investigating", active);
+    return active;
+  }
+  investigation();
   root.innerHTML = `<header class="capitol-hero">${architecture()}<div class="capitol-title"><h1>Capitol<span aria-hidden="true">.</span></h1><div class="capitol-freshness" data-feed-status role="status">Fetching disclosures</div></div><div class="capitol-stats" data-capitol-stats><div><span>Disclosures</span><b>—</b></div><div><span>Filers</span><b>—</b></div><div><span>Median filing lag</span><b>—</b></div></div></header><div class="capitol-sync-row" data-sync-status role="status"></div><div class="capitol-controls"><button class="capitol-back link" data-clear-person hidden aria-label="Back to people">${icon("arrowLeft")}<span>People</span></button><div class="capitol-search">${icon("sliders")}<input type="search" aria-label="Search politicians and assets" placeholder="Person, ticker or asset" value="${esc(memory.q)}" autocomplete="off"></div><button class="link capitol-people-button" data-people>People ${icon("chevron")}</button><div class="capitol-filters"><select data-filter="scope" aria-label="Disclosure scope"><option value="all">All disclosures</option><option value="portfolio">My holdings</option></select><select data-filter="chamber" aria-label="Branch or chamber">${[
     ["all", "All chambers"],
     ["house", "House"],
@@ -138,7 +134,7 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
     )
     .join(
       "",
-    )}</div></div></div><div data-capitol-results class="capitol-results" aria-busy="true">${capitolLoading(memory)}</div>`;
+    )}</div></div></div><div class="capitol-filter-summary" data-filter-summary></div><div class="capitol-query-status" data-query-status role="status"></div><div data-capitol-results class="capitol-results" aria-busy="true">${capitolLoading(memory)}</div>`;
   if (memory.scope.startsWith("list:")) {
     root
       .querySelector("[data-filter=scope]")
@@ -252,9 +248,8 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
     }
   }
 
-  function tradeRow(r) {
-    return `<article class="disclosure-row" data-disclosure="${esc(r.id)}"><button class="disclosure-person" data-person="${esc(r.memberId)}">${avatar(r)}<span><strong>${esc(r.member)}</strong><small>${esc(chamber(r.chamber))}${r.state ? " · " + esc(r.state) : ""}${r.party ? " · " + esc(r.party) : ""}</small></span></button><button class="disclosure-asset" ${r.ticker ? `data-ticker="${esc(r.ticker)}"` : "disabled"}>${r.ticker ? monogram({ symbol: r.ticker, name: r.asset }) : '<span class="disclosure-unlisted">—</span>'}<span><strong>${esc(r.ticker || "No ticker")}</strong><small>${esc(r.asset)}</small></span></button><span class="disclosure-side ${r.side}">${icon(r.side === "buy" ? "arrowUpRight" : r.side === "sell" ? "arrowDownRight" : "swap")}${r.side === "buy" ? "Buy" : r.side === "sell" ? "Sell" : r.side === "exchange" ? "Exchange" : "Other"}</span><span class="disclosure-amount" title="${esc(r.amount || "Reported USD range")}">${esc(band(r))}<small>USD range</small></span><span class="disclosure-dates"><time datetime="${r.filed}">${date(r.filed)}</time><small>${r.lag}d after trade</small></span><button class="icon-button disclosure-expand" data-details="${esc(r.id)}" aria-label="Details for ${esc(r.member)} ${esc(r.ticker || r.asset)}" aria-expanded="${memory.filing === r.id}">${icon(memory.filing === r.id ? "minus" : "plus")}</button><div class="disclosure-detail" ${memory.filing === r.id ? "" : "hidden"}><dl><div class="disclosure-instrument"><dt>Asset as reported${r.assetType ? " · " + esc(r.assetType) : ""}</dt><dd>${esc(r.asset)}</dd></div><div><dt>Traded</dt><dd>${date(r.traded)}</dd></div><div><dt>Filed</dt><dd>${date(r.filed)}</dd></div><div><dt>Owner</dt><dd>${esc(r.owner)}</dd></div><div><dt>Transaction</dt><dd>${esc(r.type)}</dd></div><div><dt>Reported range · USD</dt><dd>${esc(r.amount || band(r))}</dd></div></dl>${r.comment ? `<p>${esc(r.comment)}</p>` : ""}<div class="disclosure-detail-actions"><a class="link" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Official filing ${icon("arrow")}</a><button class="link" data-estimate-person="${esc(r.memberId)}">Modeled returns ${icon("arrow")}</button>${r.ticker ? `<button class="link" data-watch="${esc(r.ticker)}">${icon("plus")} Watchlist</button><button class="link" data-research="${esc(r.ticker)}">Research ${icon("arrow")}</button>` : ""}</div></div></article>`;
-  }
+  const tradeRow = (r) => disclosureRow(r, memory.filing === r.id);
+
   function flow() {
     let bars = data.summary.flow;
     const annual = bars.length > 24;
@@ -278,6 +273,8 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
     const s = data.summary,
       result = root.querySelector("[data-capitol-results]");
     stats();
+    const investigating = investigation();
+    filterSummary();
     result.classList.toggle("is-first-reveal", !renderedOnce);
     renderedOnce = true;
     root.querySelector(".capitol-back").hidden = !memory.member;
@@ -292,6 +289,7 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
       memory.view === "returns" && returnMember === data.member?.id
         ? result.querySelector(".political-returns")
         : null;
+    const overviewOpen = result.querySelector(".capitol-overview")?.open;
     const railScroll = sameQuery
       ? result.querySelector(".politician-rail")?.scrollLeft || 0
       : 0;
@@ -353,7 +351,11 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
     const ledger = result.querySelector(".disclosure-ledger");
     const views = result.querySelector(".filer-views");
     if (views) {
-      if (memory.view !== "returns") views.after(ledger);
+      if (memory.view !== "returns") {
+        const focus = result.querySelector(".capitol-asset-focus");
+        views.after(focus || ledger);
+        if (focus) focus.after(ledger);
+      }
     } else if (!asset) {
       result.prepend(ledger);
     } else {
@@ -361,6 +363,17 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
       if (back) result.querySelector(".return-to-filing").after(focus);
       else result.prepend(focus);
       focus.after(ledger);
+    }
+    const overviewSections = result.querySelectorAll(
+      ":scope > .politician-section, :scope > .disclosure-assets, :scope > .politician-finances, :scope > .disclosure-flow, :scope > .power-struggle",
+    );
+    if (overviewSections.length) {
+      result.insertAdjacentHTML(
+        "beforeend",
+        `<details class="capitol-overview" ${sameQuery ? (overviewOpen ? "open" : "") : investigating ? "" : "open"}><summary>Disclosure overview <span>People, reported activity and source context</span>${icon("chevron")}</summary><div></div></details>`,
+      );
+      const overview = result.querySelector(".capitol-overview > div");
+      overviewSections.forEach((section) => overview.append(section));
     }
     const host = result.querySelector(".political-returns");
     if (host && data.member) {
@@ -421,7 +434,9 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
         ).focus({ preventScroll: true });
         const offset =
           history.state?.rowTop ??
-          document.querySelector(".app-header").offsetHeight + 16;
+          (document.querySelector(".app-header")?.offsetHeight || 0) +
+            root.querySelector(".capitol-controls").offsetHeight +
+            16;
         window.scrollBy({
           top: row.getBoundingClientRect().top - offset,
           behavior: "instant",
@@ -437,8 +452,13 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
     controller = new AbortController();
     const result = root.querySelector("[data-capitol-results]");
     result.setAttribute("aria-busy", "true");
+    const status = root.querySelector("[data-query-status]");
+    status.textContent = data ? "Updating disclosures…" : "";
     const requestedFilters = capitolFilters(memory);
     const sameQuery = sameCapitolFilters(appliedFilters, requestedFilters);
+    const previousFiling = result
+      .querySelector(".disclosure-detail:not([hidden])")
+      ?.closest("[data-disclosure]")?.dataset.disclosure;
     result.inert = !sameQuery;
     if (!data) result.innerHTML = capitolLoading(memory);
     root.querySelector(".capitol-controls").classList.add("is-loading");
@@ -471,6 +491,7 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
         timeout: 30000,
       });
       if (!live() || operation !== epoch) return;
+      status.textContent = "";
       appliedFilters = requestedFilters;
       feedMetadata = next;
       if (append) {
@@ -494,11 +515,13 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
       }
     } catch (e) {
       if (!live() || operation !== epoch || e.name === "AbortError") return;
+      status.textContent = "";
       if (append && e.status === 409) {
         await load();
         return;
       }
-      if (!quiet) toast(e.message);
+      if (!quiet && data)
+        status.innerHTML = `<span>Previous disclosures retained. ${esc(e.message)}</span><button class="link" data-retry>Retry</button>`;
       if (!data) {
         root.querySelector("[data-feed-status]").textContent =
           "Disclosures unavailable";
@@ -506,7 +529,9 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
           '<div class="capitol-empty capitol-load-error" role="alert"><h3>Disclosures unavailable</h3><button class="link" data-retry>Retry</button></div>';
       } else if (!sameQuery && appliedFilters) {
         Object.assign(memory, appliedFilters);
+        memory.filing = previousFiling || "";
         syncControls();
+        writeContext("politics", routeValues(), { replace: true });
       }
     } finally {
       if (live() && operation === epoch) {
@@ -548,7 +573,7 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
       choosePolitician({
         isAlive: live,
         onSelect: (id) => {
-          selectPerson(id, true);
+          selectPerson(id);
         },
       })
         .catch((e) => toast(e.message))
@@ -616,6 +641,7 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
       writeContext("politics", routeValues(), { replace: true });
       b.setAttribute("aria-expanded", String(!detail.hidden));
       b.innerHTML = icon(detail.hidden ? "plus" : "minus");
+      investigation();
     } else if (b.dataset.watch)
       chooseWatchlists(
         {
@@ -647,11 +673,54 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
         detail.open = true;
         detail.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
       }
+    } else if (b.dataset.clearFilter) {
+      const key = b.dataset.clearFilter;
+      memory[key] = ["chamber", "scope", "side"].includes(key)
+        ? "all"
+        : key === "days"
+          ? 90
+          : "";
+      syncControls();
+      changeFilter();
     } else if (b.hasAttribute("data-reset")) {
       resetFilters();
       changeFilter();
     }
   };
+  function filterSummary() {
+    const labels = {
+      q: memory.q ? `Search “${memory.q}”` : "",
+      chamber: memory.chamber !== "all" ? chamber(memory.chamber) : "",
+      side:
+        memory.side !== "all"
+          ? { buy: "Purchases", sell: "Sales", exchange: "Exchanges" }[
+              memory.side
+            ]
+          : "",
+      scope:
+        memory.scope !== "all"
+          ? memory.scope === "portfolio"
+            ? "My holdings"
+            : lists.find((list) => "list:" + list.id === memory.scope)?.name ||
+              "Watchlist"
+          : "",
+      days:
+        Number(memory.days) !== 90
+          ? Number(memory.days)
+            ? `${memory.days}-day filing window`
+            : "All filing dates"
+          : "",
+    };
+    root.querySelector("[data-filter-summary]").innerHTML = Object.entries(
+      labels,
+    )
+      .filter(([, label]) => label)
+      .map(
+        ([key, label]) =>
+          `<button class="link" data-clear-filter="${key}" aria-label="Remove filter ${esc(label)}">${esc(label)} ${icon("close")}</button>`,
+      )
+      .join("");
+  }
   function syncControls() {
     root.querySelector("input").value = memory.q;
     resetting = true;
@@ -669,24 +738,12 @@ export function mountPolitics(root, { model, go, writeContext, ready }) {
         ),
       );
   }
-  function selectPerson(id, fromDirectory = false) {
+  function selectPerson(id) {
     if (chart?.canLeave?.() === false) {
       toast("Your chart is saving. Try again in a moment.");
       return;
     }
-    subject(
-      fromDirectory
-        ? {
-            member: id,
-            ticker: "",
-            q: "",
-            scope: "all",
-            chamber: "all",
-            side: "all",
-            days: 0,
-          }
-        : { member: id, q: "" },
-    );
+    subject({ member: id });
   }
   function resetFilters() {
     Object.assign(memory, {

@@ -1,3 +1,4 @@
+import { setTheme } from "../../shared/theme.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/ui.js";
@@ -11,6 +12,27 @@ export function openArticlePreview(getDraft) {
   document.body.append(dialog);
   const frame = dialog.querySelector("iframe"),
     notice = dialog.querySelector(".studio-preview-notice");
+  const syncTheme = () => {
+    if (!frame.contentDocument) return;
+    const theme = document.documentElement.dataset.theme || "dark";
+    const previewWindow = frame.contentWindow;
+    previewWindow?.dispatchEvent(
+      new previewWindow.CustomEvent("reentry:theme-sync", {
+        detail: { theme },
+      }),
+    );
+  };
+  const syncWorkspaceTheme = (event) => setTheme(event.detail.theme);
+  const previewLoaded = () => {
+    if (!frame.contentDocument) return;
+    frame.contentWindow?.addEventListener(
+      "reentry:theme-change",
+      syncWorkspaceTheme,
+    );
+    syncTheme();
+  };
+  frame.addEventListener("load", previewLoaded);
+  window.addEventListener("reentry:theme-change", syncTheme);
   let version = 0,
     alive = true;
   async function refresh() {
@@ -51,6 +73,13 @@ export function openArticlePreview(getDraft) {
     () => {
       alive = false;
       version++;
+      window.removeEventListener("reentry:theme-change", syncTheme);
+      frame.removeEventListener("load", previewLoaded);
+      if (frame.contentDocument)
+        frame.contentWindow?.removeEventListener(
+          "reentry:theme-change",
+          syncWorkspaceTheme,
+        );
       dialog.remove();
       if (previousFocus?.isConnected)
         previousFocus.focus({ preventScroll: true });

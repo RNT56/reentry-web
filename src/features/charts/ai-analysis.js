@@ -1,3 +1,4 @@
+import { chartColor } from "../../shared/chart-ink.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { providerLabel } from "../../shared/ai-providers.js";
@@ -260,14 +261,14 @@ export function mountAIAnalysis(
       content = `<div class="aic-result"><div class="aic-result-heading"><span class="aic-origin">AI / ${esc(detail.modelLabel || modelLabel(detail.model) || modelName())}</span><span class="aic-cost" data-number>${cost === undefined || cost === null ? (ledger.state === "uncertain" ? "Usage unconfirmed" : "") : usd(cost)}</span></div><p class="aic-summary">${esc(r.summary)}</p>${!compatible() ? `<div class="aic-currency-mismatch">${esc(snapshotCurrency())} analysis <span>Chart · ${esc(context().currency || "—")}</span></div>` : ""}<div class="aic-overlays" role="group" aria-label="AI overlay visibility">${overlays()
         .map(
           (o, i) =>
-            `<button data-aic-overlay="${esc(o.id)}" aria-pressed="${!hidden.has(o.id)}" title="${esc(o.rationale || o.label)}"><i style="--aic-line:${["#8cd8de", "#a6bdf3", "#b5a4e1", "#75b9a7"][i % 4]}"></i>${esc(o.label || o.type)}</button>`,
+            `<button data-aic-overlay="${esc(o.id)}" aria-pressed="${!hidden.has(o.id)}" title="${esc(o.rationale || o.label)}"><i style="--aic-line:${chartColor(["#8cd8de", "#a6bdf3", "#b5a4e1", "#75b9a7"][i % 4])}"></i>${esc(o.label || o.type)}</button>`,
         )
         .join("")}</div>${
         branches().length
           ? `<div class="aic-branches" role="group" aria-label="AI chart scenarios">${branches()
               .map(
                 (b, i) =>
-                  `<button data-aic-branch="${esc(b.eventKey)}" aria-pressed="${selectedKey === b.eventKey}" style="--aic-branch:${["#8cd8de", "#a6bdf3", "#b5a4e1", "#75b9a7"][i % 4]}"><span class="aic-branch-head"><i></i>${esc(b.title)}${icon("chevron")}</span><b>${formatPrice(b.low)}<span>—</span>${formatPrice(b.high)}<small>${esc(b.currency)}</small></b><span class="aic-condition">${esc(b.condition || "")}</span></button>`,
+                  `<button data-aic-branch="${esc(b.eventKey)}" aria-pressed="${selectedKey === b.eventKey}" style="--aic-branch:${chartColor(["#8cd8de", "#a6bdf3", "#b5a4e1", "#75b9a7"][i % 4])}"><span class="aic-branch-head"><i></i>${esc(b.title)}${icon("chevron")}</span><b>${formatPrice(b.low)}<span>—</span>${formatPrice(b.high)}<small>${esc(b.currency)}</small></b><span class="aic-condition">${esc(b.condition || "")}</span></button>`,
               )
               .join("")}</div>`
           : ""

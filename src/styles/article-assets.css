@@ -6,7 +6,7 @@
 .article-assets label {
   display: block;
   margin-bottom: 8px;
-  font-size: 11px;
+  font-size: var(--type-detail);
   color: var(--muted);
 }
 .article-asset-search {
@@ -27,8 +27,8 @@
   flex-direction: column;
   overflow: hidden;
   overscroll-behavior: contain;
-  background: #172019;
-  border: 1px solid #bcec8e45;
+  background: var(--inset, #172019);
+  border: 1px solid var(--border-strong, #bcec8e45);
   border-radius: 12px;
   box-shadow: 0 20px 55px #0009;
   padding: 6px;
@@ -55,8 +55,8 @@
 }
 .article-asset-popup [role="option"]:hover,
 .article-asset-popup [aria-selected="true"] {
-  background: #c6eea614;
-  outline: 1px solid #c6eea62d;
+  background: var(--accent-soft, #c6eea614);
+  outline: 1px solid var(--border, #c6eea62d);
 }
 .article-asset-option-name {
   display: grid;
@@ -70,31 +70,31 @@
 .article-asset-option-logo .stock-icon {
   width: 34px;
   height: 34px;
-  font-size: 11px;
+  font-size: var(--type-detail);
 }
 .article-asset-popup b {
-  font-size: 13px;
+  font-size: var(--type-body-sm);
   font-weight: 500;
   overflow-wrap: anywhere;
 }
 .article-asset-popup strong {
   font:
-    10px "Geist Mono",
+    var(--type-caption) "Geist Mono",
     monospace;
-  color: #c1efa2;
+  color: var(--accent-ink, #c1efa2);
   flex-shrink: 0;
 }
 .article-asset-popup small,
 .article-asset-selected small {
-  font-size: 10px;
-  color: #a1b29a;
+  font-size: var(--type-caption);
+  color: var(--ink-muted, #a1b29a);
 }
 .article-asset-popup p {
   flex: 0 0 auto;
   margin: 4px 10px 8px;
-  font-size: 11px;
+  font-size: var(--type-detail);
   line-height: 1.6;
-  color: #a1b29a;
+  color: var(--ink-muted, #a1b29a);
 }
 #new-article .article-asset-popup {
   position: relative;
@@ -141,26 +141,26 @@ dialog#modal:has(#new-article) {
   gap: 4px;
 }
 .article-asset-selected b {
-  font-size: 12px;
+  font-size: var(--type-detail);
   font-weight: 500;
 }
 .article-asset-symbol {
   font:
-    11px "Geist Mono",
+    var(--type-detail) "Geist Mono",
     monospace;
-  color: #c1efa2;
-  border: 1px solid #bcec8e26;
+  color: var(--accent-ink, #c1efa2);
+  border: 1px solid var(--border, #bcec8e26);
   border-radius: 6px;
   padding: 8px;
 }
 .article-asset-note {
-  font-size: 10px;
+  font-size: var(--type-caption);
   line-height: 1.7;
-  color: #8e9f87;
+  color: var(--ink-muted, #8e9f87);
   margin: 12px 0;
 }
 .article-assets .link {
-  font-size: 11px;
+  font-size: var(--type-detail);
 }
 .article-related-assets {
   display: flex;
@@ -174,16 +174,16 @@ dialog#modal:has(#new-article) {
   gap: 8px;
   max-width: 100%;
   padding: 5px 5px 5px 10px;
-  background: #d5eacb0a;
-  border: 1px solid #d5eacb20;
+  background: var(--accent-soft, #d5eacb0a);
+  border: 1px solid var(--border, #d5eacb20);
   border-radius: 8px;
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .article-related-chip > span {
   overflow-wrap: anywhere;
 }
 .article-related-chip b {
-  color: #c1efa2;
+  color: var(--accent-ink, #c1efa2);
   margin-right: 5px;
 }
 .article-related-chip button {
@@ -202,11 +202,11 @@ dialog#modal:has(#new-article) {
   margin-top: 8px;
 }
 .article-asset-change-note {
-  border-left: 2px solid #c9d58e;
+  border-left: 2px solid var(--border-strong, #c9d58e);
   padding-left: 12px;
-  font-size: 11px;
+  font-size: var(--type-detail);
   line-height: 1.7;
-  color: #c9d58e;
+  color: var(--accent-ink, #c9d58e);
 }
 .journal-linked-asset {
   display: inline-flex;
@@ -218,7 +218,7 @@ dialog#modal:has(#new-article) {
   row-gap: 10px;
 }
 .journal-linked-asset > small {
-  font-size: 9px;
+  font-size: var(--type-caption);
   color: var(--journal-dim);
   text-transform: none;
   letter-spacing: 0;

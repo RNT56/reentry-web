@@ -12,7 +12,7 @@
   margin: 0;
 }
 .workbench-heading .link {
-  font-size: 11px;
+  font-size: var(--type-detail);
   color: var(--muted);
 }
 .intelligence-tabs {
@@ -33,7 +33,7 @@
   display: flex;
   justify-content: space-between;
   gap: 7px;
-  font-size: 9px;
+  font-size: var(--type-caption);
 }
 .connector-chip b {
   font-weight: 400;
@@ -45,7 +45,7 @@
   border-radius: 0;
   padding: 0;
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .asset-chip {
   border: 0;
@@ -61,7 +61,7 @@
 .intelligence-footer {
   margin-top: 24px;
   padding: 15px 0;
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .research-empty {
   min-height: 200px;
@@ -80,7 +80,7 @@
   font-size: 28px;
 }
 .foot {
-  font-size: 9px;
+  font-size: var(--type-caption);
 }
 .foot:has(#sync-status:empty) {
   justify-content: flex-end;
@@ -108,7 +108,7 @@
     margin-top: 20px;
   }
   .privacy-chip {
-    font-size: 9px;
+    font-size: var(--type-caption);
   }
   .intelligence-page {
     padding-top: 22px;
@@ -125,8 +125,8 @@
   gap: 24px;
   min-height: 54px;
   margin-bottom: 22px;
-  border-bottom: 1px solid #ffffff12;
-  background: #101212f5;
+  border-bottom: 1px solid var(--border, #ffffff12);
+  background: var(--canvas, #101212f5);
   backdrop-filter: blur(20px);
 }
 .research-dock .intelligence-tabs {
@@ -172,8 +172,8 @@
   max-height: min(420px, 55dvh);
   width: max(100%, 330px);
   overscroll-behavior: contain;
-  border-color: #ffffff1c;
-  background: #1b211efc;
+  border-color: var(--border, #ffffff1c);
+  background: var(--panel-raised, #1b211efc);
 }
 .research-search-results button {
   min-height: 60px;
@@ -199,16 +199,16 @@
   margin: 0;
   gap: 7px;
   min-width: 145px;
-  font-size: 11px;
+  font-size: var(--type-detail);
 }
 .automation-control select,
 .automation-control .select-trigger {
   min-height: 44px;
-  border: 1px solid #ffffff16;
+  border: 1px solid var(--border, #ffffff16);
   padding: 10px 32px 10px 12px;
-  background-color: #151b17;
+  background-color: var(--inset, #151b17);
   border-radius: 10px;
-  font-size: 12px;
+  font-size: var(--type-detail);
 }
 .automation-control .select-control {
   width: 100%;
@@ -234,15 +234,15 @@
 .source-total {
   margin-left: 7px;
   color: var(--muted);
-  font: 11px var(--font-numbers);
+  font: var(--type-detail) var(--font-numbers);
 }
 .source-collection-state {
   color: var(--muted);
-  font-size: 10px;
+  font-size: var(--type-caption);
   white-space: nowrap;
 }
 .source-collection-state.is-refreshing {
-  color: #a5c5ad;
+  color: var(--ink-muted, #a5c5ad);
 }
 .source-actions {
   display: flex;
@@ -251,7 +251,7 @@
 }
 .source-actions button {
   min-height: 40px;
-  font-size: 11px;
+  font-size: var(--type-detail);
 }
 .source-coverage {
   display: flex;
@@ -262,12 +262,12 @@
 .source-coverage > span {
   display: inline-flex;
   gap: 7px;
-  color: #7f9785;
-  font: 9px var(--font-numbers);
+  color: var(--ink-muted, #7f9785);
+  font: var(--type-caption) var(--font-numbers);
 }
 .source-coverage b {
   font-weight: 450;
-  color: #bbcbbd;
+  color: var(--ink-muted, #bbcbbd);
 }
 .source-empty {
   min-height: 138px;
@@ -276,13 +276,13 @@
   justify-content: center;
   gap: 26px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-detail);
 }
 .source-empty i {
   width: 76%;
   max-width: 680px;
   height: 1px;
-  background: #b5d3ad15;
+  background: var(--accent-soft, #b5d3ad15);
 }
 .source-empty i:nth-child(2) {
   width: 90%;
@@ -296,7 +296,7 @@
   gap: 10px;
   min-height: 44px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-detail);
 }
 .source-archive > summary > span {
   font-family: var(--font-numbers);
@@ -320,14 +320,14 @@
     gap: 12px;
   }
   .source-actions button {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
 }
 .source-row p {
   padding-right: 12px;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #55624f transparent;
+  scrollbar-color: var(--ink-subtle, #55624f) transparent;
 }
 .source-row > summary {
   align-items: baseline;
@@ -367,13 +367,13 @@
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  scrollbar-color: #55624f transparent;
+  scrollbar-color: var(--ink-subtle, #55624f) transparent;
 }
 .cost-ledger thead {
   position: sticky;
   top: 0;
   z-index: 1;
-  background: #19201b;
+  background: var(--panel, #19201b);
 }
 .cost-ledger td,
 .cost-ledger th {
@@ -402,7 +402,7 @@
   gap: 8px;
   margin: 10px 0 0;
   padding: 14px 0;
-  background: #19201df5;
+  background: var(--panel, #19201df5);
   backdrop-filter: blur(18px);
 }
 .editor-toolbar .primary,
@@ -418,11 +418,11 @@
   min-width: 0;
   margin-block: 22px;
   padding: 20px;
-  border-color: #ffffff19;
-  background: #11171360;
+  border-color: var(--border, #ffffff19);
+  background: var(--inset, #11171360);
 }
 .editor-branch legend {
-  font-size: 11px;
+  font-size: var(--type-detail);
   letter-spacing: 0.04em;
   padding-inline: 9px;
 }
@@ -487,7 +487,7 @@
   .research-dock .intelligence-tabs button {
     min-height: 50px;
     padding-block: 13px;
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
 
   .research-asset-bar {
@@ -612,7 +612,7 @@
     overflow: hidden;
     min-height: 39px;
     margin: 8px 0;
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
   .studio-editor {
     padding: 20px 16px;
@@ -705,26 +705,26 @@
   width: 28px;
   height: 28px;
   border-radius: 7px;
-  color: #80988a;
+  color: var(--ink-muted, #80988a);
 }
 .research-asset-remove svg {
   width: 14px;
   height: 14px;
 }
 .research-asset-remove:hover {
-  color: #d4e5d8;
-  background: #b9d5be10;
+  color: var(--ink, #d4e5d8);
+  background: var(--accent-soft, #b9d5be10);
 }
 .research-asset-remove:focus-visible {
-  color: #d4e5d8;
-  outline: 1px solid #a4cf9e80;
+  color: var(--ink, #d4e5d8);
+  outline: 1px solid var(--accent-ink, #a4cf9e80);
   outline-offset: -2px;
 }
 .research-asset-remove[aria-busy="true"] {
   opacity: 0.35;
 }
 .research-asset-item.is-selected .research-asset-remove {
-  color: #a0b995;
+  color: var(--ink-muted, #a0b995);
 }
 @media (max-width: 680px) {
   .research-assets {
@@ -749,12 +749,12 @@
   height: 42px;
   align-self: center;
   padding: 0;
-  color: #556e5d;
+  color: var(--ink-subtle, #556e5d);
   opacity: 0.72;
 }
 .research-asset-item:hover > [data-reorder-handle],
 .research-asset-item > [data-reorder-handle]:focus-visible {
-  color: #a2bda6;
+  color: var(--ink-muted, #a2bda6);
   opacity: 1;
 }
 .research-asset-item > [data-reorder-handle] svg {
@@ -768,9 +768,9 @@
   position: absolute;
   left: 0;
   bottom: -13px;
-  font-size: 9px;
+  font-size: var(--type-caption);
   line-height: 12px;
-  color: #698d72;
+  color: var(--ink-subtle, #698d72);
   min-height: 12px;
   pointer-events: none;
 }
@@ -789,8 +789,8 @@
 }
 .research-order-state button {
   pointer-events: auto;
-  font-size: 9px;
-  color: #b0cda9;
+  font-size: var(--type-caption);
+  color: var(--accent-ink, #b0cda9);
   text-decoration: underline;
   text-underline-offset: 3px;
 }

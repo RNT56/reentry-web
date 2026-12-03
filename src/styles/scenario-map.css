@@ -1,11 +1,11 @@
 .concept-tag {
   display: inline-flex;
-  font-size: 10px;
+  font-size: var(--type-caption);
   letter-spacing: 0.02em;
-  border: 1px solid #c1d3ac25;
+  border: 1px solid var(--border, #c1d3ac25);
   border-radius: 20px;
   padding: 6px 10px;
-  color: #b5c3ab;
+  color: var(--ink-muted, #b5c3ab);
 }
 .scenario-root {
   display: flex;
@@ -14,8 +14,8 @@
   gap: 8px;
   padding: 20px 0 32px;
   position: relative;
-  font-size: 11px;
-  color: #93a38f;
+  font-size: var(--type-detail);
+  color: var(--ink-muted, #93a38f);
 }
 .scenario-root:after {
   content: "";
@@ -23,11 +23,11 @@
   position: absolute;
   bottom: 0;
   left: 50%;
-  border-left: 1px solid #5a6857;
+  border-left: 1px solid var(--border-strong, #5a6857);
 }
 .scenario-root b {
   font-weight: 450;
-  color: #d3ddce;
+  color: var(--ink, #d3ddce);
 }
 .root-dot {
   width: 7px;
@@ -49,7 +49,7 @@
   left: calc(100% / (2 * var(--branches, 3)));
   right: calc(100% / (2 * var(--branches, 3)));
   top: 0;
-  border-top: 1px solid #5a6857;
+  border-top: 1px solid var(--border-strong, #5a6857);
 }
 .scenario-node {
   --tone: var(--green);
@@ -57,8 +57,8 @@
   min-width: 0;
   text-align: left;
   position: relative;
-  background: #111813;
-  border: 1px solid #ffffff12;
+  background: var(--panel, #111813);
+  border: 1px solid var(--border, #ffffff12);
   border-radius: 12px;
   padding: 20px;
   overflow-wrap: anywhere;
@@ -69,7 +69,7 @@
   left: 50%;
   height: 24px;
   bottom: 100%;
-  border-left: 1px solid #5a6857;
+  border-left: 1px solid var(--border-strong, #5a6857);
 }
 .scenario-node.downside {
   --tone: var(--coral);
@@ -79,7 +79,7 @@
 }
 .node-status {
   color: var(--tone);
-  font-size: 9px;
+  font-size: var(--type-caption);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   display: flex;
@@ -95,7 +95,7 @@
 }
 .scenario-node h3 {
   font-weight: 450;
-  font-size: 13px;
+  font-size: var(--type-body-sm);
   margin: 15px 0 12px;
 }
 .node-range {
@@ -103,19 +103,19 @@
   letter-spacing: -1.5px;
 }
 .node-range span {
-  color: #6d7c69;
+  color: var(--ink-subtle, #6d7c69);
   padding: 0 2px;
 }
 .scenario-node p {
-  font-size: 11px;
+  font-size: var(--type-detail);
   line-height: 1.6;
-  color: #97a391;
+  color: var(--ink-muted, #97a391);
   margin: 9px 0 20px;
 }
 .node-footer {
   display: block;
-  font-size: 9px;
-  color: #85947d;
+  font-size: var(--type-caption);
+  color: var(--ink-muted, #85947d);
 }
 .journal-byline {
   display: flex;
@@ -123,8 +123,8 @@
   gap: 12px;
   align-items: center;
   margin-bottom: 45px;
-  font-size: 10px;
-  color: #85937e;
+  font-size: var(--type-caption);
+  color: var(--ink-muted, #85937e);
 }
 /* A vertical trunk keeps every branch connected on narrow screens and large maps. */
 @media (max-width: 1000px) {
@@ -146,7 +146,7 @@
     top: 0;
     bottom: 0;
     border-top: 0;
-    border-left: 1px solid #5a6857;
+    border-left: 1px solid var(--border-strong, #5a6857);
   }
   .scenario-node:before {
     left: -13px;
@@ -155,7 +155,7 @@
     width: 12px;
     height: 0;
     border-left: 0;
-    border-top: 1px solid #5a6857;
+    border-top: 1px solid var(--border-strong, #5a6857);
   }
 }
 .scenario-root:has(+ .many-branches) {
@@ -174,7 +174,7 @@
   top: 0;
   bottom: 0;
   border-top: 0;
-  border-left: 1px solid #5a6857;
+  border-left: 1px solid var(--border-strong, #5a6857);
 }
 .many-branches .scenario-node:before {
   left: -13px;
@@ -183,5 +183,5 @@
   width: 12px;
   height: 0;
   border-left: 0;
-  border-top: 1px solid #5a6857;
+  border-top: 1px solid var(--border-strong, #5a6857);
 }

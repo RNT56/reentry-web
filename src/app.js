@@ -2,6 +2,8 @@ import { startWorkspace } from "./app/workspace.js";
 import { installControls } from "./shared/controls.js";
 import { installArticleMedia } from "./shared/article-media-runtime.js";
 import { installTooltips } from "./shared/tooltips.js";
+import { installTheme } from "./shared/theme.js";
+installTheme();
 installTooltips();
 installArticleMedia();
 installControls();

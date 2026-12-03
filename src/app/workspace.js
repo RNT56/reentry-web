@@ -1,3 +1,4 @@
+import { holdingValuation } from "../features/portfolio/valuation.js";
 import { mountAssetContext } from "../features/portfolio/asset-context.js";
 import {
   installMotion,
@@ -12,9 +13,11 @@ import {
   routeURL,
   routeParams,
   workspaceURL,
+  workspaceLabel,
   applyAssetRoute,
 } from "./router.js";
 import { createWorkspaceModel } from "./model.js";
+import { themePicker } from "../shared/theme.js";
 import { workspaceView } from "./view.js";
 import { emptyPortfolio } from "../domain/portfolio.js";
 import { qty, basis } from "../domain/portfolio.js";
@@ -55,7 +58,7 @@ export function startWorkspace() {
     getChart: () => priceChart,
     record: (...a) => record(...a),
   });
-  const { purchase, manage, demo, removeHolding } = createPurchases(model, {
+  const { purchase, manage, demo } = createPurchases(model, {
     save,
     render,
     refresh,
@@ -70,11 +73,17 @@ export function startWorkspace() {
     getResult,
     navigate,
   });
-  const { settings, bindSettings, method } = createSettings(model, {
-    save,
-    render,
-    logout,
-  });
+  const { settings, bindSettings, method, updateSaveStatus } = createSettings(
+    model,
+    {
+      save,
+      render,
+      logout,
+      getSync: () => queue.status,
+      flushSave: () => flushSave(),
+      resolveSync,
+    },
+  );
   let priceChart = null,
     assetContext = null,
     buybackChart = null,
@@ -84,8 +93,21 @@ export function startWorkspace() {
     secondary = null,
     edition = 0,
     syncTimer,
+    restoreY = 0,
     activeHash = "",
     workspacePaths = {};
+  // An intentional interaction takes priority over a delayed route restoration.
+  for (const event of ["pointerdown", "keydown", "wheel", "touchmove"])
+    window.addEventListener(
+      event,
+      () => {
+        restoreY = 0;
+      },
+      {
+        capture: true,
+        passive: true,
+      },
+    );
   function canLeave() {
     return (
       intelligence?.canLeave() !== false && secondary?.canLeave?.() !== false
@@ -142,6 +164,7 @@ export function startWorkspace() {
     applyAssetRoute(model, url);
     remember(url);
     const withinPortfolio = before === "portfolio" && page === "portfolio";
+    restoreY = resume ? history.state?.reentryY || 0 : 0;
     render({ assetSwitch: withinPortfolio && !holdingsChanged });
     if (before !== page)
       moveNavigationSelection(
@@ -153,7 +176,7 @@ export function startWorkspace() {
         .querySelector("#workspace-content")
         ?.focus({ preventScroll: true });
       window.scrollTo({
-        top: resume ? history.state?.reentryY || 0 : 0,
+        top: restoreY,
         behavior: "instant",
       });
     }
@@ -175,20 +198,22 @@ export function startWorkspace() {
           }
         : history.state?.fromRecord;
     const destination = parseRoute(url).page;
+    const returningFromSettings =
+      model.page === "settings" && url === history.state?.settingsFrom;
     let nextState = null;
     if (destination === "politics" && fromRecord) nextState = { fromRecord };
     if (destination === "settings") {
-      const settingsFrom =
+      nextState =
         model.page === "settings"
-          ? history.state?.settingsFrom
-          : routeParams(url).get("section") === "ai" &&
-              ["explore", "studio", "owner"].includes(model.page)
-            ? activeHash
-            : null;
-      if (settingsFrom) nextState = { settingsFrom };
+          ? {
+              settingsFrom: history.state?.settingsFrom,
+              settingsOrigin: history.state?.settingsOrigin,
+            }
+          : { settingsFrom: activeHash, settingsOrigin: history.state };
     }
+    if (returningFromSettings) nextState = history.state.settingsOrigin;
     history.pushState(nextState, "", url);
-    showRoute(url, { holdingsChanged });
+    showRoute(url, { resume: returningFromSettings, holdingsChanged });
   }
   document.addEventListener("click", (event) => {
     if (
@@ -213,6 +238,7 @@ export function startWorkspace() {
     write: (state, revision) =>
       request("/api/portfolio", "PUT", { state, revision }),
     onChange(status) {
+      updateSaveStatus(status);
       syncLabel(
         status.saveProblem
           ? status.saveProblem.status === 409
@@ -250,6 +276,7 @@ export function startWorkspace() {
     const b = $("#sync-status");
     if (b) {
       b.textContent = text;
+      b.disabled = !queue.status.saveProblem;
       b.classList.toggle("sync-error", !!queue.status.saveProblem);
       if (text === "Synced")
         syncTimer = setTimeout(() => {
@@ -287,6 +314,7 @@ export function startWorkspace() {
       Object.assign(model, parseRoute(start));
       applyAssetRoute(model, start);
       remember(start);
+      restoreY = history.state?.reentryY || 0;
       render();
       if (
         model.state.holdings.length ||
@@ -313,7 +341,9 @@ export function startWorkspace() {
       }
     } catch (e) {
       $("#app").innerHTML =
-        '<main class="auth-shell"><section class="auth-card"><h1>Connection paused.</h1><p class="sub">' +
+        '<main class="auth-shell">' +
+        themePicker() +
+        '<section class="auth-card"><h1>Connection paused.</h1><p class="sub">' +
         esc(e.message) +
         '</p><button class="primary" id="retry-start">Retry</button></section></main>';
       $("#retry-start").onclick = boot;
@@ -416,7 +446,9 @@ export function startWorkspace() {
       priceChart?.destroy();
       priceChart = null;
       $("#app").innerHTML =
-        '<main class="auth-shell"><section class="auth-card"><h1>This view paused.</h1><p class="sub">Your portfolio has not been replaced. Retry the view, return to your portfolio, or export your current data.</p><div class="actions"><button class="primary" id="retry-view">Retry</button><button class="secondary" id="home-view">Portfolio</button><button class="secondary" id="export-view">Export data</button></div></section></main>';
+        '<main class="auth-shell">' +
+        themePicker() +
+        '<section class="auth-card"><h1>This view paused.</h1><p class="sub">Your portfolio has not been replaced. Retry the view, return to your portfolio, or export your current data.</p><div class="actions"><button class="primary" id="retry-view">Retry</button><button class="secondary" id="home-view">Portfolio</button><button class="secondary" id="export-view">Export data</button></div></section></main>';
       $("#retry-view").onclick = render;
       $("#home-view").onclick = () => {
         navigate("portfolio");
@@ -479,18 +511,7 @@ export function startWorkspace() {
         button.setAttribute("aria-pressed", String(selected));
       });
     } else $("#app").innerHTML = markup;
-    document.title =
-      {
-        portfolio: "Portfolio",
-        activity: "Buybacks",
-        explore: "Research",
-        markets: "Markets",
-        politics: "Capitol",
-        journal: "Journal",
-        studio: "Studio",
-        owner: "Owner",
-        settings: "Account",
-      }[model.page] + " · Reentry";
+    document.title = workspaceLabel(model.page) + " · Reentry";
     const h = current();
     if (model.page === "portfolio" && h && $("#asset-context"))
       assetContext = mountAssetContext($("#asset-context"), {
@@ -535,8 +556,11 @@ export function startWorkspace() {
           if (compact) selector.focus({ preventScroll: true });
         }),
     );
-    document.querySelectorAll("[data-remove-holding]").forEach((button) => {
-      button.onclick = () => removeHolding(button.dataset.removeHolding);
+    document.querySelectorAll("[data-manage-holding]").forEach((button) => {
+      button.onclick = () => manage(button.dataset.manageHolding);
+    });
+    document.querySelectorAll("[data-refresh-quotes]").forEach((button) => {
+      button.onclick = refresh;
     });
     const chooseHolding = document.querySelector(".holdings-toggle");
     if (chooseHolding)
@@ -584,7 +608,7 @@ export function startWorkspace() {
     });
     if ($("#demo")) $("#demo").onclick = demo;
     if ($("#refresh")) $("#refresh").onclick = refresh;
-    if ($("#manage")) $("#manage").onclick = manage;
+    if ($("#manage")) $("#manage").onclick = () => manage();
     if ($("#method")) $("#method").onclick = method;
     if ($("#sync-status")) $("#sync-status").onclick = resolveSync;
     if ($("#sellqty")) {
@@ -617,12 +641,24 @@ export function startWorkspace() {
         update();
       };
       update();
+      if (routeParams(location.hash).get("price") === "manual") {
+        $("#sellprice").focus({ preventScroll: true });
+        $("#sellprice").select();
+        $("#sellprice").scrollIntoView({
+          block: "center",
+          behavior: "instant",
+        });
+      }
     }
     const params = routeParams(location.hash);
-    const initialY = history.state?.reentryY;
     const ready = () => {
-      if (edition === version && initialY > 0 && window.scrollY === 0)
-        window.scrollTo({ top: initialY, behavior: "instant" });
+      if (edition !== version || !restoreY) return;
+      // Form controls and sticky rails finish enhancing after feature markup mounts.
+      requestAnimationFrame(() => {
+        if (edition !== version || !restoreY) return;
+        window.scrollTo({ top: restoreY, behavior: "instant" });
+        restoreY = 0;
+      });
     };
     async function mountDestination() {
       const live = () => edition === version;
@@ -699,7 +735,20 @@ export function startWorkspace() {
     }
     mountDestination().catch((error) => {
       if (edition !== version) return;
-      toast(error.message, { actionLabel: "Retry", onAction: render });
+      const footer = document.querySelector("#workspace-content > .foot");
+      if (!footer) return;
+      document.querySelector("#workspace-content .workspace-opening")?.remove();
+      footer.insertAdjacentHTML(
+        "beforebegin",
+        `<section class="workspace-load-error" role="alert">
+        <h2>Couldn’t open ${esc(workspaceLabel(model.page))}</h2>
+        <p>${esc(error.message || "The workspace could not be loaded.")}</p>
+        <button class="secondary" type="button" data-retry-workspace>Retry</button>
+      </section>`,
+      );
+      footer.previousElementSibling.querySelector(
+        "[data-retry-workspace]",
+      ).onclick = () => render();
     });
     if (model.page === "activity") {
       const saleId = params.get("sale");
@@ -718,7 +767,7 @@ export function startWorkspace() {
         .forEach((b) => (b.onclick = () => rebuy(b.dataset.rebuy)));
   }
   function quoteInput(h) {
-    const p = model.quotes[h.symbol]?.price;
+    const p = holdingValuation(h, model.quotes).price;
     return p ? Number(p.toFixed(h.assetType === "CRYPTOCURRENCY" ? 8 : 2)) : "";
   }
   function quoteLabel(h) {
@@ -730,6 +779,10 @@ export function startWorkspace() {
   }
   let quoteSignature = "";
   function quoteBusy() {
+    for (const extra of document.querySelectorAll("[data-refresh-quotes]")) {
+      extra.disabled = model.busy;
+      extra.setAttribute("aria-busy", String(model.busy));
+    }
     const button = $("#refresh");
     if (button) {
       button.disabled = model.busy;
@@ -753,8 +806,8 @@ export function startWorkspace() {
     if (model.page !== "portfolio" || !$("[data-portfolio-value]")) return;
     const holdings = model.state.holdings;
     const totalBasis = holdings.reduce((sum, h) => sum + basis(h), 0);
-    const valued = holdings.filter((h) =>
-      Number.isFinite(model.quotes[h.symbol]?.price),
+    const valued = holdings.filter(
+      (h) => holdingValuation(h, model.quotes).priced,
     );
     const full = holdings.length > 0 && valued.length === holdings.length;
     const totalValue = valued.reduce(
@@ -789,38 +842,65 @@ export function startWorkspace() {
         : "No holdings yet",
       { animate: false },
     );
-    for (const button of document.querySelectorAll("[data-holding]")) {
-      const holding = holdings.find((h) => h.id === button.dataset.holding);
-      const quote = holding && model.quotes[holding.symbol];
-      setAnimatedText(
-        button.querySelector(".holding-values b"),
-        quote?.price ? money(quote.price) : "—",
+    const coverageCount = $("[data-coverage-count]");
+    if (coverageCount)
+      coverageCount.textContent = `${valued.length} of ${holdings.length} priced`;
+    for (const holding of holdings) {
+      const reading = holdingValuation(holding, model.quotes);
+      const button = document.querySelector(
+        `[data-holding="${CSS.escape(holding.id)}"]`,
       );
+      setAnimatedText(
+        button?.querySelector("[data-holding-value]"),
+        reading.priced ? money(reading.value) : "Unpriced",
+      );
+      setAnimatedText(
+        button?.querySelector("[data-holding-price]"),
+        reading.priced ? money(reading.price) : "—",
+      );
+      const source = button?.querySelector("[data-holding-source]");
+      if (source)
+        source.textContent = reading.retained
+          ? "Last known quote · refresh unavailable"
+          : reading.source;
+      const coverage = document.querySelector(
+        `[data-coverage-holding="${CSS.escape(holding.id)}"]`,
+      );
+      if (coverage) {
+        coverage.querySelector("[data-coverage-value]").textContent =
+          reading.priced ? money(reading.value) : "Unpriced";
+        coverage.querySelector("[data-coverage-source]").textContent =
+          reading.source;
+        coverage.querySelector("[data-coverage-detail]").textContent =
+          reading.detail;
+        coverage.querySelector("[data-coverage-manual]").hidden =
+          reading.priced;
+      }
     }
     const h = current(),
       quote = h && model.quotes[h.symbol];
     if (!h) return;
     if (!$("#sellprice")) {
+      const reading = holdingValuation(h, model.quotes);
+      setAnimatedText(
+        $("[data-position-value]"),
+        reading.priced ? money(reading.value) : "Unpriced",
+        { animate: false },
+      );
       setAnimatedText(
         $("[data-position-price]"),
-        quote?.price ? money(quote.price) : "—",
+        reading.priced ? money(reading.price) : "—",
         { animate: false },
       );
       const source = $("[data-position-source]");
-      if (source)
-        source.textContent = h.demo
-          ? "Illustrative demo price"
-          : quote?.error ||
-            (quote?.time
-              ? (quote.source || "Quote") +
-                " · " +
-                new Date(quote.time * 1000).toLocaleString()
-              : "Awaiting EUR quote");
+      if (source) source.textContent = reading.source;
+      const detail = $("[data-position-detail]");
+      if (detail) detail.textContent = reading.detail;
       priceChart?.setLevels({ buyIn: basis(h) / qty(h), quote });
       return;
     }
     const priceInput = $("#sellprice");
-    const quoteAvailable = Number.isFinite(quote?.price);
+    const quoteAvailable = holdingValuation(h, model.quotes).priced;
     if (
       quoteAvailable &&
       priceInput.value === "" &&

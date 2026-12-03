@@ -1,6 +1,8 @@
 # Interface system
 
-`controls.css` defines shared field geometry, state colors, touch targets and dialog layout. It loads after feature styles; `navigation.css` loads last to own viewport offsets. Use native form controls with associated labels. Financial amount fields inside `.input-wrap` have larger numeric typography through field variables; ordinary fields remain 16px on mobile to avoid input zoom.
+Shared field geometry, validation and dialogs live in `src/styles/controls.css`. The workspace layout and navigation establish the reading edge and viewport offsets. The final appearance and workflow styles in `src/style.css` apply the palettes and responsive feature layouts. Shared typography and touch sizes are defined in `src/styles/components.css`. Amount fields inside `.input-wrap` use the numeric field scale. Mobile form fields retain a 16px text size.
+
+The header exposes a labeled native appearance selector on identity, workspace and public Journal routes. The bootstrap applies the saved palette before paint. Use role-based colors from `src/styles/themes.css` for component text, surfaces and graphics. The dark values remain the component defaults. See the [interface overhaul](UI-OVERHAUL.md) for the appearance preview and workflow inventory.
 
 `installControls()` progressively enhances single-select fields with a select-only combobox. The native select remains the form value and validation source. Options use textContent, not HTML. Pointer selection, arrow keys, Home/End, type-ahead, Enter, Escape and Tab are supported. Popovers float above dialogs, choose the available side of the field, and close on outside focus, scrolling, resizing or dialog dismissal. Browsers without the Popover API keep styled native selects. Multiple/listbox selects and `data-native` selects are left native.
 
@@ -11,7 +13,7 @@ Dynamic option markup, disabled states, required fields and validation attribute
 | Surface | Desktop | Mobile |
 | --- | --- | --- |
 | App navigation | Sticky compact header | Sticky identity/actions; bottom navigation with safe areas |
-| Portfolio | Sticky holdings rail; bounded list; planner identity retained | One document scroll; horizontal holdings; target dock only within the active planner when the full target is offscreen |
+| Portfolio | Sticky holdings rail; bounded list; planner identity retained | One document scroll with a compact holdings picker and a target dock when the active planner target is offscreen |
 | Research | Sticky tab rail and active ticker; bounded source sidebar | Compact sticky tab rail; content scrolls in the document |
 | Strategies | Parameters and charts scroll together | Two-column inputs; full-width Compare action |
 | Markets | Sticky category rail; selected chart stays beside the indicator list on wide, tall screens | Categories stay accessible; chart and indicators share document scroll |

@@ -88,6 +88,7 @@ export function mountViewport(root) {
     html.style.getPropertyPriority(name),
   ]);
   const previousKeyboard = html.classList.contains("keyboard-open");
+  const rails = new WeakMap();
   let frame = 0,
     holdings = null,
     alive = true;
@@ -121,6 +122,26 @@ export function mountViewport(root) {
     set("--visual-viewport-left", visible.left);
     set("--keyboard-inset-height", visible.inset);
     html.classList.toggle("keyboard-open", visible.keyboard);
+    for (const rail of root.querySelectorAll(
+      ".section-nav,.macro-filters,.intelligence-tabs,.journal-categories",
+    )) {
+      const selected = rail.querySelector(
+        '[aria-current]:not([aria-current="false"]),[aria-selected="true"],[aria-pressed="true"]',
+      );
+      if (!selected) continue;
+      const width = rail.clientWidth;
+      const previous = rails.get(rail);
+      if (previous?.selected === selected && previous.width === width) continue;
+      rails.set(rail, { selected, width });
+      if (rail.scrollWidth <= width + 1) continue;
+      const bounds = rail.getBoundingClientRect();
+      const item = selected.getBoundingClientRect();
+      const inset = Math.min(12, Math.max(0, (width - item.width) / 2));
+      if (item.right > bounds.right - inset)
+        rail.scrollLeft += item.right - bounds.right + inset;
+      else if (item.left < bounds.left + inset)
+        rail.scrollLeft += item.left - bounds.left - inset;
+    }
     const shell = root.querySelector(".shell");
     if (!shell) return;
     const headerHeight = shell.querySelector(".app-header")?.offsetHeight || 64,
@@ -162,7 +183,12 @@ export function mountViewport(root) {
     if (alive && !frame) frame = win.requestAnimationFrame(update);
   }
   const observer = new win.MutationObserver(schedule);
-  observer.observe(root, { childList: true, subtree: true });
+  observer.observe(root, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["aria-current", "aria-selected", "aria-pressed"],
+  });
   win.addEventListener("scroll", schedule, { passive: true });
   win.addEventListener("resize", schedule, { passive: true });
   win.addEventListener("pageshow", schedule);

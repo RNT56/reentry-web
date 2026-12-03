@@ -39,14 +39,14 @@ export function createPlanner(model, services) {
                     model.percent,
                     model.state.settings.whole,
                   ).price,
-                  color: "#b9f68b",
+                  color: "var(--chart-positive, #b9f68b)",
                   noLegend: true,
                 },
               ]
             : [],
         extra: (g) =>
           lastResult
-            ? `<circle cx="${g.timeX(model.percent)}" cy="${g.y(target(lastResult, model.percent, model.state.settings.whole).price)}" r="4" fill="#c2f797" stroke="#202920" stroke-width="2"/>`
+            ? `<circle cx="${g.timeX(model.percent)}" cy="${g.y(target(lastResult, model.percent, model.state.settings.whole).price)}" r="4" fill="var(--chart-positive, #c2f797)" stroke="var(--canvas, #202920)" stroke-width="2"/>`
             : "",
       });
     }

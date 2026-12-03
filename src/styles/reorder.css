@@ -9,7 +9,7 @@
   padding: 5px;
   border: 0;
   border-radius: 7px;
-  color: #8ca391;
+  color: var(--ink-muted, #8ca391);
   background: transparent;
   opacity: 0.45;
   cursor: grab;
@@ -30,11 +30,11 @@
 .reorder-handle:focus-visible,
 .reorder-is-dragging .reorder-handle {
   opacity: 1;
-  color: #d0e5ce;
-  background: #b9e5b50c;
+  color: var(--accent-ink, #d0e5ce);
+  background: var(--accent-soft, #b9e5b50c);
 }
 .reorder-handle:focus-visible {
-  outline: 1px solid #bceca580;
+  outline: 1px solid var(--accent-ink, #bceca580);
   outline-offset: 2px;
 }
 .reorder-is-dragging {
@@ -47,18 +47,18 @@
   transition: none !important;
   animation: none !important;
   border-radius: 12px;
-  background: #18221b;
+  background: var(--panel-raised, #18221b);
   box-shadow:
-    0 12px 28px #0005,
-    0 0 0 1px #b9e5b52a;
+    0 12px 28px var(--shadow-color, #0005),
+    0 0 0 1px var(--border-strong, #b9e5b52a);
 }
 .reorder-is-dragging .reorder-handle {
   cursor: grabbing;
 }
 .reorder-is-keyboard {
   box-shadow:
-    0 0 0 1px #bceca580,
-    0 8px 24px #0003;
+    0 0 0 1px var(--accent-ink, #bceca580),
+    0 8px 24px var(--shadow-color, #0003);
 }
 .reorder-is-active {
   -webkit-user-select: none;
@@ -88,6 +88,6 @@
     transition: none;
   }
   .reorder-is-dragging {
-    box-shadow: 0 0 0 1px #bceca580;
+    box-shadow: 0 0 0 1px var(--accent-ink, #bceca580);
   }
 }

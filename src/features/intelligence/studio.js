@@ -1,3 +1,5 @@
+import { formatArticle } from "../../domain/article-format.js";
+import { externalURL } from "../../shared/external-url.js";
 import { journalTopics } from "../../domain/journal-topics.js";
 import { articleAssetsMarkup, mountArticleAssets } from "./article-assets.js";
 import { createWritingEditor, writingEditorMarkup } from "./writing-editor.js";
@@ -21,6 +23,7 @@ export function createStudio({
     dirty = false,
     saving = false,
     deleting = false,
+    selecting = false,
     loadVersion = 0,
     destroyed = false,
     items = [];
@@ -30,7 +33,8 @@ export function createStudio({
     assistant,
     preview,
     mediaComposer,
-    assistOpen = false;
+    assistOpen = false,
+    editorDraftId = null;
   const warn = (e) => {
     if (dirty || saving || deleting) {
       e.preventDefault();
@@ -87,6 +91,11 @@ export function createStudio({
   }
   function editor() {
     if (destroyed || !root.isConnected) return;
+    const retainedSelection =
+      editorDraftId === draft?.id ? writer?.selection() : null;
+    const expanded = [
+      ...root.querySelectorAll("#article-form details[open]"),
+    ].map((element) => element.dataset.editorSection);
     writer?.destroy();
     mediaComposer?.destroy();
     assistant?.destroy();
@@ -95,7 +104,7 @@ export function createStudio({
     assistant = null;
     root.innerHTML = `<div class="studio-layout"><details class="studio-list" ${draft ? "" : "open"}><summary class="disclosure-summary">Articles <span>${items.length}</span></summary><div class="draft-index"><button class="secondary" data-new-article>${icon("plus")} New article</button>${items.map((a) => `<div class="studio-card"><button type="button" class="studio-item ${draft?.id === a.id ? "selected" : ""} ${a.canDelete ? "deletable" : ""}" data-edit-article="${esc(a.id)}"><span class="eyebrow">${esc(a.symbol)} / ${a.publishedRevision ? "Published" : a.canDelete ? "Draft" : "Unpublished"}</span><b>${esc(a.title)}</b><small>${esc(when(a.updatedAt))}</small></button>${a.canDelete ? `<button type="button" class="studio-delete" data-delete-article="${esc(a.id)}" aria-label="Delete draft: ${esc(a.title)}" title="Delete draft">${icon("close")}</button>` : ""}</div>`).join("")}</div></details><div class="studio-workbench ${assistOpen ? "" : "assistant-hidden"}"><div class="studio-editor">${
       draft
-        ? `<form id="article-form"><div class="section-line"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span><span id="draft-status" class="small">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span></div><div class="article-heading-fields"><label class="sr-only" for="draft-title">Article title</label><textarea id="draft-title" name="article-title" rows="2" maxlength="200" required>${esc(draft.title)}</textarea></div><div class="editor-toolbar"><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview ${icon("arrow")}</button><button type="button" class="secondary" data-toggle-writing aria-pressed="${assistOpen}">${icon("sparkles")} Writing partner</button><button type="button" class="secondary" data-publish>Publish ${icon("arrow")}</button>${draft.publishedRevision ? `<details class="edition-actions"><summary class="disclosure-summary">Edition ${draft.publishedRevision}</summary><a class="link" href="/journal/${esc(draft.slug)}?v=${draft.publishedRevision}" target="_blank" rel="noopener">View published edition ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button></details>` : ""}</div>${writingEditorMarkup(draft.body)}<details class="studio-listings"><summary class="disclosure-summary">Article listings · ${esc(draft.symbol)}</summary>${articleAssetsMarkup("studio")}</details><details class="editor-scenarios"><summary class="disclosure-summary">Journal categories</summary><fieldset class="journal-topic-editor"><legend>Choose categories or leave them empty for automatic classification.</legend>${Object.entries(
+        ? `<form id="article-form"><div class="section-line"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span></div><div class="article-heading-fields"><label class="sr-only" for="draft-title">Article title</label><textarea id="draft-title" name="article-title" rows="2" maxlength="200" required>${esc(draft.title)}</textarea></div><div class="editor-toolbar"><span id="draft-status" role="status" aria-live="polite" data-state="${dirty ? "unsaved" : "saved"}">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview ${icon("arrow")}</button><button type="button" class="secondary" data-toggle-writing aria-pressed="${assistOpen}">${icon("sparkles")} Writing partner</button><button type="button" class="secondary" data-publish>Review publication ${icon("arrow")}</button>${draft.publishedRevision ? `<details class="edition-actions"><summary class="disclosure-summary">Edition ${draft.publishedRevision}</summary><a class="link" href="/journal/${esc(draft.slug)}?v=${draft.publishedRevision}" target="_blank" rel="noopener">View published edition ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button></details>` : ""}</div>${writingEditorMarkup(draft.body)}<details class="studio-listings" data-editor-section="assets"><summary class="disclosure-summary">Article listings · ${esc(draft.symbol)}</summary>${articleAssetsMarkup("studio")}</details><details class="editor-scenarios" data-editor-section="categories"><summary class="disclosure-summary">Journal categories</summary><fieldset class="journal-topic-editor"><legend>Choose categories or leave them empty for automatic classification.</legend>${Object.entries(
             journalTopics,
           )
             .map(
@@ -104,7 +113,7 @@ export function createStudio({
             )
             .join(
               "",
-            )}</fieldset></details><details class="editor-scenarios"><summary>Scenario map · ${draft.branches.length} ${draft.branches.length === 1 ? "branch" : "branches"}</summary><button type="button" class="secondary" data-map-article>${icon("sparkles")} Map with AI</button><div id="branch-editor">${branchesHTML(draft.branches)}</div><button class="secondary" type="button" data-add-branch>${icon("plus")} Map selected passage</button></details><details class="editor-sources"><summary>Public source links · ${draft.sources.length}</summary><div id="source-editor">${draft.sources.map((s) => `<div class="form-row" data-source-row>${field("Source title", "source-title", s.title, "text", 'maxlength="300"')}${field("HTTPS link", "source-url", s.url, "url", 'maxlength="2000"')}</div>`).join("")}</div><button class="secondary" type="button" data-add-public-source>${icon("plus")} Source link</button></details></form>`
+            )}</fieldset></details><details class="editor-scenarios" data-editor-section="scenarios"><summary>Scenario map · ${draft.branches.length} ${draft.branches.length === 1 ? "branch" : "branches"}</summary><button type="button" class="secondary" data-map-article>${icon("sparkles")} Map with AI</button><div id="branch-editor">${branchesHTML(draft.branches)}</div><button class="secondary" type="button" data-add-branch>${icon("plus")} Map selected passage</button></details><details class="editor-sources" data-editor-section="sources"><summary>Public source links · ${draft.sources.length}</summary><div id="source-editor">${draft.sources.map((s) => `<div class="form-row" data-source-row>${field("Source title", "source-title", s.title, "text", 'maxlength="300"')}${field("HTTPS link", "source-url", s.url, "url", 'maxlength="2000"')}</div>`).join("")}</div><button class="secondary" type="button" data-add-public-source>${icon("plus")} Source link</button></details></form>`
         : empty(
             "New article",
             "",
@@ -118,6 +127,7 @@ export function createStudio({
         dirty = true;
         assistant?.invalidateRequest();
         root.querySelector("#draft-status").textContent = "Unsaved changes";
+        root.querySelector("#draft-status").dataset.state = "unsaved";
       };
       assetPicker = mountArticleAssets(
         root.querySelector("[data-article-assets]"),
@@ -138,20 +148,31 @@ export function createStudio({
       writer = createWritingEditor(root.querySelector(".writing-surface"), {
         body: draft.body,
         onChange: markDirty,
+        onSelection: () => assistant?.refreshScope(),
         onMedia: (initial, context) => {
           if (!assetPicker.validate()) return;
           mediaComposer?.destroy();
           mediaComposer = openMediaComposer({
             getDraft: read,
             initial,
+            context,
             onInsert: (media) => {
               if (!assetPicker.validate())
                 throw Error("Choose an article asset first.");
-              writer.apply(mediaMarkdown(media), "selection", context);
+              writer.apply(
+                "\n\n" + mediaMarkdown(media) + "\n\n",
+                "selection",
+                context,
+              );
             },
           });
         },
       });
+      editorDraftId = draft.id;
+      if (retainedSelection) writer.restore(retainedSelection);
+      for (const element of form.querySelectorAll("details"))
+        if (expanded.includes(element.dataset.editorSection))
+          element.open = true;
       function startAssistant() {
         if (assistant) return;
         assistant = createWritingAssistant(
@@ -160,7 +181,7 @@ export function createStudio({
             getDraft: read,
             validate: () => assetPicker.validate(),
             getWriter: () => writer,
-            canEdit: () => !saving && !deleting,
+            canEdit: () => !saving && !deleting && !selecting,
             onTitle: (title) => {
               form.elements.namedItem("article-title").value = title;
               markDirty();
@@ -204,6 +225,11 @@ export function createStudio({
         "The article exceeds 40,000 characters. Shorten it before saving.",
       );
     saving = true;
+    const saveStatus = root.querySelector("#draft-status");
+    if (saveStatus) {
+      saveStatus.textContent = "Saving…";
+      saveStatus.dataset.state = "saving";
+    }
     if (form) form.inert = true;
     try {
       draft = await request("/api/journal/" + data.id, "PUT", data);
@@ -222,7 +248,14 @@ export function createStudio({
         card.querySelector("small").textContent = when(draft.updatedAt);
       }
       root.querySelector("[data-asset-change-note]").hidden = true;
+      if (saveStatus) saveStatus.dataset.state = "saved";
       toast("Draft saved.");
+    } catch (error) {
+      if (saveStatus) {
+        saveStatus.textContent = "Save failed · " + error.message;
+        saveStatus.dataset.state = "error";
+      }
+      throw error;
     } finally {
       saving = false;
       if (form) form.inert = false;
@@ -230,6 +263,9 @@ export function createStudio({
   }
   async function load(id) {
     const version = ++loadVersion;
+    const previousForm = root.querySelector("#article-form");
+    selecting = true;
+    if (previousForm) previousForm.inert = true;
     try {
       const list = (await request("/api/journal")).articles;
       const selectedId = id || draft?.id || list[0]?.id;
@@ -252,6 +288,9 @@ export function createStudio({
           root.querySelector("[data-retry-drafts]").onclick = () => load();
         }
       }
+    } finally {
+      if (version === loadVersion) selecting = false;
+      if (previousForm?.isConnected) previousForm.inert = false;
     }
   }
   async function removeDraft(button) {
@@ -302,9 +341,13 @@ export function createStudio({
   root.onclick = (e) => {
     const b = e.target.closest("button");
     if (!b) return;
-    if (saving || deleting) {
+    if (saving || deleting || selecting) {
       toast(
-        deleting ? "The draft is being deleted." : "The draft is being saved.",
+        selecting
+          ? "Opening the selected article…"
+          : deleting
+            ? "The draft is being deleted."
+            : "The draft is being saved.",
       );
       return;
     }
@@ -372,6 +415,10 @@ export function createStudio({
       };
     }
     if (b.dataset.editArticle) {
+      if (b.dataset.editArticle === draft?.id) {
+        writer?.focus();
+        return;
+      }
       if (dirty) {
         toast("Save this draft before switching articles.");
         return;
@@ -403,7 +450,7 @@ export function createStudio({
       });
       dirty = true;
       editor();
-      root.querySelector(".editor-scenarios").open = true;
+      root.querySelector('[data-editor-section="scenarios"]').open = true;
       root.querySelector("[data-branch-index]:last-child input")?.focus();
     }
     if (b.dataset.removeBranch !== undefined) {
@@ -431,21 +478,26 @@ export function createStudio({
     if (b.hasAttribute("data-publish"))
       action(b, async () => {
         if (dirty) await save();
+        const reviewed = structuredClone(draft);
         modal(
-          `<span class="eyebrow">PUBLISH AS RNT</span><h2>${esc(draft.title)}</h2><p class="sub">Public · ${draft.branches.length} scenarios · ${draft.sources.length} sources</p><label class="consent-line"><input id="publication-reviewed" type="checkbox"> I reviewed the text, mapped passages, sources and conditions.</label><button class="primary" id="confirm-publish">Publish this edition ${icon("arrow")}</button>`,
+          `<span class="eyebrow">PUBLIC JOURNAL</span><h2>Review publication</h2><p class="sub">This edition publishes the saved revision ${reviewed.revision} with its text, visuals, assets, sources and scenario map.</p><section class="publication-review"><h3>${esc(reviewed.title)}</h3><div class="publication-assets"><h4>Article assets</h4>${reviewed.assets.map((asset, index) => `<span>${esc(asset.symbol)} · ${esc(asset.name || asset.symbol)} · ${index ? "Related" : "Primary"}</span>`).join("")}</div><details open class="publication-text"><summary>Public text and visuals</summary><article class="journal-prose">${formatArticle(reviewed.body).html}</article></details><details open><summary>Public source links · ${reviewed.sources.length}</summary>${reviewed.sources.length ? reviewed.sources.map((source) => `<a href="${esc(externalURL(source.url))}" target="_blank" rel="noopener noreferrer">${esc(source.title)} ${icon("arrowUpRight")}</a>`).join("") : "<p>No public source links.</p>"}</details><details open><summary>Scenario map · ${reviewed.branches.length}</summary>${reviewed.branches.length ? reviewed.branches.map((branch) => `<article class="publication-branch"><h4>${esc(branch.title)}</h4><blockquote>${esc(branch.passage)}</blockquote><p><strong>Condition</strong> ${esc(branch.condition)}</p><p><strong>Conditional range</strong> ${esc(branch.low)}–${esc(branch.high)} ${esc(branch.currency)} · ${branch.horizonDays} days</p><p><strong>Invalidation</strong> ${esc(branch.invalidation || "None specified")}</p></article>`).join("") : "<p>No mapped scenarios.</p>"}</details><div class="publication-confirm"><label class="consent-line"><input id="publication-reviewed" type="checkbox"> I reviewed this edition’s text, visuals, assets, sources and conditions.</label><button class="primary" id="confirm-publish" disabled>Publish this edition ${icon("arrow")}</button></div></section>`,
         );
-        document.querySelector("#confirm-publish").onclick = (e) =>
-          action(e.target, async () => {
+        document.querySelector("#publication-reviewed").onchange = (event) => {
+          document.querySelector("#confirm-publish").disabled =
+            !event.target.checked;
+        };
+        document.querySelector("#confirm-publish").onclick = (event) =>
+          action(event.currentTarget, async () => {
             if (!document.querySelector("#publication-reviewed").checked)
               throw Error("Confirm your review before publishing.");
-            await request("/api/journal/" + draft.id + "/publish", "POST", {
+            await request("/api/journal/" + reviewed.id + "/publish", "POST", {
               reviewed: true,
-              revision: draft.revision,
+              revision: reviewed.revision,
             });
             close();
-            await load(draft.id);
+            await load(reviewed.id);
             refreshJournal();
-            toast("Published as RNT.");
+            toast("Edition published to the Journal.");
           });
       });
     if (b.hasAttribute("data-unpublish"))

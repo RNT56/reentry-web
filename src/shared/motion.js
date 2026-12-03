@@ -3,6 +3,8 @@ import { installSurfaceMotion } from "./surface-motion.js";
 /* Values change immediately. Motion acknowledges the change without inventing intermediates. */
 const running = new WeakMap();
 const numeric = new WeakMap();
+const effects = new WeakMap();
+const activeEffects = new Set();
 let installed = false;
 const numberSelector =
   "[data-number],.history-price,.history-change,.target-price,.target-meta > span,.settlement b,.dock-target b,.holding-values b,.overview-secondary strong,.macro-large > span,.macro-reading strong,.strategy-score strong,.strategy-score small,.strategy-metrics b,.strategy-lenses strong,.budget-display strong,.budget-breakdown b,.owner-census strong,.owner-queue strong,.owner-runtime dd,.node-range,.history-targets b";
@@ -11,13 +13,30 @@ const reduced = () =>
   matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const scrollBehavior = () => (reduced() ? "instant" : "smooth");
 
+function animate(element, frames, options) {
+  effects.get(element)?.cancel();
+  const animation = element.animate(frames, options);
+  effects.set(element, animation);
+  const effect = { element, animation };
+  activeEffects.add(effect);
+  animation.finished
+    ?.finally(() => activeEffects.delete(effect))
+    .catch(() => {});
+  return animation;
+}
+function cancelEffects() {
+  for (const effect of activeEffects) effect.animation.cancel();
+  activeEffects.clear();
+}
+
 export function moveNavigationSelection(from, marker) {
   if (!from || !marker?.animate || reduced()) return;
   const to = marker.getBoundingClientRect();
   if (!to.width || !from.width || Math.abs(from.top - to.top) > 4) return;
   const dx = from.left - to.left;
   if (Math.abs(dx) < 1) return;
-  marker.animate(
+  animate(
+    marker,
     [
       { transform: `translateX(${dx}px) scaleX(${from.width / to.width})` },
       { transform: "none" },
@@ -37,9 +56,13 @@ function acknowledge(element) {
   const previous = running.get(element),
     now = performance.now();
   // Hovered charts can change every frame; keep the readout crisp during a fast scrub.
-  if (previous && now - previous.at < 90) return;
+  if (previous && now - previous.at < 90) {
+    previous.animation?.cancel();
+    running.set(element, { animation: null, at: now });
+    return;
+  }
   previous?.animation?.cancel();
-  const animation = element.animate([{ opacity: 0.83 }, { opacity: 1 }], {
+  const animation = animate(element, [{ opacity: 0.83 }, { opacity: 1 }], {
     duration: 180,
     easing: "cubic-bezier(.2,.65,.3,1)",
   });
@@ -67,7 +90,8 @@ export function revealChart(element) {
   for (const path of paths) {
     if (!path.animate) continue;
     path.setAttribute("pathLength", "1");
-    path.animate(
+    animate(
+      path,
       [
         { strokeDasharray: "1", strokeDashoffset: "1", opacity: 0.25 },
         { strokeDasharray: "1", strokeDashoffset: "0", opacity: 1 },
@@ -80,6 +104,22 @@ export function installMotion(root = document) {
   installSurfaceMotion(root);
   if (installed) return;
   installed = true;
+  const doc = root.nodeType === 9 ? root : root.ownerDocument;
+  const win = doc.defaultView;
+  const preference = win.matchMedia("(prefers-reduced-motion: reduce)");
+  preference.addEventListener("change", () => {
+    if (preference.matches) cancelEffects();
+  });
+  win.addEventListener("pagehide", cancelEffects);
+  win.addEventListener("resize", cancelEffects, { passive: true });
+  doc.addEventListener("focusin", (event) => {
+    for (const effect of activeEffects) {
+      if (effect.element.contains(event.target)) {
+        effect.animation.cancel();
+        activeEffects.delete(effect);
+      }
+    }
+  });
   const visit = (element, initial = false) => {
     if (!(element instanceof Element)) return;
     const targets = element.matches(numberSelector) ? [element] : [];

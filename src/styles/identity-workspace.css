@@ -8,7 +8,12 @@
   justify-content: center;
   padding: 40px 20px;
   background:
-    radial-gradient(ellipse at 50% 0, #b9f68b09, transparent 55%), #101512;
+    radial-gradient(
+      ellipse at 50% 0,
+      var(--accent-soft, #b9f68b09),
+      transparent 55%
+    ),
+    var(--canvas, #101512);
 }
 .auth-brand {
   font-family: Manrope;
@@ -28,10 +33,10 @@
   width: 100%;
   max-width: 405px;
   padding: 31px;
-  border: 1px solid #ffffff10;
+  border: 1px solid var(--border, #ffffff10);
   border-radius: 20px;
-  background: #192019;
-  box-shadow: 0 20px 90px #0003;
+  background: var(--panel, #192019);
+  box-shadow: 0 20px 90px var(--shadow-color, #0003);
 }
 .auth-card h1 {
   font-size: 30px;
@@ -40,7 +45,7 @@
   margin: 10px 0;
 }
 .auth-card .sub {
-  font-size: 12px;
+  font-size: var(--type-detail);
 }
 .auth-card .field {
   margin: 19px 0;
@@ -62,11 +67,11 @@
   gap: 14px;
 }
 .auth-links .link {
-  font-size: 11px;
+  font-size: var(--type-detail);
 }
 .auth-footer {
-  font-size: 11px;
-  color: #697d64;
+  font-size: var(--type-detail);
+  color: var(--ink-muted, #697d64);
   margin-top: 24px;
 }
 .auth-footer a,
@@ -83,21 +88,21 @@
   width: 100%;
   margin: 27px 0 0;
   min-height: 46px;
-  font-size: 12px;
+  font-size: var(--type-detail);
 }
 .auth-or {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 10px;
-  color: #637b5c;
+  font-size: var(--type-caption);
+  color: var(--ink-muted, #637b5c);
   margin: 22px 0;
 }
 .auth-or:before,
 .auth-or:after {
   content: "";
   height: 1px;
-  background: #ffffff0d;
+  background: var(--border, #ffffff0d);
   flex: 1;
 }
 .password-field {
@@ -118,25 +123,25 @@
   justify-content: center;
   padding: 12px;
   border-radius: 8px;
-  color: #9cb48e;
+  color: var(--ink-muted, #9cb48e);
   touch-action: manipulation;
 }
 .password-field button:focus-visible {
-  outline: 1px solid #b9f68b80;
+  outline: 1px solid var(--accent-ink, #b9f68b80);
   outline-offset: -3px;
 }
 .recovery-key {
   display: block;
   overflow-wrap: anywhere;
-  background: #0f1710;
-  border: 1px solid #b9f68b22;
+  background: var(--inset, #0f1710);
+  border: 1px solid var(--border-strong, #b9f68b22);
   border-radius: 9px;
   padding: 17px;
   line-height: 1.9;
   letter-spacing: 1px;
-  font-size: 14px;
+  font-size: var(--type-body-sm);
   margin: 24px 0;
-  color: #c6e2b1;
+  color: var(--accent-ink, #c6e2b1);
   user-select: all;
 }
 .recovery-card > .secondary {
@@ -147,7 +152,7 @@
   align-items: center;
   gap: 10px;
   margin: 25px 0 16px;
-  font-size: 12px;
+  font-size: var(--type-detail);
 }
 .check-row input {
   width: 18px;
@@ -161,14 +166,14 @@
   align-items: center;
 }
 .account-avatar {
-  background: #b9f68b15;
-  border: 1px solid #b9f68b22;
+  background: var(--accent-soft, #b9f68b15);
+  border: 1px solid var(--border-strong, #b9f68b22);
   width: 44px;
   height: 44px;
   border-radius: 14px;
   display: grid;
   place-items: center;
-  color: #c0e3a9;
+  color: var(--accent-ink, #c0e3a9);
   font-size: 18px;
 }
 .account-actions {
@@ -184,7 +189,7 @@
   margin-top: 12px;
 }
 .account-card .sub {
-  font-size: 11px;
+  font-size: var(--type-detail);
   margin-top: 5px;
 }
 .settings-grid {
@@ -221,19 +226,19 @@
 .logo-credit {
   font-size: 16px;
   line-height: 1.4;
-  color: #82967a;
+  color: var(--ink-muted, #82967a);
   text-decoration: none;
   white-space: nowrap;
 }
 .logo-credit:hover {
-  color: #c8e3b4;
+  color: var(--accent-ink, #c8e3b4);
 }
 .foot {
   align-items: center;
   flex-wrap: wrap;
 }
 .sync-error {
-  color: #e4a199 !important;
+  color: var(--danger-ink, #e4a199) !important;
 }
 .asset-search-field {
   margin-top: 15px;
@@ -247,14 +252,14 @@
   display: none;
 }
 .asset-filters button {
-  font-size: 10px;
+  font-size: var(--type-caption);
   padding: 7px 12px;
   border-radius: 7px;
-  color: #7f9675;
+  color: var(--ink-muted, #7f9675);
 }
 .asset-filters button.selected {
-  background: #b9f68b12;
-  color: #c6dfb4;
+  background: var(--accent-soft, #b9f68b12);
+  color: var(--accent-ink, #c6dfb4);
 }
 .search-results {
   max-height: 235px;
@@ -275,7 +280,7 @@
   flex: 1;
 }
 .asset-result b {
-  font-size: 11px;
+  font-size: var(--type-detail);
   font-weight: 500;
   display: block;
   white-space: nowrap;
@@ -283,20 +288,20 @@
   text-overflow: ellipsis;
 }
 .asset-result small {
-  font-size: 9px;
+  font-size: var(--type-caption);
 }
 .asset-select-arrow {
-  color: #799e69;
-  font-size: 14px;
+  color: var(--accent-ink, #799e69);
+  font-size: var(--type-body-sm);
 }
 .search-status {
   padding: 14px;
-  font-size: 11px;
-  color: #809177;
+  font-size: var(--type-detail);
+  color: var(--ink-muted, #809177);
 }
 .manual-result {
-  color: #9ebc8b;
-  font-size: 10px !important;
+  color: var(--accent-ink, #9ebc8b);
+  font-size: var(--type-caption) !important;
 }
 .selected-stock {
   justify-content: flex-start;
@@ -309,8 +314,8 @@
 .selected-stock small {
   display: block;
   margin-top: 5px;
-  font-size: 9px;
-  color: #829b77;
+  font-size: var(--type-caption);
+  color: var(--ink-muted, #829b77);
 }
 .selected-stock b {
   font-weight: 500;
@@ -322,37 +327,37 @@
   display: flex;
   gap: 4px;
   margin: 17px 0;
-  background: #111811;
+  background: var(--inset, #111811);
   padding: 4px;
   border-radius: 8px;
   width: fit-content;
 }
 .entry-mode button {
-  font-size: 10px;
+  font-size: var(--type-caption);
   padding: 7px 13px;
   border-radius: 5px;
-  color: #839a79;
+  color: var(--ink-muted, #839a79);
 }
 .entry-mode button.on {
-  background: #32452a;
-  color: #d2ebc2;
+  background: var(--accent-soft, #32452a);
+  color: var(--accent-ink, #d2ebc2);
 }
 .entry-preview {
-  font-size: 10px;
-  color: #819977;
+  font-size: var(--type-caption);
+  color: var(--ink-muted, #819977);
   margin: -3px 0 20px;
   line-height: 1.7;
 }
 .asset-tax-notice {
-  border: 1px solid #d4bc7a20;
-  background: #d4bc7a06;
+  border: 1px solid var(--warning-ink, #d4bc7a20);
+  background: var(--accent-soft, #d4bc7a06);
   border-radius: 10px;
   padding: 14px;
   margin: 16px 0;
 }
 .asset-tax-notice p {
-  font-size: 10px;
-  color: #acac87;
+  font-size: var(--type-caption);
+  color: var(--warning-ink, #acac87);
   line-height: 1.7;
   margin: 10px 0;
 }
@@ -360,8 +365,8 @@
   display: none;
 }
 .account-username {
-  font-size: 11px;
-  color: #91a687;
+  font-size: var(--type-detail);
+  color: var(--ink-muted, #91a687);
   display: flex;
   gap: 7px;
   align-items: center;
@@ -382,13 +387,13 @@
 }
 .settings-card label,
 .trade-details label {
-  font-size: 11px;
+  font-size: var(--type-detail);
 }
 .position-context {
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .small {
-  font-size: 11px;
+  font-size: var(--type-detail);
 }
 @media (max-width: 850px) {
   .nav {
@@ -400,10 +405,10 @@
     grid-column: auto;
     display: flex;
     justify-content: center;
-    border: 1px solid #c2dbac20;
-    background: #182217f2;
+    border: 1px solid var(--border-strong, #c2dbac20);
+    background: var(--panel-raised, #182217f2);
     backdrop-filter: blur(16px);
-    box-shadow: 0 8px 40px #0008;
+    box-shadow: 0 8px 40px var(--shadow-color, #0008);
     border-radius: 15px;
     padding: 5px;
     max-width: 480px;
@@ -450,26 +455,26 @@
     font-size: 20px;
   }
   .overview-secondary .small {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
   .portfolio-total > .small {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
   .section-top h2 {
-    font-size: 13px;
+    font-size: var(--type-body-sm);
   }
   .holding {
     min-width: 190px;
     width: 190px;
   }
   .holding .stock-info > span {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
   .holding-values {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
   .holding-values b {
-    font-size: 11px;
+    font-size: var(--type-detail);
   }
   .holding .stock-icon {
     width: 34px;
@@ -494,12 +499,12 @@
     justify-content: space-between;
     align-items: center;
     gap: 12px;
-    background: #263821f5;
-    border: 1px solid #b9f68b30;
+    background: var(--panel-raised, #263821f5);
+    border: 1px solid var(--border-strong, #b9f68b30);
     backdrop-filter: blur(15px);
     padding: 12px 14px;
     border-radius: 13px;
-    box-shadow: 0 6px 35px #0006;
+    box-shadow: 0 6px 35px var(--shadow-color, #0006);
     max-width: 480px;
     margin: auto;
   }
@@ -510,24 +515,24 @@
     gap: 3px 8px;
   }
   .mobile-target-dock span {
-    font-size: 9px;
-    color: #a9c196;
+    font-size: var(--type-caption);
+    color: var(--ink-muted, #a9c196);
     grid-column: 1/-1;
   }
   .mobile-target-dock b {
     font-family: Manrope;
     font-size: 23px;
     font-weight: 500;
-    color: #d7f7c0;
+    color: var(--accent-ink, #d7f7c0);
     letter-spacing: -0.6px;
   }
   .mobile-target-dock small {
-    font-size: 9px;
-    color: #9bb28a;
+    font-size: var(--type-caption);
+    color: var(--ink-muted, #9bb28a);
   }
   .mobile-target-dock button {
     padding: 12px;
-    font-size: 11px;
+    font-size: var(--type-detail);
     min-height: 44px;
   }
   .shell:has(.mobile-target-dock) main {
@@ -554,7 +559,7 @@
     margin-bottom: 28px;
   }
   .auth-footer {
-    font-size: 11px;
+    font-size: var(--type-detail);
   }
   .auth-card input {
     font-size: 16px;
@@ -576,10 +581,10 @@
     align-items: flex-start;
   }
   .foot > span {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
   .foot .link {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
   .logo-credit {
     font-size: 16px;
@@ -597,10 +602,10 @@
   }
   .entry-mode button {
     min-height: 37px;
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
   .entry-preview {
-    font-size: 11px;
+    font-size: var(--type-detail);
   }
   dialog {
     width: 480px;
@@ -622,50 +627,50 @@
   }
   dialog .actions button {
     min-height: 44px;
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
   .trade-details input {
     font-size: 16px;
   }
   .trade-details summary {
     min-height: 28px;
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
   .trade-details label {
-    font-size: 11px;
+    font-size: var(--type-detail);
   }
   .quantity-actions {
-    font-size: 11px;
+    font-size: var(--type-detail);
   }
   .quantity-actions button {
     min-height: 32px;
     padding: 5px 10px;
-    font-size: 11px;
+    font-size: var(--type-detail);
   }
   .quote-line {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
   .quote-line .link {
     min-height: 30px;
-    font-size: 11px;
+    font-size: var(--type-detail);
   }
   .result-note {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
   .curve-label {
-    font-size: 10px;
+    font-size: var(--type-caption);
   }
   .asset-tax-notice p {
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
   .auth-card h1 {
     font-size: 30px;
   }
   .stock-info b {
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
   .settings-card .sub {
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
 }
 

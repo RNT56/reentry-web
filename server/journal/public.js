@@ -1,6 +1,8 @@
+import { themePicker } from "../../src/shared/theme.js";
 import {
   archiveView,
   archiveURL,
+  journalReturnURL,
   assetReadingLinks,
   relatedReading,
 } from "../../src/features/journal/archive-view.js";
@@ -46,7 +48,9 @@ export function publicDocument({
   archive,
   signedIn = false,
   related = [],
+  returnTo,
 }) {
+  const backTo = journalReturnURL(returnTo);
   const category = archive?.filters?.category;
   const title = article
     ? `${article.title} · Reentry Journal`
@@ -59,8 +63,13 @@ export function publicDocument({
     const formatted = formatArticle(article.body);
     description = formatted.excerpt || description;
     const sections = formatted.sections.map((s) => ({ ...s, label: s.text }));
-    const passageId = (passage) =>
-      articlePassageAnchor(article.body, passage, formatted);
+    const passageAnchors = new Map(
+      article.scenario.branches.map((branch) => [
+        branch.passage,
+        articlePassageAnchor(article.body, branch.passage, formatted),
+      ]),
+    );
+    const passageId = (passage) => passageAnchors.get(passage);
     const minutes = formatted.minutes;
     const privateLink = (b) =>
       esc(
@@ -81,23 +90,47 @@ export function publicDocument({
           )
           .join("") ||
         '<span class="journal-evidence-empty">0 observations</span>'
-      }</details>${preview ? "" : `<a class="journal-private-link" href="${privateLink(b)}">Investigate privately ${icon("arrowRight")}</a>`}</section>`;
+      }</details>${preview ? "" : `<a class="journal-private-link" href="${privateLink(b)}">Create private copy ${icon("arrowRight")}</a>`}</section>`;
     const contents =
       sections.map((s) => `<a href="#${s.id}">${esc(s.label)}</a>`).join("") +
       (article.scenario.branches.length
         ? '<a href="#scenario-map">Scenario map</a>'
         : "") +
       (article.sources.length ? '<a href="#article-sources">Sources</a>' : "");
+    const blockStarts = formatted.blocks.map((block) =>
+      formatted.html.lastIndexOf(
+        "<",
+        formatted.html.indexOf(`id="${block.id}"`),
+      ),
+    );
+    const prose = formatted.blocks
+      .map((block, index) => {
+        const claims = article.scenario.branches
+          .map((item, branchIndex) => ({ item, branchIndex }))
+          .filter(
+            ({ item }) => item.passage && passageId(item.passage) === block.id,
+          );
+        const content = formatted.html.slice(
+          blockStarts[index],
+          blockStarts[index + 1],
+        );
+        if (!claims.length) return content;
+        return (
+          content +
+          `<nav class="passage-conditions" aria-label="Mapped claim provenance"><span class="claim-byline">${esc(article.author)} · ${preview ? "Private draft" : "Edition " + article.revision} · ${date(article.publishedAt)}</span>${claims.map(({ item, branchIndex }) => `<div class="claim-condition"><a href="#scenario-${branchIndex + 1}"><span>Mapped condition</span>${esc(item.title)}</a>${preview ? "" : `<a class="claim-private" href="${privateLink(item)}">Create private copy ${icon("arrowRight")}</a>`}</div>`).join("")}${article.sources.length ? `<details class="claim-sources"><summary>Edition source links · ${article.sources.length}</summary>${article.sources.map((source) => `<a href="${external(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.title)} ${icon("arrowUpRight")}</a>`).join("")}</details>` : ""}</nav>`
+        );
+      })
+      .join("");
     const categoryLinks = article.categories?.length
       ? `<nav aria-label="Article categories" class="journal-story-topics">${article.categories.map((k) => `<a href="${esc(archiveURL({ category: k }))}">${esc(journalTopics[k])}</a>`).join("")}</nav>`
       : "";
 
-    content = `<div class="journal-reading-tools" role="group" aria-label="Reading controls"><a class="journal-back" data-back-to-journal href="/journal">${icon("arrowLeft")} Journal</a><span class="journal-reading-title" data-reading-title aria-hidden="true">${esc(article.title)}</span><div><button type="button" data-reading-focus aria-pressed="false" aria-label="Enable focused reading">Focus</button>${preview ? "" : `<button type="button" data-reading-share aria-label="Share article">Share ${icon("arrow")}</button>`}<button type="button" data-reading-motion aria-pressed="false" title="Reduce reading animations">Reduce motion</button></div></div><article class="journal-story"><header class="journal-story-head"><div class="journal-story-meta">${assetMarks(article)}<span>${!preview && article.author === authorName ? `<a href="/journal/about">${esc(article.author)}</a>` : esc(article.author)}</span><time datetime="${new Date(article.publishedAt).toISOString()}">${date(article.publishedAt)}</time><span>${minutes} min</span></div>${categoryLinks}<h1>${esc(article.title)}</h1>${signedIn && !preview ? assetReadingLinks(article) : ""}<div class="journal-story-rule"><span>${preview ? "Private draft preview" : "Edition " + article.revision}</span><span>${article.scenario.branches.length ? `${article.scenario.branches.length} scenario${article.scenario.branches.length === 1 ? "" : "s"}` : ""}</span></div></header><div class="journal-reading-layout"><nav class="journal-reading-rail" aria-label="Article sections">${contents}</nav>${contents ? `<details class="journal-mobile-contents"><summary>On this page ${icon("chevron")}</summary><nav aria-label="Jump to a section">${contents}</nav></details>` : ""}<div class="journal-prose" data-motion-static id="article-prose" tabindex="-1">${formatted.html}</div></div>${article.scenario.branches.length ? `<section class="journal-map" id="scenario-map"><div class="journal-section-heading"><h2>The scenario map</h2><span>${article.scenario.branches.length.toString().padStart(2, "0")}</span></div><div class="journal-scenarios">${article.scenario.branches.map(branch).join("")}</div></section>` : ""}${article.sources.length ? `<section class="journal-source-list" id="article-sources"><div class="journal-section-heading"><h2>Sources</h2><span>${article.sources.length.toString().padStart(2, "0")}</span></div>${article.sources.map((s, i) => `<a href="${external(s.url)}" target="_blank" rel="noopener noreferrer"><span>${String(i + 1).padStart(2, "0")}</span><b>${esc(s.title)}</b><span>${icon("arrow")}</span></a>`).join("")}</section>` : ""}${preview ? "" : `<nav class="journal-editions" aria-label="Published editions"><span>Editions</span>${article.editions.map((e) => `<a href="/journal/${esc(article.slug)}?v=${e.revision}" ${e.revision === article.revision ? 'aria-current="page"' : ""}>${String(e.revision).padStart(2, "0")}<time>${date(e.published_at)}</time></a>`).join("")}</nav>`}${preview ? "" : relatedReading(related)}<a class="journal-return" href="/journal"><span>More from ${esc(authorName)}</span><b>Back to the journal ${icon("arrow")}</b></a></article>`;
+    content = `<div class="journal-reading-tools" role="group" aria-label="Reading controls"><a class="journal-back" data-back-to-journal href="${esc(backTo)}">${icon("arrowLeft")} Journal</a><span class="journal-reading-title" data-reading-title aria-hidden="true">${esc(article.title)}</span><div><button type="button" data-reading-focus aria-pressed="false" aria-label="Enable focused reading">Focus</button>${preview ? "" : `<button type="button" data-reading-share aria-label="Share article">Share ${icon("arrow")}</button>`}<button type="button" data-reading-motion aria-pressed="false" title="Reduce reading animations">Reduce motion</button></div></div><article class="journal-story"><header class="journal-story-head"><div class="journal-story-meta">${assetMarks(article)}<span>${!preview && article.author === authorName ? `<a href="/journal/about">${esc(article.author)}</a>` : esc(article.author)}</span><time datetime="${new Date(article.publishedAt).toISOString()}">${date(article.publishedAt)}</time><span>${minutes} min</span></div>${categoryLinks}<h1>${esc(article.title)}</h1>${signedIn && !preview ? assetReadingLinks(article) : ""}<div class="journal-story-rule"><span>${preview ? "Private draft preview" : "Edition " + article.revision}</span><span>${article.scenario.branches.length ? `${article.scenario.branches.length} scenario${article.scenario.branches.length === 1 ? "" : "s"}` : ""}</span></div></header><div class="journal-reading-layout"><nav class="journal-reading-rail" aria-label="Article sections">${contents}</nav>${contents ? `<details class="journal-mobile-contents"><summary>On this page ${icon("chevron")}</summary><nav aria-label="Jump to a section">${contents}</nav></details>` : ""}<div class="journal-prose" data-motion-static id="article-prose" tabindex="-1">${prose}</div></div>${article.scenario.branches.length ? `<section class="journal-map" id="scenario-map"><div class="journal-section-heading"><h2>The scenario map</h2><span>${article.scenario.branches.length.toString().padStart(2, "0")}</span></div><div class="journal-scenarios">${article.scenario.branches.map(branch).join("")}</div></section>` : ""}${article.sources.length ? `<section class="journal-source-list" id="article-sources"><div class="journal-section-heading"><h2>Sources</h2><span>${article.sources.length.toString().padStart(2, "0")}</span></div>${article.sources.map((s, i) => `<a href="${external(s.url)}" target="_blank" rel="noopener noreferrer"><span>${String(i + 1).padStart(2, "0")}</span><b>${esc(s.title)}</b><span>${icon("arrow")}</span></a>`).join("")}</section>` : ""}${preview ? "" : `<nav class="journal-editions" aria-label="Published editions"><span>Editions</span>${article.editions.map((e) => `<a href="/journal/${esc(article.slug)}?v=${e.revision}&amp;from=${esc(encodeURIComponent(backTo.replace(/^\/#/, "#")))}" ${e.revision === article.revision ? 'aria-current="page"' : ""}>${String(e.revision).padStart(2, "0")}<time>${date(e.published_at)}</time></a>`).join("")}</nav>`}${preview ? "" : relatedReading(related, { returnTo: backTo === "/journal" ? undefined : backTo.replace(/^\/#/, "#") })}<a class="journal-return" href="${esc(backTo)}"><span>More from ${esc(authorName)}</span><b>Back to the journal ${icon("arrow")}</b></a></article>`;
   } else {
     content = archiveView(
       archive || { articles, authorName, total: articles.length },
       { signedIn },
     );
   }
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark">${preview ? '<meta name="robots" content="noindex,nofollow,noarchive">' : ""}<title>${esc(title)}</title><meta name="description" content="${esc(description)}">${origin && !preview ? journalMetadata({ origin, article, articles, authorName, title, description, filtered, category, page, archived: article?.currentRevision != null && article.currentRevision !== article.revision }) : ""}<link rel="icon" href="/favicon.svg?v=wave"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>${article ? '<link rel="preload" href="/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>' : ""}<link rel="preload" href="/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin><link rel="stylesheet" href="/style.css"><script type="module" src="${article ? "/journal.js" : "/journal-cover.js"}"></script></head><body class="journal-experience${preview ? " journal-preview" : ""}">${article ? '<a class="journal-skip" href="#article-prose">Skip to article</a>' : ""}${article ? '<div class="journal-progress" aria-hidden="true"></div>' : ""}<div class="shell journal-shell"><header class="journal-masthead"><a class="brand" href="/journal">${brandMark()}reentry<span> / ${esc(authorName)}</span></a><a href="/">Workspace ${icon("arrow")}</a></header><main>${content}<footer class="journal-footer"><a href="/journal">${article ? esc(authorName) + " · Reentry" : "Independent conviction."}</a>${preview ? "" : '<a href="/journal/about">About the research</a><a href="/journal/feed.xml">RSS</a>'}<a href="#">${icon("arrowUp")} Top</a></footer></main></div>${article ? '<span class="sr-only" role="status" id="journal-announcement"></span>' : ""}</body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark light">${preview ? '<meta name="robots" content="noindex,nofollow,noarchive">' : ""}<title>${esc(title)}</title><meta name="description" content="${esc(description)}">${origin && !preview ? journalMetadata({ origin, article, articles, authorName, title, description, filtered, category, page, archived: article?.currentRevision != null && article.currentRevision !== article.revision }) : ""}<link rel="icon" href="/favicon.svg?v=wave"><link rel="apple-touch-icon" href="/apple-touch-icon.png"><link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin>${article ? '<link rel="preload" href="/fonts/geist-mono.woff2" as="font" type="font/woff2" crossorigin>' : ""}<link rel="preload" href="/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin><meta name="theme-color" content="#101212"><script src="/theme-init.js"></script><link rel="stylesheet" href="/style.css"><script type="module" src="${article ? "/journal.js" : "/journal-cover.js"}"></script></head><body class="journal-experience${preview ? " journal-preview" : ""}">${article ? '<a class="journal-skip" href="#article-prose">Skip to article</a>' : ""}${article ? '<div class="journal-progress" aria-hidden="true"></div>' : ""}<div class="shell journal-shell"><header class="journal-masthead"><a class="brand" href="/journal">${brandMark()}reentry<span> / ${esc(authorName)}</span></a><div class="journal-masthead-tools">${themePicker()}<a href="/">Workspace ${icon("arrow")}</a></div></header><main>${content}<footer class="journal-footer"><a href="/journal">${article ? esc(authorName) + " · Reentry" : "Independent conviction."}</a>${preview ? "" : '<a href="/journal/about">About the research</a><a href="/journal/feed.xml">RSS</a>'}<a href="#">${icon("arrowUp")} Top</a></footer></main></div>${article ? '<span class="sr-only" role="status" id="journal-announcement"></span>' : ""}</body></html>`;
 }

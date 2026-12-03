@@ -1,4 +1,5 @@
 import { parseRoute, routeParams } from "../../app/router.js";
+import { themePicker } from "../../shared/theme.js";
 import { brandMark } from "../../shared/brand.js";
 import {
   startRegistration,
@@ -31,7 +32,7 @@ export function showAuth(onAuthenticated, registration = true, mode = "login") {
             esc(routeParams(hash).get("symbol")) +
             "."
           : "";
-  app.innerHTML = `<main class="auth-shell"><div class="auth-brand">${mark}reentry</div><section class="auth-card"><h1>${mode === "register" ? "Create account." : mode === "recover" ? "Recover account." : "Sign in"}</h1>${intent ? `<p class="sub">${intent}</p>` : ""}${mode === "login" ? `<button class="secondary passkey-login" id="passkey-login" ${!browserSupportsWebAuthn() ? "disabled" : ""}>${icon("passkey")}<span>Continue with passkey</span></button><div class="auth-or">or use your password</div>` : ""}<form id="auth-form"><div class="field"><label for="username">Username</label><input id="username" name="username" enterkeyhint="next" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9_]{3,32}" minlength="3" maxlength="32" placeholder="Your username" required></div>${mode === "recover" ? '<div class="field"><label for="recovery-key">Recovery key</label><input id="recovery-key" name="recoveryKey" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required></div>' : ""}<div class="field"><label for="password">${mode === "recover" ? "New password" : "Password"}</label><div class="password-field"><input id="password" name="password" type="password" enterkeyhint="go" autocomplete="${mode === "login" ? "current-password" : "new-password"}" minlength="${mode === "login" ? 1 : 12}" maxlength="128" placeholder="${mode === "login" ? "Your password" : "At least 12 characters"}" required><button type="button" id="show-password" aria-label="Show password" aria-pressed="false">${icon("eye")}</button></div></div><p class="error" id="auth-error" role="alert"></p><button class="primary auth-submit" type="submit">${mode === "register" ? "Create account" : mode === "recover" ? "Recover account" : "Sign in"} ${icon("arrow")}</button></form><div class="auth-links">${mode === "login" ? `${registration ? '<button class="link" id="to-register">Create an account</button>' : ""}<button class="link" id="to-recover">Lost access?</button>` : '<button class="link" id="to-login">Back to sign in</button>'}</div></section><p class="auth-footer"><a href="/journal">Read the investment journal ${icon("arrow")}</a></p></main>`;
+  app.innerHTML = `<main class="auth-shell">${themePicker()}<div class="auth-brand">${mark}reentry</div><section class="auth-card"><h1>${mode === "register" ? "Create account." : mode === "recover" ? "Recover account." : "Sign in"}</h1>${intent ? `<p class="sub">${intent}</p>` : ""}${mode === "login" ? `<button class="secondary passkey-login" id="passkey-login" ${!browserSupportsWebAuthn() ? "disabled" : ""}>${icon("passkey")}<span>Continue with passkey</span></button><div class="auth-or">or use your password</div>` : ""}<form id="auth-form"><div class="field"><label for="username">Username</label><input id="username" name="username" enterkeyhint="next" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9_]{3,32}" minlength="3" maxlength="32" placeholder="Your username" required></div>${mode === "recover" ? '<div class="field"><label for="recovery-key">Recovery key</label><input id="recovery-key" name="recoveryKey" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="next" required></div>' : ""}<div class="field"><label for="password">${mode === "recover" ? "New password" : "Password"}</label><div class="password-field"><input id="password" name="password" type="password" enterkeyhint="go" autocomplete="${mode === "login" ? "current-password" : "new-password"}" minlength="${mode === "login" ? 1 : 12}" maxlength="128" placeholder="${mode === "login" ? "Your password" : "At least 12 characters"}" required><button type="button" id="show-password" aria-label="Show password" aria-pressed="false">${icon("eye")}</button></div></div><p class="error" id="auth-error" role="alert"></p><button class="primary auth-submit" type="submit">${mode === "register" ? "Create account" : mode === "recover" ? "Recover account" : "Sign in"} ${icon("arrow")}</button></form><div class="auth-links">${mode === "login" ? `${registration ? '<button class="link" id="to-register">Create an account</button>' : ""}<button class="link" id="to-recover">Lost access?</button>` : '<button class="link" id="to-login">Back to sign in</button>'}</div></section><p class="auth-footer"><a href="/journal">Read the investment journal ${icon("arrow")}</a></p></main>`;
   const $ = (s) => document.querySelector(s);
   const password = $("#password"),
     toggle = $("#show-password");
@@ -119,7 +120,7 @@ function passkeyMessage(e) {
 }
 function showRecovery(key, done) {
   document.querySelector("#app").innerHTML =
-    `<main class="auth-shell"><div class="auth-brand">${mark}reentry</div><section class="auth-card recovery-card"><span class="eyebrow">KEEP THIS SAFE</span><h1>Your way back in.</h1><p class="sub">Recovery key · shown once</p><code class="recovery-key">${esc(key)}</code><button class="secondary" id="download-key">${icon("download")} Download recovery key</button><label class="check-row"><input type="checkbox" id="key-saved"> I’ve saved my recovery key</label><button class="primary auth-submit" id="continue-key" disabled>Continue ${icon("arrow")}</button></section></main>`;
+    `<main class="auth-shell">${themePicker()}<div class="auth-brand">${mark}reentry</div><section class="auth-card recovery-card"><span class="eyebrow">KEEP THIS SAFE</span><h1>Your way back in.</h1><p class="sub">Recovery key · shown once</p><code class="recovery-key">${esc(key)}</code><button class="secondary" id="download-key">${icon("download")} Download recovery key</button><label class="check-row"><input type="checkbox" id="key-saved"> I’ve saved my recovery key</label><button class="primary auth-submit" id="continue-key" disabled>Continue ${icon("arrow")}</button></section></main>`;
   document.querySelector("#download-key").onclick = () =>
     download(
       "reentry-recovery-key.txt",
@@ -138,14 +139,14 @@ export function download(name, content) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export function accountCard(user) {
-  return `<section class="panel settings-card account-card"><div class="account-heading"><span class="account-avatar">${esc(user.username[0].toUpperCase())}</span><div><h2>${esc(user.username)}</h2></div></div><div class="account-actions"><button class="secondary" id="passkeys"><span class="account-action-label">${icon("passkey")} Passkeys</span>${icon("arrow")}</button><button class="secondary" id="change-password"><span class="account-action-label">${icon("lock")} Change password</span>${icon("arrow")}</button><button class="secondary" id="sign-out">Sign out ${icon("logout")}</button><button class="link" id="sign-out-all">Sign out all devices</button></div></section>`;
+  return `<section class="panel settings-card account-card"><div class="account-heading"><span class="account-avatar">${esc(user.username[0].toUpperCase())}</span><div><h2>${esc(user.username)}</h2></div></div><div class="account-actions"><button class="secondary" id="passkeys"><span class="account-action-label">${icon("passkey")} Passkeys</span>${icon("arrow")}</button><button class="secondary" id="change-password"><span class="account-action-label">${icon("lock")} Change password</span>${icon("arrow")}</button><button class="secondary" id="sign-out">Sign out ${icon("logout")}</button><div class="account-session-actions"><button class="link" id="sign-out-all">Sign out all devices</button><p class="account-helper">Ends every signed-in session, including this device.</p></div></div></section>`;
 }
 export function bindAccount({ modal, close, toast, onLogout }) {
   document.querySelector("#sign-out").onclick = () => onLogout(false);
   document.querySelector("#sign-out-all").onclick = () => onLogout(true);
   document.querySelector("#change-password").onclick = () => {
     modal(
-      `<h2 data-tooltip="Saving a new password signs out your other sessions.">Change password</h2><form id="password-form"><div class="field"><label>Current password</label><input name="currentPassword" type="password" autocomplete="current-password" maxlength="128" required></div><div class="field"><label>New password</label><input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></div><p class="error" id="pw-error" role="alert"></p><div class="actions"><button class="primary">Save password</button></div></form>`,
+      `<h2>Change password</h2><p class="account-helper" id="password-effect">Saving a new password signs out your other sessions.</p><form id="password-form"><div class="field"><label for="current-password">Current password</label><input id="current-password" name="currentPassword" type="password" autocomplete="current-password" maxlength="128" required></div><div class="field"><label for="new-password">New password</label><input id="new-password" name="password" aria-describedby="password-effect" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></div><p class="error" id="pw-error" role="alert"></p><div class="actions"><button class="primary">Save password</button></div></form>`,
     );
     document.querySelector("#password-form").onsubmit = async (e) => {
       e.preventDefault();
@@ -177,12 +178,12 @@ export async function openPasskeys({ modal, close, toast }) {
     return;
   }
   modal(
-    `<h2>Your passkeys</h2><div class="passkey-list">${data.passkeys.map((k) => `<div class="row lot-row"><div><b>${esc(k.name)}</b><span class="small">Added ${new Date(k.created_at).toLocaleDateString()}</span></div><button class="link" data-key-remove="${esc(k.id)}">Remove</button></div>`).join("") || '<p class="note">No passkeys</p>'}</div><div class="field"><label>Passkey name</label><input id="passkey-name" maxlength="60" value="My device"></div><div id="passkey-error" class="error" role="alert"></div><div class="actions"><button class="primary" id="add-passkey" ${!browserSupportsWebAuthn() ? "disabled" : ""}>${icon("passkey")} Add passkey ${icon("arrow")}</button></div>`,
+    `<h2>Your passkeys</h2><div class="passkey-list">${data.passkeys.map((k) => `<div class="row lot-row"><div><b>${esc(k.name)}</b><span class="small">Added ${new Date(k.created_at).toLocaleDateString()}</span></div><button class="link" data-key-remove="${esc(k.id)}">Remove</button></div>`).join("") || '<p class="note">No passkeys</p>'}</div><div class="field"><label for="passkey-name">Passkey name</label><input id="passkey-name" maxlength="60" value="My device"></div><div id="passkey-error" class="error" role="alert"></div><div class="actions"><button class="primary" id="add-passkey" ${!browserSupportsWebAuthn() ? "disabled" : ""}>${icon("passkey")} Add passkey ${icon("arrow")}</button></div>`,
   );
   const reverify = (retry) => {
     close();
     modal(
-      `<h2>Verify it’s you</h2><form id="reauth"><label>Password</label><input name="password" type="password" autocomplete="current-password" required><p id="reauth-error" class="error"></p><div class="actions"><button class="primary">Continue</button></div></form>`,
+      `<h2>Verify it’s you</h2><p class="account-helper">Enter your password to manage passkeys.</p><form id="reauth"><label for="verify-password">Password</label><input id="verify-password" name="password" type="password" autocomplete="current-password" required><p id="reauth-error" class="error" role="alert"></p><div class="actions"><button class="primary">Continue</button></div></form>`,
     );
     document.querySelector("#reauth").onsubmit = async (e) => {
       e.preventDefault();
@@ -232,7 +233,7 @@ export async function openPasskeys({ modal, close, toast }) {
         const id = b.dataset.keyRemove;
         close();
         modal(
-          `<h2>Remove this passkey?</h2><p class="error" id="remove-key-error"></p><div class="actions"><button class="secondary" id="keep-key">Keep</button><button class="danger" id="remove-key">Remove</button></div>`,
+          `<h2>Remove this passkey?</h2><p class="account-helper">${esc(data.passkeys.find((key) => key.id === id)?.name || "This passkey")} will stop signing in to this account.</p><p class="error" id="remove-key-error"></p><div class="actions"><button class="secondary" id="keep-key">Keep</button><button class="danger" id="remove-key">Remove</button></div>`,
         );
         document.querySelector("#keep-key").onclick = () => {
           close();

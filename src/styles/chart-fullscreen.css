@@ -10,7 +10,7 @@
   padding: 7px;
   border: 1px solid transparent;
   border-radius: 9px;
-  color: #94ac9b;
+  color: var(--ink-muted, #94ac9b);
   background: transparent;
   cursor: pointer;
   touch-action: manipulation;
@@ -27,13 +27,13 @@
 }
 .chart-fs-button:hover,
 .chart-fs-exit:hover {
-  color: #d9efda;
-  background: #b6d8b80b;
-  border-color: #b6d8b819;
+  color: var(--ink, #d9efda);
+  background: var(--accent-soft, #b6d8b80b);
+  border-color: var(--border, #b6d8b819);
 }
 .chart-fs-button:focus-visible,
 .chart-fs-exit:focus-visible {
-  outline: 1px solid #bceca580;
+  outline: 1px solid var(--border-strong, #bceca580);
   outline-offset: 2px;
 }
 .chart-fs-header[hidden] {
@@ -59,8 +59,8 @@
   border: 0 !important;
   border-radius: 0 !important;
   box-sizing: border-box !important;
-  background: #101713;
-  color: #dce7df;
+  background: var(--panel, #101713);
+  color: var(--ink, #dce7df);
   overflow: auto;
   overscroll-behavior: contain;
   isolation: isolate;
@@ -68,7 +68,7 @@
   animation: none !important;
 }
 .chart-fullscreen::backdrop {
-  background: #101713;
+  background: var(--panel, #101713);
 }
 .chart-fullscreen > .chart-fs-header {
   position: absolute;
@@ -84,18 +84,18 @@
     max(16px, env(safe-area-inset-right, 0px)) 0
     max(20px, env(safe-area-inset-left, 0px));
   box-sizing: border-box;
-  border-bottom: 1px solid #adceb510;
-  background: #101713;
+  border-bottom: 1px solid var(--border, #adceb510);
+  background: var(--panel, #101713);
 }
 .chart-fs-title {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-  font-size: 12px;
+  font-size: var(--type-detail);
   font-weight: 500;
   letter-spacing: 0.015em;
-  color: #acc3b3;
+  color: var(--ink-muted, #acc3b3);
 }
 .chart-fullscreen .chart-fs-button {
   display: none;

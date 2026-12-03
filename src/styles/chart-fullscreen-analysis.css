@@ -25,7 +25,7 @@
   min-height: 0;
   border: 0;
   border-radius: 0;
-  background: #101713;
+  background: var(--panel, #101713);
 }
 .analysis-chart.chart-fullscreen > .ta-heading {
   grid-area: auto;
@@ -60,7 +60,7 @@
 }
 .chart-fullscreen .ta-change {
   min-height: 0;
-  font-size: 9px;
+  font-size: var(--type-caption);
   line-height: 1.2;
   white-space: nowrap;
 }
@@ -74,19 +74,19 @@
   gap: 7px;
   min-height: 36px;
   padding: 7px 10px;
-  color: #9eb6a1;
-  border: 1px solid #adcba01c;
+  color: var(--ink-muted, #9eb6a1);
+  border: 1px solid var(--border, #adcba01c);
   border-radius: 8px;
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .ta-fullscreen-settings .icon {
   width: 15px;
   height: 15px;
 }
 .chart-fullscreen .ta-fullscreen-settings[aria-expanded="true"] {
-  background: #a8d09112;
-  color: #c2ddb8;
-  border-color: #adcba047;
+  background: var(--accent-soft, #a8d09112);
+  color: var(--ink, #c2ddb8);
+  border-color: var(--accent-border, #adcba047);
 }
 .analysis-chart.chart-fullscreen > .ta-ohlc {
   grid-row: 1;
@@ -99,7 +99,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  font-size: 8px;
+  font-size: var(--type-caption);
 }
 .analysis-chart.chart-fullscreen > .ta-plot {
   grid-row: 2;
@@ -120,7 +120,7 @@
   width: 100%;
 }
 .chart-fullscreen .ta-pane.is-compact text {
-  font-size: 8px;
+  font-size: var(--type-caption);
 }
 .analysis-chart.chart-fullscreen > .ta-active-row {
   grid-row: 2;
@@ -143,7 +143,7 @@
   height: 20px;
   padding: 3px 14px;
   border: 0;
-  font-size: 8px;
+  font-size: var(--type-caption);
   line-height: 14px;
 }
 .analysis-chart.chart-fullscreen > .ta-message {
@@ -159,10 +159,10 @@
 }
 .analysis-chart.chart-fullscreen > .ta-message:not(:empty) {
   padding: 7px 10px;
-  border: 1px solid #bba37d25;
+  border: 1px solid var(--border, #bba37d25);
   border-radius: 7px;
-  background: #172018f5;
-  font-size: 10px;
+  background: var(--panel, #172018f5);
+  font-size: var(--type-caption);
 }
 .analysis-chart.chart-fullscreen > .ta-toolbar {
   grid-row: 4;
@@ -174,8 +174,8 @@
   margin: 0 -8px;
   padding: 0 14px max(3px, var(--chart-fs-bottom-inset));
   z-index: 6;
-  border-block: 1px solid #aecaa715;
-  background: #121b15f9;
+  border-block: 1px solid var(--border, #aecaa715);
+  background: var(--panel, #121b15f9);
   overflow: visible;
 }
 .chart-fullscreen .ta-control-bar {
@@ -197,7 +197,7 @@
 }
 .chart-fullscreen .ta-ai-rail button {
   min-height: 30px;
-  font-size: 9px;
+  font-size: var(--type-caption);
 }
 .chart-fullscreen .ta-tool-drawer {
   position: absolute;
@@ -213,9 +213,9 @@
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 15px;
-  border: 1px solid #a6c8a22b;
+  border: 1px solid var(--border, #a6c8a22b);
   border-radius: 12px;
-  background: #162019fa;
+  background: var(--panel, #162019fa);
   box-shadow: 0 16px 55px #0008;
   backdrop-filter: blur(20px);
   overflow-y: auto;
@@ -236,7 +236,7 @@
   justify-content: flex-start;
   padding-inline: 8px;
   gap: 7px;
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .chart-fullscreen .ta-tool-drawer .ta-tools button svg {
   width: 15px;
@@ -246,7 +246,7 @@
   justify-content: space-between;
   gap: 10px;
   padding-top: 9px;
-  border-top: 1px solid #b2d0aa12;
+  border-top: 1px solid var(--border, #b2d0aa12);
 }
 .chart-fullscreen .ta-drawer-options .ta-display {
   margin-left: auto;
@@ -261,7 +261,7 @@
 }
 .chart-fullscreen .ta-indicator-menu label {
   min-height: 36px;
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .ta-fullscreen-panel[hidden] {
   display: none;
@@ -279,9 +279,9 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
-  border: 1px solid #a6c8a22b;
+  border: 1px solid var(--border, #a6c8a22b);
   border-radius: 12px;
-  background: #142019fa;
+  background: var(--panel, #142019fa);
   box-shadow: 0 16px 55px #0008;
   backdrop-filter: blur(20px);
   overflow: hidden;
@@ -293,17 +293,17 @@
   min-height: 43px;
   padding: 3px 11px 3px 16px;
   flex-shrink: 0;
-  border-bottom: 1px solid #b2d0aa12;
+  border-bottom: 1px solid var(--border, #b2d0aa12);
 }
 .ta-fullscreen-panel > header > span {
-  color: #91ad94;
-  font-size: 10px;
+  color: var(--ink-muted, #91ad94);
+  font-size: var(--type-caption);
 }
 .ta-fullscreen-panel > header .icon-button {
   width: 34px;
   height: 34px;
   min-height: 34px;
-  color: #96b49d;
+  color: var(--ink-muted, #96b49d);
 }
 .ta-fullscreen-panel-body {
   min-height: 0;
@@ -322,17 +322,17 @@
 }
 .chart-fullscreen .ta-fullscreen-panel .ta-slots button b {
   max-width: 55px;
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .chart-fullscreen .ta-fullscreen-panel .ta-slots::before {
-  font-size: 9px;
+  font-size: var(--type-caption);
 }
 .chart-fullscreen .ta-fullscreen-panel .ta-save {
   gap: 5px;
 }
 .chart-fullscreen .ta-fullscreen-panel .ta-save > span {
   max-width: 62px;
-  font-size: 9px;
+  font-size: var(--type-caption);
 }
 .chart-fullscreen .ta-fullscreen-panel .ta-analysis-settings {
   display: grid;
@@ -350,7 +350,7 @@
   flex: 1;
   min-width: 0;
   min-height: 34px;
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .chart-fullscreen .ta-fullscreen-panel .aic-heading {
   padding-inline: 14px;
@@ -364,7 +364,7 @@
   flex-basis: 100%;
   padding-left: 26px;
   max-width: 170px;
-  font-size: 9px;
+  font-size: var(--type-caption);
 }
 .chart-fullscreen .ta-fullscreen-panel .aic-branches {
   grid-template-columns: 1fr;
@@ -389,7 +389,7 @@
   .analysis-chart.chart-fullscreen > .ta-ohlc {
     height: 18px;
     padding-inline: 10px;
-    font-size: 7px;
+    font-size: var(--type-caption);
   }
   .analysis-chart.chart-fullscreen > .ta-caption {
     height: 18px;
@@ -400,7 +400,7 @@
     font-size: 21px;
   }
   .chart-fullscreen .ta-change {
-    font-size: 8px;
+    font-size: var(--type-caption);
   }
   .chart-fullscreen .ta-fullscreen-settings {
     width: 36px;
@@ -440,7 +440,7 @@
   }
   .chart-fullscreen .ta-change {
     flex-basis: 100%;
-    font-size: 8px;
+    font-size: var(--type-caption);
   }
   .chart-fullscreen .ta-price {
     font-size: 22px;

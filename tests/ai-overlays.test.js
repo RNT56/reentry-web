@@ -67,7 +67,7 @@ test("AI drawings render at the supplied time/price geometry as read-only overla
   assert.match(html, /d="M50 100L150 80"/);
   assert.match(html, /data-ai-overlay="support" data-ai-scenario="recover"/);
   assert.match(html, /AI · Support/);
-  assert.match(html, /stroke="#86c8df"/);
+  assert.match(html, /stroke="var\(--chart-teal, #86c8df\)"/);
   assert.doesNotMatch(html, /data-drawing|data-anchor|ta-anchor/);
   assert.match(html, /0\.45/);
 });
@@ -100,7 +100,7 @@ test("all model-supplied text and identifiers are escaped; colors cannot be supp
   assert.doesNotMatch(html, /<script|<img|" onclick="bad|onload=/);
   assert.match(html, /&lt;script&gt;/);
   assert.match(html, /x&quot; onclick=&quot;bad/);
-  assert.match(html, /stroke="#86c8df"/);
+  assert.match(html, /stroke="var\(--chart-teal, #86c8df\)"/);
 });
 
 test("geometry extras are fresh values and cannot mutate the original user or AI state", () => {

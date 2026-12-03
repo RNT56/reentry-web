@@ -49,7 +49,7 @@
   width: 100%;
   gap: 16px;
   padding: 15px 4px;
-  border-bottom: 1px solid #ffffff0b;
+  border-bottom: 1px solid var(--border, #ffffff0b);
   text-align: left;
   min-height: 52px;
 }
@@ -74,7 +74,7 @@
   place-items: center;
 }
 .watchlist-row:hover {
-  background: #b9f68b05;
+  background: var(--accent-soft, #b9f68b05);
 }
 .watchlist-manager + .field {
   margin-top: 18px;
@@ -100,7 +100,7 @@
     gap: 0;
   }
   .watchlist-actions .link {
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
   .watchlist-actions .link span {
     display: none;

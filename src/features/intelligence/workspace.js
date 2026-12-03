@@ -181,7 +181,7 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
     return assets
       .map(
         (a) =>
-          `<span class="research-asset-item ${a.symbol === memory.symbol ? "is-selected" : ""}" data-order-symbol="${esc(a.symbol)}">${assets.length > 1 ? reorderHandle("Reorder " + a.symbol) : ""}<button type="button" class="asset-chip ${a.symbol === memory.symbol ? "selected" : ""}" data-research-asset="${esc(a.symbol)}" aria-current="${a.symbol === memory.symbol ? "true" : "false"}" ${removingAssets.has(a.symbol) ? "disabled" : ""}>${monogram(a)}<span>${esc(a.symbol)}</span>${a.automatic ? '<i class="auto-dot"></i>' : ""}</button><button type="button" class="research-asset-remove" data-reorder-ignore data-remove-research="${esc(a.symbol)}" aria-label="Remove ${esc(a.symbol)} from ${memory.watchlistId ? "watchlist" : "research"}" title="Remove from ${memory.watchlistId ? "watchlist" : "research"}" ${removingAssets.has(a.symbol) ? 'disabled aria-busy="true"' : ""}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg></button></span>`,
+          `<span class="research-asset-item ${a.symbol === memory.symbol ? "is-selected" : ""}" data-order-symbol="${esc(a.symbol)}">${assets.length > 1 ? reorderHandle("Reorder " + a.symbol) : ""}<button type="button" class="asset-chip ${a.symbol === memory.symbol ? "selected" : ""}" data-research-asset="${esc(a.symbol)}" aria-current="${a.symbol === memory.symbol ? "true" : "false"}" ${removingAssets.has(a.symbol) ? "disabled" : ""}>${monogram(a)}<span>${esc(a.symbol)}</span>${a.automatic ? '<i class="auto-dot"></i>' : ""}</button><button type="button" class="research-asset-remove" data-reorder-ignore data-remove-research="${esc(a.symbol)}" aria-label="${memory.watchlistId ? "Remove " + esc(a.symbol) + " from this watchlist" : "Hide " + esc(a.symbol) + " from Research and stop its automation"}" title="${memory.watchlistId ? "Remove from this list" : "Hide from Research · automation stops"}" ${removingAssets.has(a.symbol) ? 'disabled aria-busy="true"' : ""}><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6"/></svg></button></span>`,
       )
       .join("");
   }
@@ -195,7 +195,13 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
   }
   const watchlistSignature = () =>
     JSON.stringify([watchlists, memory.watchlistId, !!memory.symbol]);
+  const membershipScope = () =>
+    memory.watchlistId
+      ? "Remove an asset to remove its membership in this list."
+      : "Hide an asset to stop its automatic briefs and source watch. Restore it with Undo, then choose its automation settings.";
   function patchAssetChips(focusSymbol = null) {
+    const scopeNote = root.querySelector(".research-membership-scope");
+    if (scopeNote) scopeNote.textContent = membershipScope();
     const bar = root.querySelector(".watchlist-bar");
     if (bar) {
       const signature = watchlistSignature();
@@ -902,16 +908,25 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
       );
     if (memory.view === "chart")
       return '<div id="research-chart" class="research-chart"></div>';
+    const briefIssue =
+      !info.workerEnabled || !info.vaultAvailable
+        ? "Brief generation is unavailable on this server."
+        : !info.credentials?.some(
+              (credential) => credential.provider === info.preferences.provider,
+            )
+          ? "Connect your provider key to generate a brief."
+          : !info.preferences.enabled
+            ? "Enable AI to generate a brief."
+            : !info.pricesValid
+              ? "Model pricing needs an update before generating a brief."
+              : info.spending.spent + info.spending.held >=
+                  info.preferences.monthlyLimit
+                ? "Your monthly AI budget is fully spent or reserved."
+                : "";
     const monitor = '<section id="source-monitor"></section>';
-    const relevantChange =
-      memory.monitorJobId ||
-      (sourceSnapshot?.latest?.changeCount && !sourceSnapshot.latest.readAt) ||
-      sourceSnapshot?.jobs?.some((j) =>
-        ["queued", "running"].includes(j.status),
-      );
-    return `${relevantChange ? monitor : ""}${resultPanel()}${sourcePanel()}${relevantChange ? "" : monitor}<div data-research-metrics>${metricsPanel()}</div>
-      <details class="brief-settings" ${pending || a.automatic ? "open" : ""}><summary class="disclosure-summary">Research briefs <span>${pending ? esc(pending.status) : a.automatic ? "Scheduled" : "On demand"}</span></summary>
-      <p class="small">${esc(info.preferences.model)} · sources for ${esc(a.symbol)} · run limit ${usd(info.preferences.runLimit)} · available ${usd(Math.max(0, info.preferences.monthlyLimit - info.spending.spent - info.spending.held))}</p><section class="research-actions"><div class="research-controls"><label class="automation-control"><span>Auto brief</span><select id="research-schedule" aria-label="Automatic research frequency"><option value="0" ${!a.automatic ? "selected" : ""}>Off</option>${[
+    return `${monitor}${sourcePanel()}${resultPanel()}<div data-research-metrics>${metricsPanel()}</div>
+      <details class="brief-settings" ${pending || a.automatic ? "open" : ""}><summary class="disclosure-summary">Brief & automatic analysis <span>${pending ? esc(pending.status) : a.automatic ? "Scheduled" : "On demand"}</span></summary>
+      <div class="research-run-scope" aria-label="Brief scope and spending"><span>Scope <b>${esc(a.symbol)} · collected sources</b></span><span>Model <b>${esc(info.preferences.model)}</b></span><span>Maximum per run <b>${usd(info.preferences.runLimit)}</b></span><span>Available this month <b>${usd(Math.max(0, info.preferences.monthlyLimit - info.spending.spent - info.spending.held))}</b></span></div><section class="research-actions"><div class="research-controls"><label class="automation-control"><span>Auto brief</span><select id="research-schedule" aria-label="Automatic research frequency"><option value="0" ${!a.automatic ? "selected" : ""}>Off</option>${[
         [6, "Every 6 hours"],
         [24, "Daily"],
         [168, "Weekly"],
@@ -922,7 +937,7 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
         )
         .join(
           "",
-        )}</select></label><button class="primary" data-run ${pending ? "disabled" : ""}>${icon("sparkles")}${pending ? (pending.status === "running" ? "Researching…" : "Queued…") : "Run research"}</button></div></section>${a.automatic ? `<div class="automation-note small">${info.preferences.enabled ? "Next automatic brief: " + esc(when(a.next_run)) : "Automation paused · enable AI in settings"}</div>` : ""}${pending ? `<div class="job-progress" role="status"><i></i><span>${pending.status === "running" ? "Researching…" : "Queued"}</span>${pending.status === "queued" ? `<button class="link" data-cancel-job="${esc(pending.id)}">Cancel</button>` : ""}</div>` : ""}</details><details class="run-history"><summary>Research history · ${jobs.filter((j) => j.symbol === a.symbol).length}</summary>${jobs
+        )}</select></label>${briefIssue && !pending ? `<button class="secondary" data-brief-settings>AI & spending settings ${icon("arrow")}</button>` : `<button class="primary" data-run ${pending ? "disabled" : ""}>${icon("sparkles")}${pending ? (pending.status === "running" ? "Researching…" : "Queued…") : "Run brief"}</button>`}</div></section>${briefIssue ? `<p class="research-brief-issue" role="status">${esc(briefIssue)}</p>` : ""}${a.automatic ? `<div class="automation-note small">${info.preferences.enabled ? "Next automatic brief: " + esc(when(a.next_run)) : "Automation paused · enable AI in settings"}</div>` : ""}${pending ? `<div class="job-progress" role="status"><i></i><span>${pending.status === "running" ? "Researching…" : "Queued"}</span>${pending.status === "queued" ? `<button class="link" data-cancel-job="${esc(pending.id)}">Cancel</button>` : ""}</div>` : ""}</details><details class="run-history"><summary>Research history · ${jobs.filter((j) => j.symbol === a.symbol).length}</summary>${jobs
         .filter((j) => j.symbol === a.symbol)
         .slice(0, 20)
         .map(
@@ -940,7 +955,7 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
           Number(a.id === memory.focusSetId),
       );
     return visible.length
-      ? `<div class="section-line"><div><span class="eyebrow"></span><h2>Scenarios</h2></div></div>${visible
+      ? `<div class="section-line"><div><h2>Private scenarios</h2></div>${memory.monitorJobId ? '<button class="secondary small-button" data-return-evidence>Return to evidence</button>' : ""}</div>${visible
           .map(
             (s) =>
               `<section class="panel live-scenario ${s.id === memory.focusSetId ? "is-focused" : ""}" data-scenario-set="${esc(s.id)}"><div class="scenario-set-meta"><span class="privacy-chip">${s.provenance?.kind === "published-article" ? "RNT · published edition " + s.provenance.revision : s.provenance?.kind === "public-fork" ? "Private copy of RNT · edition " + s.provenance.revision : s.provenance?.kind === "private-revision" ? "Private · your revision" : s.provenance?.kind === "ai-chart" ? "AI chart · daily closes" : s.provenance?.kind === "ai-research" ? "Private · AI proposal" : "Private · your scenario"}</span><div class="scenario-set-tools">${s.provenance?.kind !== "published-article" ? `<button class="link" data-revise-set="${esc(s.id)}">Revise privately ${icon("arrow")}</button>` : ""}<button class="link" data-check-set="${esc(s.id)}">Refresh price ${icon("refresh")}</button></div></div>${scenarioCards(s, true, { selectedKey: s.id === memory.focusSetId ? memory.aiEventKey : null })}<div class="scenario-foot"><span>Created ${esc(when(s.createdAt))}</span><span>${s.counts.prices} price samples · ${s.counts.events} verified events</span></div>${
@@ -1076,6 +1091,7 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
         : null;
     destroyChildren(!!retainedChart, retainedScenario, !!retainedMonitor);
     const selectedView = choice();
+    root.dataset.researchView = selectedView;
     const asset = active();
     const pickerLabel = asset
       ? esc(asset.name || asset.symbol)
@@ -1086,9 +1102,9 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
       ["scenarios", "Scenarios"],
       ["strategies", "Strategies"],
     ];
-    const markup = `<header class="workspace-heading"><h1>Research</h1></header>
+    const markup = `<header class="workspace-heading research-heading"><h1>Research</h1></header>
       <details class="research-picker" ${asset ? "" : "open"}><summary><span class="research-selected-asset"><span data-picker-mark aria-hidden="true">${asset ? monogram(asset) : ""}</span><span class="research-selected-name"><b data-picker-name>${pickerLabel}</b><small data-picker-symbol>${esc([asset?.symbol, asset?.exchange].filter(Boolean).join(" · "))}</small></span></span><span>Change asset ${icon("chevron")}</span></summary>
-      ${watchlistBar(watchlists, memory.watchlistId, memory.symbol)}<div class="research-asset-bar"><div class="research-assets">${assetChips()}</div><span class="research-order-state"><span data-research-order-state role="status">${esc(orderStatus)}</span><button type="button" data-research-order-retry ${!orderUnsynced ? "hidden" : ""}>Retry</button></span><div class="research-search"><input id="research-search" type="search" autocomplete="off" placeholder="Find an asset" aria-label="Search assets to research"><div id="research-search-results" class="research-search-results" role="list"></div></div></div></details>
+      ${watchlistBar(watchlists, memory.watchlistId, memory.symbol)}<p class="research-membership-scope">${esc(membershipScope())}</p><div class="research-asset-bar"><div class="research-assets">${assetChips()}</div><span class="research-order-state"><span data-research-order-state role="status">${esc(orderStatus)}</span><button type="button" data-research-order-retry ${!orderUnsynced ? "hidden" : ""}>Retry</button></span><div class="research-search"><input id="research-search" type="search" autocomplete="off" placeholder="Find an asset" aria-label="Search assets to research"><div id="research-search-results" class="research-search-results" role="list"></div></div></div></details>
       <nav class="intelligence-tabs section-nav" aria-label="Research views">${views.map(([id, label]) => `<button data-tab="${id}" aria-current="${selectedView === id ? "page" : "false"}">${label}</button>`).join("")}</nav>
       <div id="intelligence-content">${memory.tab === "scenarios" ? scenarios() : memory.tab === "strategies" && asset ? '<div id="strategy-workspace"></div>' : research()}</div>
       <div class="intelligence-footer"><button class="link" data-export-research>Export my research ${icon("download")}</button></div>`;
@@ -1471,7 +1487,7 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
     if (!branch)
       throw Error("This branch is unavailable. Refresh the workspace.");
     modal(
-      `<span class="eyebrow">HUMAN VERIFICATION / ${esc(set.symbol)}</span><h2>${eventKey.endsWith("-invalidated") ? "Invalidate this branch" : "Verify this condition"}</h2><p class="sub">${esc(eventKey.endsWith("-invalidated") ? branch.invalidation : branch.condition)}</p>${suggestion ? `<p class="inline-notice">${esc(suggestion.rationale)}</p>` : ""}<form id="verify-event"><div class="field"><label for="event-title">What confirms it?</label><input id="event-title" name="title" maxlength="300" value="${esc(evidence?.title || "")}" required></div><div class="field"><label for="event-url">Evidence link · HTTPS</label><input id="event-url" name="url" type="url" maxlength="2000" value="${esc(evidence?.url || "")}" required></div><div class="field"><label for="event-when">When did it happen? · your local time</label><input id="event-when" name="occurred" type="datetime-local" required></div><label class="consent-line"><input name="verified" type="checkbox" required> I checked this evidence against the exact condition.</label><button class="primary">Record verified event</button></form>`,
+      `<span class="eyebrow">HUMAN VERIFICATION / ${esc(set.symbol)}</span><h2>${eventKey.endsWith("-invalidated") ? "Invalidate this branch" : "Verify this condition"}</h2><p class="sub">${esc(eventKey.endsWith("-invalidated") ? branch.invalidation : branch.condition)}</p>${suggestion ? `<p class="inline-notice">${esc(suggestion.rationale)}</p>` : ""}<form id="verify-event"><div class="field"><label for="event-title">What confirms it?</label><input id="event-title" name="title" maxlength="300" value="${esc(evidence?.title || "")}" required></div><div class="field"><label for="event-url">Evidence link · HTTPS</label><input id="event-url" name="url" type="url" maxlength="2000" value="${esc(evidence?.url || "")}" required></div><div class="field"><label for="event-when">When did it happen? · your local time</label><input id="event-when" name="occurred" type="datetime-local" required></div><label class="consent-line"><input name="verified" type="checkbox" required> I checked the event occurrence time and this evidence against the exact condition.</label><button class="primary">${eventKey.endsWith("-invalidated") ? "Record invalidation" : "Record verification"}</button></form>`,
     );
     document.querySelector("#verify-event").onsubmit = (e) => {
       e.preventDefault();
@@ -1491,7 +1507,11 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
           close();
           sets = (await request("/api/scenarios")).sets;
           render();
-          toast("Event verified and recorded.");
+          toast(
+            eventKey.endsWith("-invalidated")
+              ? "Invalidation recorded."
+              : "Condition verified and recorded.",
+          );
         },
       );
     };
@@ -1661,6 +1681,15 @@ export function mountIntelligence(root, { model, go, writeContext, ready }) {
           }
         }
       });
+    if (b.hasAttribute("data-brief-settings")) go("#/settings?section=ai");
+    if (b.hasAttribute("data-return-evidence")) {
+      memory.tab = "research";
+      memory.view = "evidence";
+      render();
+      root
+        .querySelector("#source-monitor")
+        ?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
+    }
     if (b.hasAttribute("data-retry-sources")) action(b, refreshSources);
     if (b.hasAttribute("data-collect"))
       action(b, async () => {

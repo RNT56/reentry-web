@@ -53,6 +53,7 @@ test("strategy comparisons use one selected wash, preserve colors and actual tim
   assert.equal([...ink.markup.matchAll(/class="chart-ink-end"/g)].length, 1);
   assert.match(ink.defs, /#b9f68b/);
   assert.match(ink.defs, /#83bdf1/);
+  assert.match(ink.markup, /data-strategy-series="1" stroke-dasharray="8 4"/);
   assert.ok(
     ink.markup.indexOf('data-strategy-series="0"') <
       ink.markup.indexOf('data-strategy-series="1"'),

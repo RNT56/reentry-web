@@ -2,7 +2,11 @@ import { chartTimeLabel } from "./chart-time.js";
 import { renderCandles } from "./candles.js";
 import { restoreChartWindow } from "../../domain/chart-viewport.js";
 import { chartGeometry, chartNumber } from "./analysis-render.js";
-import { renderChartInk, newChartInkId } from "../../shared/chart-ink.js";
+import {
+  renderChartInk,
+  newChartInkId,
+  chartColor,
+} from "../../shared/chart-ink.js";
 import { esc } from "../../shared/format.js";
 import { sampleChartPoints } from "../../domain/chart-sampling.js";
 
@@ -94,6 +98,7 @@ export function renderAssetPlot(
             highlight: s.highlight || s.color || "#dcf1d5",
             endpoint: false,
             className: "asset-series-line",
+            strokeWidth: s.primary ? 2 : 1.4,
           },
         ),
       );
@@ -120,11 +125,26 @@ export function renderAssetPlot(
   const refs = visible
     .map(
       (r, i) =>
-        `<g pointer-events="none"><path d="M${g.L} ${g.y(r.price)}H${g.R}" stroke="${esc(r.color || "#b9f68b")}" stroke-dasharray="5 5" opacity=".65"/><text x="${i % 2 ? g.R - 6 : g.L + 6}" y="${g.y(r.price) - 7}" text-anchor="${i % 2 ? "end" : "start"}" class="asset-reference-label" fill="${esc(r.color || "#b9f68b")}">${esc(r.label)} ${chartNumber(r.price)}</text></g>`,
+        `<g pointer-events="none"><path d="M${g.L} ${g.y(r.price)}H${g.R}" stroke="${esc(chartColor(r.color, "#b9f68b"))}" stroke-dasharray="5 5" opacity=".65"/><text x="${i % 2 ? g.R - 6 : g.L + 6}" y="${g.y(r.price) - 7}" text-anchor="${i % 2 ? "end" : "start"}" class="asset-reference-label" fill="${esc(chartColor(r.color, "#b9f68b"))}">${esc(r.label)} ${chartNumber(r.price)}</text></g>`,
     )
+    .join("");
+  const seriesMarkup = inks
+    .map((ink, i) => {
+      const pattern = series[i].dasharray;
+      const dasharray =
+        typeof pattern === "string" &&
+        pattern.length <= 40 &&
+        /^\d{1,2}(?:\.\d)?(?: \d{1,2}(?:\.\d)?){1,7}$/.test(pattern) &&
+        pattern.split(" ").some(Number)
+          ? pattern
+          : series[i].dashed
+            ? "5 4"
+            : "";
+      return `<g opacity="${series[i].primary ? 1 : 0.75}"${dasharray ? ` stroke-dasharray="${dasharray}"` : ""}>${ink.bodyMarkup}</g>`;
+    })
     .join("");
   return {
     geometry,
-    html: `<svg class="ta-canvas asset-canvas" viewBox="0 0 ${g.W} ${g.H}" aria-hidden="true"><defs>${inks.map((i) => i.defs).join("")}<clipPath id="${id}-clip"><rect x="${g.L}" y="${g.T}" width="${g.R - g.L}" height="${g.B - g.T}"/></clipPath></defs>${grid}<g clip-path="url(#${id}-clip)">${candles?.count ? candles.html : inks.map((ink, i) => `<g opacity="${series[i].primary ? 1 : 0.65}"${series[i].dashed ? ' stroke-dasharray="5 4"' : ""}>${ink.bodyMarkup}</g>`).join("")}${refs}${extra?.(g) || ""}<g class="asset-crosshair" opacity="0" pointer-events="none"><path class="asset-cross-v" stroke="#9eb3a070" stroke-dasharray="3 4"/><path class="asset-cross-h" stroke="#9eb3a040" stroke-dasharray="3 4"/><circle class="asset-cross-dot" r="3" fill="#dcf1d5"/></g></g>${dates}<rect class="ta-axis-hit" data-ta-axis="price" x="${g.R}" y="${g.T}" width="${g.W - g.R}" height="${g.B - g.T}"><title>Drag to scale price · Double-click to reset</title></rect><rect class="ta-axis-hit" data-ta-axis="time" x="${g.L}" y="${g.B}" width="${g.R - g.L}" height="${g.H - g.B}"><title>Drag to scale ${xLabel ? "horizontal axis" : "time"} · Double-click to reset</title></rect></svg>`,
+    html: `<svg class="ta-canvas asset-canvas" viewBox="0 0 ${g.W} ${g.H}" aria-hidden="true"><defs>${inks.map((i) => i.defs).join("")}<clipPath id="${id}-clip"><rect x="${g.L}" y="${g.T}" width="${g.R - g.L}" height="${g.B - g.T}"/></clipPath></defs>${grid}<g clip-path="url(#${id}-clip)">${candles?.count ? candles.html : seriesMarkup}${refs}${extra?.(g) || ""}<g class="asset-crosshair" opacity="0" pointer-events="none"><path class="asset-cross-v" stroke="var(--chart-grid, #9eb3a070)" stroke-dasharray="3 4"/><path class="asset-cross-h" stroke="var(--chart-grid, #9eb3a040)" stroke-dasharray="3 4"/><circle class="asset-cross-dot" r="3" fill="var(--chart-positive, #dcf1d5)"/></g></g>${dates}<rect class="ta-axis-hit" data-ta-axis="price" x="${g.R}" y="${g.T}" width="${g.W - g.R}" height="${g.B - g.T}"><title>Drag to scale price · Double-click to reset</title></rect><rect class="ta-axis-hit" data-ta-axis="time" x="${g.L}" y="${g.B}" width="${g.R - g.L}" height="${g.H - g.B}"><title>Drag to scale ${xLabel ? "horizontal axis" : "time"} · Double-click to reset</title></rect></svg>`,
   };
 }

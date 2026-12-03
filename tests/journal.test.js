@@ -91,3 +91,57 @@ test("the publication premise uses the opening prose and ends on a word boundary
   assert.ok(excerpt.endsWith("…"));
   assert.ok(long.startsWith(excerpt.slice(0, -1) + " "));
 });
+
+test("filtered archives retain their query through a server-rendered edition and back link", () => {
+  const filters = {
+    q: "execution",
+    symbol: "INTC",
+    category: "semiconductors",
+    sort: "oldest",
+    page: 2,
+  };
+  const archive = publicDocument({
+    authorName: "RNT",
+    archive: {
+      articles: [article],
+      authorName: "RNT",
+      total: 1,
+      filters,
+      pages: 2,
+    },
+  });
+  const link = archive
+    .match(/class="journal-entry-row[^>]+href="([^"]+)"/)[1]
+    .replaceAll("&amp;", "&");
+  const destination = new URL(link, "https://example.com");
+  const returnTo = destination.searchParams.get("from");
+  assert.match(returnTo, /q=execution/);
+  assert.match(returnTo, /sort=oldest/);
+  assert.match(returnTo, /page=2/);
+  const reader = publicDocument({ article, authorName: "RNT", returnTo });
+  assert.match(
+    reader,
+    /data-back-to-journal href="\/journal\?q=execution&amp;symbol=INTC&amp;category=semiconductors&amp;sort=oldest&amp;page=2"/,
+  );
+  const unsafe = publicDocument({
+    article,
+    authorName: "RNT",
+    returnTo: "https://attacker.example",
+  });
+  assert.match(unsafe, /data-back-to-journal href="\/journal"/);
+});
+
+test("mapped claim provenance and independent private-copy links render beside the public passage", () => {
+  const html = publicDocument({ article, authorName: "RNT" });
+  const prose = html.slice(
+    html.indexOf('id="article-prose"'),
+    html.indexOf('<section class="journal-map"'),
+  );
+  assert.match(prose, /Mapped claim provenance/);
+  assert.match(prose, /RNT · Edition 1 · 14 Nov 2026/);
+  assert.match(prose, /href="#scenario-1"/);
+  assert.match(prose, /Create private copy/);
+  assert.match(prose, /Edition source links · 1/);
+  assert.doesNotMatch(prose, /href="javascript:/);
+  assert.match(prose, /&lt;script&gt;source&lt;\/script&gt;/);
+});

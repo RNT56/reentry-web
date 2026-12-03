@@ -1,8 +1,9 @@
+import { chartColor } from "../../shared/chart-ink.js";
 import { esc } from "../../shared/format.js";
 import { fibonacciLevels } from "../../domain/technical-analysis.js";
 import { chartNumber } from "./analysis-render.js";
 
-const color = "#86c8df";
+const color = chartColor("#86c8df");
 const positive = (n) => Number.isFinite(n) && n > 0 && n <= 1e12;
 const anchor = (a) =>
   a && Number.isFinite(a.time) && a.time >= 0 && positive(a.price);
@@ -75,7 +76,7 @@ export function renderAIOverlays(layer, g) {
     selected = safeText(layer.selectedKey, 100),
     scenario = selectedScenario(layer),
     occupied = [],
-    stroke = `stroke="${color}" stroke-width="1.5" stroke-dasharray="5 5" fill="none" vector-effect="non-scaling-stroke"`;
+    stroke = `stroke="${color}" stroke-width="1.5" stroke-dasharray="2 4" stroke-linecap="round" fill="none" vector-effect="non-scaling-stroke"`;
   const compactLabel = (text) => {
     const max = Math.max(12, Math.min(36, Math.floor((g.R - g.L - 20) / 6)));
     return text.length > max ? text.slice(0, max - 1) + "…" : text;

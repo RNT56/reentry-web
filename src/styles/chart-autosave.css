@@ -5,8 +5,8 @@
   gap: 6px;
   min-height: 36px;
   min-width: 76px;
-  color: #80988a;
-  font-size: 10px;
+  color: var(--ink-muted, #80988a);
+  font-size: var(--type-caption);
   font-weight: 500;
   white-space: nowrap;
   padding-inline: 4px;
@@ -33,15 +33,15 @@
     [data-phase="retrying"]
   )
   .ta-sync-mark {
-  border-color: #86b99a25;
-  border-top-color: #a4ccaf;
+  border-color: var(--border, #86b99a25);
+  border-top-color: var(--border-strong, #a4ccaf);
   animation: chart-save-spin 0.9s linear infinite;
 }
 .ta-sync:not([data-phase="saved"]) .ta-sync-mark svg {
   visibility: hidden;
 }
 .ta-sync:is([data-phase="error"], [data-phase="conflict"]) {
-  color: #d5b97a;
+  color: var(--warning-ink, #d5b97a);
 }
 .ta-sync .ta-sync-retry {
   border: 0;
@@ -69,10 +69,10 @@
   margin-block: 4px 24px;
 }
 .ta-conflict-fields span {
-  color: #d5b97a;
-  border-bottom: 1px solid #d5b97a40;
+  color: var(--warning-ink, #d5b97a);
+  border-bottom: 1px solid var(--border, #d5b97a40);
   padding-block: 6px;
-  font-size: 12px;
+  font-size: var(--type-detail);
 }
 @media (any-pointer: coarse) {
   .ta-sync {

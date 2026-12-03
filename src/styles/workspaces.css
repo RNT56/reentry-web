@@ -1,8 +1,8 @@
 /* The same reading edge, page title and navigation rhythm across workspaces. */
 .workspace-main {
   --workspace-title: clamp(32px, 3.35vw, 48px);
-  --quiet-ink: #adbbb2;
-  --rule: #334038;
+  --quiet-ink: var(--ink-muted, #adbbb2);
+  --rule: var(--border-strong, #334038);
   --chapter-space: clamp(18px, 2.3vw, 32px);
 }
 .workspace-main:focus {
@@ -46,7 +46,7 @@
   gap: 12px;
 }
 .workspace-tools .link {
-  font-size: 13px;
+  font-size: var(--type-body-sm);
   min-height: 40px;
   display: inline-flex;
   align-items: center;
@@ -65,8 +65,8 @@
   justify-content: center;
   gap: 7px;
   padding: 9px 15px;
-  color: #a8b4ac;
-  font: 500 13px/1.25 var(--font-ui);
+  color: var(--ink-muted, #a8b4ac);
+  font: 500 var(--type-body-sm)/1.25 var(--font-ui);
   min-height: 38px;
   border-radius: 7px;
   transition:
@@ -74,11 +74,11 @@
     background-color 150ms ease;
 }
 .app-header .nav a:hover {
-  color: #eef4f0;
-  background: #ffffff08;
+  color: var(--ink, #eef4f0);
+  background: var(--hover-surface, #ffffff08);
 }
 .app-header .nav a.active {
-  color: #d3f2c2;
+  color: var(--accent-ink, #d3f2c2);
 }
 .app-header .nav {
   isolation: isolate;
@@ -89,8 +89,12 @@
   z-index: -1;
   pointer-events: none;
   border-radius: inherit;
-  background: linear-gradient(145deg, #b9f68b16, #a1d7a209);
-  box-shadow: inset 0 0 0 1px #b9f68b24;
+  background: linear-gradient(
+    145deg,
+    var(--accent-soft, #b9f68b16),
+    var(--accent-soft, #a1d7a209)
+  );
+  box-shadow: inset 0 0 0 1px var(--accent-border, #b9f68b24);
   transform-origin: left center;
 }
 .app-header .nav a .icon {
@@ -98,7 +102,7 @@
   height: 16px;
 }
 .app-header .account-username {
-  font-size: 12px;
+  font-size: var(--type-detail);
   gap: 7px;
 }
 .app-header .account-username[aria-current] {
@@ -125,21 +129,21 @@
   border-bottom: 2px solid transparent;
   border-radius: 0;
   color: var(--quiet-ink);
-  font: 500 13px/1.25 var(--font-ui);
+  font: 500 var(--type-body-sm)/1.25 var(--font-ui);
   white-space: nowrap;
   transition:
     color 150ms,
     border-color 150ms;
 }
 .section-nav > [aria-current="page"] {
-  border-bottom-color: #b2dc98;
-  color: #d6efc7;
+  border-bottom-color: var(--accent-ink, #b2dc98);
+  color: var(--accent-ink, #d6efc7);
 }
 .section-nav > :is(a, button):hover {
-  color: #eaf1e9;
+  color: var(--ink, #eaf1e9);
 }
 .section-nav a > span {
-  font-size: 10px;
+  font-size: var(--type-caption);
   color: var(--quiet-ink);
   font-weight: 400;
 }
@@ -201,19 +205,19 @@
 }
 .asset-price-line small,
 .asset-observation {
-  color: #acb9ab;
-  font: 450 11px/1.4 var(--font-numbers);
+  color: var(--ink-muted, #acb9ab);
+  font: 450 var(--type-detail)/1.4 var(--font-numbers);
 }
 .asset-observation [data-direction="up"] {
-  color: #a9ceae;
+  color: var(--chart-positive, #a9ceae);
 }
 .asset-observation [data-direction="down"] {
-  color: #dfaa9d;
+  color: var(--danger-ink, #dfaa9d);
 }
 .asset-observation [data-asset-date]:not(:empty)::before {
   content: "·";
   margin-right: 9px;
-  color: #788576;
+  color: var(--ink-subtle, #788576);
 }
 .portfolio-total [data-portfolio-status],
 .overview-secondary .small {
@@ -240,7 +244,7 @@
   display: block;
 }
 .position-readout span {
-  font-size: 12px;
+  font-size: var(--type-detail);
   color: var(--quiet-ink);
 }
 .position-readout b {
@@ -249,7 +253,7 @@
   letter-spacing: -0.045em;
 }
 .position-quote-source {
-  font-size: 11px;
+  font-size: var(--type-detail);
   color: var(--quiet-ink);
   padding: 0 clamp(16px, 2vw, 26px);
   margin: 4px 0 14px;
@@ -261,9 +265,9 @@
   color: var(--quiet-ink);
 }
 .sale-quote {
-  font-size: 12px;
-  color: #c5d9b7;
-  border-left: 2px solid #839e73;
+  font-size: var(--type-detail);
+  color: var(--accent-ink, #c5d9b7);
+  border-left: 2px solid var(--accent-ink, #839e73);
   padding-left: 10px;
 }
 .welcome h2 {
@@ -306,8 +310,8 @@
   height: 7px;
   flex: 0 0 7px;
   margin-inline: 4px;
-  border-right: 1.4px solid #abc0aa;
-  border-bottom: 1.4px solid #abc0aa;
+  border-right: 1.4px solid var(--accent-ink, #abc0aa);
+  border-bottom: 1.4px solid var(--accent-ink, #abc0aa);
   transform: rotate(-45deg);
 }
 details[open] > .disclosure-summary::after {
@@ -350,7 +354,7 @@ details.owner-section > summary {
 .research-selected-asset .stock-icon {
   width: 34px;
   height: 34px;
-  font-size: 12px;
+  font-size: var(--type-detail);
 }
 .research-picker summary b {
   font-size: clamp(16px, 1.5vw, 21px);
@@ -360,7 +364,7 @@ details.owner-section > summary {
 .research-picker summary small,
 .research-picker summary > span:last-child,
 .brief-settings summary span {
-  font-size: 12px;
+  font-size: var(--type-detail);
   color: var(--quiet-ink);
 }
 .research-picker summary .icon {
@@ -407,8 +411,8 @@ details.owner-section > summary {
   --tone: var(--quiet-ink);
 }
 .scenario-node .branch-condition {
-  font-size: 14px;
-  color: #d6e0d7;
+  font-size: var(--type-body-sm);
+  color: var(--ink, #d6e0d7);
   line-height: 1.6;
   margin: 8px 0 18px;
 }
@@ -422,22 +426,22 @@ details.owner-section > summary {
 }
 .scenario-node .node-footer {
   margin: 6px 0 14px;
-  font-size: 11px;
+  font-size: var(--type-detail);
 }
 :is(.scenario-node, .journal-scenario)[data-state="watching"] {
-  --tone: #9cbab9;
+  --tone: var(--chart-teal, #9cbab9);
 }
 :is(.scenario-node, .journal-scenario)[data-state="triggered"] {
-  --tone: #d9c28b;
+  --tone: var(--warning-ink, #d9c28b);
 }
 :is(.scenario-node, .journal-scenario)[data-state="observed"] {
-  --tone: #b3dca0;
+  --tone: var(--chart-positive, #b3dca0);
 }
 :is(.scenario-node, .journal-scenario)[data-state="invalidated"] {
-  --tone: #e1a89b;
+  --tone: var(--danger-ink, #e1a89b);
 }
 :is(.scenario-node, .journal-scenario)[data-state="review"] {
-  --tone: #d1b080;
+  --tone: var(--warning-ink, #d1b080);
 }
 .scenario-node .node-status,
 .journal-scenario-top [class^="state-"] {
@@ -503,8 +507,8 @@ details.owner-section > summary {
   margin-block: 12px;
 }
 .edition-citations a {
-  color: #c4dfb8;
-  font-size: 13px;
+  color: var(--accent-ink, #c4dfb8);
+  font-size: var(--type-body-sm);
   line-height: 1.6;
 }
 .edition-citations .small {
@@ -517,7 +521,7 @@ details.owner-section > summary {
   margin: 10px 0 0;
   line-height: 1.5;
   color: var(--quiet-ink);
-  font-size: 12px;
+  font-size: var(--type-detail);
 }
 .macro-stage:not(.chart-fullscreen) .macro-chart svg {
   height: clamp(180px, 18vw, 260px);
@@ -526,17 +530,17 @@ details.owner-section > summary {
   pointer-events: none;
 }
 .macro-observation-guide line {
-  stroke: #b8cbaa99;
+  stroke: var(--chart-positive, #b8cbaa99);
   stroke-dasharray: 3 4;
 }
 .macro-observation-dot {
-  fill: #daefc5;
-  stroke: #1b291e;
+  fill: var(--chart-positive, #daefc5);
+  stroke: var(--canvas, #1b291e);
   stroke-width: 1.5;
 }
 .macro-observation-halo {
-  fill: #b6d69d22;
-  stroke: #c8e7b277;
+  fill: var(--accent-soft, #b6d69d22);
+  stroke: var(--accent-ink, #c8e7b277);
 }
 .macro-chart .observation-slider {
   appearance: none;
@@ -553,11 +557,11 @@ details.owner-section > summary {
 }
 .observation-slider::-webkit-slider-runnable-track {
   height: 2px;
-  background: #425246;
+  background: var(--border-strong, #425246);
 }
 .observation-slider::-moz-range-track {
   height: 2px;
-  background: #425246;
+  background: var(--border-strong, #425246);
 }
 .observation-slider::-webkit-slider-thumb {
   appearance: none;
@@ -565,17 +569,17 @@ details.owner-section > summary {
   margin-top: -5px;
   width: 12px;
   height: 12px;
-  border: 2px solid #afc99f;
+  border: 2px solid var(--accent-ink, #afc99f);
   border-radius: 50%;
-  background: #253226;
+  background: var(--panel-raised, #253226);
 }
 .observation-slider::-moz-range-thumb {
   box-sizing: border-box;
   width: 12px;
   height: 12px;
-  border: 2px solid #afc99f;
+  border: 2px solid var(--accent-ink, #afc99f);
   border-radius: 50%;
-  background: #253226;
+  background: var(--panel-raised, #253226);
 }
 .macro-chart:has(.observation-slider) .macro-y-axis {
   bottom: 66px;
@@ -639,17 +643,17 @@ details.owner-section > summary {
   gap: 6px;
   align-items: center;
   margin: 3px 0 12px;
-  font-size: 13px;
+  font-size: var(--type-body-sm);
 }
 .disclosure-row:has(.disclosure-detail:not([hidden])) {
-  background: #adcfad09;
-  box-shadow: inset 2px 0 #a4c591;
+  background: var(--accent-soft, #adcfad09);
+  box-shadow: inset 2px 0 var(--accent-ink, #a4c591);
 }
 .disclosure-row .disclosure-detail {
   scroll-margin-top: calc(var(--app-header-height) + 12px);
 }
 .edition-list {
-  --edition-rule: #a4b99d32;
+  --edition-rule: var(--border, #a4b99d32);
   border-top: 1px solid var(--edition-rule);
 }
 .edition-list .journal-public-card {
@@ -657,7 +661,7 @@ details.owner-section > summary {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 14px;
   align-items: start;
-  color: #e6eddf;
+  color: var(--ink, #e6eddf);
   background: transparent;
   border: 0;
   border-bottom: 1px solid var(--edition-rule);
@@ -687,7 +691,12 @@ details.owner-section > summary {
 @supports (background-clip: text) {
   .edition-lead h2 {
     width: fit-content;
-    background: linear-gradient(110deg, #f2f1e7 12%, #c8dabb 68%, #b2d89a);
+    background: linear-gradient(
+      110deg,
+      var(--ink, #f2f1e7) 12%,
+      var(--ink, #c8dabb) 68%,
+      var(--accent-ink, #b2d89a)
+    );
     background-clip: text;
     color: transparent;
   }
@@ -705,14 +714,14 @@ details.owner-section > summary {
 .edition-list .journal-entry-meta {
   gap: 8px 16px;
   flex-wrap: wrap;
-  color: #acbaaa;
-  font: 450 11px/1.4 var(--font-ui);
+  color: var(--ink-muted, #acbaaa);
+  font: 450 var(--type-detail)/1.4 var(--font-ui);
 }
 .edition-list .journal-entry-meta time {
   font-size: inherit;
 }
 .edition-list .journal-entry-meta > :last-child {
-  color: #c4d9b6;
+  color: var(--accent-ink, #c4d9b6);
 }
 .edition-list p,
 .edition-review p {
@@ -721,7 +730,7 @@ details.owner-section > summary {
 }
 .edition-list .journal-entry-copy p {
   margin: 0;
-  color: #aab8a8;
+  color: var(--ink-muted, #aab8a8);
 }
 .edition-list .edition-lead p {
   font-size: clamp(15px, 1.45vw, 21px);
@@ -733,7 +742,7 @@ details.owner-section > summary {
   flex-wrap: wrap;
   gap: 10px 18px;
   margin-top: 20px;
-  color: #cbdbc3;
+  color: var(--accent-ink, #cbdbc3);
 }
 .edition-assets .journal-asset img {
   width: 20px;
@@ -742,7 +751,7 @@ details.owner-section > summary {
 .edition-list .journal-entry-arrow {
   display: grid;
   place-items: center;
-  color: #c4dfa9;
+  color: var(--accent-ink, #c4dfa9);
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -753,7 +762,7 @@ details.owner-section > summary {
   height: 15px;
 }
 .journal-index-empty {
-  color: #aab8a8;
+  color: var(--ink-muted, #aab8a8);
   padding-block: 24px;
 }
 .edition-review {
@@ -762,8 +771,8 @@ details.owner-section > summary {
 }
 .edition-review blockquote {
   margin: 20px 0 26px;
-  color: #d7e3d9;
-  border-left: 2px solid #9fbc8b;
+  color: var(--ink, #d7e3d9);
+  border-left: 2px solid var(--accent-ink, #9fbc8b);
   padding: 6px 17px;
   font-size: 18px;
   line-height: 1.55;
@@ -794,31 +803,31 @@ details.owner-section > summary {
   content: "";
   width: 13px;
   height: 10px;
-  border-left: 1px solid #9fbb895e;
-  border-bottom: 1px solid #9fbb89a6;
+  border-left: 1px solid var(--accent-ink, #9fbb895e);
+  border-bottom: 1px solid var(--accent-ink, #9fbb89a6);
 }
 .journal-prose .passage-conditions a {
   display: inline-flex;
   align-items: baseline;
   gap: 8px;
-  font: 500 13px/1.5 var(--font-ui);
-  color: #c5dea8;
+  font: 500 var(--type-body-sm)/1.5 var(--font-ui);
+  color: var(--accent-ink, #c5dea8);
 }
 .passage-conditions a span {
   font-weight: 400;
-  color: #9daa9a;
+  color: var(--ink-muted, #9daa9a);
 }
 .journal-private-link {
   display: inline-flex;
   align-items: center;
   gap: 8px;
   min-height: 42px;
-  color: #c5dea8;
-  font-size: 13px;
+  color: var(--accent-ink, #c5dea8);
+  font-size: var(--type-body-sm);
 }
 .journal-scenario:target,
 .journal-prose > :target {
-  outline: 1px solid #93ab7f77;
+  outline: 1px solid var(--accent-ink, #93ab7f77);
   outline-offset: 5px;
 }
 .journal-scenario,
@@ -839,7 +848,7 @@ details.owner-section > summary {
   margin: 0 0 16px;
 }
 .studio-list > summary {
-  font-size: 14px;
+  font-size: var(--type-body-sm);
   font-weight: 550;
 }
 .studio-list > summary span {
@@ -866,7 +875,7 @@ details.owner-section > summary {
 .owner-diagnostics > summary,
 .owner-section > summary,
 .studio-listings > summary {
-  font-size: 14px;
+  font-size: var(--type-body-sm);
   font-weight: 550;
 }
 .owner-health {
@@ -903,7 +912,7 @@ details.owner-section > summary {
     gap: 3px;
     min-height: 46px;
     padding: 5px 1px;
-    font-size: 11px;
+    font-size: var(--type-detail);
     line-height: 1.2;
   }
   .app-header .nav a .icon {
@@ -947,7 +956,7 @@ details.owner-section > summary {
   }
   .workspace-tools .link,
   .workspace-heading .small-button {
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
   .studio-layout .studio-list {
     grid-template-columns: none;
@@ -969,7 +978,7 @@ details.owner-section > summary {
     gap: 8px;
   }
   .position-readout span {
-    font-size: 11px;
+    font-size: var(--type-detail);
   }
   .position-readout b {
     font-size: 15px;
@@ -1110,7 +1119,7 @@ details.owner-section > summary {
     white-space: nowrap;
   }
   .workspace-main .section-nav > :is(button, a) {
-    font-size: 12px;
+    font-size: var(--type-detail);
   }
   .position-readout b {
     overflow-wrap: anywhere;
@@ -1153,7 +1162,7 @@ details.owner-section > summary {
   resize: vertical;
   font: 500 clamp(23px, 3vw, 40px) / 1.15 var(--font-display);
   letter-spacing: -0.045em;
-  color: #e7ebe7;
+  color: var(--ink, #e7ebe7);
   border: 1px solid transparent;
   border-radius: 4px;
   padding: 4px;
@@ -1163,7 +1172,7 @@ details.owner-section > summary {
   border-color: var(--rule);
 }
 #author-studio .edition-actions > summary {
-  font-size: 12px;
+  font-size: var(--type-detail);
   min-height: 32px;
   display: flex;
   align-items: center;
@@ -1179,7 +1188,7 @@ details.owner-section > summary {
 }
 #author-studio .studio-editor .privacy-chip,
 #author-studio #draft-status {
-  font-size: 11px;
+  font-size: var(--type-detail);
 }
 [data-earlier][hidden],
 .workspace-main .link[hidden] {

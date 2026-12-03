@@ -47,3 +47,12 @@
 @import "./styles/workspaces.css";
 
 @import "./styles/journal-library.css";
+@import "./styles/themes.css";
+@import "./styles/theme-switcher.css";
+@import "./styles/interface.css";
+@import "./styles/research-ux.css";
+@import "./styles/editorial-overhaul.css";
+@import "./styles/capitol-workflow.css";
+@import "./styles/portfolio-workflow.css";
+@import "./styles/account.css";
+@import "./styles/chart-workspace-ui.css";

@@ -3,7 +3,7 @@ import { esc } from "../../shared/format.js";
 import { modal, close, icon, toast } from "../../shared/ui.js";
 
 export function watchlistBar(lists, selected, symbol) {
-  return `<div class="watchlist-bar"><label class="watchlist-switch"><span class="eyebrow">Watchlist</span><select data-watchlist-select aria-label="Research watchlist"><option value="all" ${!selected ? "selected" : ""}>All assets</option>${lists.map((l) => `<option value="${esc(l.id)}" ${l.id === selected ? "selected" : ""}>${esc(l.name)} · ${l.symbols.length}</option>`).join("")}</select></label><div class="watchlist-actions">${symbol ? `<button class="link" data-watchlist-assign title="Add ${esc(symbol)} to a watchlist">${icon("bookmark")}<span>Add to list</span></button>` : ""}<button class="icon-button" data-watchlist-manage title="Manage watchlists" aria-label="Manage watchlists">${icon("sliders")}</button><button class="icon-button" data-watchlist-create title="New watchlist" aria-label="New watchlist">${icon("plus")}</button></div></div>`;
+  return `<div class="watchlist-bar"><label class="watchlist-switch"><span class="eyebrow">Watchlist</span><select data-watchlist-select aria-label="Research watchlist"><option value="all" ${!selected ? "selected" : ""}>All assets</option>${lists.map((l) => `<option value="${esc(l.id)}" ${l.id === selected ? "selected" : ""}>${esc(l.name)} · ${l.symbols.length}</option>`).join("")}</select></label><div class="watchlist-actions">${symbol ? `<button class="link" data-watchlist-assign title="Add ${esc(symbol)} to a watchlist">${icon("bookmark")}<span>Add to list</span></button>` : ""}<button class="link" data-watchlist-manage title="Manage watchlists" aria-label="Manage watchlists">${icon("sliders")}<span>Manage</span></button><button class="link" data-watchlist-create title="New watchlist" aria-label="New watchlist">${icon("plus")}<span>New list</span></button></div></div>`;
 }
 
 export async function editWatchlists({
@@ -16,7 +16,7 @@ export async function editWatchlists({
   function draw(editId = null) {
     const item = state.lists.find((l) => l.id === editId);
     modal(
-      `<h2>${item ? "Edit watchlist" : "Watchlists"}</h2><div class="watchlist-manager">${!editId ? state.lists.map((l) => `<button class="watchlist-row" data-edit-list="${esc(l.id)}"><span>${esc(l.name)}</span><small>${l.symbols.length} assets</small>${icon("arrow")}</button>`).join("") : ""}</div><form id="watchlist-form"><div class="field"><label for="watchlist-name">${item ? "Name" : "New watchlist"}</label><input id="watchlist-name" name="name" value="${esc(item?.name || "")}" placeholder="Semiconductors" required maxlength="40" autocomplete="off"></div><div class="actions">${item ? '<button type="button" class="link" data-delete-list>Delete list</button>' : ""}<button class="primary">${item ? "Update" : "Create list"}</button></div><p class="form-error" role="alert" hidden></p></form>`,
+      `<h2>${item ? "Edit watchlist" : "Watchlists"}</h2><p class="small">Lists group your Research assets. Deleting a list removes its memberships.</p><div class="watchlist-manager">${!editId ? state.lists.map((l) => `<button class="watchlist-row" data-edit-list="${esc(l.id)}"><span>${esc(l.name)}</span><small>${l.symbols.length} assets</small>${icon("arrow")}</button>`).join("") : ""}</div><form id="watchlist-form"><div class="field"><label for="watchlist-name">${item ? "Name" : "New watchlist"}</label><input id="watchlist-name" name="name" value="${esc(item?.name || "")}" placeholder="Semiconductors" required maxlength="40" autocomplete="off"></div><div class="actions">${item ? '<button type="button" class="link" data-delete-list>Delete list</button>' : ""}<button class="primary">${item ? "Update" : "Create list"}</button></div><p class="form-error" role="alert" hidden></p></form>`,
     );
     const dialog = document.querySelector("#modal");
     dialog
@@ -101,7 +101,7 @@ export async function chooseWatchlists(
       },
     });
   modal(
-    `<h2>${esc(asset.symbol)} <span class="muted">/ Watchlists</span></h2><div class="watchlist-manager">${state.lists.map((l) => `<button class="watchlist-row" data-list-id="${esc(l.id)}" aria-pressed="${l.symbols.includes(asset.symbol)}"><span>${esc(l.name)}</span><small>${l.symbols.length}</small><span class="watchlist-check">${icon(l.symbols.includes(asset.symbol) ? "check" : "plus")}</span></button>`).join("")}</div>`,
+    `<h2>${esc(asset.symbol)} <span class="muted">/ Watchlists</span></h2><p class="small">Select the lists that should contain ${esc(asset.symbol)}. A checked list includes this asset.</p><div class="watchlist-manager">${state.lists.map((l) => `<button class="watchlist-row" data-list-id="${esc(l.id)}" aria-pressed="${l.symbols.includes(asset.symbol)}"><span>${esc(l.name)}</span><small>${l.symbols.length}</small><span class="watchlist-check">${icon(l.symbols.includes(asset.symbol) ? "check" : "plus")}</span></button>`).join("")}</div>`,
   );
   const dialog = document.querySelector("#modal");
   dialog.querySelectorAll("[data-list-id]").forEach(

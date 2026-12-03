@@ -1,3 +1,4 @@
+import { mountChartHelp } from "./chart-help.js";
 import { chartWorkspaceSync } from "./chart-sync.js";
 import { chartStateVersion as versionOf } from "./chart-autosave.js";
 import { mergeChartStates } from "../../domain/chart-merge.js";
@@ -15,7 +16,6 @@ import {
   fullHistoryViewport,
 } from "./history-data.js";
 import { mountHistoryBrowser } from "./history-browser.js";
-import { historyRanges } from "../../domain/market-history.js";
 import {
   MAX_CHART_DRAWINGS,
   validateChartWorkspaceState,
@@ -25,6 +25,7 @@ import { technicalIndicators } from "../../domain/technical-analysis.js";
 import { aiOverlayDrawings, renderAIOverlays } from "./ai-overlays.js";
 import {
   chartControlsMarkup,
+  chartSyncMarkup,
   chartControlIcon,
   drawingListMarkup,
 } from "./analysis-controls.js";
@@ -176,22 +177,39 @@ export function mountAnalysisChart(
   const drawerId = "ta-tools-" + crypto.randomUUID();
   const fullscreenPanelId = "ta-workspace-" + crypto.randomUUID();
   root.classList.add("analysis-chart");
-  root.innerHTML = `<div class="ta-heading"><div class="ta-readout"><div class="ta-price" data-number>—</div><div class="ta-change" data-number>—</div></div><div class="ta-heading-actions"><button type="button" class="ta-fullscreen-settings" data-ta-fullscreen-settings aria-label="Chart workspace settings" aria-controls="${fullscreenPanelId}" aria-expanded="false">${icon("sliders")}<span>Workspace</span></button></div></div><div class="ta-ohlc" aria-label="Selected candle values"><span data-ta-time>—</span><span data-ta-ohlc></span></div><div class="ta-plot" tabindex="0" role="slider" aria-label="${esc(asset.symbol)} chart. Drag in any direction to pan; scroll or pinch to zoom. Drag either axis to scale; double-click it to reset. Arrow keys inspect, Shift with arrows pans, plus and minus zoom time, Alt with up and down scales price, zero fits both axes; Delete removes a selected drawing." aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" aria-busy="true"><div class="ta-loading" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div></div><div class="ta-active-row" hidden><span data-ta-guide></span><div data-ta-selected></div></div><div class="ta-caption"><span data-ta-source>Market history</span><span data-ta-count>0 / ${MAX_CHART_DRAWINGS} drawings</span></div><div class="ta-message" role="status"></div><div class="ta-workspaces"><div class="ta-slots" role="group" aria-label="Your saved analyses">${[1, 2, 3].map((n) => `<button type="button" data-ta-slot="${n}" aria-label="Analysis slot ${n}" aria-pressed="${n === slot}"><span>0${n}</span><b>Analysis ${n}</b></button>`).join("")}</div><div class="ta-save"><button class="icon-button" data-ta-manage aria-label="Manage saved analysis">${icon("sliders")}</button></div></div><div class="ta-analysis-settings"><input class="ta-name" value="${esc(state.name)}" maxlength="40" aria-label="Analysis name"><div class="ta-ranges" role="group" aria-label="Chart time range">${Object.entries(
-    historyRanges,
-  )
-    .map(
-      ([id, r]) =>
-        `<button type="button" data-ta-range="${id}" aria-pressed="${state.range === id}">${r.label}</button>`,
-    )
-    .join("")}</div></div>${chartControlsMarkup(state, drawerId)}`;
+  root.innerHTML = `
+    <div class="ta-heading"><div class="ta-readout"><span class="ta-subject">${esc(asset.symbol)} · Observed price</span><div class="ta-price" data-number>—</div><div class="ta-change" data-number>—</div></div><div class="ta-heading-actions"><button type="button" class="ta-fullscreen-settings" data-ta-fullscreen-settings aria-label="AI analysis settings" aria-controls="${fullscreenPanelId}" aria-expanded="false">${icon("sliders")}<span>AI analysis</span></button></div></div>
+    <div class="ta-workspaces"><div class="ta-analysis-identity"><input class="ta-name" value="${esc(state.name)}" maxlength="40" aria-label="Analysis name" title="Rename this saved analysis"><div class="ta-slots" role="group" aria-label="Your saved analyses">${[1, 2, 3].map((n) => `<button type="button" data-ta-slot="${n}" aria-label="Analysis slot ${n}" aria-pressed="${n === slot}"><span>0${n}</span><b>Analysis ${n}</b></button>`).join("")}</div></div><div class="ta-save">${chartSyncMarkup}<button class="icon-button" data-ta-manage aria-label="Manage saved analysis">${icon("sliders")}</button></div></div>
+    ${chartControlsMarkup(state, drawerId)}
+    <div class="ta-sync-notice" role="status" hidden><span data-ta-sync-message></span><button type="button" data-ta-sync-action>Review</button></div>
+    <div class="ta-ohlc" aria-label="Selected candle values"><span data-ta-time>—</span><span data-ta-ohlc></span></div>
+    <div class="ta-plot" tabindex="0" role="slider" aria-label="${esc(asset.symbol)} chart. Arrow keys inspect, Shift and arrows pan, plus and minus zoom, zero fits both axes. Open Help for all chart controls." aria-valuemin="0" aria-valuemax="1" aria-valuenow="0" aria-busy="true"><div class="ta-loading" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div></div>
+    <div class="ta-active-row" hidden><span data-ta-guide></span><div data-ta-selected></div></div>
+    <div class="ta-caption"><div class="chart-layer-key" aria-label="Chart layers"><span><i></i>Observed price</span><span data-ta-manual-key hidden><i class="is-manual"></i>Your drawings</span><span data-ta-ai-key hidden><i class="is-ai"></i>AI levels</span></div><span data-ta-source>Market history</span><button type="button" data-ta-open-drawings data-ta-count>0 / ${MAX_CHART_DRAWINGS} drawings</button></div>
+    <div class="ta-message" role="status"></div>`;
   const plot = root.querySelector(".ta-plot");
+  const chartHelp = mountChartHelp(root, plot, {
+    onOpen: () => {
+      toolsOpen = false;
+      if (fullscreenSettings) setFullscreenSettings(false);
+      updateChrome();
+    },
+    onTouchChange: () => {
+      gestures.finish();
+      finishDrag();
+      tool = "inspect";
+      pendingAnchor = null;
+      if (data) draw();
+    },
+  });
+  document.addEventListener("keydown", onChartKeydown, true);
   const fullscreenPanel = document.createElement("section");
   fullscreenPanel.className = "ta-fullscreen-panel";
   fullscreenPanel.id = fullscreenPanelId;
   fullscreenPanel.hidden = true;
   fullscreenPanel.setAttribute("role", "region");
-  fullscreenPanel.setAttribute("aria-label", "Chart workspace settings");
-  fullscreenPanel.innerHTML = `<header><span>Workspace</span><button type="button" class="icon-button" data-ta-fullscreen-settings-close aria-label="Close chart workspace settings">${icon("close")}</button></header><div class="ta-fullscreen-panel-body"></div>`;
+  fullscreenPanel.setAttribute("aria-label", "AI analysis settings");
+  fullscreenPanel.innerHTML = `<header><span>AI analysis</span><button type="button" class="icon-button" data-ta-fullscreen-settings-close aria-label="Close AI analysis settings">${icon("close")}</button></header><div class="ta-fullscreen-panel-body"></div>`;
   root.append(fullscreenPanel);
   function setFullscreenSettings(open) {
     fullscreenSettings = !!(open && fullscreen?.isActive());
@@ -211,7 +229,7 @@ export function mountAnalysisChart(
     if (active && !fullscreenPlacements.length) {
       const body = fullscreenPanel.querySelector(".ta-fullscreen-panel-body");
       for (const node of root.querySelectorAll(
-        ":scope > .ta-workspaces,:scope > .ta-analysis-settings,:scope > .ai-analysis,:scope > .ai-analysis-detail",
+        ":scope > .ai-analysis,:scope > .ai-analysis-detail",
       )) {
         const marker = document.createComment(
           "Chart workspace control position",
@@ -281,6 +299,10 @@ export function mountAnalysisChart(
         n === slot
           ? state.name || "Analysis " + n
           : saved.state?.name || "New analysis";
+      b.setAttribute(
+        "aria-label",
+        `Analysis slot ${n}, ${b.querySelector("b").textContent}`,
+      );
       b.classList.toggle("has-save", !!saved.state);
       b.disabled = locked;
     });
@@ -312,6 +334,9 @@ export function mountAnalysisChart(
     root.querySelector("[data-ta-redo]").disabled = locked || !redo.length;
     root.querySelector("[data-ta-count]").textContent =
       state.drawings.length + " / " + MAX_CHART_DRAWINGS + " drawings";
+    root.querySelector("[data-ta-manual-key]").hidden = !state.drawings.length;
+    root.querySelector("[data-ta-ai-key]").hidden =
+      !aiLayer?.visible || aiLayer.currency !== data?.currency;
     const selectedDrawing = state.drawings.find((d) => d.id === selected);
     const selection = root.querySelector("[data-ta-selected]");
     const selectionHTML = selectedDrawing
@@ -343,17 +368,22 @@ export function mountAnalysisChart(
         ? {
             id:
               document.activeElement.dataset.taSelectDrawing ||
+              document.activeElement.dataset.taEditDrawing ||
               document.activeElement.dataset.taDeleteDrawing,
-            deleting: document.activeElement.hasAttribute(
+            action: document.activeElement.hasAttribute(
               "data-ta-delete-drawing",
-            ),
+            )
+              ? "delete"
+              : document.activeElement.hasAttribute("data-ta-edit-drawing")
+                ? "edit"
+                : "select",
           }
         : null;
       drawingList.innerHTML = listHTML;
       if (focused?.id)
         drawingList
           .querySelector(
-            `[data-ta-${focused.deleting ? "delete" : "select"}-drawing="${CSS.escape(focused.id)}"]`,
+            `[data-ta-${focused.action}-drawing="${CSS.escape(focused.id)}"]`,
           )
           ?.focus({ preventScroll: true });
     }
@@ -408,6 +438,14 @@ export function mountAnalysisChart(
       "aria-label",
       phase === "conflict" ? "Resolve chart conflict" : "Retry chart autosave",
     );
+    const notice = root.querySelector(".ta-sync-notice");
+    notice.hidden = !["error", "conflict", "retrying"].includes(phase);
+    root.querySelector("[data-ta-sync-message]").textContent =
+      phase === "conflict"
+        ? "This analysis changed elsewhere. Review both versions before continuing."
+        : "Changes are kept on this device while account sync reconnects.";
+    root.querySelector("[data-ta-sync-action]").textContent =
+      phase === "conflict" ? "Review versions" : "Retry sync";
     const context = chartContext(),
       nextContext = JSON.stringify(context);
     if (contextVersion !== nextContext) {
@@ -433,6 +471,7 @@ export function mountAnalysisChart(
   }
   const gestures = mountChartGestures(plot, {
     getView: view,
+    touchEnabled: chartHelp.touchEnabled,
     enabled: () => editable() && !!geometry && tool === "inspect" && !drag,
     axesEnabled: () => editable() && !!geometry && !drag && !pendingAnchor,
     onResetAxis: (axis) => resetAxes(axis),
@@ -481,7 +520,7 @@ export function mountAnalysisChart(
   });
   fullscreen = mountChartFullscreen(root, {
     label: () => asset.symbol,
-    buttonHost: root.querySelector(".ta-heading-actions"),
+    buttonHost: root.querySelector(".ta-toolbar-expand"),
     native: true,
     beforeOpen: () => {
       gestures.finish();
@@ -491,6 +530,7 @@ export function mountAnalysisChart(
       gestures.finish();
       finishDrag();
       toolsOpen = false;
+      chartHelp.close();
       placeFullscreenSettings(active);
       updateChrome();
       cancelAnimationFrame(resizeFrame);
@@ -519,12 +559,10 @@ export function mountAnalysisChart(
       displayed,
       indicators,
       width,
-      fullscreen?.isActive() ? plot.clientHeight : undefined,
+      plot.clientHeight,
     );
-    if (fullscreen?.isActive()) {
-      plot.style.setProperty("--ta-fs-main-height", geometry.H + "px");
-      plot.style.setProperty("--ta-fs-pane-height", geometry.paneHeight + "px");
-    }
+    plot.style.setProperty("--ta-fs-main-height", geometry.H + "px");
+    plot.style.setProperty("--ta-fs-pane-height", geometry.paneHeight + "px");
     const result = renderAnalysisPlot(
       data,
       state,
@@ -798,7 +836,7 @@ export function mountAnalysisChart(
       ),
       displayedTimes = d.anchors.map((a) => localDate(a.time));
     modal(
-      `<h2>${toolLabels[d.type]}</h2><form id="ta-drawing-form"><div class="field"><label>Label</label><input name="text" maxlength="120" value="${esc(d.text || "")}" ${d.type === "note" ? "required" : ""}></div>${d.anchors.map((a, i) => `<div class="form-row"><div class="field"><label>${two ? (i ? "End" : "Start") : "Anchor"} date</label><input type="datetime-local" name="time${i}" value="${displayedTimes[i]}" min="${localDate(0)}" max="${localDate(4102444800)}" required></div><div class="field"><label>Price · ${state.currency}</label><input name="price${i}" type="number" inputmode="decimal" min="0.0000000001" max="1000000000000" step="any" value="${displayedPrices[i]}" required></div></div>`).join("")}<div class="field"><label>Color</label><select name="color">${[
+      `<h2>${toolLabels[d.type]}</h2><form id="ta-drawing-form"><div class="field"><label for="ta-drawing-label">Label</label><input id="ta-drawing-label" name="text" maxlength="120" value="${esc(d.text || "")}" ${d.type === "note" ? "required" : ""}></div>${d.anchors.map((a, i) => `<div class="form-row"><div class="field"><label for="ta-drawing-time-${i}">${two ? (i ? "End" : "Start") : "Anchor"} date</label><input id="ta-drawing-time-${i}" type="datetime-local" name="time${i}" value="${displayedTimes[i]}" min="${localDate(0)}" max="${localDate(4102444800)}" required></div><div class="field"><label for="ta-drawing-price-${i}">Price · ${state.currency}</label><input id="ta-drawing-price-${i}" name="price${i}" type="number" inputmode="decimal" min="0.0000000001" max="1000000000000" step="any" value="${displayedPrices[i]}" required></div></div>`).join("")}<div class="field"><label for="ta-drawing-color">Color</label><select id="ta-drawing-color" name="color">${[
         ["#a4dec0", "Mint"],
         ["#d5b97a", "Gold"],
         ["#8ab9d9", "Blue"],
@@ -901,7 +939,13 @@ export function mountAnalysisChart(
     };
   }
   plot.onpointerdown = (e) => {
-    if (!editable() || !geometry || e.button !== 0) return;
+    if (
+      !editable() ||
+      !geometry ||
+      e.button !== 0 ||
+      !chartHelp.allowsPointer(e)
+    )
+      return;
     const aiTarget = e.target.closest("[data-ai-scenario]");
     if (tool === "inspect" && aiTarget) {
       e.preventDefault();
@@ -948,7 +992,13 @@ export function mountAnalysisChart(
     }
   };
   plot.onpointermove = (e) => {
-    if (!editable() || !geometry || gestures.isActive()) return;
+    if (
+      !editable() ||
+      !geometry ||
+      gestures.isActive() ||
+      !chartHelp.allowsPointer(e)
+    )
+      return;
     const p = locate(e);
     if (
       !p ||
@@ -1046,15 +1096,7 @@ export function mountAnalysisChart(
         price: data.points[hoverIndex].price,
       });
     } else if (e.key === "Escape") {
-      gestures.cancel();
-      if (drag) {
-        state = drag.before;
-        drag = null;
-      }
-      pendingAnchor = null;
-      tool = "inspect";
-      selected = null;
-      draw();
+      cancelDrawing();
     } else if ((e.key === "Delete" || e.key === "Backspace") && selected) {
       e.preventDefault();
       removeDrawing(selected);
@@ -1109,16 +1151,57 @@ export function mountAnalysisChart(
       draw();
     }
   };
-  root.onkeydown = (e) => {
-    if (e.key !== "Escape" || !toolsOpen || plot.contains(e.target)) return;
-    e.preventDefault();
-    toolsOpen = false;
-    root.querySelectorAll(".ta-tool-drawer details[open]").forEach((detail) => {
-      detail.open = false;
-    });
-    updateChrome();
-    root.querySelector("[data-ta-tools-toggle]").focus({ preventScroll: true });
-  };
+  function onChartKeydown(e) {
+    if (
+      e.key !== "Escape" ||
+      document.querySelector("dialog[open]") ||
+      (!root.contains(e.target) && !fullscreen?.isActive())
+    )
+      return;
+    if (fullscreenSettings) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setFullscreenSettings(false);
+      root
+        .querySelector("[data-ta-fullscreen-settings]")
+        .focus({ preventScroll: true });
+      return;
+    }
+    if (toolsOpen) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      toolsOpen = false;
+      root
+        .querySelectorAll(".ta-tool-drawer details[open]")
+        .forEach((detail) => {
+          detail.open = false;
+        });
+      updateChrome();
+      root
+        .querySelector("[data-ta-tools-toggle]")
+        .focus({ preventScroll: true });
+      return;
+    }
+    if (
+      fullscreen?.isActive() &&
+      (tool !== "inspect" || pendingAnchor || drag || gestureActive)
+    ) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      cancelDrawing();
+    }
+  }
+  function cancelDrawing() {
+    gestures.cancel();
+    if (drag) {
+      state = drag.before;
+      drag = null;
+    }
+    pendingAnchor = null;
+    tool = "inspect";
+    selected = null;
+    draw();
+  }
   function resetAxes(axis = "both") {
     if (!geometry || !editable()) return;
     const price = axis !== "time" && state.priceRange;
@@ -1266,6 +1349,7 @@ export function mountAnalysisChart(
     if (!b || !root.contains(b)) return;
     gestures.finish();
     if (b.hasAttribute("data-ta-fullscreen-settings")) {
+      chartHelp.close();
       setFullscreenSettings(!fullscreenSettings);
       return;
     }
@@ -1276,7 +1360,22 @@ export function mountAnalysisChart(
         .focus({ preventScroll: true });
       return;
     }
+    if (b.hasAttribute("data-ta-open-drawings")) {
+      toolsOpen = true;
+      root.querySelector(".ta-drawing-library").open = true;
+      updateChrome();
+      root
+        .querySelector(".ta-drawing-library summary")
+        .focus({ preventScroll: true });
+      return;
+    }
+    if (b.hasAttribute("data-ta-sync-action")) {
+      if (sync.get(slot).phase === "conflict") manage();
+      else await sync.retry(slot);
+      return;
+    }
     if (b.hasAttribute("data-ta-tools-toggle")) {
+      chartHelp.close();
       if (fullscreenSettings) setFullscreenSettings(false);
       toolsOpen = !toolsOpen;
       if (!toolsOpen && tool !== "inspect") {
@@ -1317,12 +1416,18 @@ export function mountAnalysisChart(
     }
     if (!data || !editable()) return;
     if (b.dataset.taTool) {
+      chartHelp.enableTouch();
       tool = b.dataset.taTool;
       toolsOpen = false;
       pendingAnchor = null;
       selected = null;
       draw();
       revealPlot();
+      return;
+    }
+    if (b.hasAttribute("data-ta-edit-drawing")) {
+      selected = b.dataset.taEditDrawing;
+      preciseEditor(state.drawings.find((d) => d.id === selected));
       return;
     }
     if (b.hasAttribute("data-ta-select-drawing")) {
@@ -1412,6 +1517,12 @@ export function mountAnalysisChart(
       await changeCurrency();
       return;
     }
+    if (
+      !b.hasAttribute("data-ta-range") &&
+      !b.hasAttribute("data-ta-type") &&
+      !b.hasAttribute("data-ta-scale")
+    )
+      return;
     const previous = clone(state),
       previousUndo = [...undo],
       previousRedo = [...redo];
@@ -1534,6 +1645,8 @@ export function mountAnalysisChart(
     isDirty: () => dirty,
     canLeave: () => true,
     destroy() {
+      chartHelp.destroy();
+      document.removeEventListener("keydown", onChartKeydown, true);
       historyBrowser?.destroy();
       fullscreen?.destroy();
       gestures.finish();

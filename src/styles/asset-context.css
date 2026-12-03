@@ -10,13 +10,13 @@
   margin-bottom: 16px;
 }
 .asset-context-heading h2 {
-  font-size: 14px;
+  font-size: var(--type-body-sm);
   font-weight: 550;
   margin: 0;
   letter-spacing: -0.3px;
 }
 .asset-context-heading > span {
-  font: 11px var(--font-numbers);
+  font: var(--type-detail) var(--font-numbers);
   color: var(--muted);
 }
 .asset-context-grid {
@@ -38,23 +38,23 @@
   align-items: center;
   gap: 8px;
   min-height: 24px;
-  color: #e8ebe9;
+  color: var(--ink, #e8ebe9);
   text-decoration: none;
 }
 .asset-context-link h3 {
-  font-size: 12px;
+  font-size: var(--type-detail);
   font-weight: 550;
   margin: 0;
 }
 .asset-context-link > span {
-  color: #829b89;
-  font: 10px var(--font-numbers);
+  color: var(--ink-muted, #829b89);
+  font: var(--type-caption) var(--font-numbers);
 }
 .asset-context-link > svg {
   width: 14px;
   height: 14px;
   margin-left: auto;
-  color: #91b79a;
+  color: var(--accent-ink, #91b79a);
   transition: transform 0.16s;
 }
 .asset-context-link:hover > svg {
@@ -62,8 +62,8 @@
 }
 .asset-context-scope {
   display: block;
-  color: #7d9485;
-  font-size: 10px;
+  color: var(--ink-muted, #7d9485);
+  font-size: var(--type-caption);
   margin: 2px 0 12px;
 }
 .asset-context-preview {
@@ -76,7 +76,7 @@
 .asset-context-entry {
   display: block;
   min-width: 0;
-  color: #c5d4c9;
+  color: var(--ink, #c5d4c9);
   text-decoration: none;
 }
 .asset-context-entry > span {
@@ -84,13 +84,13 @@
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  font-size: 12px;
+  font-size: var(--type-detail);
   line-height: 18px;
 }
 .asset-context-entry small {
   display: block;
-  font-size: 10px;
-  color: #82978a;
+  font-size: var(--type-caption);
+  color: var(--ink-muted, #82978a);
   line-height: 18px;
   white-space: nowrap;
   overflow: hidden;
@@ -105,8 +105,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  color: #93a699;
-  font-size: 11px;
+  color: var(--ink-muted, #93a699);
+  font-size: var(--type-detail);
   line-height: 20px;
   text-decoration: none;
   text-align: left;
@@ -122,7 +122,7 @@
   display: block;
   height: 14px;
   width: 80%;
-  background: #aec7b509;
+  background: var(--inset, #aec7b509);
   border-radius: 3px;
   margin-top: 5px;
 }
@@ -130,8 +130,8 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 3px;
-  color: #90a596;
-  font-size: 10px;
+  color: var(--ink-muted, #90a596);
+  font-size: var(--type-caption);
   text-decoration: none;
   padding: 0;
   line-height: 16px;
@@ -146,11 +146,11 @@
   text-align: right;
 }
 .asset-context-flow b {
-  font: 13px var(--font-numbers);
-  color: #bbd9b9;
+  font: var(--type-body-sm) var(--font-numbers);
+  color: var(--chart-positive, #bbd9b9);
 }
 .asset-context-flow span:last-of-type b {
-  color: #d6aaa0;
+  color: var(--chart-negative, #d6aaa0);
 }
 .asset-context-flow i {
   grid-column: 1/-1;
@@ -158,8 +158,8 @@
   border-radius: 2px;
   background: linear-gradient(
     to right,
-    #90bd95 var(--buy-share),
-    #b5877d var(--buy-share)
+    var(--chart-positive, #90bd95) var(--buy-share),
+    var(--chart-negative, #b5877d) var(--buy-share)
   );
 }
 @container (max-width: 650px) {
@@ -190,7 +190,7 @@
     -webkit-line-clamp: 1;
   }
   .asset-context-entry > span {
-    font-size: 11px;
+    font-size: var(--type-detail);
   }
   .asset-context-empty {
     align-items: flex-start;
@@ -214,7 +214,7 @@
 }
 .context-dock-label {
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--type-detail);
   margin-right: auto;
   padding-inline: 8px;
   white-space: nowrap;
@@ -227,7 +227,7 @@
   min-height: 44px;
   padding: 0 14px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--type-detail);
   border-radius: 8px;
   text-decoration: none;
   transition:
@@ -242,7 +242,7 @@
 }
 .asset-context-dock a:hover,
 .asset-context-dock a:focus-visible {
-  color: #e8ebe9;
+  color: var(--ink, #e8ebe9);
   background: var(--surface);
 }
 .asset-context-dock a:hover svg {
@@ -260,7 +260,7 @@
     flex: 1;
     padding: 0 5px;
     gap: 5px;
-    font-size: 11px;
+    font-size: var(--type-detail);
   }
 }
 @media (prefers-reduced-motion: reduce) {

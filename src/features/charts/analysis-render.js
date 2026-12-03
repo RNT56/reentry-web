@@ -1,7 +1,11 @@
 import { chartTimeLabel } from "./chart-time.js";
 import { sampleChartPoints } from "../../domain/chart-sampling.js";
 import { validCandle, renderCandles } from "./candles.js";
-import { renderChartInk, newChartInkId } from "../../shared/chart-ink.js";
+import {
+  renderChartInk,
+  newChartInkId,
+  chartColor,
+} from "../../shared/chart-ink.js";
 import {
   fibonacciLevels,
   measureRange,
@@ -212,12 +216,12 @@ export function renderDrawings(drawings, g, selected, preview = false) {
         ay = g.y(a.price),
         bx = b ? g.timeX(b.time) : ax,
         by = b ? g.y(b.price) : ay,
-        color = d.color || "#a4dec0",
+        color = chartColor(d.color, "#a4dec0"),
         id = esc(d.id),
         hit = `data-drawing="${id}"`,
         hitPath = (path) =>
           `<path d="${path}" class="ta-hit" ${hit} vector-effect="non-scaling-stroke"/>`,
-        stroke = `stroke="${color}" stroke-width="${d.id === selected && !preview ? "2.2" : "1.6"}" fill="none" vector-effect="non-scaling-stroke"`,
+        stroke = `class="ta-manual-line" stroke="${color}" stroke-width="${d.id === selected && !preview ? "2.2" : "1.6"}" fill="none" vector-effect="non-scaling-stroke"`,
         selectedClass = d.id === selected ? " is-selected" : "";
       let content = "";
       if (d.type === "trend")
@@ -237,14 +241,14 @@ export function renderDrawings(drawings, g, selected, preview = false) {
         content = `<rect x="${Math.min(ax, bx)}" y="${Math.min(ay, by)}" width="${Math.max(2, Math.abs(bx - ax))}" height="${Math.max(2, Math.abs(by - ay))}" fill="${color}" fill-opacity=".07" stroke="${color}" stroke-dasharray="4 4" vector-effect="non-scaling-stroke" ${hit}/><text x="${Math.max(g.L + 4, Math.min((ax + bx) / 2, g.R - 70))}" y="${Math.max(g.T + 16, Math.min(ay, by) - 10)}" fill="${color}" ${hit}>${m.percent >= 0 ? "+" : ""}${m.percent.toFixed(2)}% · ${m.bars} bars</text>`;
       }
       if (d.type === "note")
-        content = `<circle cx="${ax}" cy="${ay}" r="4" fill="${color}"/><text x="${Math.max(g.L + 6, Math.min(ax + 10, g.R - 135))}" y="${Math.max(g.T + 16, ay - 8)}" fill="${color}" ${hit}>${esc(d.text || "Note")}</text><circle cx="${ax}" cy="${ay}" r="15" fill="transparent" pointer-events="all" ${hit}/>`;
+        content = `<circle cx="${ax}" cy="${ay}" r="4" fill="${color}"/><text x="${Math.max(g.L + 6, Math.min(ax + 10, g.R - 135))}" y="${Math.max(g.T + 16, ay - 8)}" fill="${color}" ${hit}>${esc(d.text || "Note")}</text><circle cx="${ax}" cy="${ay}" r="22" fill="transparent" pointer-events="all" ${hit}/>`;
       if (d.type !== "note" && d.text)
         content += `<text class="ta-drawing-label" x="${Math.max(g.L + 6, Math.min(ax + 8, g.R - 135))}" y="${Math.max(g.T + 15, Math.min(g.B - 6, ay + 19))}" fill="${color}" ${hit}><title>${esc(d.text)}</title>${esc(d.text)}</text>`;
       if (d.id === selected && !preview)
         content += d.anchors
           .map(
             (p, i) =>
-              `<circle cx="${g.timeX(p.time)}" cy="${g.y(p.price)}" r="12" fill="transparent" pointer-events="all" class="ta-anchor-hit" data-drawing="${id}" data-anchor="${i}"/><circle cx="${g.timeX(p.time)}" cy="${g.y(p.price)}" r="5" class="ta-anchor" pointer-events="none"/>`,
+              `<circle cx="${g.timeX(p.time)}" cy="${g.y(p.price)}" r="22" fill="transparent" pointer-events="all" class="ta-anchor-hit" data-drawing="${id}" data-anchor="${i}"/><circle cx="${g.timeX(p.time)}" cy="${g.y(p.price)}" r="5" class="ta-anchor" pointer-events="none"/>`,
           )
           .join("");
       return `<g class="ta-drawing${selectedClass}" data-drawing="${id}">${content}</g>`;
@@ -296,7 +300,7 @@ function renderPane(id, series, g) {
       d += (on ? "L" : "M") + g.x(i) + " " + y(array[i]);
       on = true;
     }
-    return `<path d="${d}" stroke="${color}" fill="none" stroke-width="1.4"/>`;
+    return `<path d="${d}" stroke="${chartColor(color)}" fill="none" stroke-width="1.4"/>`;
   };
   let content = "";
   if (id === "rsi")
@@ -304,20 +308,20 @@ function renderPane(id, series, g) {
       [30, 70]
         .map(
           (v) =>
-            `<path d="M${l} ${y(v)}H${r}" stroke="#70847440" stroke-dasharray="3 5"/>`,
+            `<path d="M${l} ${y(v)}H${r}" stroke="var(--chart-grid, #70847440)" stroke-dasharray="3 5"/>`,
         )
         .join("") + line(series, "#bba6df");
   else if (id === "macd") {
     const bw = Math.max(1, ((r - l) / (g.end - g.start + 1)) * 0.65);
     for (let i = g.from; i <= g.to; i++)
       if (finite(series.histogram[i]))
-        content += `<rect x="${g.x(i) - bw / 2}" y="${Math.min(y(0), y(series.histogram[i]))}" width="${bw}" height="${Math.max(0.7, Math.abs(y(0) - y(series.histogram[i])))}" fill="${series.histogram[i] >= 0 ? "#72b795" : "#c68e80"}" opacity=".5"/>`;
+        content += `<rect x="${g.x(i) - bw / 2}" y="${Math.min(y(0), y(series.histogram[i]))}" width="${bw}" height="${Math.max(0.7, Math.abs(y(0) - y(series.histogram[i])))}" fill="${chartColor(series.histogram[i] >= 0 ? "#72b795" : "#c68e80")}" opacity=".5"/>`;
     content += line(series.line, "#9fbde3") + line(series.signal, "#d5b97a");
   } else {
     const bw = Math.max(1, ((r - l) / (g.end - g.start + 1)) * 0.7);
     for (let i = g.from; i <= g.to; i++)
       if (finite(series[i]))
-        content += `<rect x="${g.x(i) - bw / 2}" y="${y(series[i])}" width="${bw}" height="${Math.max(0.5, bottom - y(series[i]))}" fill="${g.all[i].price >= (g.all[i - 1]?.price || g.all[i].price) ? "#72b795" : "#c68e80"}" opacity=".5"/>`;
+        content += `<rect x="${g.x(i) - bw / 2}" y="${y(series[i])}" width="${bw}" height="${Math.max(0.5, bottom - y(series[i]))}" fill="${chartColor(g.all[i].price >= (g.all[i - 1]?.price || g.all[i].price) ? "#72b795" : "#c68e80")}" opacity=".5"/>`;
   }
   const clipId = newChartInkId("pane");
   return `<svg viewBox="0 0 ${w} ${h}" class="ta-pane ${compactPane ? "is-compact" : ""}" aria-label="${indicatorLabels[id]}"><defs><clipPath id="${clipId}"><rect x="${l}" y="0" width="${r - l}" height="${h}"/></clipPath></defs><text x="${l}" y="${compactPane ? 9 : 12}" class="ta-pane-label">${indicatorLabels[id]}</text>${compactPane ? "" : `<text x="${r + 7}" y="${top + 7}" class="ta-axis">${id === "volume" ? compact(hi) : hi.toFixed(id === "rsi" ? 0 : 2)}</text><text x="${r + 7}" y="${bottom}" class="ta-axis">${id === "volume" ? "0" : lo.toFixed(id === "rsi" ? 0 : 2)}</text>`}<g clip-path="url(#${clipId})">${content}</g></svg>`;
@@ -332,7 +336,7 @@ export function renderAnalysisPlot(
 ) {
   const latest = g.points.at(-1),
     up = latest.price >= g.points[0].price,
-    color = up ? "#b9edb1" : "#e3a295";
+    color = chartColor(up ? "#b9edb1" : "#e3a295");
   const grid = Array.from({ length: 5 }, (_, i) => {
     const v = g.axis(i),
       y = g.T + ((g.B - g.T) * i) / 4;
@@ -363,11 +367,11 @@ export function renderAnalysisPlot(
       overlays += ["upper", "middle", "lower"]
         .map(
           (key) =>
-            `<path d="${path(indicators.bollinger[key], g)}" stroke="${palette.bollinger}" opacity="${key === "middle" ? 0.7 : 0.4}" stroke-dasharray="${key === "middle" ? "4 4" : "0"}" stroke-width="1.1" fill="none"/>`,
+            `<path d="${path(indicators.bollinger[key], g)}" stroke="${chartColor(palette.bollinger)}" opacity="${key === "middle" ? 0.7 : 0.4}" stroke-dasharray="${key === "middle" ? "4 4" : "0"}" stroke-width="1.1" fill="none"/>`,
         )
         .join("");
     } else if (palette[id])
-      overlays += `<path d="${path(indicators[id], g)}" stroke="${palette[id]}" fill="none" stroke-width="1.4"/>`;
+      overlays += `<path d="${path(indicators[id], g)}" stroke="${chartColor(palette[id])}" fill="none" stroke-width="1.4"/>`;
   }
   const date = chartTimeLabel(data, g);
   const dates = [
@@ -380,7 +384,7 @@ export function renderAnalysisPlot(
     .join("");
   const axes = `<rect class="ta-axis-hit" data-ta-axis="price" x="${g.R}" y="${g.T}" width="${g.W - g.R}" height="${g.B - g.T}"><title>Drag to scale price · Double-click to reset</title></rect><rect class="ta-axis-hit" data-ta-axis="time" x="${g.L}" y="${g.B}" width="${g.R - g.L}" height="${g.H - g.B}"><title>Drag to scale time · Double-click to reset</title></rect>`;
   const gradientId = inkId;
-  const svg = `<svg class="ta-canvas" viewBox="0 0 ${g.W} ${g.H}" aria-hidden="true"><defs>${hasCandles ? "" : ink.defs}<clipPath id="${gradientId}-clip"><rect x="${g.L}" y="${g.T}" width="${g.R - g.L}" height="${g.B - g.T}"/></clipPath></defs>${grid}<g clip-path="url(#${gradientId}-clip)">${hasCandles ? candles : ink.bodyMarkup}${overlays}<g class="ta-ai-layer">${aiLayer}</g><g class="ta-drawings">${renderDrawings(state.drawings, g, selected)}</g><g class="ta-preview"></g><g class="ta-crosshair" opacity="0" pointer-events="none"><path class="ta-cross-v" stroke="#9eb3a080" stroke-dasharray="3 4"/><path class="ta-cross-h" stroke="#9eb3a040" stroke-dasharray="3 4"/><circle class="ta-cross-dot" r="3.5" fill="${color}"/></g></g>${hasCandles || g.x(g.to) > g.R || g.x(g.to) < g.L || g.y(latest.price) < g.T || g.y(latest.price) > g.B ? "" : `<g class="ta-line-endpoint" pointer-events="none">${ink.endpointMarkup}</g>`}${dates}${axes}</svg>`;
+  const svg = `<svg class="ta-canvas" viewBox="0 0 ${g.W} ${g.H}" aria-hidden="true"><defs>${hasCandles ? "" : ink.defs}<clipPath id="${gradientId}-clip"><rect x="${g.L}" y="${g.T}" width="${g.R - g.L}" height="${g.B - g.T}"/></clipPath></defs>${grid}<g clip-path="url(#${gradientId}-clip)">${hasCandles ? candles : ink.bodyMarkup}${overlays}<g class="ta-ai-layer">${aiLayer}</g><g class="ta-drawings">${renderDrawings(state.drawings, g, selected)}</g><g class="ta-preview"></g><g class="ta-crosshair" opacity="0" pointer-events="none"><path class="ta-cross-v" stroke="var(--chart-grid, #9eb3a080)" stroke-dasharray="3 4"/><path class="ta-cross-h" stroke="var(--chart-grid, #9eb3a040)" stroke-dasharray="3 4"/><circle class="ta-cross-dot" r="3.5" fill="${color}"/></g></g>${hasCandles || g.x(g.to) > g.R || g.x(g.to) < g.L || g.y(latest.price) < g.T || g.y(latest.price) > g.B ? "" : `<g class="ta-line-endpoint" pointer-events="none">${ink.endpointMarkup}</g>`}${dates}${axes}</svg>`;
   const panes = state.indicators
     .filter((id) => ["rsi", "macd", "volume"].includes(id))
     .map((id) => renderPane(id, indicators[id], g))

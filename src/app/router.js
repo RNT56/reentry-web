@@ -12,6 +12,17 @@ const pages = new Set([
   "studio",
   "owner",
 ]);
+export function workspaceLabel(page) {
+  return (
+    navigation.find(({ id }) => id === page)?.label ||
+    {
+      activity: "Buybacks",
+      settings: "Account",
+      studio: "Studio",
+      owner: "Owner",
+    }[page]
+  );
+}
 export const routeParams = (hash) => new URLSearchParams(hash.split("?")[1]);
 
 export function parseRoute(hash) {

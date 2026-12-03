@@ -152,6 +152,15 @@ export function mountSourceMonitor(
           ? `Checked ${when(settings().lastSuccessAt)}`
           : "";
     const watch = settings().enabled;
+    const scope = allTrees
+      ? `All ${trees().length} private trees`
+      : `${selectedTrees.length} selected private ${selectedTrees.length === 1 ? "tree" : "trees"}`;
+    const reviewedMatches = (detail?.review?.dismissedMatches || [])
+      .map((index) => ({ ...detail?.result?.matches?.[index], index }))
+      .filter((match) => match.setId);
+    const reviewDecisions = reviewedMatches.length
+      ? `<details class="sm-review-decisions" data-sm-detail="decisions"><summary>Set aside · ${reviewedMatches.length}</summary>${reviewedMatches.map((match) => `<div><span>${esc(branchFor(match)?.title || treeName(match.setId))} · ${esc(signalLabels[match.signal])}</span><button class="link" data-sm-restore="${match.index}">Restore for review</button></div>`).join("")}</details>`
+      : "";
     const blockedReason = watch
       ? p.paused
         ? "AI is paused by the owner."
@@ -165,6 +174,19 @@ export function mountSourceMonitor(
                 ? "Model pricing requires an operator update."
                 : settings().blockedReason
       : null;
+    const stage = running
+      ? "Analyzing"
+      : blockedReason
+        ? "Watch paused"
+        : latest && !read
+          ? "Review changes"
+          : latest && (detail.review?.dismissedMatches || []).length
+            ? "Review decisions recorded"
+            : latest && read
+              ? "Update reviewed"
+              : watch
+                ? "Watching"
+                : "Setup";
     const blockedLabel = /budget|spending/i.test(blockedReason || "")
       ? "Budget reached"
       : /key|credential/i.test(blockedReason || "")
@@ -198,7 +220,7 @@ export function mountSourceMonitor(
         }<div class="sm-config-footer"><span>New evidence · every ${settings().intervalHours || 6}h<br>Max ${maxUSD(config().runLimit)} / run · ${usd(config().monthlyLimit)} / month</span><button class="sm-small" data-sm-save-settings ${!loaded || busy || unknown ? "disabled" : ""}>Save trees</button></div>${settings().blockedReason ? `<p class="sm-state-note">${esc(settings().blockedReason)}</p>` : ""}</div>`
       : "";
     const composeMarkup = compose
-      ? `<div class="sm-compose"><div class="sm-budget"><span>Available <b data-number>${usd(available())}</b><small>/ ${usd(budget().monthlyLimit ?? p.monthlyLimit)}</small></span><span>${quote ? "Max hold" : "Per run"}<b data-number>${maxUSD(quote?.maxCost ?? p.runLimit)}</b></span></div>${ready() ? (quote ? `<div class="sm-approval"><span>${quote.snapshot?.comparisonReset ? "Fresh tree review" : (quote.snapshot?.newSourceCount ?? quote.snapshot?.sourceCount ?? "—") + " new " + ((quote.snapshot?.newSourceCount ?? quote.snapshot?.sourceCount) === 1 ? "source" : "sources")} · ${quote.snapshot?.treeCount ?? selectedTrees.length} ${(quote.snapshot?.treeCount ?? selectedTrees.length) === 1 ? "tree" : "trees"}</span><button class="sm-primary" data-sm-confirm ${busy || (!unknown && quote.expiresAt <= Date.now()) || !!running ? "disabled" : ""}>${busy ? "Queuing…" : unknown ? "Retry request" : "Analyze changes"}${icon("arrow")}</button></div>` : `<button class="sm-primary" data-sm-estimate ${busy || !!running || unknown ? "disabled" : ""}>${busy ? "Preparing evidence…" : running ? "Analysis in progress" : "Prepare analysis"}${icon("arrow")}</button>`) : `<button class="sm-connect" data-sm-settings>${esc(setupLabel())}${icon("arrow")}</button>`}</div>`
+      ? `<div class="sm-compose"><p class="sm-action-scope"><b>${esc(asset.symbol)}</b> · ${esc(scope)}<br>${providerLabel(displayedModel.provider)} · ${esc(displayedModel.modelLabel || displayedModel.model || "Choose a model in AI settings")}${quote?.expiresAt ? `<br>Quote expires ${esc(when(quote.expiresAt))}` : ""}</p><div class="sm-budget"><span>Available <b data-number>${usd(available())}</b><small>/ ${usd(budget().monthlyLimit ?? p.monthlyLimit)}</small></span><span>${quote ? "Max hold" : "Per run"}<b data-number>${maxUSD(quote?.maxCost ?? p.runLimit)}</b></span></div>${ready() ? (quote ? `<div class="sm-approval"><span>${quote.snapshot?.comparisonReset ? "Fresh tree review" : (quote.snapshot?.newSourceCount ?? quote.snapshot?.sourceCount ?? "—") + " new " + ((quote.snapshot?.newSourceCount ?? quote.snapshot?.sourceCount) === 1 ? "source" : "sources")} · ${quote.snapshot?.treeCount ?? selectedTrees.length} ${(quote.snapshot?.treeCount ?? selectedTrees.length) === 1 ? "tree" : "trees"}</span><button class="sm-primary" data-sm-confirm ${busy || (!unknown && quote.expiresAt <= Date.now()) || !!running ? "disabled" : ""}>${busy ? "Queuing…" : unknown ? "Retry request" : "Analyze changes"}${icon("arrow")}</button></div>` : `<button class="sm-primary" data-sm-estimate ${busy || !!running || unknown ? "disabled" : ""}>${busy ? "Preparing evidence…" : running ? "Analysis in progress" : "Prepare analysis"}${icon("arrow")}</button>`) : `<button class="sm-connect" data-sm-settings>${esc(setupLabel())}${icon("arrow")}</button>`}</div>`
       : "";
     const changeMarkup =
       latest && changes().length
@@ -211,7 +233,7 @@ export function mountSourceMonitor(
                   ...relevant.flatMap((m) => m.sourceIds || []),
                 ]),
               ];
-              return `<details class="sm-change importance-${esc(change.significance)}" data-sm-detail="change:${index}"><summary><span class="sm-significance" aria-label="${esc(change.significance)} significance"></span><span class="sm-change-title"><b>${esc(change.title)}</b><span>${change.kind === "fact" ? "Reported" : "Inference"}${relevant.length ? ` · ${relevant.length} tree ${relevant.length === 1 ? "signal" : "signals"}` : ""}</span></span>${icon("plus")}</summary><div class="sm-change-body"><p>${esc(change.detail)}</p>${relevant.length ? `<div class="sm-match-list">${relevant.map((m) => `<div class="sm-match signal-${esc(m.signal)}"><div><span class="sm-signal">AI · ${esc(signalLabels[m.signal])}</span><button class="link" data-sm-tree-open="${m.index}">${esc(branchFor(m)?.title || treeName(m.setId))}${icon("arrow")}</button></div><p>${esc(m.rationale)}</p><div class="sm-match-cites">${sourceLinks(m.sourceIds, detailSources(detail))}</div><div class="sm-match-actions">${["supports", "invalidates"].includes(m.signal) && !branchFor(m)?.chartCondition && trees().find((t) => t.id === m.setId)?.provenance?.kind !== "ai-chart" ? `<button class="sm-small" data-sm-verify="${m.index}">Review event${icon("arrow")}</button>` : ""}<button class="link" data-sm-dismiss="${m.index}">Dismiss</button></div></div>`).join("")}</div>` : ""}<details class="sm-evidence" data-sm-detail="evidence:${index}"><summary>Evidence <span>${sourceIds.length}</span></summary>${evidenceMarkup(sourceIds, detailSources(detail))}</details>${change.previousSourceIds?.length ? `<details class="sm-evidence sm-previous" data-sm-detail="previous:${index}"><summary>Previous evidence <span>${change.previousSourceIds.length}</span></summary>${evidenceMarkup(change.previousSourceIds, previousSources(detail))}</details>` : ""}</div></details>`;
+              return `<details class="sm-change importance-${esc(change.significance)}" data-sm-detail="change:${index}"><summary><span class="sm-significance" aria-label="${esc(change.significance)} significance"></span><span class="sm-change-title"><b>${esc(change.title)}</b><span>${change.kind === "fact" ? "Reported" : "Inference"}${relevant.length ? ` · ${relevant.length} tree ${relevant.length === 1 ? "signal" : "signals"}` : ""}</span></span>${icon("plus")}</summary><div class="sm-change-body">${change.previousSourceIds?.length && detail.snapshot?.previous?.summary ? `<div class="sm-comparison"><span>Previous review · ${esc(when(detail.snapshot.previous.asOf))}</span><p>${esc(detail.snapshot.previous.summary)}</p></div>` : ""}<div class="sm-comparison"><span>New evidence · ${esc(when(detail.snapshot?.asOf || detail.createdAt))}</span><p>${esc(change.detail)}</p></div>${relevant.length ? `<div class="sm-match-list">${relevant.map((m) => `<div class="sm-match signal-${esc(m.signal)}"><div><span class="sm-signal">AI · ${esc(signalLabels[m.signal])}</span><button class="link" data-sm-tree-open="${m.index}">${esc(branchFor(m)?.title || treeName(m.setId))}${icon("arrow")}</button></div><p class="sm-condition"><b>Affected condition</b><br>${esc(branchFor(m)?.condition || branchFor(m)?.title || "Open the private scenario to inspect its condition.")}${branchFor(m)?.invalidation ? `<br><b>Invalidated if</b> ${esc(branchFor(m).invalidation)}` : ""}</p><p>${esc(m.rationale)}</p><div class="sm-match-cites">${sourceLinks(m.sourceIds, detailSources(detail))}</div><div class="sm-match-actions">${["supports", "invalidates"].includes(m.signal) && !branchFor(m)?.chartCondition && trees().find((t) => t.id === m.setId)?.provenance?.kind !== "ai-chart" ? `<button class="sm-small" data-sm-verify="${m.index}">${m.signal === "invalidates" ? "Review invalidation" : "Review verification"}${icon("arrow")}</button>` : ""}<button class="link" data-sm-dismiss="${m.index}">Set aside</button></div></div>`).join("")}</div>` : ""}<details class="sm-evidence" data-sm-detail="evidence:${index}"><summary>Evidence <span>${sourceIds.length}</span></summary>${evidenceMarkup(sourceIds, detailSources(detail))}</details>${change.previousSourceIds?.length ? `<details class="sm-evidence sm-previous" data-sm-detail="previous:${index}"><summary>Previous evidence <span>${change.previousSourceIds.length}</span></summary>${evidenceMarkup(change.previousSourceIds, previousSources(detail))}</details>` : ""}</div></details>`;
             })
             .join("")}</div>`
         : latest
@@ -221,16 +243,24 @@ export function mountSourceMonitor(
             : job?.status === "failed" || job?.status === "cancelled"
               ? `<div class="sm-error"><span>${job.status === "cancelled" ? "Cancelled" : "Analysis paused"}</span><p>${esc(detail?.error || job.error || "")}</p>${runCost ? `<small data-number>${esc(runCost)}</small>` : ""}</div>`
               : "";
-    const markup = `<header class="sm-heading"><div><span class="sm-heading-mark" aria-hidden="true">${icon("layers")}</span><h3>What changed</h3>${unreviewed ? '<i class="sm-unread" aria-label="Unread changes"></i>' : ""}<span class="sm-count">${latest ? changes().length : ""}</span></div><div class="sm-heading-actions"><button class="sm-watch-settings" data-sm-config ${!loaded ? "disabled" : ""} aria-label="Configure watched trees" aria-expanded="${configure}">${icon("sliders")}</button><label class="sm-watch"><span>Watch sources</span><input data-sm-watch type="checkbox" ${watch ? "checked" : ""} ${!loaded || busy || unknown || (!watch && !ready()) ? "disabled" : ""}></label><button class="sm-analyze" data-sm-compose ${!loaded || busy ? "disabled" : ""}>${compose ? "Close" : "Analyze"}${icon(compose ? "close" : "arrow")}</button></div></header><div class="sm-state"><span>${blocked}${blocked ? "" : quote && compose ? "" : esc(status)}${pendingLatest?.id && pendingLatest.id !== selectedId ? `<button class="link sm-new-latest" data-sm-latest>New changes ${icon("arrow")}</button>` : ""}</span><span>${displayedModel.model ? `${providerLabel(displayedModel.provider)} · ${esc(displayedModel.modelLabel || (displayedModel.model === p.model ? p.modelLabel : "") || displayedModel.model)}` : ""}</span></div>${controls}${composeMarkup}${history}${changeMarkup}${latest ? `<footer class="sm-footer"><span>${esc(when(detail.finishedAt || detail.createdAt))}${runCost ? ` · ${esc(runCost)}` : ""}</span>${!read ? '<button class="link" data-sm-read>Mark read</button>' : '<span class="sm-read-state">Read</span>'}</footer>` : ""}${error ? `<div class="sm-error-notice" role="status"><span>${esc(error)}</span><button class="link" data-sm-refresh>Refresh</button></div>` : ""}${!loaded ? '<div class="sm-load" role="status" aria-label="Loading source intelligence"></div>' : ""}`;
+    const markup = `<header class="sm-heading"><div><span class="sm-heading-mark" aria-hidden="true">${icon("layers")}</span><h3>What changed</h3>${unreviewed ? '<i class="sm-unread" aria-label="Unread changes"></i>' : ""}<span class="sm-count">${latest ? changes().length : ""}</span></div><div class="sm-heading-actions"><button class="sm-watch-settings" data-sm-config ${!loaded ? "disabled" : ""} aria-label="Scope and schedule for watched trees" aria-expanded="${configure}">${icon("sliders")}<span>Scope & schedule</span></button><label class="sm-watch"><span>${watch ? "Watching sources" : "Watch sources"}</span><input data-sm-watch type="checkbox" ${watch ? "checked" : ""} ${!loaded || busy || unknown || (!watch && !ready()) ? "disabled" : ""}></label><button class="sm-analyze" data-sm-compose ${!loaded || busy ? "disabled" : ""}>${compose ? "Close" : "Analyze"}${icon(compose ? "close" : "arrow")}</button></div></header><div class="sm-state" role="status"><span><b class="sm-stage">${stage}</b>${blocked}${blocked ? "" : quote && compose ? "" : esc(status)}${pendingLatest?.id && pendingLatest.id !== selectedId ? `<button class="link sm-new-latest" data-sm-latest>New changes ${icon("arrow")}</button>` : ""}</span><span>${displayedModel.model ? `${providerLabel(displayedModel.provider)} · ${esc(displayedModel.modelLabel || (displayedModel.model === p.model ? p.modelLabel : "") || displayedModel.model)}` : ""}</span></div><p class="sm-scope-summary">${esc(asset.symbol)} · ${esc(scope)} · maximum ${maxUSD(p.runLimit)} / run · ${usd(available())} available this month${watch ? ` · every ${settings().intervalHours || 6}h` : ""}</p>${controls}${composeMarkup}${history}${changeMarkup}${reviewDecisions}${latest ? `<footer class="sm-footer"><span>${esc(when(detail.finishedAt || detail.createdAt))}${runCost ? ` · ${esc(runCost)}` : ""}</span>${!read ? '<button class="link" data-sm-read>Mark update reviewed</button>' : `<span class="sm-read-state">Reviewed ${esc(when(detail.readAt || detail.review?.readAt))}</span>`}</footer>` : ""}${error ? `<div class="sm-error-notice" role="status"><span>${esc(error)}</span><button class="link" data-sm-refresh>Refresh</button></div>` : ""}${!loaded ? '<div class="sm-load" role="status" aria-label="Loading source intelligence"></div>' : ""}`;
     if (markup === lastMarkup) return;
     const focused = root.contains(document.activeElement)
       ? document.activeElement
       : null;
     const selector = focused?.matches("select")
       ? "[data-sm-history]"
-      : focused?.dataset.smTree
-        ? `[data-sm-tree="${CSS.escape(focused.dataset.smTree)}"]`
+      : focused
+        ? [...focused.attributes]
+            .filter((attribute) => attribute.name.startsWith("data-sm-"))
+            .map(
+              (attribute) =>
+                `[${attribute.name}="${CSS.escape(attribute.value)}"]`,
+            )
+            .join("") || null
         : null;
+    const restoredMatch = focused?.dataset.smRestore;
+    const dismissedMatch = focused?.dataset.smDismiss;
     const scroll = root.querySelector(".sm-tree-picker")?.scrollTop || 0;
     root.innerHTML = markup;
     lastMarkup = markup;
@@ -240,7 +270,20 @@ export function mountSourceMonitor(
         ?.setAttribute("open", "");
     const picker = root.querySelector(".sm-tree-picker");
     if (picker) picker.scrollTop = scroll;
-    if (selector) root.querySelector(selector)?.focus({ preventScroll: true });
+    let focusTarget = selector && root.querySelector(selector);
+    if (!focusTarget && restoredMatch !== undefined)
+      focusTarget = root.querySelector(`[data-sm-dismiss="${restoredMatch}"]`);
+    if (!focusTarget && dismissedMatch !== undefined) {
+      const decisions = root.querySelector(".sm-review-decisions");
+      if (decisions) {
+        decisions.open = true;
+        opened.add("decisions");
+        focusTarget = decisions.querySelector(
+          `[data-sm-restore="${dismissedMatch}"]`,
+        );
+      }
+    }
+    focusTarget?.focus({ preventScroll: true });
   }
 
   function schedulePoll() {
@@ -501,6 +544,12 @@ export function mountSourceMonitor(
       load();
     } else if (b.hasAttribute("data-sm-save-settings")) saveSettings();
     else if (b.hasAttribute("data-sm-read")) review({ read: true });
+    else if (b.dataset.smRestore !== undefined)
+      review({
+        dismissedMatches: (detail?.review?.dismissedMatches || []).filter(
+          (index) => index !== Number(b.dataset.smRestore),
+        ),
+      });
     else if (b.dataset.smDismiss !== undefined)
       review({
         dismissedMatches: [

@@ -31,11 +31,11 @@
   min-height: 48px;
   margin: 0;
   padding: 8px 0;
-  border-bottom: 1px solid #adceb50c;
+  border-bottom: 1px solid var(--border, #adceb50c);
 }
 .live-scenario.chart-fullscreen .scenario-set-meta .privacy-chip,
 .live-scenario.chart-fullscreen .scenario-set-tools .link {
-  font-size: 10px;
+  font-size: var(--type-caption);
 }
 .live-scenario.chart-fullscreen > .scenario-fs-canvas {
   display: block;
@@ -125,7 +125,7 @@
     right: calc(100% / (2 * var(--scenario-fs-branches, 1)));
     top: 0;
     bottom: auto;
-    border-top: 1px solid #5a6857;
+    border-top: 1px solid var(--border-strong, #5a6857);
     border-left: 0;
   }
   .live-scenario.chart-fullscreen .scenario-node:before,
@@ -136,7 +136,7 @@
     width: 0;
     height: 24px;
     border-top: 0;
-    border-left: 1px solid #5a6857;
+    border-left: 1px solid var(--border-strong, #5a6857);
   }
   .journal-map.chart-fullscreen > .journal-scenarios {
     grid-template-columns: repeat(

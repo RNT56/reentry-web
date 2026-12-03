@@ -1,0 +1,119 @@
+/* Components use their existing dark values as fallbacks. Each alternate
+   palette gives the same role to text, surfaces, controls and plotted data. */
+:root[data-theme="light"] {
+  --canvas: #f4f7f6;
+  --panel: #ffffff;
+  --panel-raised: #fcfefd;
+  --inset: #edf2ef;
+  --ink: #192923;
+  --ink-muted: #40564c;
+  --ink-subtle: #52665c;
+  --border: #c9d5ce;
+  --border-strong: #728879;
+  --accent-ink: #145a43;
+  --accent-fill: #1c624a;
+  --accent-hover: #134d39;
+  --accent-soft: #dceee4;
+  --accent-border: #8ebba2;
+  --on-accent: #ffffff;
+  --danger-ink: #923b3a;
+  --warning-ink: #825314;
+  --info-ink: #315d8a;
+  --chart-positive: #217342;
+  --chart-negative: #aa4341;
+  --chart-gold: #8b5a0e;
+  --chart-blue: #2e609d;
+  --chart-purple: #79458d;
+  --chart-teal: #096f77;
+  --chart-indigo: #4c52a0;
+  --chart-mint: #347e62;
+  --chart-orange: #ad4c11;
+  --chart-grid: #b6c8bf;
+  --backdrop: #11291e54;
+  --shadow-color: #122e1e17;
+}
+
+:root[data-theme="paper"] {
+  --canvas: #f3eddf;
+  --panel: #fbf6eb;
+  --panel-raised: #fffaef;
+  --inset: #eae2d2;
+  --ink: #312d25;
+  --ink-muted: #534c3e;
+  --ink-subtle: #635b4c;
+  --border: #cec3ad;
+  --border-strong: #887a62;
+  --accent-ink: #5b5129;
+  --accent-fill: #5e5531;
+  --accent-hover: #494124;
+  --accent-soft: #e4dec6;
+  --accent-border: #b7ad88;
+  --on-accent: #fffaf0;
+  --danger-ink: #843e2e;
+  --warning-ink: #795116;
+  --info-ink: #3e586c;
+  --chart-positive: #426232;
+  --chart-negative: #9e4133;
+  --chart-gold: #83550e;
+  --chart-blue: #365b86;
+  --chart-purple: #764e79;
+  --chart-teal: #226969;
+  --chart-indigo: #4e518d;
+  --chart-mint: #45775a;
+  --chart-orange: #9c4a21;
+  --chart-grid: #bcb198;
+  --backdrop: #332c2054;
+  --shadow-color: #48391512;
+  --font-reading: Charter, "Bitstream Charter", Georgia, serif;
+}
+
+:root:is([data-theme="light"], [data-theme="paper"]) {
+  color-scheme: light;
+  color: var(--ink);
+  background-color: var(--canvas);
+  --bg: var(--canvas);
+  --text: var(--ink);
+  --muted: var(--ink-muted);
+  --line: var(--border);
+  --green: var(--accent-ink);
+  --mint: var(--accent-ink);
+  --accent: var(--accent-ink);
+  --coral: var(--danger-ink);
+  --blue: var(--info-ink);
+  --dark: var(--inset);
+  --surface: var(--panel);
+  --danger-soft: color-mix(in srgb, var(--danger-ink) 9%, var(--panel));
+  --warning-soft: color-mix(in srgb, var(--warning-ink) 10%, var(--panel));
+  --hover-surface: color-mix(in srgb, var(--ink) 5%, var(--panel));
+}
+
+:root[data-theme="paper"]
+  :is(
+    .workspace-heading h1,
+    .auth-card h1,
+    .workbench-heading h1,
+    .capitol-title h1,
+    .macro-heading h1,
+    .journal-cover h1,
+    .journal-story-head h1,
+    .edition-list .journal-entry-copy h2
+  ) {
+  font-family: var(--font-reading);
+  font-weight: 500;
+  letter-spacing: -0.035em;
+}
+
+:root[data-theme="paper"] :is(.journal-prose, .writing-prose) {
+  font-family: var(--font-reading);
+}
+
+:root[data-theme="paper"] :is(.journal-prose, .writing-prose) :is(h2, h3, h4) {
+  font-family: var(--font-reading);
+  letter-spacing: -0.025em;
+}
+
+:root[data-theme="paper"]
+  :is(.journal-prose, .writing-prose)
+  :is(table, figure) {
+  font-family: var(--font-ui);
+}

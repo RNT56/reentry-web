@@ -98,6 +98,31 @@ test("asset renderer keeps all series and reference levels aligned under pan, zo
     assert.doesNotMatch(html, /NaN|Infinity|undefined/);
   }
 });
+test("comparison series preserve safe line patterns and emphasize only the selected path", () => {
+  const points = [10, 20, 15].map((price, i) => ({
+    time: 1700000000 + i * 86400,
+    price,
+  }));
+  const render = (pattern) =>
+    renderAssetPlot(
+      {
+        points,
+        series: [
+          { points, primary: true },
+          { points, dasharray: pattern, dashed: true },
+        ],
+      },
+      base(),
+      { width: 390, height: 250 },
+    ).html;
+  const html = render("8 3 2 3");
+  assert.match(html, /stroke-dasharray="8 3 2 3"/);
+  assert.match(html, /stroke-width="2"/);
+  assert.match(html, /stroke-width="1.4"/);
+  const unsafe = render('8 4" onload="bad');
+  assert.doesNotMatch(unsafe, /onload=/);
+  assert.match(unsafe, /stroke-dasharray="5 4"/);
+});
 test("numeric buyback axis persists fractional negative whitespace without pretending to be dates", () => {
   const points = Array.from({ length: 81 }, (_, i) => ({
     time: i / 4,

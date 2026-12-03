@@ -1,3 +1,5 @@
+import { chartHelpMarkup, mountChartHelp } from "./chart-help.js";
+import { chartColor } from "../../shared/chart-ink.js";
 import {
   historyBrowserMarkup,
   mountHistoryBrowser,
@@ -66,20 +68,30 @@ export function mountAssetChart(
     hover = 0;
   root.classList.add("asset-chart");
   root.classList.toggle("has-reference-space", reserveReferences);
-  root.innerHTML = `<div class="asset-chart-heading">${readout ? '<div class="asset-readout"><div class="asset-price-line"><strong data-asset-price data-number>—</strong><small data-asset-unit></small></div><div class="asset-observation"><span data-asset-change data-number></span><span data-asset-date></span></div></div>' : '<span class="asset-chart-title">' + esc(label) + "</span>"}<span class="asset-expand"></span></div>${accessory ? `<div class="asset-chart-accessory">${accessory}</div>` : ""}<div class="asset-plot ta-plot" tabindex="0" role="slider" aria-label="${esc(label)} chart. Drag in any direction to pan; pinch or scroll to zoom. Drag axes to scale; double-click to reset. Shift and arrows pan, plus and minus zoom, zero fits the view." aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><div class="asset-chart-empty loading-surface">Loading…</div></div><div class="asset-reference-legend"></div><div class="asset-chart-controls">${
-    ranges
-      ? `<div class="asset-ranges" role="group" aria-label="Chart time range">${Object.entries(
-          rangeOptions,
-        )
-          .map(
-            ([key, v]) =>
-              `<button data-asset-range="${key}" aria-pressed="false">${v.label}</button>`,
+  root.innerHTML = `
+    <div class="asset-chart-heading">${readout ? '<div class="asset-readout"><span class="asset-chart-subject">' + esc(label) + '</span><div class="asset-price-line"><strong data-asset-price data-number>—</strong><small data-asset-unit></small></div><div class="asset-observation"><span data-asset-change data-number></span><span data-asset-date></span></div></div>' : '<span class="asset-chart-title">' + esc(label) + "</span>"}<button class="asset-sync" data-asset-sync aria-live="polite" title="All chart changes saved">Saved</button></div>
+    <div class="asset-chart-controls" role="group" aria-label="Chart display and navigation">${
+      ranges
+        ? `<div class="asset-ranges" role="group" aria-label="Chart time range">${Object.entries(
+            rangeOptions,
           )
-          .join("")}</div>`
-      : ""
-  }<div class="asset-navigation" role="group" aria-label="Chart navigation"><button data-asset-zoom="out" aria-label="Zoom chart out">${icon("minus")}</button><button data-asset-fit title="Reset both axes">Fit</button><button data-asset-zoom="in" aria-label="Zoom chart in">${icon("plus")}</button>${candles ? '<button data-asset-type aria-label="Candlestick chart" aria-pressed="false">Candles</button>' : ""}<button data-asset-log aria-pressed="false" ${linearOnly ? "hidden" : ""}>Log</button>${currencyControl ? '<button data-asset-currency aria-label="Switch chart currency">EUR</button>' : ""}</div>${history ? historyBrowserMarkup : ""}<button class="asset-sync" data-asset-sync aria-live="polite" title="All chart changes saved">Saved</button></div><div class="asset-sync-review" hidden><button data-view-latest>Use latest view</button><button data-view-mine>Keep my view</button></div><div class="asset-chart-caption"><span data-asset-source></span>${readout ? "" : "<span data-asset-date></span>"}</div>`;
+            .map(
+              ([key, v]) =>
+                `<button type="button" data-asset-range="${key}" aria-pressed="false">${v.label}</button>`,
+            )
+            .join("")}</div>`
+        : ""
+    }<div class="asset-navigation" role="group" aria-label="Chart navigation"><button type="button" data-asset-zoom="out" aria-label="Zoom chart out">${icon("minus")}</button><button type="button" data-asset-fit title="Reset both axes">Fit</button><button type="button" data-asset-zoom="in" aria-label="Zoom chart in">${icon("plus")}</button>${candles ? '<button type="button" data-asset-type aria-label="Candlestick chart" aria-pressed="false">Candles</button>' : ""}<button type="button" data-asset-log aria-pressed="false" title="Equal distances show equal percentage changes. Positive values only." ${linearOnly ? "hidden" : ""}>Log scale</button>${currencyControl ? '<button type="button" data-asset-currency aria-label="Switch chart currency">EUR</button>' : ""}</div>${history ? historyBrowserMarkup : ""}<span class="asset-expand"></span>${chartHelpMarkup({ log: !linearOnly })}</div>
+    <div class="asset-sync-review" hidden><span>This chart view changed elsewhere.</span><button type="button" data-view-latest>Use latest view</button><button type="button" data-view-mine>Keep my view</button></div>
+    ${accessory ? `<div class="asset-chart-accessory">${accessory}</div>` : ""}
+    <div class="asset-plot ta-plot" tabindex="0" role="slider" aria-label="${esc(label)} chart. Arrow keys inspect, Shift and arrows pan, plus and minus zoom, zero fits the view. Open Help for all chart controls." aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><div class="asset-chart-empty loading-surface">Loading…</div></div>
+    <div class="asset-reference-legend"></div>
+    <div class="asset-chart-caption"><span data-asset-source></span>${readout ? "" : "<span data-asset-date></span>"}</div>`;
   const plot = root.querySelector(".asset-plot"),
     status = root.querySelector("[data-asset-sync]");
+  const chartHelp = mountChartHelp(root, plot, {
+    onTouchChange: () => gestures.finish(),
+  });
   const live = () => !disposed && root.isConnected;
   const editable = () => live() && ready && !busy && !!geometry;
   const view = () =>
@@ -128,6 +140,7 @@ export function mountAssetChart(
                 ? "Connecting…"
                 : "Saved";
     status.dataset.phase = phase;
+    root.querySelector(".asset-sync-review").hidden = phase !== "conflict";
     status.title = error || saved.error || "Chart view saved to your account";
     root
       .querySelectorAll("[data-asset-range]")
@@ -248,7 +261,7 @@ export function mountAssetChart(
       .filter((r) => !r.noLegend)
       .map(
         (r) =>
-          `<button data-asset-reference="${esc(r.id)}" aria-pressed="${!hidden.has(r.id)}" style="--level-color:${esc(r.color || "#b9f68b")}"><i></i>${esc(r.label)} <b>${new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 }).format(r.price)} ${esc(data.currency || state.currency)}</b></button>`,
+          `<button data-asset-reference="${esc(r.id)}" aria-pressed="${!hidden.has(r.id)}" style="--level-color:${esc(chartColor(r.color, "#b9f68b"))}"><i></i>${esc(r.label)} <b>${new Intl.NumberFormat("de-DE", { maximumFractionDigits: 2 }).format(r.price)} ${esc(data.currency || state.currency)}</b></button>`,
       )
       .join("");
     if (legend.innerHTML !== html) legend.innerHTML = html;
@@ -275,6 +288,7 @@ export function mountAssetChart(
   }
   const gestures = mountChartGestures(plot, {
     getView: view,
+    touchEnabled: chartHelp.touchEnabled,
     enabled: editable,
     onInteraction: (active) => {
       if (active && !release) release = sync.hold(1);
@@ -351,7 +365,10 @@ export function mountAssetChart(
     label: () => label + " · " + (data?.currency || state.currency),
     buttonHost: root.querySelector(".asset-expand"),
     beforeOpen: () => gestures.finish(),
-    onChange: resize,
+    onChange: () => {
+      chartHelp.close();
+      resize();
+    },
   });
   const observer = new ResizeObserver(resize);
   observer.observe(plot);
@@ -369,13 +386,13 @@ export function mountAssetChart(
       : null;
   };
   plot.onpointerdown = (e) => {
-    if (e.button === 0 && editable()) {
+    if (e.button === 0 && editable() && chartHelp.allowsPointer(e)) {
       const i = point(e);
       if (i != null) select(i, true);
     }
   };
   plot.onpointermove = (e) => {
-    if (!gestures.isActive() && editable()) {
+    if (!gestures.isActive() && editable() && chartHelp.allowsPointer(e)) {
       const i = point(e);
       if (i != null) select(i, true);
     }
@@ -480,8 +497,7 @@ export function mountAssetChart(
     if (!b || !root.contains(b)) return;
     if (b.hasAttribute("data-asset-sync")) {
       if (sync.get(1).phase === "conflict")
-        root.querySelector(".asset-sync-review").hidden =
-          !root.querySelector(".asset-sync-review").hidden;
+        root.querySelector(".asset-sync-review").hidden = false;
       else if (error) {
         if (!ready) void initialize();
         else void refreshView();
@@ -660,6 +676,7 @@ export function mountAssetChart(
     canLeave: () => true,
     accessory: root.querySelector(".asset-chart-accessory"),
     destroy() {
+      chartHelp.destroy();
       historyBrowser?.destroy();
       gestures.finish();
       void sync.flush(1);

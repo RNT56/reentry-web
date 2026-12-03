@@ -4,6 +4,7 @@ import {
   chartInkPaths,
   renderChartInk,
   newChartInkId,
+  chartColor,
 } from "../src/shared/chart-ink.js";
 import {
   chartGeometry,
@@ -74,6 +75,29 @@ test("definitions are unique and label/style injection cannot enter SVG markup",
   assert.doesNotMatch(bad.defs + bad.markup, /" onload="bad|onclick=/);
   assert.match(bad.defs, /#9bd5aa/);
   assert.match(bad.markup, /pointer-events="none"/);
+});
+
+test("chart themes keep safe legacy colors and reject arbitrary CSS expressions", () => {
+  assert.equal(chartColor("#a4dec0"), "var(--chart-positive, #a4dec0)");
+  assert.equal(chartColor("#123456"), "#123456");
+  assert.equal(
+    chartColor("var(--chart-gold, #d5b97a)"),
+    "var(--chart-gold, #d5b97a)",
+  );
+  for (const unsafe of [
+    'var(--chart-positive, #fff)" onload="bad',
+    "var(--chart-positive, url(https://example.com/image))",
+    "var(--untrusted, #fff)",
+    "red; fill: url(https://example.com/image)",
+  ]) {
+    const ink = renderChartInk([{ price: 10 }], {
+      ...options,
+      color: unsafe,
+      highlight: unsafe,
+    });
+    assert.doesNotMatch(ink.defs + ink.markup, /onload|https:|untrusted|fill:/);
+    assert.match(ink.defs, /var\(--chart-positive, #9bd5aa\)/);
+  }
 });
 
 test("Research zoom uses exact selected observations and line ink leaves candles unchanged", () => {

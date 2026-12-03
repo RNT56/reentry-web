@@ -36,11 +36,11 @@ export function renderCandles(points, g) {
       paths
         .map(
           (p, i) =>
-            `<g class="chart-candles" fill="${i ? "#df9d90" : "#8bd5ab"}" stroke="${i ? "#df9d90" : "#8bd5ab"}"><path d="${p.wick}" fill="none" stroke-width="1"/><path d="${p.body}" stroke="none"/></g>`,
+            `<g class="chart-candles ${i ? "is-negative" : "is-positive"}" fill="${i ? "#df9d90" : "#8bd5ab"}" stroke="${i ? "#df9d90" : "#8bd5ab"}"><path d="${p.wick}" fill="none" stroke-width="1"/><path d="${p.body}" stroke="none"/></g>`,
         )
         .join("") +
       (missing
-        ? `<path d="${missing}" fill="none" stroke="#9caea0" stroke-width="1.5"/>`
+        ? `<path d="${missing}" fill="none" stroke="var(--ink-muted, #9caea0)" stroke-width="1.5"/>`
         : ""),
   };
 }

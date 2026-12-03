@@ -26,7 +26,7 @@
   width: 28px;
   height: 28px;
   border-radius: 50%;
-  color: #9aafa1;
+  color: var(--ink-muted, #9aafa1);
 }
 .holding-remove .icon {
   width: 17px;
@@ -36,12 +36,12 @@
   background: var(--bg, #101512);
 }
 .holding-remove:hover {
-  color: #e9b6ab;
+  color: var(--danger-ink, #e9b6ab);
 }
 .holding-remove:focus-visible {
-  outline: 1px solid #a4cf9e80;
+  outline: 1px solid var(--accent-ink, #a4cf9e80);
   outline-offset: -2px;
-  color: #e5f1e8;
+  color: var(--ink, #e5f1e8);
 }
 @media (max-width: 1100px) {
   .holding-shell {

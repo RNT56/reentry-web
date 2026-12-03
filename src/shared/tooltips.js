@@ -211,20 +211,38 @@ export function installTooltips() {
   annotate(document.body);
   const observer = new MutationObserver((records) => {
     for (const r of records) {
-      if (r.type === "attributes") annotate(r.target);
-      else {
+      if (r.type === "attributes") {
+        if (
+          (active && (r.target === active || r.target.contains(active))) ||
+          (candidate &&
+            (r.target === candidate || r.target.contains(candidate)))
+        )
+          hide();
+        annotate(r.target);
+      } else {
         for (const n of r.addedNodes) if (n.nodeType === 1) annotate(n);
         if (r.target instanceof HTMLElement && r.target.matches(selector))
           annotate(r.target);
       }
     }
-    if (active && !active.isConnected) hide();
+    if (
+      (active && !active.isConnected) ||
+      (candidate && !candidate.isConnected)
+    )
+      hide();
   });
   observer.observe(document.body, {
     subtree: true,
     childList: true,
     attributes: true,
-    attributeFilter: ["title"],
+    attributeFilter: [
+      "title",
+      "data-tooltip",
+      "hidden",
+      "open",
+      "inert",
+      "aria-hidden",
+    ],
   });
   function hide() {
     clearTimeout(timer);
@@ -248,7 +266,14 @@ export function installTooltips() {
     active = null;
   }
   function show(el) {
-    if (!el.isConnected || !el.dataset.tooltip || el.closest("[inert]")) return;
+    if (
+      !el.isConnected ||
+      !el.dataset.tooltip ||
+      el.closest('[hidden],[inert],[aria-hidden="true"]')
+    )
+      return;
+    const modal = document.querySelector("dialog[open]");
+    if (modal && !modal.contains(el)) return;
     hide();
     active = el;
     tip.textContent = el.dataset.tooltip;
@@ -342,6 +367,18 @@ export function installTooltips() {
   document.addEventListener("scroll", hide, true);
   window.addEventListener("blur", hide);
   window.addEventListener("resize", hide);
+  window.addEventListener("hashchange", hide);
+  window.addEventListener("popstate", hide);
+  window.addEventListener("pagehide", hide);
+  document.addEventListener("fullscreenchange", hide);
+  document.addEventListener("close", hide, true);
+  document.addEventListener(
+    "beforetoggle",
+    (event) => {
+      if (event.target !== tip) hide();
+    },
+    true,
+  );
   window.visualViewport?.addEventListener("resize", hide);
   window.visualViewport?.addEventListener("scroll", hide);
   // Touch users can tap a static heading or field label to read its definition.

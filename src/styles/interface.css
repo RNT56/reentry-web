@@ -1,0 +1,119 @@
+/* Global navigation and workspace controls share a reading edge and focus treatment. */
+.app-header .brand,
+.app-header .account-username,
+.app-header .header-right {
+  flex-shrink: 0;
+}
+.app-header .account-username {
+  width: auto;
+  max-width: none;
+  min-height: var(--touch-target);
+  font-size: var(--type-detail);
+}
+.app-header .account-username span {
+  display: inline;
+}
+.app-header :is(.nav a.active, .account-username[aria-current]),
+.section-nav > [aria-current="page"] {
+  font-weight: 650;
+}
+.workspace-skip {
+  color: var(--ink, #e8ebe9);
+  background: var(--panel-raised, #192019);
+  border-radius: 6px;
+}
+.workspace-tools,
+.workspace-heading:has(.workspace-tools, .workspace-return) {
+  flex-wrap: wrap;
+}
+.section-nav {
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 8px;
+}
+.section-nav > :is(a, button):focus-visible {
+  outline: 2px solid var(--accent-ink, #b9f68b);
+  outline-offset: -3px;
+}
+.workspace-opening {
+  min-height: min(45vh, 360px);
+  margin: 0;
+  padding-block: var(--chapter-space);
+  color: var(--ink-muted);
+  font-size: var(--type-body-sm);
+}
+.workspace-load-error {
+  padding: clamp(18px, 3vw, 36px);
+  margin-block: 20px;
+  border: 1px solid var(--border, #3e4c42);
+  border-radius: 12px;
+  background: var(--panel, #171c18);
+}
+.workspace-load-error p {
+  margin: 8px 0 16px;
+  color: var(--ink-muted, #afbeb3);
+  overflow-wrap: anywhere;
+}
+.foot #sync-status:disabled {
+  opacity: 1;
+  cursor: default;
+}
+.foot .logo-credit {
+  font-size: var(--type-caption);
+}
+
+@media (min-width: 851px) {
+  .app-header {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    column-gap: clamp(20px, 3.5vw, 64px);
+  }
+  .app-header .nav {
+    justify-self: start;
+    max-width: 100%;
+    background: none;
+    border: 0;
+    padding: 0;
+  }
+  .app-header .nav a {
+    min-height: var(--touch-target);
+    padding-inline: clamp(8px, 1vw, 18px);
+  }
+}
+@media (min-width: 851px) and (max-width: 980px) {
+  .app-header .nav .icon {
+    display: none;
+  }
+}
+@media (max-width: 850px) {
+  .app-header .account-username {
+    gap: 5px;
+    padding-inline: 4px;
+  }
+  .app-header .nav a {
+    font-size: var(--type-caption);
+  }
+}
+@media (max-width: 375px) {
+  .app-header {
+    gap: 6px;
+    padding-inline: max(12px, env(safe-area-inset-left, 0px))
+      max(12px, env(safe-area-inset-right, 0px));
+  }
+  .app-header .brand {
+    gap: 5px;
+  }
+}
+@media (any-pointer: coarse) {
+  .shell :is(.icon-button, .reorder-handle, .chart-fs-button, .chart-fs-exit),
+  .journal-experience :is(.chart-fs-button, .chart-fs-exit) {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+  .workspace-main :is(.link, .small-button, summary),
+  .dialog-body :is(.link, summary),
+  .journal-masthead-tools a,
+  .journal-reading-tools :is(a, button),
+  #toast.has-action button {
+    min-height: var(--touch-target);
+  }
+}

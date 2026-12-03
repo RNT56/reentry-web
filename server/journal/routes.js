@@ -622,6 +622,7 @@ export function registerJournalRoutes(
         origin,
         signedIn: !!user,
         related: archive.related(article),
+        returnTo: req.query.from,
       }),
     );
   });

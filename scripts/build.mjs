@@ -3,6 +3,14 @@ import { mkdir, copyFile, cp, rm } from "node:fs/promises";
 await rm("dist/public", { recursive: true, force: true });
 await mkdir("dist/public", { recursive: true });
 await build({
+  entryPoints: ["src/theme-init.js"],
+  bundle: true,
+  minify: true,
+  format: "iife",
+  target: ["es2022"],
+  outfile: "dist/public/theme-init.js",
+});
+await build({
   entryPoints: ["src/app.js"],
   bundle: true,
   minify: true,

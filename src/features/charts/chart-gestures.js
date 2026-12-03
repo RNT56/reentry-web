@@ -56,6 +56,7 @@ export function mountChartGestures(
     getView,
     enabled = () => true,
     axesEnabled = enabled,
+    touchEnabled = () => true,
     onResetAxis = () => {},
     onInteraction = () => {},
     onStart = () => {},
@@ -168,7 +169,11 @@ export function mountChartGestures(
     };
   }
   function down(event) {
-    if (disposed || (event.pointerType !== "touch" && event.button !== 0))
+    if (
+      disposed ||
+      (event.pointerType === "touch" && !touchEnabled()) ||
+      (event.pointerType !== "touch" && event.button !== 0)
+    )
       return;
     const point = coordinates(event);
     if (point?.axis && axesEnabled()) {

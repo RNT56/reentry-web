@@ -492,3 +492,28 @@ test("cancelled two-axis drag preserves its original price and time state for ro
     h.close();
   }
 });
+
+test("touch scrolling stays unclaimed until enabled while mouse gestures remain available", () => {
+  let touch = false;
+  const h = harness({}, { touchEnabled: () => touch });
+  try {
+    const event = h.event("pointerdown", { pointerType: "touch" });
+    assert.equal(h.controller.isActive(), false);
+    assert.equal(h.captures.size, 0);
+    assert.equal(event.defaultPrevented, undefined);
+    h.event("pointerdown", { clientX: 300 });
+    h.event("pointermove", { clientX: 400 });
+    h.flush();
+    h.event("pointerup");
+    assert.equal(h.starts.length, 1);
+    touch = true;
+    h.event("pointerdown", { pointerType: "touch", clientX: 300 });
+    h.event("pointermove", { pointerType: "touch", clientX: 450 });
+    h.flush();
+    h.event("pointerup", { pointerType: "touch" });
+    assert.equal(h.starts.length, 2);
+    assert.equal(h.ends.length, 2);
+  } finally {
+    h.close();
+  }
+});

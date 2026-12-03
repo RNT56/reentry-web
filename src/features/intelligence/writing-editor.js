@@ -48,7 +48,12 @@ function textPositions(doc) {
 
 export function createWritingEditor(
   root,
-  { body = "", onChange = () => {}, onMedia = () => {} } = {},
+  {
+    body = "",
+    onChange = () => {},
+    onMedia = () => {},
+    onSelection = () => {},
+  } = {},
 ) {
   const source = root.querySelector("#article-body"),
     canvas = root.querySelector("[data-writing-canvas]");
@@ -150,6 +155,7 @@ export function createWritingEditor(
   }
   function refreshTools() {
     const selected = capture();
+    onSelection(selected);
     root.querySelector("[data-writing-selection]").textContent = selected.text
       ? `${selected.text.trim().split(/\s+/).length} words selected`
       : "";
@@ -184,8 +190,9 @@ export function createWritingEditor(
     root.querySelector(".writing-table-tools").hidden =
       mode === "source" || !editor.isActive("table");
   }
-  function setMode(next) {
+  function setMode(next, focus = true) {
     if (mode === next) return;
+    const previous = selection || capture();
     if (next === "rich")
       editor.commands.setContent(formatArticle(markdown).html, {
         emitUpdate: false,
@@ -202,8 +209,17 @@ export function createWritingEditor(
       sourcePast.length = sourceFuture.length = 0;
       source.value = markdown;
       source.style.height = Math.max(500, canvas.scrollHeight) + "px";
-      source.focus();
-    } else editor.commands.focus();
+      if (focus) source.focus();
+      if (previous.text) {
+        const index = markdown.indexOf(previous.text);
+        if (index >= 0)
+          source.setSelectionRange(index, index + previous.text.length);
+      }
+    } else {
+      const range = previous.text ? rangeFor(previous.text, 0, true) : null;
+      if (range) editor.commands.setTextSelection(range);
+      if (focus) editor.commands.focus();
+    }
     selection = capture();
     refreshTools();
   }
@@ -444,6 +460,21 @@ export function createWritingEditor(
   refreshTools();
   return {
     getBody: () => markdown,
+    restore(context) {
+      if (!context || context.body !== markdown) return;
+      setMode(context.mode, false);
+      if (mode === "source") {
+        source.setSelectionRange(context.from, context.to);
+      } else {
+        const maximum = editor.state.doc.content.size;
+        editor.commands.setTextSelection({
+          from: Math.min(context.from, maximum),
+          to: Math.min(context.to, maximum),
+        });
+      }
+      selection = capture();
+      refreshTools();
+    },
     selection: () => ({ ...(selection || capture()), body: markdown }),
     apply,
     replaceQuote(quote, replacement, expected) {
