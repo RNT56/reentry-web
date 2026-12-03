@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { pageAssets } from "../public/page-assets.js";
 import { translatedSources } from "../../src/domain/journal-translations.js";
 import {
   archiveFilters,
@@ -100,6 +101,7 @@ export function registerJournalRoutes(
     notifyPublicChange = () => {},
   },
 ) {
+  const siteAssets = app.pageAssets || pageAssets();
   const languageFor = (req) =>
     journalLanguage(
       req.query?.lang ?? req.cookies?.["reentry-journal-language"],
@@ -287,6 +289,7 @@ export function registerJournalRoutes(
   function readingResponse(reply, session, personal = false) {
     return reply
       .type("text/html; charset=utf-8")
+      .header("Link", siteAssets.styleHint("journal.css"))
       .header("Vary", "Cookie, Accept")
       .header(
         "Cache-Control",
@@ -602,7 +605,7 @@ export function registerJournalRoutes(
     } else article = localizeArticle(article, translations, language);
     return {
       html: publicDocument({
-        assets: app.pageAssets,
+        assets: siteAssets,
         article,
         authorName,
         preview: true,
@@ -1071,7 +1074,7 @@ export function registerJournalRoutes(
       result.filters;
     return readingResponse(reply, user, portfolio).send(
       publicDocument({
-        assets: app.pageAssets,
+        assets: siteAssets,
         archive: { ...result, availableLanguages },
         articles: result.articles,
         authorName,
@@ -1116,7 +1119,7 @@ export function registerJournalRoutes(
           .code(404)
           .send(
             publicDocument({
-              assets: app.pageAssets,
+              assets: siteAssets,
               authorName,
               language,
               readingError: {
@@ -1160,7 +1163,7 @@ export function registerJournalRoutes(
       : undefined;
     return readingResponse(reply, user).send(
       publicDocument({
-        assets: app.pageAssets,
+        assets: siteAssets,
         article,
         imageDimensions,
         authorName,

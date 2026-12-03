@@ -12,6 +12,8 @@ export function pageAssets({ entries = {}, routes = {}, themeScript } = {}) {
     entries,
     routes,
     url,
+    styleHint: (name) =>
+      `<${url(name)}>; rel=preload; as=style; fetchpriority=high`,
     theme: themeScript
       ? `<script data-theme-init>${themeScript}</script>`
       : '<script src="/theme-init.js"></script>',
@@ -25,7 +27,7 @@ export function pageAssets({ entries = {}, routes = {}, themeScript } = {}) {
       const nextFiles = next
         ? [url(next), ...(entries[next]?.imports || [])]
         : [];
-      return `<link rel="stylesheet" href="${url(style)}">${preload([...imports, ...nextFiles])}<script type="module" src="${url(script)}"></script>`;
+      return `<link rel="stylesheet" href="${url(style)}" fetchpriority="high">${preload([...imports, ...nextFiles])}<script type="module" src="${url(script)}"></script>`;
     },
   };
 }

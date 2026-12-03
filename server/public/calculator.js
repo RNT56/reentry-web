@@ -41,9 +41,10 @@ export function registerCalculatorRoutes(app, { origin }) {
     return reply
       .type("text/html; charset=utf-8")
       .header("Content-Language", language)
+      .header("Link", assets.styleHint("calculator.css"))
       .header("Cache-Control", "no-cache")
       .send(
-        `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><title>${esc(t.title)}</title><meta name="description" content="${esc(t.description)}">${metadata}<link rel="alternate" hreflang="en" href="${esc(origin)}/buyback-calculator"><link rel="alternate" hreflang="de" href="${esc(origin)}/buyback-calculator?lang=de"><link rel="alternate" hreflang="x-default" href="${esc(origin)}/buyback-calculator"><link rel="icon" href="/favicon.svg"><link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin><meta name="theme-color" content="#101212">${assets.theme}${assets.head("calculator.css", "calculator.js")}</head><body class="public-calculator">${calculatorBody(language)}</body></html>`,
+        `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#101212">${assets.theme}${assets.head("calculator.css", "calculator.js")}<title>${esc(t.title)}</title><meta name="description" content="${esc(t.description)}">${metadata}<link rel="alternate" hreflang="en" href="${esc(origin)}/buyback-calculator"><link rel="alternate" hreflang="de" href="${esc(origin)}/buyback-calculator?lang=de"><link rel="alternate" hreflang="x-default" href="${esc(origin)}/buyback-calculator"><link rel="icon" href="/favicon.svg"></head><body class="public-calculator">${calculatorBody(language)}</body></html>`,
       );
   });
 }

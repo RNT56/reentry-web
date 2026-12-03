@@ -125,6 +125,10 @@ test("page assets follow the session and public HTML revalidates without sharing
   );
   assert.match(guest.headers["cache-control"], /private, no-store/);
   assert.match(
+    guest.headers.link,
+    /<\/assets\/auth.css>; rel=preload; as=style/,
+  );
+  assert.match(
     (
       await app.inject({
         url: "/",
@@ -162,6 +166,10 @@ test("page assets follow the session and public HTML revalidates without sharing
     member.body.match(/rel="modulepreload" href="\/chunks\/shared-test.js"/g)
       .length,
     1,
+  );
+  assert.match(
+    member.headers.link,
+    /<\/assets\/style.css>; rel=preload; as=style/,
   );
   assert.equal(member.headers.etag, undefined);
   assert.equal(

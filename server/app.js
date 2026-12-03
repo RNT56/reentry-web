@@ -179,16 +179,13 @@ export async function createApp(options = {}) {
     }
     const session = await app.readIdentity(req);
     const user = session.user;
+    const style = user ? "style.css" : "auth.css";
     const site = req.headers["sec-fetch-site"];
     // Strict session cookies can be absent on a cross-site document navigation.
     const confirmSession = !user && (!site || site === "cross-site");
     const html = homeHTML
       .replace("<!-- page assets -->", () =>
-        assets.head(
-          user ? "style.css" : "auth.css",
-          "app.js",
-          user ? "workspace.js" : null,
-        ),
+        assets.head(style, "app.js", user ? "workspace.js" : null),
       )
       .replace(
         "data-session-attributes",
@@ -207,6 +204,7 @@ export async function createApp(options = {}) {
     return reply
       .type("text/html; charset=utf-8")
       .header("Content-Language", "en")
+      .header("Link", assets.styleHint(style))
       .header("Cache-Control", "private, no-store")
       .header("Vary", "Cookie, Sec-Fetch-Site")
       .send(html);
