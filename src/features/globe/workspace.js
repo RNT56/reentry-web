@@ -90,6 +90,7 @@ export function mountGlobe(
     subsea: false,
     energy: false,
     chokepoints: false,
+    vessels: false,
     fabs: false,
     cloud: false,
     catalysts: false,
@@ -184,6 +185,7 @@ export function mountGlobe(
         <button type="button" class="globe-dock-layer-btn is-energy" data-toggle-layer="energy" title="Toggle 33 oil/gas/HVDC pipelines, 117 live GIE sites, grids & energy hubs"><i></i>Energy</button>
         <button type="button" class="globe-dock-layer-btn is-cloud" data-toggle-layer="cloud" title="Toggle 42 cloud/AI hubs, 1,130 PeeringDB DCs & 634 live PCH IXPs"><i></i>Cloud & AI</button>
         <button type="button" class="globe-dock-layer-btn is-chokepoint" data-toggle-layer="chokepoints" title="Toggle all 28 IMF PortWatch maritime chokepoints & live daily AIS transits"><i></i>Straits</button>
+        <button type="button" class="globe-dock-layer-btn is-vessels" data-toggle-layer="vessels" title="Toggle real-time global AIS tankers, LNG carriers & cargo vessels with live wake tracing"><i></i>Vessels</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
         <button type="button" data-toggle-layers-menu>More</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
@@ -954,7 +956,8 @@ export function mountGlobe(
       Number(layers.subsea) +
       Number(layers.energy) +
       Number(layers.cloud) +
-      Number(layers.chokepoints)
+      Number(layers.chokepoints) +
+      Number(layers.vessels)
     );
   }
 
@@ -1156,6 +1159,7 @@ export function mountGlobe(
       ixpPoints:
         layers.cloud && !stockFocused ? (overview?.topIxps || []).slice(16) : [],
       energyFacilities,
+      vessels: layers.vessels && !stockFocused ? overview?.vessels || [] : [],
       pipelines: showPipes ? overview?.pipelines || [] : [],
       stormTracks: activeStorms,
       stockArcs: buildActiveArcs(),
@@ -1290,6 +1294,7 @@ export function mountGlobe(
         p.screenY < 54 ||
         p.screenY > rect.height - bottomClamp ||
         (p.screenX < 360 && p.screenY < 145) ||
+        (p.screenX > rect.width - 420 && p.screenY < 118) ||
         (p.screenX < 312 && p.screenY > rect.height - 440)
       )
         continue;
@@ -1370,9 +1375,15 @@ export function mountGlobe(
     } else if (sel.type === "tg-cable") {
       kind = "cable";
       slug = String(sel.data?.slug || sel.data?.id || sel.id || "").replace(/^tg:/, "");
+    } else if (sel.type === "vessel") {
+      kind = "vessel";
+      slug = String(sel.data?.mmsi || sel.id || "").replace(/^ais:/, "");
     }
 
-    if (!kind || !slug) return;
+    if (!kind || !slug) {
+      engine?.setVesselTrack?.([]);
+      return;
+    }
     entityLoading = true;
     syncScene();
     try {
@@ -1382,6 +1393,27 @@ export function mountGlobe(
       if (destroyed || token !== entityToken) return;
       entityDetail = data;
       entityLoading = false;
+      if (kind === "vessel") {
+        if (Number.isFinite(data?.lat) && Number.isFinite(data?.lon)) {
+          selection = {
+            ...selection,
+            name: data.name || selection.name,
+            lat: data.lat,
+            lon: data.lon,
+            data: { ...selection.data, ...data },
+          };
+          engine?.flyTo(data.lat, data.lon, 2.24);
+        }
+        const accentHex =
+          data?.vesselClass === "lng"
+            ? 0xff62c8
+            : data?.vesselClass === "tanker"
+              ? 0xff7d2e
+              : 0x38e4ff;
+        engine?.setVesselTrack?.(data?.track || [], accentHex);
+      } else {
+        engine?.setVesselTrack?.([]);
+      }
       syncScene();
     } catch {
       if (destroyed || token !== entityToken) return;
@@ -1423,9 +1455,30 @@ export function mountGlobe(
       lon: marker.lon,
       data: marker.data,
     };
-    engine?.flyTo(marker.lat, marker.lon, 2.42);
+    if (marker.type !== "vessel") engine?.setVesselTrack?.([]);
+    engine?.flyTo(marker.lat, marker.lon, marker.type === "vessel" ? 2.28 : 2.42);
     syncScene();
     hydrateEntityDetail(selection);
+  }
+
+  function openVesselMmsi(mmsi, name = "") {
+    const clean = String(mmsi || "").replace(/^ais:/, "").trim();
+    if (!clean) return;
+    const known = (overview?.vessels || []).find((v) => v.mmsi === clean);
+    layers.vessels = true;
+    timelineOpen = false;
+    updateTimeButtons();
+    const vClass = known?.vesselClass || "cargo";
+    openMarker({
+      id: `ais:${clean}`,
+      type: "vessel",
+      intType: vClass === "lng" ? "LNG" : vClass === "tanker" ? "TANKER" : "VESSEL",
+      severity: known?.draught >= 12 ? "elevated" : "normal",
+      name: name || known?.name || `MMSI ${clean}`,
+      lat: known?.lat ?? selection?.lat ?? 30,
+      lon: known?.lon ?? selection?.lon ?? 20,
+      data: known || { mmsi: clean, name: name || `MMSI ${clean}` },
+    });
   }
 
   function openSubseaCable(cableSlug, cableName = "") {
@@ -1597,6 +1650,10 @@ export function mountGlobe(
         lon: gieStorageMatch.lon,
         data: gieStorageMatch,
       });
+      return;
+    }
+    if (id.startsWith("ais:")) {
+      openVesselMmsi(id.slice(4));
       return;
     }
     if (id.startsWith("tg-lp:")) {
@@ -1843,6 +1900,26 @@ export function mountGlobe(
         status: "open",
         hay: `${cp.name} ${cp.shortName} ${cp.region} ${cp.tradeShare} ${(cp.commodities || []).join(" ")} chokepoint strait canal`.toLowerCase(),
       })),
+      ...(overview?.vessels || []).map((v) => ({
+        id: v.id,
+        title: v.name,
+        subtitle: `${v.vesselClass.toUpperCase()} · ${v.corridor}${v.sog ? ` · ${v.sog} kt` : ""}${v.destination ? ` -> ${v.destination}` : ""}`,
+        intType: v.vesselClass === "lng" ? "LNG" : v.vesselClass === "tanker" ? "TANKER" : "VESSEL",
+        status: "open",
+        hay: `${v.name} ${v.mmsi} ${v.imo} ${v.flag} ${v.destination} ${v.corridor} ${v.vesselClass} ship vessel tanker`.toLowerCase(),
+      })),
+      ...(/^\d{7,9}$/.test(ql)
+        ? [
+            {
+              id: `ais:${ql}`,
+              title: `Trace Live Vessel MMSI ${ql}`,
+              subtitle: "Live Open Waters Global AIS + GPS Wake Trail",
+              intType: "VESSEL",
+              status: "open",
+              hay: ql,
+            },
+          ]
+        : []),
       ...(overview?.subseaLandings || []).map((t) => ({
         id: t.id,
         title: t.name,
@@ -2065,6 +2142,7 @@ export function mountGlobe(
   }
 
   function closeDossierSmooth() {
+    engine?.setVesselTrack?.([]);
     const modalEl = modalSlot.querySelector(".globe-modal");
     if (!modalEl) {
       selection = null;
@@ -2150,6 +2228,11 @@ export function mountGlobe(
     const stockBtn = e.target.closest("[data-select-stock]");
     if (stockBtn) {
       selectStock(stockBtn.dataset.selectStock);
+      return;
+    }
+    const vesselBtn = e.target.closest("[data-open-vessel]");
+    if (vesselBtn) {
+      openVesselMmsi(vesselBtn.dataset.openVessel, vesselBtn.dataset.vesselName || "");
       return;
     }
     const cableBtn = e.target.closest("[data-open-cable]");
@@ -2274,10 +2357,14 @@ export function mountGlobe(
           (key === "subsea" ||
             key === "energy" ||
             key === "cloud" ||
-            key === "chokepoints")
+            key === "chokepoints" ||
+            key === "vessels")
         ) {
           timelineOpen = false;
           updateTimeButtons();
+        }
+        if (!layers[key] && key === "vessels") {
+          engine?.setVesselTrack?.([]);
         }
         if (!layers[key] && activeDirectory === key) {
           activeDirectory = null;

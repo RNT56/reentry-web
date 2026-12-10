@@ -244,9 +244,22 @@ test("globe API serves public global intel without account and isolates portfoli
     assert.equal(guestOverview.portfolio.holdingCount, 0);
     assert.deepEqual(guestOverview.trackedStocks, []);
     assert.equal(guestOverview.nodes.length, GLOBE_NODES.length);
-    assert.ok(guestOverview.dcFacilities.length >= 30);
-    assert.ok(guestOverview.peeringMeta.dcCount >= 30);
+    assert.ok(guestOverview.dcFacilities.length >= 35);
+    assert.ok(guestOverview.peeringMeta.dcCount >= 35);
+    assert.ok(guestOverview.nodes.some((n) => n.id === "china-bri-khorgos"));
+    assert.ok(guestOverview.nodes.some((n) => n.id === "russia-arctic-nsr"));
+    assert.ok(guestOverview.nodes.some((n) => n.id === "russia-baltic-ustluga"));
+    assert.ok(guestOverview.cloudRegions.some((r) => r.id === "ai-china-guian"));
+    assert.ok(guestOverview.cloudRegions.some((r) => r.id === "cloud-russia-moscow"));
+    assert.ok(Array.isArray(guestOverview.vessels));
     assert.equal(guestOverview.macro.brent.value, 78.4);
+
+    const guestVesselRes = await app.inject({
+      method: "GET",
+      url: "/api/globe/entity/vessel/273253130",
+    });
+    assert.equal(guestVesselRes.statusCode, 200);
+    assert.equal(guestVesselRes.json().kind, "vessel");
 
     const guestStockRes = await app.inject({
       method: "GET",

@@ -86,6 +86,7 @@ export function createGlobeService({
   });
   const stockCache = createRequestCache({ ttl: 3 * 60 * 1000, limit: 60 });
   const entityCache = createRequestCache({ ttl: 12 * 60 * 60 * 1000, limit: 250 });
+  const vesselTrackCache = createRequestCache({ ttl: 90 * 1000, limit: 120 });
 
   function extractFilingGeoSplits(sources = []) {
     const regions = [
@@ -839,6 +840,19 @@ export function createGlobeService({
         latestDate: "",
         count: maritimeChokepoints.length,
       },
+      vessels: intel.vessels || [],
+      vesselsMeta: intel.vesselsMeta || {
+        trackedCount: 0,
+        tankerCount: 0,
+        lngCount: 0,
+        containerCount: 0,
+        cargoCount: 0,
+        underwayCount: 0,
+        networkActiveVessels: 0,
+        eventsPerSec: 0,
+        activeStations: 0,
+        corridorsCovered: 0,
+      },
       energyTerminals,
       euGas: intel.euGas || { euStorage: null, euLng: null, storageFacilities: [], lngTerminals: [] },
       gieLngTerminals: intel.euGas?.lngTerminals || [],
@@ -913,6 +927,7 @@ export function createGlobeService({
         peering: intel.status.peering,
         powerGrids: intel.status.powerGrids,
         chokepoints: intel.status.chokepoints,
+        ais: intel.status.ais,
         journal: journalPins.length > 0 ? "live" : "ready",
         capitol: capitolRecent.length > 0 ? "live" : "ready",
       },
@@ -1225,14 +1240,169 @@ export function createGlobeService({
   async function entityDetail(rawKind, rawId) {
     const kind = String(rawKind || "").toLowerCase();
     const id = String(rawId || "").trim();
-    if (!["landing", "cable", "dc"].includes(kind)) {
+    if (!["landing", "cable", "dc", "vessel"].includes(kind)) {
       throw Object.assign(Error("Unsupported entity kind."), { statusCode: 400 });
     }
     if (kind === "dc" && !/^\d{1,8}$/.test(id)) {
       throw Object.assign(Error("Invalid facility id."), { statusCode: 400 });
     }
+    if (kind === "vessel" && !/^\d{7,9}$/.test(id)) {
+      throw Object.assign(Error("Invalid vessel MMSI."), { statusCode: 400 });
+    }
     if ((kind === "landing" || kind === "cable") && !/^[a-z0-9-]{1,96}$/i.test(id)) {
       throw Object.assign(Error("Invalid TeleGeography slug."), { statusCode: 400 });
+    }
+
+    if (kind === "vessel") {
+      return vesselTrackCache(`vessel:${id}`, async () => {
+        if (!enableLiveFeeds) return { kind: "vessel", id, live: false, track: [] };
+
+        const fetchJsonSoft = async (url, headers = {}) => {
+          const res = await fetcher(url, {
+            headers: {
+              "user-agent": "Reentry-Global-Intelligence/3.0",
+              accept: "application/json",
+              ...headers,
+            },
+            signal: AbortSignal.timeout(7000),
+          });
+          if (!res.ok) return null;
+          return res.json();
+        };
+
+        const [vesselGeo, trackGeo] = await Promise.all([
+          fetchJsonSoft(`https://ais.openwaters.io/v1/vessels/${encodeURIComponent(id)}`),
+          fetchJsonSoft(`https://ais.openwaters.io/v1/vessels/${encodeURIComponent(id)}/track`),
+        ]);
+
+        // Optional BYOK fallback for mid-ocean satellite AIS lookups if configured
+        let byok = null;
+        if (!vesselGeo && process.env.DATALASTIC_API_KEY) {
+          const d = await fetchJsonSoft(
+            `https://api.datalastic.com/api/v0/vessel?api-key=${encodeURIComponent(process.env.DATALASTIC_API_KEY)}&mmsi=${encodeURIComponent(id)}`,
+          ).catch(() => null);
+          if (d?.data) byok = d.data;
+        } else if (!vesselGeo && process.env.VESSELFINDER_API_KEY) {
+          const vf = await fetchJsonSoft(
+            `https://api.vesselfinder.com/vessels?userkey=${encodeURIComponent(process.env.VESSELFINDER_API_KEY)}&mmsi=${encodeURIComponent(id)}`,
+          ).catch(() => null);
+          if (Array.isArray(vf) && vf[0]?.AIS) byok = vf[0].AIS;
+        }
+
+        const p = vesselGeo?.properties || {};
+        const coords = Array.isArray(vesselGeo?.geometry?.coordinates)
+          ? vesselGeo.geometry.coordinates
+          : null;
+        const lat = coords ? Number(coords[1]) : Number(byok?.lat ?? byok?.LATITUDE);
+        const lon = coords ? Number(coords[0]) : Number(byok?.lon ?? byok?.LONGITUDE);
+        const rawTrack = Array.isArray(trackGeo?.geometry?.coordinates)
+          ? trackGeo.geometry.coordinates
+          : [];
+        const step = Math.max(1, Math.floor(rawTrack.length / 150));
+        const track = [];
+        for (let i = 0; i < rawTrack.length; i += step) {
+          const pt = rawTrack[i];
+          if (Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+            track.push([Number(pt[1].toFixed(4)), Number(pt[0].toFixed(4))]);
+          }
+        }
+        if (rawTrack.length > 1) {
+          const last = rawTrack[rawTrack.length - 1];
+          if (Array.isArray(last) && last.length >= 2) {
+            const lastPair = [Number(last[1].toFixed(4)), Number(last[0].toFixed(4))];
+            const prev = track.at(-1);
+            if (!prev || prev[0] !== lastPair[0] || prev[1] !== lastPair[1]) track.push(lastPair);
+          }
+        }
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          const livePair = [Number(lat.toFixed(4)), Number(lon.toFixed(4))];
+          const prev = track.at(-1);
+          if (!prev || Math.hypot(prev[0] - livePair[0], prev[1] - livePair[1]) > 0.002) {
+            track.push(livePair);
+          }
+        }
+
+        let trackKm = 0;
+        for (let i = 1; i < track.length; i++) {
+          trackKm += haversineKm(
+            { lat: track[i - 1][0], lon: track[i - 1][1] },
+            { lat: track[i][0], lon: track[i][1] },
+          );
+        }
+
+        let nearestChokepoint = null;
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          let bestD = Infinity;
+          for (const cp of MARITIME_CHOKEPOINT_PROFILES) {
+            const d = haversineKm({ lat, lon }, { lat: cp.lat, lon: cp.lon });
+            if (d < bestD) {
+              bestD = d;
+              nearestChokepoint = { id: cp.canonicalNodeId || cp.id, name: cp.name, km: Math.round(d) };
+            }
+          }
+        }
+
+        let nearestTerminal = null;
+        if (Number.isFinite(lat) && Number.isFinite(lon)) {
+          let bestD = Infinity;
+          for (const term of ENERGY_LNG_TERMINALS) {
+            const d = haversineKm({ lat, lon }, { lat: term.lat, lon: term.lon });
+            if (d < bestD && d < 900) {
+              bestD = d;
+              nearestTerminal = { id: term.id, name: term.name, km: Math.round(d) };
+            }
+          }
+        }
+
+        const shipType = Number(p.type ?? byok?.type ?? byok?.TYPE ?? 0);
+        const name = String(p.name || byok?.name || byok?.NAME || `MMSI ${id}`).trim();
+        const isTanker = shipType >= 80 && shipType <= 89;
+        const isLng =
+          shipType === 84 ||
+          /\b(lng|lpg|gas|methane|golar|q-max|q-flex|flex\s)\b/i.test(name);
+        const vesselClass = isLng ? "lng" : isTanker ? "tanker" : "cargo";
+        const linkedSymbols = isLng
+          ? ["LNG", "FLNG", "TTF=F", "SHEL", "TTE"]
+          : isTanker
+            ? ["FRO", "STNG", "DHT", "BZ=F", "XOM"]
+            : ["MAERSK-B.CO", "ZIM", "1919.HK", "AMZN"];
+        const draught = Number(p.draught ?? byok?.draught ?? byok?.DRAUGHT);
+        const sog = Number(p.sog ?? byok?.speed ?? byok?.SPEED);
+        const cog = Number(p.cog ?? byok?.course ?? byok?.COURSE);
+
+        return {
+          kind: "vessel",
+          live: Boolean(vesselGeo || byok || track.length),
+          id,
+          mmsi: id,
+          imo: String(p.imo || byok?.imo || byok?.IMO || ""),
+          name,
+          callsign: String(p.callsign || byok?.callsign || byok?.CALLSIGN || "").trim(),
+          flag: String(p.flag || byok?.country_iso || "").toUpperCase(),
+          shipType,
+          vesselClass,
+          lat: Number.isFinite(lat) ? Number(lat.toFixed(4)) : null,
+          lon: Number.isFinite(lon) ? Number(lon.toFixed(4)) : null,
+          sog: Number.isFinite(sog) && sog < 55 ? Number(sog.toFixed(1)) : null,
+          cog: Number.isFinite(cog) && cog < 360 ? Math.round(cog) : null,
+          heading: Number.isFinite(Number(p.heading)) && Number(p.heading) < 360 ? Math.round(Number(p.heading)) : null,
+          draught: Number.isFinite(draught) && draught > 0 && draught < 30 ? Number(draught.toFixed(1)) : null,
+          length: Number.isFinite(Number(p.length)) && Number(p.length) > 0 ? Math.round(Number(p.length)) : null,
+          beam: Number.isFinite(Number(p.beam)) && Number(p.beam) > 0 ? Math.round(Number(p.beam)) : null,
+          destination: String(p.destination || byok?.destination || byok?.DESTINATION || "").trim(),
+          eta: String(p.eta || byok?.eta || byok?.ETA || "").trim(),
+          seen: p.seen || null,
+          firstSeen: p.first_seen || null,
+          track,
+          trackPointsCount: rawTrack.length,
+          trackDistanceNm: Math.round(trackKm * 0.539957),
+          nearestChokepoint,
+          nearestTerminal,
+          linkedSymbols,
+          sourceUrl: `https://www.vesselfinder.com/vessels/details/${encodeURIComponent(p.imo || id)}`,
+          provider: vesselGeo ? "Open Waters Global AIS" : byok ? "Satellite AIS BYOK" : "AIS",
+        };
+      });
     }
 
     const specByKey = new Map();

@@ -180,7 +180,70 @@ const OSINT_RSS_WIRES = [
   { id: "cnbc-fin", label: "CNBC Markets", url: "https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664", priority: 3 },
   { id: "guardian-world", label: "Guardian World", url: "https://www.theguardian.com/world/rss", priority: 1 },
   { id: "guardian-biz", label: "Guardian Business", url: "https://www.theguardian.com/uk/business/rss", priority: 2 },
+  { id: "scmp", label: "SCMP China", url: "https://www.scmp.com/rss/91/feed", priority: 3 },
+  { id: "nikkei-asia", label: "Nikkei Asia", url: "https://asia.nikkei.com/rss/feed/nar", priority: 3 },
+  { id: "moscow-times", label: "Moscow Times", url: "https://www.themoscowtimes.com/rss/news", priority: 3 },
 ];
+
+const AIS_GLOBAL_ZONES = [
+  { id: "malacca", name: "Malacca / Singapore", region: "China / Indo-Pacific", bbox: "0.5,102.0,2.5,105.0", cap: 110 },
+  { id: "taiwan-hk", name: "Taiwan / HK / Shenzhen", region: "China / Indo-Pacific", bbox: "21.4,112.8,25.5,122.0", cap: 110 },
+  { id: "japan-korea", name: "Japan / Korea Strait", region: "China / Indo-Pacific", bbox: "33.5,127.8,36.2,141.0", cap: 95 },
+  { id: "dover-ns", name: "Dover / North Sea", region: "Europe", bbox: "50.5,-1.5,53.5,5.0", cap: 105 },
+  { id: "gibraltar", name: "Strait of Gibraltar", region: "Europe / Med", bbox: "35.2,-6.5,36.8,-4.0", cap: 75 },
+  { id: "piraeus", name: "Piraeus / Aegean", region: "Europe / BRI", bbox: "36.2,22.2,39.5,26.8", cap: 75 },
+  { id: "central-med", name: "Central Med / Malta", region: "Europe / Med", bbox: "35.0,13.0,38.8,17.0", cap: 70 },
+  { id: "bosporus", name: "Bosporus / Black Sea", region: "Russia / Black Sea", bbox: "40.2,27.5,42.0,30.0", cap: 80 },
+  { id: "baltic-kiel", name: "Baltic / Danish Straits", region: "Russia / Baltic", bbox: "53.8,9.5,56.5,13.5", cap: 75 },
+  { id: "norway-arctic", name: "Norwegian Sea / Arctic", region: "Russia / Arctic", bbox: "66.5,10.0,71.2,24.0", cap: 70 },
+  { id: "norway-south", name: "North Sea / Norway", region: "Europe", bbox: "58.0,4.0,63.0,11.5", cap: 65 },
+  { id: "persian-gulf", name: "Persian Gulf / Hormuz", region: "Middle East", bbox: "24.5,50.0,27.5,57.5", cap: 80 },
+  { id: "cape-good-hope", name: "Cape of Good Hope", region: "Africa / Cape", bbox: "-35.0,17.5,-33.0,20.5", cap: 65 },
+  { id: "panama", name: "Panama Canal", region: "Americas", bbox: "8.0,-80.5,10.0,-78.5", cap: 75 },
+  { id: "us-gulf", name: "US Gulf / Houston LNG", region: "Americas", bbox: "27.5,-96.0,30.0,-89.0", cap: 90 },
+  { id: "us-west", name: "US West / LA-Long Beach", region: "Americas", bbox: "32.4,-121.0,35.2,-117.0", cap: 70 },
+  { id: "brazil-santos", name: "Brazil / Santos", region: "Americas", bbox: "-24.5,-47.0,-22.5,-43.0", cap: 70 },
+  { id: "australia-east", name: "Australia East", region: "Oceania", bbox: "-35.0,150.0,-32.5,152.8", cap: 55 },
+];
+
+const AIS_LNG_NAME_RE = /\b(lng|lpg|gas|methane|golar|q-max|q-flex|ammonia|cng|energy\s+spirit|flex\s+|bw\s+\w*gas|clean\s+energy|yamal|christophe|boris\s+vilkitsky)\b/i;
+const AIS_CONTAINER_NAME_RE = /\b(maersk|msc\b|cma\s|cosco|ever\s|oocl|hapag|one\s|zim\b|yang\s+ming|hmm\b|apl\b|wan\s+hai|sitc|orient\s+overseas)\b/i;
+const AIS_NAV_STATUS_MAP = Object.freeze({
+  0: "Under way (engine)",
+  1: "At anchor",
+  2: "Not under command",
+  3: "Restricted maneuverability",
+  4: "Constrained by draught",
+  5: "Moored",
+  6: "Aground",
+  8: "Under way (sailing)",
+  15: "Not defined",
+});
+
+function classifyAisVessel(shipType, name = "") {
+  const t = Number(shipType) || 0;
+  if (t >= 80 && t <= 89) {
+    if (t === 84 || AIS_LNG_NAME_RE.test(name)) return "lng";
+    return "tanker";
+  }
+  if (t >= 70 && t <= 79) {
+    if (AIS_CONTAINER_NAME_RE.test(name) || (t >= 71 && t <= 74)) return "container";
+    return "cargo";
+  }
+  return null;
+}
+
+function inferVesselLoadState(vClass, draughtM) {
+  if (!Number.isFinite(draughtM) || draughtM <= 0) return "";
+  if (vClass === "tanker" || vClass === "lng") {
+    if (draughtM >= 11.5) return "Deep Laden";
+    if (draughtM >= 8.2) return "Laden";
+    return "Ballast / Light";
+  }
+  if (draughtM >= 12.0) return "Deep Laden";
+  if (draughtM >= 8.5) return "Loaded";
+  return "Light / Coastal";
+}
 
 function mapCisaVendor(vendor = "", product = "") {
   const hay = `${vendor} ${product}`;
@@ -993,16 +1056,19 @@ export function createIntelFeeds({
       byNode: {},
     },
     async load() {
-      const [gcRes, eiaRes] = await Promise.allSettled([
+      const [gcRes, eiaRes, splashRes, oilRes, nucRes] = await Promise.allSettled([
         fetchBoundedText("https://gcaptain.com/feed/", 500_000, 4800),
         fetchBoundedText("https://www.eia.gov/rss/todayinenergy.xml", 400_000, 4800),
+        fetchBoundedText("https://splash247.com/feed/", 400_000, 4800),
+        fetchBoundedText("https://oilprice.com/rss/main", 400_000, 4800),
+        fetchBoundedText("https://world-nuclear-news.org/rss", 400_000, 4800),
       ]);
       const items = [];
       const byNode = {};
 
       if (gcRes.status === "fulfilled") {
         const parsed = parseRssItems(gcRes.value, "gCaptain Maritime", 3);
-        for (const [idx, it] of parsed.slice(0, 10).entries()) {
+        for (const [idx, it] of parsed.slice(0, 8).entries()) {
           const geo = geocodeHeadlineText(it.title) || geocodeHeadlineText(it.summary);
           const nodeId = geo?.nodeId || "hormuz";
           const lat = geo?.lat ?? 26.56;
@@ -1036,6 +1102,120 @@ export function createIntelFeeds({
             publisher: "gCaptain Maritime",
             publishedAt: it.publishedAt,
             intType: "GEOINT",
+          });
+        }
+      }
+
+      if (splashRes.status === "fulfilled") {
+        const parsed = parseRssItems(splashRes.value, "Splash247 Maritime", 3);
+        for (const [idx, it] of parsed.slice(0, 6).entries()) {
+          const geo = geocodeHeadlineText(it.title) || geocodeHeadlineText(it.summary);
+          const nodeId = geo?.nodeId || "malacca";
+          const entry = {
+            id: `splash:${idx}:${titleFingerprint(it.title).slice(0, 26)}`,
+            type: "maritime",
+            intType: "GEOINT",
+            subType: "Splash247 · Global Shipping",
+            name: it.title,
+            shortName: "Shipping",
+            headline: it.title,
+            summary: it.summary || it.title,
+            nodeId,
+            lat: geo?.lat ?? 2.5,
+            lon: geo?.lon ?? 101.2,
+            severity: /\b(sanction|shadow fleet|seiz|tanker|blockade|tariff|attack|crisis)\b/i.test(
+              it.title,
+            )
+              ? "elevated"
+              : "normal",
+            publishedAt: it.publishedAt,
+            url: it.url,
+            provenance: "Splash247",
+          };
+          items.push(entry);
+          byNode[nodeId] ||= [];
+          byNode[nodeId].push({
+            title: it.title,
+            url: it.url,
+            publisher: "Splash247",
+            publishedAt: it.publishedAt,
+            intType: "GEOINT",
+          });
+        }
+      }
+
+      if (oilRes.status === "fulfilled") {
+        const parsed = parseRssItems(oilRes.value, "OilPrice Energy", 2);
+        for (const [idx, it] of parsed.slice(0, 6).entries()) {
+          const geo = geocodeHeadlineText(it.title) || geocodeHeadlineText(it.summary);
+          const nodeId = geo?.nodeId || "hormuz";
+          const entry = {
+            id: `oilprice:${idx}:${titleFingerprint(it.title).slice(0, 26)}`,
+            type: "energy",
+            intType: "FININT",
+            subType: "OilPrice · Energy Wire",
+            name: it.title,
+            shortName: "Energy",
+            headline: it.title,
+            summary: it.summary || it.title,
+            nodeId,
+            lat: geo?.lat ?? 26.56,
+            lon: geo?.lon ?? 56.25,
+            severity: /\b(sanction|opec|russia|china|lng|pipeline|shortage|surge|crash)\b/i.test(
+              it.title,
+            )
+              ? "elevated"
+              : "normal",
+            publishedAt: it.publishedAt,
+            url: it.url,
+            provenance: "OilPrice",
+          };
+          items.push(entry);
+          byNode[nodeId] ||= [];
+          byNode[nodeId].push({
+            title: it.title,
+            url: it.url,
+            publisher: "OilPrice",
+            publishedAt: it.publishedAt,
+            intType: "FININT",
+          });
+        }
+      }
+
+      if (nucRes.status === "fulfilled") {
+        const parsed = parseRssItems(nucRes.value, "World Nuclear News", 2);
+        for (const [idx, it] of parsed.slice(0, 6).entries()) {
+          const geo = geocodeHeadlineText(it.title) || geocodeHeadlineText(it.summary);
+          const nodeId = geo?.nodeId || "russia-pacific-kozmino";
+          const entry = {
+            id: `wnn:${idx}:${titleFingerprint(it.title).slice(0, 26)}`,
+            type: "energy",
+            intType: "FININT",
+            subType: "World Nuclear News",
+            name: it.title,
+            shortName: "Nuclear",
+            headline: it.title,
+            summary: it.summary || it.title,
+            nodeId,
+            lat: geo?.lat ?? 48.8,
+            lon: geo?.lon ?? 2.35,
+            severity: /\b(china|russia|rosatom|uranium|enrichment|smr|ai|reactor)\b/i.test(
+              it.title,
+            )
+              ? "elevated"
+              : "normal",
+            publishedAt: it.publishedAt,
+            url: it.url,
+            provenance: "World Nuclear News",
+          };
+          items.push(entry);
+          byNode[nodeId] ||= [];
+          byNode[nodeId].push({
+            title: it.title,
+            url: it.url,
+            publisher: "World Nuclear News",
+            publishedAt: it.publishedAt,
+            intType: "FININT",
           });
         }
       }
@@ -2258,6 +2438,266 @@ export function createIntelFeeds({
     },
   });
 
+  // ── Real-Time Global Live AIS Commercial Fleet Slot (Open Waters + Digitraffic) ──
+  let lastGoodVessels = cachedSnapshots.vessels?.data?.vessels || [];
+  let lastGoodVesselsMeta = cachedSnapshots.vessels?.data?.meta || null;
+  const vesselsSlot = createFeedSlot({
+    name: "vessels",
+    initial: cachedSnapshots.vessels,
+    onSave: saveSnap,
+    ttlMs: 3 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      vessels: [],
+      meta: {
+        trackedCount: 0,
+        tankerCount: 0,
+        lngCount: 0,
+        containerCount: 0,
+        cargoCount: 0,
+        underwayCount: 0,
+        networkActiveVessels: 0,
+        eventsPerSec: 0,
+        activeStations: 0,
+        corridorsCovered: 0,
+      },
+    },
+    async load() {
+      const byMmsi = new Map();
+      let corridorsCovered = 0;
+
+      const scoreVessel = (v) =>
+        (v.vesselClass === "lng" ? 80 : v.vesselClass === "tanker" ? 55 : v.vesselClass === "container" ? 45 : 25) +
+        (v.sog >= 2 ? 40 : v.sog >= 0.5 ? 18 : 0) +
+        (v.draught >= 11 ? 30 : v.draught >= 8 ? 14 : 0) +
+        (v.length >= 200 ? 24 : v.length >= 120 ? 10 : 0) +
+        (v.destination ? 10 : 0) +
+        (v.imo ? 8 : 0);
+
+      // 1. Open Waters Network Stats + 18 Global Maritime Corridors (in polite batches of 6)
+      const statsPromise = fetchBoundedJSON(
+        "https://ais.openwaters.io/v1/stats",
+        100_000,
+        4500,
+      ).catch(() => null);
+
+      for (let i = 0; i < AIS_GLOBAL_ZONES.length; i += 6) {
+        const batch = AIS_GLOBAL_ZONES.slice(i, i + 6);
+        const settled = await Promise.allSettled(
+          batch.map((z) =>
+            fetchBoundedJSON(
+              `https://ais.openwaters.io/v1/vessels?bbox=${z.bbox}&max_age=90m`,
+              3_200_000,
+              6000,
+            ),
+          ),
+        );
+        for (let j = 0; j < batch.length; j++) {
+          const z = batch[j];
+          const res = settled[j];
+          if (res.status !== "fulfilled" || !Array.isArray(res.value?.features)) continue;
+          const zoneList = [];
+          for (const f of res.value.features) {
+            const p = f?.properties;
+            const coords = f?.geometry?.coordinates;
+            if (!p || !Array.isArray(coords) || coords.length < 2) continue;
+            const lon = Number(coords[0]);
+            const lat = Number(coords[1]);
+            const mmsi = String(p.mmsi || f.id || "").trim();
+            if (!mmsi || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+            const name = cleanText(p.name || "", 44);
+            const vClass = classifyAisVessel(p.type, name);
+            if (!vClass) continue;
+            const rawSog = Number(p.sog);
+            const sog = Number.isFinite(rawSog) && rawSog >= 0 && rawSog < 55 ? Number(rawSog.toFixed(1)) : 0;
+            const rawCog = Number(p.cog);
+            const cog = Number.isFinite(rawCog) && rawCog >= 0 && rawCog < 360 ? Math.round(rawCog) : null;
+            const rawHdg = Number(p.heading);
+            const heading = Number.isFinite(rawHdg) && rawHdg >= 0 && rawHdg < 360 ? Math.round(rawHdg) : cog;
+            const rawDraught = Number(p.draught);
+            const draught =
+              Number.isFinite(rawDraught) && rawDraught > 0 && rawDraught < 30
+                ? Number(rawDraught.toFixed(1))
+                : null;
+            const length = Number.isFinite(Number(p.length)) && Number(p.length) > 0 ? Math.round(Number(p.length)) : null;
+            const beam = Number.isFinite(Number(p.beam)) && Number(p.beam) > 0 ? Math.round(Number(p.beam)) : null;
+            zoneList.push({
+              id: `ais:${mmsi}`,
+              mmsi,
+              imo: p.imo && Number(p.imo) > 100000 ? String(p.imo) : "",
+              name: name || `MMSI ${mmsi}`,
+              callsign: cleanText(p.callsign || "", 16),
+              flag: cleanText(p.flag || "", 4).toUpperCase(),
+              shipType: Number(p.type) || 0,
+              vesselClass: vClass,
+              lat: Number(lat.toFixed(4)),
+              lon: Number(lon.toFixed(4)),
+              sog,
+              cog,
+              heading,
+              draught,
+              loadState: inferVesselLoadState(vClass, draught),
+              length,
+              beam,
+              destination: cleanText(p.destination || "", 36),
+              eta: cleanText(p.eta || "", 20),
+              navStatus: AIS_NAV_STATUS_MAP[p.nav_status] || "",
+              corridor: z.name,
+              region: z.region,
+              seenAt: Date.parse(p.seen) || Date.now(),
+              source: "Open Waters AIS",
+            });
+          }
+          if (zoneList.length > 0) {
+            corridorsCovered += 1;
+            zoneList.sort((a, b) => scoreVessel(b) - scoreVessel(a));
+            for (const v of zoneList.slice(0, z.cap)) {
+              if (!byMmsi.has(v.mmsi)) byMmsi.set(v.mmsi, v);
+            }
+          }
+        }
+      }
+
+      // 2. Digitraffic Finland Official Open AIS (Baltic / Gulf of Finland — catches Ust-Luga & Primorsk Russian crude tankers!)
+      try {
+        const sinceMs = Date.now() - 45 * 60 * 1000;
+        const [dtLocs, dtVessels] = await Promise.all([
+          fetchBoundedJSON(
+            `https://meri.digitraffic.fi/api/ais/v1/locations?from=${sinceMs}`,
+            3_500_000,
+            6000,
+          ),
+          fetchBoundedJSON(
+            "https://meri.digitraffic.fi/api/ais/v1/vessels",
+            2_500_000,
+            6000,
+          ),
+        ]);
+        const metaMap = new Map(
+          (Array.isArray(dtVessels) ? dtVessels : []).map((v) => [String(v.mmsi), v]),
+        );
+        const dtList = [];
+        for (const f of dtLocs?.features || []) {
+          const mmsi = String(f.mmsi || f.properties?.mmsi || "").trim();
+          const coords = f.geometry?.coordinates;
+          if (!mmsi || !Array.isArray(coords) || coords.length < 2) continue;
+          const m = metaMap.get(mmsi);
+          if (!m) continue;
+          const name = cleanText(m.name || "", 44);
+          const vClass = classifyAisVessel(m.shipType, name);
+          if (!vClass) continue;
+          const lon = Number(coords[0]);
+          const lat = Number(coords[1]);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          const rawSog = Number(f.properties?.sog);
+          const sog = Number.isFinite(rawSog) && rawSog >= 0 && rawSog < 55 ? Number(rawSog.toFixed(1)) : 0;
+          const rawCog = Number(f.properties?.cog);
+          const cog = Number.isFinite(rawCog) && rawCog >= 0 && rawCog < 360 ? Math.round(rawCog) : null;
+          const rawHdg = Number(f.properties?.heading);
+          const heading = Number.isFinite(rawHdg) && rawHdg >= 0 && rawHdg < 360 ? Math.round(rawHdg) : cog;
+          // Digitraffic draught is in decimeters (1/10 m)
+          const rawDraught = Number(m.draught);
+          const draught =
+            Number.isFinite(rawDraught) && rawDraught > 0 && rawDraught < 300
+              ? Number((rawDraught / 10).toFixed(1))
+              : null;
+          const length =
+            Number(m.referencePointA || 0) + Number(m.referencePointB || 0) || null;
+          const beam =
+            Number(m.referencePointC || 0) + Number(m.referencePointD || 0) || null;
+          dtList.push({
+            id: `ais:${mmsi}`,
+            mmsi,
+            imo: m.imo && Number(m.imo) > 100000 ? String(m.imo) : "",
+            name: name || `MMSI ${mmsi}`,
+            callsign: cleanText(m.callSign || "", 16),
+            flag: mmsi.startsWith("273") ? "RU" : mmsi.startsWith("230") ? "FI" : "",
+            shipType: Number(m.shipType) || 0,
+            vesselClass: vClass,
+            lat: Number(lat.toFixed(4)),
+            lon: Number(lon.toFixed(4)),
+            sog,
+            cog,
+            heading,
+            draught,
+            loadState: inferVesselLoadState(vClass, draught),
+            length,
+            beam,
+            destination: cleanText(m.destination || "", 36),
+            eta: "",
+            navStatus: AIS_NAV_STATUS_MAP[f.properties?.navStat] || "",
+            corridor: "Gulf of Finland / Ust-Luga",
+            region: "Russia / Baltic",
+            seenAt: Number(f.properties?.timestampExternal) || Date.now(),
+            source: "Digitraffic Finland AIS",
+          });
+        }
+        if (dtList.length > 0) {
+          corridorsCovered += 1;
+          dtList.sort((a, b) => scoreVessel(b) - scoreVessel(a));
+          for (const v of dtList.slice(0, 120)) {
+            byMmsi.set(v.mmsi, v);
+          }
+        }
+      } catch {
+        // Digitraffic optional alongside Open Waters
+      }
+
+      const owStats = await statsPromise;
+      const freshList = [...byMmsi.values()]
+        .sort((a, b) => scoreVessel(b) - scoreVessel(a))
+        .slice(0, 1250);
+
+      if (freshList.length > 0) {
+        lastGoodVessels = freshList;
+        let tankerCount = 0;
+        let lngCount = 0;
+        let containerCount = 0;
+        let cargoCount = 0;
+        let underwayCount = 0;
+        for (const v of freshList) {
+          if (v.vesselClass === "lng") lngCount++;
+          else if (v.vesselClass === "tanker") tankerCount++;
+          else if (v.vesselClass === "container") containerCount++;
+          else cargoCount++;
+          if (v.sog >= 0.5) underwayCount++;
+        }
+        lastGoodVesselsMeta = {
+          trackedCount: freshList.length,
+          tankerCount,
+          lngCount,
+          containerCount,
+          cargoCount,
+          underwayCount,
+          networkActiveVessels: Number(owStats?.vessels?.by_kind?.vessel || owStats?.vessels?.active || 0),
+          eventsPerSec: Math.round(Number(owStats?.events?.per_second || 0)),
+          activeStations: Number(owStats?.stations?.active || 0),
+          corridorsCovered,
+        };
+      }
+
+      const hasData = lastGoodVessels.length > 0;
+      return {
+        status: hasData ? "live" : "offline",
+        checkedAt: Date.now(),
+        vessels: lastGoodVessels,
+        meta: lastGoodVesselsMeta || {
+          trackedCount: 0,
+          tankerCount: 0,
+          lngCount: 0,
+          containerCount: 0,
+          cargoCount: 0,
+          underwayCount: 0,
+          networkActiveVessels: 0,
+          eventsPerSec: 0,
+          activeStations: 0,
+          corridorsCovered: 0,
+        },
+      };
+    },
+  });
+
   // ── Tier-1 Real-Time SEC EDGAR 8-K Material Disclosures Slot ──────────────
   const sec8kSlot = createFeedSlot({
     name: "sec8k",
@@ -2341,6 +2781,7 @@ export function createIntelFeeds({
           peering: "disabled",
           powerGrids: "disabled",
           chokepoints: "disabled",
+          ais: "disabled",
         },
         wireCount: 0,
         seismicEvents: [],
@@ -2383,6 +2824,19 @@ export function createIntelFeeds({
           byPortId: {},
           meta: { totalDailyShips: 0, totalDailyMillionTons: 0, latestDate: "", count: 0 },
         },
+        vessels: [],
+        vesselsMeta: {
+          trackedCount: 0,
+          tankerCount: 0,
+          lngCount: 0,
+          containerCount: 0,
+          cargoCount: 0,
+          underwayCount: 0,
+          networkActiveVessels: 0,
+          eventsPerSec: 0,
+          activeStations: 0,
+          corridorsCovered: 0,
+        },
         spaceWeather: { status: "disabled", kp: null, scale: "G0", series: [], alerts: [] },
         headlinesByNode: {},
         wireSourcesByNode: {},
@@ -2409,6 +2863,7 @@ export function createIntelFeeds({
       peering,
       powerGrids,
       chokepoints,
+      vesselsRes,
     ] = await Promise.all([
       usgsSlot.read(opts),
       nasaSlot.read(opts),
@@ -2426,6 +2881,7 @@ export function createIntelFeeds({
       peeringSlot.read(opts),
       powerGridSlot.read(opts),
       chokepointsSlot.read(opts),
+      vesselsSlot.read(opts),
     ]);
 
     const mergedHeadlinesByNode = { ...(osint.headlinesByNode || {}) };
@@ -2472,12 +2928,13 @@ export function createIntelFeeds({
         peering: peering.status,
         powerGrids: powerGrids.status,
         chokepoints: chokepoints.status,
+        ais: vesselsRes.status,
       },
       wireCount:
         (osint.wireCount || 0) +
         (cb.bankCount || (cb.status === "live" ? 7 : 0)) +
         (policy.status === "live" ? 2 : 0) +
-        (marEnergy.status === "live" ? 2 : 0),
+        (marEnergy.status === "live" ? 5 : 0),
       seismicEvents: usgs.items || [],
       earthEvents: nasa.items || [],
       cyberEvents: cisa.items || [],
@@ -2522,6 +2979,19 @@ export function createIntelFeeds({
       chokepoints: {
         byPortId: chokepoints.byPortId || {},
         meta: chokepoints.meta || { totalDailyShips: 0, totalDailyMillionTons: 0, latestDate: "", count: 0 },
+      },
+      vessels: vesselsRes.vessels || [],
+      vesselsMeta: vesselsRes.meta || {
+        trackedCount: 0,
+        tankerCount: 0,
+        lngCount: 0,
+        containerCount: 0,
+        cargoCount: 0,
+        underwayCount: 0,
+        networkActiveVessels: 0,
+        eventsPerSec: 0,
+        activeStations: 0,
+        corridorsCovered: 0,
       },
       spaceWeather: sw,
       headlinesByNode: mergedHeadlinesByNode,

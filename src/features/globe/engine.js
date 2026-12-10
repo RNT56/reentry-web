@@ -43,6 +43,12 @@ export function colorForIntType(intType, severity = "normal") {
       return 0xffbe55;
     case "CHOKEPOINT":
       return 0xffa940;
+    case "VESSEL":
+      return 0x38e4ff;
+    case "TANKER":
+      return 0xff7d2e;
+    case "LNG":
+      return 0xff62c8;
     case "CATALYST":
       return 0xffe17d;
     case "GEOINT":
@@ -1154,6 +1160,8 @@ export function createGlobeEngine(
   const corridorsGroup = new THREE.Group();
   const subseaGroup = new THREE.Group();
   const pipelinesGroup = new THREE.Group();
+  const vesselsGroup = new THREE.Group();
+  const vesselTrackGroup = new THREE.Group();
   const stormsGroup = new THREE.Group();
   const stockArcsGroup = new THREE.Group();
   const previewArcsGroup = new THREE.Group();
@@ -1161,6 +1169,8 @@ export function createGlobeEngine(
   scene.add(corridorsGroup);
   scene.add(subseaGroup);
   scene.add(pipelinesGroup);
+  scene.add(vesselsGroup);
+  scene.add(vesselTrackGroup);
   scene.add(stormsGroup);
   scene.add(stockArcsGroup);
   scene.add(previewArcsGroup);
@@ -1168,6 +1178,7 @@ export function createGlobeEngine(
 
   const animatedLines = [];
   const previewAnimatedLines = [];
+  const vesselTrackAnimatedLines = [];
   const beaconEntries = new Map();
   const hitTargets = [];
   const interactivePoints = [];
@@ -1234,6 +1245,174 @@ export function createGlobeEngine(
     }
   }
 
+  function createVesselFleetCloud(vessels = [], { opacity = 0.94, dpr = 1 } = {}) {
+    if (!vessels.length) return null;
+    const count = vessels.length;
+    const R = GLOBE_RADIUS + 0.0068;
+    const positions = new Float32Array(count * 3);
+    const dirs = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
+    const speeds = new Float32Array(count);
+    const phases = new Float32Array(count);
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      const v = vessels[i];
+      const pos = latLonToVec3(v.lat, v.lon, R);
+      positions[i * 3] = pos.x;
+      positions[i * 3 + 1] = pos.y;
+      positions[i * 3 + 2] = pos.z;
+
+      const north = latLonToVec3(Math.min(89.5, v.lat + 0.25), v.lon, R).sub(pos).normalize();
+      const east = latLonToVec3(v.lat, v.lon + 0.25, R).sub(pos).normalize();
+      const hdgRad = ((Number.isFinite(v.heading) ? v.heading : v.cog || 0) * Math.PI) / 180;
+      const dirVec = north
+        .multiplyScalar(Math.cos(hdgRad))
+        .addScaledVector(east, Math.sin(hdgRad))
+        .normalize();
+      dirs[i * 3] = dirVec.x;
+      dirs[i * 3 + 1] = dirVec.y;
+      dirs[i * 3 + 2] = dirVec.z;
+
+      const hex =
+        v.vesselClass === "lng"
+          ? 0xff62c8
+          : v.vesselClass === "tanker"
+            ? 0xff7d2e
+            : v.vesselClass === "container"
+              ? 0x38e4ff
+              : 0xffd66b;
+      tmpCol.setHex(hex);
+      colors[i * 3] = tmpCol.r;
+      colors[i * 3 + 1] = tmpCol.g;
+      colors[i * 3 + 2] = tmpCol.b;
+
+      const isPriority = v.vesselClass === "lng" || v.vesselClass === "tanker";
+      sizes[i] = (isPriority ? 8.2 : 6.8) + (v.draught >= 11 ? 1.6 : 0) + (v.sog >= 8 ? 0.9 : 0);
+      speeds[i] = Number(v.sog) || 0;
+      phases[i] = (i * 1.618) % (Math.PI * 2);
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute("aDir", new THREE.BufferAttribute(dirs, 3));
+    geometry.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+    geometry.setAttribute("aSpeed", new THREE.BufferAttribute(speeds, 1));
+    geometry.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: opacity },
+        uPixelRatio: { value: dpr },
+        uRadius: { value: R },
+      },
+      vertexShader: `
+        attribute vec3 aDir;
+        attribute vec3 aColor;
+        attribute float aSize;
+        attribute float aSpeed;
+        attribute float aPhase;
+        uniform float uTime;
+        uniform float uPixelRatio;
+        uniform float uRadius;
+        varying vec3 vColor;
+        varying float vFacing;
+        varying float vAngle;
+        varying float vMoving;
+        varying float vPulse;
+
+        void main() {
+          float drift = clamp(aSpeed, 0.0, 24.0) * 0.000014 * mod(uTime, 180.0);
+          vec3 livePos = normalize(position + aDir * drift) * uRadius;
+          vec3 worldNormal = normalize((modelMatrix * vec4(livePos, 0.0)).xyz);
+          vec3 worldPos = (modelMatrix * vec4(livePos, 1.0)).xyz;
+          vec3 viewDir = normalize(cameraPosition - worldPos);
+          vFacing = dot(worldNormal, viewDir);
+          vColor = aColor;
+          vMoving = step(0.5, aSpeed);
+          vPulse = 0.8 + 0.2 * sin(uTime * 2.4 + aPhase);
+
+          vec4 clip0 = projectionMatrix * modelViewMatrix * vec4(livePos, 1.0);
+          vec4 clip1 = projectionMatrix * modelViewMatrix * vec4(livePos + aDir * 0.015, 1.0);
+          vec2 ndc0 = clip0.xy / max(0.0001, clip0.w);
+          vec2 ndc1 = clip1.xy / max(0.0001, clip1.w);
+          vec2 dScreen = ndc1 - ndc0;
+          vAngle = atan(dScreen.y, dScreen.x);
+
+          vec4 mv = modelViewMatrix * vec4(livePos, 1.0);
+          gl_PointSize = aSize * uPixelRatio * clamp(2.85 / max(1.15, -mv.z), 0.72, 2.05);
+          gl_Position = clip0;
+        }
+      `,
+      fragmentShader: `
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vFacing;
+        varying float vAngle;
+        varying float vMoving;
+        varying float vPulse;
+
+        void main() {
+          if (vFacing < 0.06) discard;
+          vec2 uv = gl_PointCoord - vec2(0.5);
+          // Flip Y so +Y is screen-up matching NDC atan()
+          vec2 p = vec2(uv.x, -uv.y);
+          float c = cos(-vAngle);
+          float s = sin(-vAngle);
+          vec2 r = vec2(p.x * c - p.y * s, p.x * s + p.y * c);
+
+          float shape = 0.0;
+          float wake = 0.0;
+          if (vMoving > 0.5) {
+            // Crisp nautical chevron / ship hull pointing along +X
+            float tip = smoothstep(0.42, 0.34, r.x) * smoothstep(-0.28, -0.18, r.x);
+            float halfW = mix(0.24, 0.02, clamp((r.x + 0.26) / 0.66, 0.0, 1.0));
+            float wing = smoothstep(halfW + 0.05, halfW - 0.03, abs(r.y));
+            float notch = smoothstep(-0.25, -0.08, r.x - abs(r.y) * 0.55);
+            shape = tip * wing * notch;
+            // Subtle luminous stern wake trailing behind -X
+            float wLen = smoothstep(-0.48, -0.16, r.x) * smoothstep(-0.08, -0.22, r.x);
+            float wWid = exp(-r.y * r.y * 90.0);
+            wake = wLen * wWid * 0.55;
+          } else {
+            // Anchored / moored vessel diamond beacon
+            float d = abs(r.x) + abs(r.y);
+            shape = smoothstep(0.26, 0.14, d);
+          }
+
+          float halo = exp(-dot(p, p) * 26.0) * 0.22;
+          float alpha = clamp((shape * 0.95 + wake * 0.72 + halo) * vPulse * uOpacity * smoothstep(0.06, 0.24, vFacing), 0.0, 0.96);
+          if (alpha < 0.04) discard;
+          vec3 col = mix(vColor, vec3(1.0), shape * 0.28);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+    return new THREE.Points(geometry, material);
+  }
+
+  function setVesselTrack(trackCoords = [], accentHex = 0x38e4ff) {
+    clearGroup(vesselTrackGroup);
+    vesselTrackAnimatedLines.length = 0;
+    if (!Array.isArray(trackCoords) || trackCoords.length < 2) return;
+    const ptsData = interpolateWaypoints(trackCoords);
+    if (ptsData.pts.length < 2) return;
+    const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
+      color: accentHex,
+      pulseColor: 0xffffff,
+      opacity: 0.96,
+      speed: 0.44,
+    });
+    vesselTrackGroup.add(line);
+    vesselTrackAnimatedLines.push(line.material);
+  }
+
   function setPreviewArcs(arcs = []) {
     clearGroup(previewArcsGroup);
     previewAnimatedLines.length = 0;
@@ -1268,6 +1447,7 @@ export function createGlobeEngine(
     dcFacilities = [],
     ixpPoints = [],
     energyFacilities = [],
+    vessels = [],
     pipelines = [],
     stormTracks = [],
     stockArcs = [],
@@ -1280,6 +1460,7 @@ export function createGlobeEngine(
     clearGroup(corridorsGroup);
     clearGroup(subseaGroup);
     clearGroup(pipelinesGroup);
+    clearGroup(vesselsGroup);
     clearGroup(stormsGroup);
     clearGroup(stockArcsGroup);
     clearGroup(markersGroup);
@@ -1452,6 +1633,50 @@ export function createGlobeEngine(
           pos,
           norm: pos.clone().normalize(),
           priority: 1,
+        });
+      }
+    }
+
+    // 1b-vi. Real-Time Global Live AIS Commercial Vessels (Tankers, LNG, Containers, Bulk — 100% directional, animated & interactive!)
+    if (vessels.length) {
+      const fleetCloud = createVesselFleetCloud(vessels, {
+        opacity: dimCorridors ? 0.55 : 0.95,
+        dpr,
+      });
+      if (fleetCloud) {
+        vesselsGroup.add(fleetCloud);
+        animatedLines.push(fleetCloud.material);
+      }
+      for (const v of vessels) {
+        if (!v || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) continue;
+        const pos = latLonToVec3(v.lat, v.lon, GLOBE_RADIUS + 0.0068);
+        const classLabel =
+          v.vesselClass === "lng"
+            ? "LNG / Gas Carrier"
+            : v.vesselClass === "tanker"
+              ? "Crude / Fuel Tanker"
+              : v.vesselClass === "container"
+                ? "Container Ship"
+                : "Cargo / Bulk Carrier";
+        interactivePoints.push({
+          id: v.id,
+          type: "vessel",
+          intType:
+            v.vesselClass === "lng"
+              ? "LNG"
+              : v.vesselClass === "tanker"
+                ? "TANKER"
+                : "VESSEL",
+          severity: v.draught >= 12 ? "elevated" : "normal",
+          name: v.name,
+          shortName: v.name,
+          subtitle: `${classLabel}${v.flag ? ` (${v.flag})` : ""}${v.sog ? ` · ${v.sog} kt` : ""}${v.destination ? ` -> ${v.destination}` : ""}`,
+          lat: v.lat,
+          lon: v.lon,
+          data: v,
+          pos,
+          norm: pos.clone().normalize(),
+          priority: v.vesselClass === "lng" || v.vesselClass === "tanker" ? 0 : 1,
         });
       }
     }
@@ -1921,6 +2146,9 @@ export function createGlobeEngine(
       for (let i = 0; i < previewAnimatedLines.length; i++) {
         previewAnimatedLines[i].uniforms.uTime.value = elapsed;
       }
+      for (let i = 0; i < vesselTrackAnimatedLines.length; i++) {
+        vesselTrackAnimatedLines[i].uniforms.uTime.value = elapsed;
+      }
     }
 
     const zoomComp = THREE.MathUtils.clamp(camState.distance / 3.0, 0.58, 1.15);
@@ -1986,6 +2214,7 @@ export function createGlobeEngine(
     countriesGeo,
     setData,
     setPreviewArcs,
+    setVesselTrack,
     flyTo,
     zoomBy,
     resetView,
@@ -2003,6 +2232,8 @@ export function createGlobeEngine(
       clearGroup(corridorsGroup);
       clearGroup(subseaGroup);
       clearGroup(pipelinesGroup);
+      clearGroup(vesselsGroup);
+      clearGroup(vesselTrackGroup);
       clearGroup(stormsGroup);
       clearGroup(stockArcsGroup);
       clearGroup(previewArcsGroup);
