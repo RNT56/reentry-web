@@ -2138,7 +2138,7 @@ a.globe-evidence-item:hover {
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
-  max-width: 272px;
+  max-width: 310px;
   gap: 3px 6px;
 }
 
@@ -2235,6 +2235,12 @@ a.globe-evidence-item:hover {
   background: rgba(56, 228, 255, 0.16);
   border-color: rgba(56, 228, 255, 0.44);
   color: #8cf2ff;
+}
+
+.globe-int-pill.is-ixp {
+  background: rgba(44, 242, 214, 0.16);
+  border-color: rgba(44, 242, 214, 0.46);
+  color: #8bfce8;
 }
 
 .globe-int-pill.is-ai {
@@ -2514,6 +2520,39 @@ a.globe-evidence-item:hover {
 .globe-pipe-legend .is-gas i {
   background: #ffd66b;
   box-shadow: 0 0 6px rgba(255, 214, 107, 0.85);
+}
+
+.globe-pipe-legend .is-power i {
+  background: #3dffb2;
+  box-shadow: 0 0 6px rgba(61, 255, 178, 0.85);
+}
+
+.globe-energy-ticker {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 10px;
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  color: rgba(232, 226, 206, 0.84);
+}
+
+.globe-energy-ticker span {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(255, 190, 85, 0.09);
+  border: 1px solid rgba(255, 190, 85, 0.22);
+}
+
+.globe-storage-fill.is-clean {
+  background: linear-gradient(90deg, #18c98a 0%, #4de8b4 60%, #a5ffde 100%);
+  box-shadow: 0 0 10px rgba(77, 232, 180, 0.55);
+}
+
+.globe-storage-fill.is-ixp {
+  background: linear-gradient(90deg, #16b8c4 0%, #2cf2d6 60%, #a8fff2 100%);
+  box-shadow: 0 0 10px rgba(44, 242, 214, 0.55);
 }
 
 .globe-gas-telemetry {

@@ -756,6 +756,25 @@ export function mountGlobe(
           data: reg,
         });
       }
+      // Surface Top 16 Live Global PCH IXPs (with measured Tbps throughput!) in global Cloud & AI mode
+      if (!stockFocused) {
+        for (const [idx, ix] of (overview?.topIxps || []).slice(0, 16).entries()) {
+          list.push({
+            id: ix.id,
+            type: "ixp",
+            intType: "IXP",
+            severity: "normal",
+            name: ix.name,
+            shortName: `${ix.shortName.split(/\s+/)[0]} ${ix.peakTbps.toFixed(1)}T`,
+            subtitle: `${ix.city}, ${ix.country} · ${ix.peakTbps.toFixed(2)} Tbps peak · ${ix.peers} ASNs`,
+            lat: ix.lat + 0.14,
+            lon: ix.lon - 0.14,
+            highlighted: idx < 6,
+            pinLabel: idx < 5,
+            data: ix,
+          });
+        }
+      }
     }
     if (layers.catalysts) {
       for (const cat of overview?.macroCatalysts || []) {
@@ -1070,6 +1089,10 @@ export function mountGlobe(
       markers,
       corridors: visibleCorridors,
       subseaCables: showFiber ? overview?.subseaCables || [] : [],
+      subseaLandingPoints:
+        layers.subsea && !stockFocused ? overview?.subseaLandingPoints || [] : [],
+      dcFacilities:
+        layers.cloud && !stockFocused ? overview?.dcFacilities || [] : [],
       pipelines: showPipes ? overview?.pipelines || [] : [],
       stormTracks: activeStorms,
       stockArcs: buildActiveArcs(),
@@ -1283,7 +1306,10 @@ export function mountGlobe(
       if (m) openMarker(m);
       return;
     }
-    if ((overview?.cloudRegions || []).some((t) => t.id === id)) {
+    if (
+      (overview?.cloudRegions || []).some((t) => t.id === id) ||
+      (overview?.topIxps || []).some((t) => t.id === id)
+    ) {
       layers.cloud = true;
       timelineOpen = false;
       syncScene();
@@ -1551,6 +1577,14 @@ export function mountGlobe(
         status: t.status || "open",
         hay: `${t.name} ${t.code} ${t.region} ${t.subType} ${t.gpuSpec || ""} ${(t.providers || []).join(" ")}`.toLowerCase(),
       })),
+      ...(overview?.topIxps || []).map((ix) => ({
+        id: ix.id,
+        title: ix.name,
+        subtitle: `${ix.city}, ${ix.country} · ${ix.peakTbps.toFixed(2)} Tbps peak`,
+        intType: "IXP",
+        status: "open",
+        hay: `${ix.name} ${ix.city} ${ix.country} ixp tbps peering`.toLowerCase(),
+      })),
       ...(overview?.macroCatalysts || []).map((c) => ({
         id: c.id,
         title: c.title,
@@ -1659,9 +1693,14 @@ export function mountGlobe(
       );
       if (destroyed || !searchOpen || q !== searchQuery) return;
       const seenSyms = new Set((data.stocks || []).map((s) => s.symbol));
+      const seenNodeIds = new Set((data.nodes || []).map((n) => n.id));
       searchResults = {
         ...searchResults,
         ...data,
+        nodes: [
+          ...(data.nodes || []),
+          ...(searchResults.nodes || []).filter((n) => !seenNodeIds.has(n.id)),
+        ].slice(0, 12),
         stocks: [
           ...(data.stocks || []),
           ...searchResults.stocks.filter((s) => !seenSyms.has(s.symbol)),

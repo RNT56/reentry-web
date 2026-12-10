@@ -9,6 +9,7 @@ import {
   CLOUD_AI_REGIONS,
   ENERGY_LNG_TERMINALS,
   FAB_MINERAL_HUBS,
+  FLAGSHIP_CABLE_SPECS,
   GLOBE_CORRIDORS,
   GLOBE_NODES,
   HOTSPOT_MARKET_PROXIES,
@@ -19,6 +20,7 @@ import {
 import { basis, qty } from "../../src/domain/portfolio.js";
 import {
   coordinatesForGeography,
+  haversineKm,
   inferListingLocation,
 } from "../../src/domain/globe-geography.js";
 import {
@@ -46,6 +48,11 @@ const cleanExcerpt = (value, max = 200) =>
 
 const BENCHMARK_SYMBOLS = [
   { symbol: "BZ=F", key: "brentFutures", label: "Brent Futures", unit: "USD" },
+  { symbol: "CL=F", key: "wtiFutures", label: "WTI Crude", unit: "USD" },
+  { symbol: "NG=F", key: "henryHub", label: "Henry Hub Gas", unit: "USD" },
+  { symbol: "TTF=F", key: "ttfGas", label: "EU TTF Gas", unit: "EUR" },
+  { symbol: "HO=F", key: "heatingOil", label: "Diesel / ULSD", unit: "USD" },
+  { symbol: "CCJ", key: "uranium", label: "Uranium (CCJ)", unit: "USD" },
   { symbol: "GC=F", key: "gold", label: "Gold", unit: "USD" },
   { symbol: "^VIX", key: "vixLive", label: "VIX Spot", unit: "idx" },
   { symbol: "^TNX", key: "us10yLive", label: "US 10Y Yield", unit: "%" },
@@ -646,12 +653,33 @@ export function createGlobeService({
       .sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0))
       .slice(0, 48);
 
-    // Annotate Cloud & AI regions with power specs, AI supercluster metadata & live cloud/AI incidents
+    // Annotate Cloud & AI regions with power specs, live PCH IXP Tbps, PeeringDB DC counts & cloud incidents
+    const liveIxps = intel.peering?.topIxps || [];
+    const liveDcs = intel.peering?.dcFacilities || [];
     const cloudRegions = CLOUD_AI_REGIONS.map((reg) => {
       const incidents = (intel.cloudIncidents || []).filter(
         (inc) => inc.regionId === reg.id,
       );
       const hasActive = incidents.some((i) => i.active);
+      const nearIxps = liveIxps.filter(
+        (ix) => haversineKm(reg.lat, reg.lon, ix.lat, ix.lon) <= 220,
+      );
+      const nearDcs = liveDcs.filter(
+        (dc) => haversineKm(reg.lat, reg.lon, dc.lat, dc.lon) <= 180,
+      );
+      const liveIxpPeakTbps = nearIxps.length
+        ? Number(nearIxps.reduce((s, ix) => s + (ix.peakTbps || 0), 0).toFixed(2))
+        : null;
+      const liveIxpAvgTbps = nearIxps.length
+        ? Number(nearIxps.reduce((s, ix) => s + (ix.avgTbps || 0), 0).toFixed(2))
+        : null;
+      const liveIxpPeers = nearIxps.length
+        ? nearIxps.reduce((s, ix) => s + (ix.peers || 0), 0)
+        : null;
+      const liveDcCount = nearDcs.length || null;
+      const liveDcNetworks = nearDcs.length
+        ? nearDcs.reduce((s, dc) => s + (dc.nets || 0), 0)
+        : null;
       return {
         id: reg.id,
         code: reg.code,
@@ -664,6 +692,13 @@ export function createGlobeService({
         providers: reg.providers || [],
         gpuSpec: reg.gpuSpec || "",
         ixp: reg.ixp || "",
+        liveIxpPeakTbps,
+        liveIxpAvgTbps,
+        liveIxpPeers,
+        liveTopIxpName: nearIxps[0]?.name || null,
+        liveDcCount,
+        liveDcNetworks,
+        liveTopDcName: nearDcs[0]?.name || null,
         lat: reg.lat,
         lon: reg.lon,
         symbols: reg.symbols,
@@ -673,25 +708,39 @@ export function createGlobeService({
       };
     });
 
-    // Annotate European LNG / Energy hubs with live GIE AGSI+ per-country gas storage fill %
+    // Annotate Energy/LNG/Nuclear hubs with live GIE AGSI+ storage fill % AND live Fraunhofer/UK power grid GW & €/MWh
     const euCountries = intel.euGas?.euStorage?.countries || {};
+    const gridByCountry = intel.powerGrids?.byCountry || {};
     const energyTerminals = ENERGY_LNG_TERMINALS.map((term) => {
       const storage = term.countryCode ? euCountries[term.countryCode] || null : null;
+      const grid = term.countryCode ? gridByCountry[term.countryCode] || null : null;
       return {
         ...term,
         storageFillPct: storage?.fullPct ?? null,
         storageTwh: storage?.gasInStorageTwh ?? null,
         storageTrendPct: storage?.trendPct ?? null,
+        gridTotalGw: grid?.totalGw ?? null,
+        gridCleanPct: grid?.cleanPct ?? null,
+        gridSpotEurMwh: grid?.spotEurMwh ?? null,
+        gridNuclearGw: grid?.nuclearGw ?? null,
+        gridGasGw: grid?.gasGw ?? null,
       };
     });
 
     const subseaCables =
       intel.subseaLiveCables?.length > 0 ? intel.subseaLiveCables : SUBSEA_CABLES;
+    const subseaLandingPoints = intel.subseaLandingPoints || [];
+    const totalFlagshipTbps = FLAGSHIP_CABLE_SPECS.reduce(
+      (s, c) => s + (c.capacityTbps || 0),
+      0,
+    );
     const subseaMeta = {
       totalCatalogCount:
         intel.subseaTotalCatalogCount || SUBSEA_CABLES.length,
       renderedCount: subseaCables.length,
       landingsCount: SUBSEA_LANDING_HUBS.length,
+      totalLandingPoints: subseaLandingPoints.length,
+      totalFlagshipTbps,
     };
 
     const macroCatalysts = buildUpcomingMacroCatalysts(Date.now());
@@ -723,12 +772,30 @@ export function createGlobeService({
       corridors: GLOBE_CORRIDORS,
       subseaCables,
       subseaLandings: SUBSEA_LANDING_HUBS,
+      subseaLandingPoints,
+      flagshipCables: FLAGSHIP_CABLE_SPECS,
       subseaMeta,
       energyTerminals,
       euGas: intel.euGas || { euStorage: null, euLng: null },
+      powerGrids: intel.powerGrids || {
+        byCountry: {},
+        crossBorderGw: [],
+        totalMappedGw: 0,
+        avgSpotEurMwh: null,
+      },
       pipelines: STRATEGIC_PIPELINES,
       fabMinerals: FAB_MINERAL_HUBS,
       cloudRegions,
+      topIxps: intel.peering?.topIxps || [],
+      dcFacilities: intel.peering?.dcFacilities || [],
+      peeringMeta: {
+        totalPeakTbps: intel.peering?.totalPeakTbps || 0,
+        totalAvgTbps: intel.peering?.totalAvgTbps || 0,
+        reportingIxpCount: intel.peering?.reportingIxpCount || 0,
+        totalIxpCount: intel.peering?.totalIxpCount || 0,
+        dcCount: intel.peering?.dcCount || 0,
+        dcCountries: intel.peering?.dcCountries || 0,
+      },
       providerHealth: intel.providerHealth || {},
       macroCatalysts,
       portfolio: portfolioConstellation,
@@ -773,6 +840,8 @@ export function createGlobeService({
         sec8k: intel.status.sec8k,
         subsea: intel.status.subsea,
         euGas: intel.status.euGas,
+        peering: intel.status.peering,
+        powerGrids: intel.status.powerGrids,
         journal: journalPins.length > 0 ? "live" : "ready",
         capitol: capitolRecent.length > 0 ? "live" : "ready",
       },
@@ -948,7 +1017,7 @@ export function createGlobeService({
         id: t.id,
         title: t.name,
         subtitle: `${t.code} · ${t.subType}`,
-        intType: "CLOUD",
+        intType: t.isAiSupercluster ? "AI" : "CLOUD",
         status: "open",
         hay: `${t.name} ${t.code} ${t.region} ${t.subType}`.toLowerCase(),
       })),

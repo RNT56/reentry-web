@@ -16,6 +16,7 @@ import {
 } from "../../src/domain/globe-geography.js";
 import {
   CLOUD_AI_REGIONS,
+  FLAGSHIP_CABLE_SPECS,
   GLOBE_NODES,
 } from "../../src/domain/globe-catalog.js";
 
@@ -1458,7 +1459,7 @@ export function createIntelFeeds({
     },
   });
 
-  // ── Live TeleGeography Submarine Cable Map (736 real global cables -> top 140 backbone) ──
+  // ── Live TeleGeography Submarine Cable Map (736 cables -> top 260 backbone + 1,930 landing points) ──
   const subseaSlot = createFeedSlot({
     name: "subsea",
     initial: cachedSnapshots.subsea,
@@ -1468,19 +1469,35 @@ export function createIntelFeeds({
       status: enabled ? "offline" : "disabled",
       checkedAt: 0,
       totalCatalogCount: 0,
+      totalLandingPoints: 0,
       cables: [],
+      landingPoints: [],
     },
     async load() {
-      const geo = await fetchBoundedJSON(
-        "https://www.submarinecablemap.com/api/v3/cable/cable-geo.json",
-        1_800_000,
-        6500,
-      );
+      const [geoRes, lpRes] = await Promise.allSettled([
+        fetchBoundedJSON(
+          "https://www.submarinecablemap.com/api/v3/cable/cable-geo.json",
+          1_800_000,
+          7500,
+        ),
+        fetchBoundedJSON(
+          "https://www.submarinecablemap.com/api/v3/landing-point/landing-point-geo.json",
+          900_000,
+          7500,
+        ),
+      ]);
+      const geo = geoRes.status === "fulfilled" ? geoRes.value : null;
       const feats = Array.isArray(geo?.features) ? geo.features : [];
       const FLAGSHIP_RE =
-        /\b(2africa|marea|grace hopper|dunant|amitie|equiano|firmina|curie|sea-me-we|peace|jupiter|faster|echo|bifrost|apricot|blue|raman|sjc|southern cross|flag|tat-|havfrue|ellalink|monet|brusa|topaz|indigo|aae-1|imewe|eassy|wacs)\b/i;
+        /\b(2africa|marea|grace hopper|dunant|amitie|equiano|firmina|curie|sea-me-we|peace|jupiter|faster|echo|bifrost|apricot|blue|raman|sjc|southern cross|flag|tat-|havfrue|ellalink|monet|brusa|topaz|indigo|aae-1|imewe|eassy|wacs|mist|hawaiki|nuvem)\b/i;
 
-      const simplifyLine = (coords, maxPts = 18) => {
+      const specByKey = new Map();
+      for (const spec of FLAGSHIP_CABLE_SPECS) {
+        specByKey.set(spec.id.toLowerCase(), spec);
+        specByKey.set(spec.name.toLowerCase(), spec);
+      }
+
+      const simplifyLine = (coords, maxPts = 16) => {
         if (!Array.isArray(coords) || coords.length < 2) return [];
         const step = Math.max(1, Math.floor((coords.length - 1) / (maxPts - 1)));
         const out = [];
@@ -1516,7 +1533,7 @@ export function createIntelFeeds({
         const segments = [];
         for (const line of lines) {
           if (!Array.isArray(line) || line.length < 2) continue;
-          const simp = simplifyLine(line, 18);
+          const simp = simplifyLine(line, 16);
           if (simp.length < 2) continue;
           for (let i = 1; i < simp.length; i++) {
             const dLat = simp[i][0] - simp[i - 1][0];
@@ -1527,25 +1544,62 @@ export function createIntelFeeds({
           segments.push(simp);
         }
         if (!segments.length) continue;
-        const isFlagship = FLAGSHIP_RE.test(name);
-        if (!isFlagship && approxSpan < 14) continue;
+        const spec =
+          specByKey.get(id.toLowerCase()) ||
+          specByKey.get(name.toLowerCase()) ||
+          null;
+        const isFlagship = Boolean(spec) || FLAGSHIP_RE.test(name);
+        if (!isFlagship && approxSpan < 7) continue;
         scored.push({
           id: `tg:${id || scored.length}`,
           name,
           flagship: isFlagship,
+          capacityTbps: spec?.capacityTbps || null,
+          lengthKm: spec?.lengthKm || null,
+          rfs: spec?.rfs || null,
+          owners: spec?.owners || null,
           span: approxSpan,
           segments: segments.slice(0, 6),
         });
       }
 
       scored.sort(
-        (a, b) => Number(b.flagship) - Number(a.flagship) || b.span - a.span,
+        (a, b) =>
+          Number(Boolean(b.capacityTbps)) - Number(Boolean(a.capacityTbps)) ||
+          Number(b.flagship) - Number(a.flagship) ||
+          b.span - a.span,
       );
+
+      // Parse all 1,930 real global submarine cable landing station coordinates
+      const landingPoints = [];
+      const lpFeats =
+        lpRes.status === "fulfilled" && Array.isArray(lpRes.value?.features)
+          ? lpRes.value.features
+          : [];
+      for (const f of lpFeats) {
+        const coords = f?.geometry?.coordinates;
+        if (!Array.isArray(coords) || coords.length < 2) continue;
+        const lon = Number(coords[0]);
+        const lat = Number(coords[1]);
+        if (
+          Number.isFinite(lat) &&
+          Number.isFinite(lon) &&
+          lat >= -90 &&
+          lat <= 90 &&
+          lon >= -180 &&
+          lon <= 180
+        ) {
+          landingPoints.push([Number(lat.toFixed(2)), Number(lon.toFixed(2))]);
+        }
+      }
+
       return {
         status: scored.length > 0 ? "live" : "offline",
         checkedAt: Date.now(),
         totalCatalogCount: feats.length,
-        cables: scored.slice(0, 140),
+        totalLandingPoints: landingPoints.length,
+        cables: scored.slice(0, 260),
+        landingPoints,
       };
     },
   });
@@ -1564,8 +1618,8 @@ export function createIntelFeeds({
     },
     async load() {
       const [agsiRes, alsiRes] = await Promise.allSettled([
-        fetchBoundedJSON("https://agsi.gie.eu/api", 400_000, 5000),
-        fetchBoundedJSON("https://alsi.gie.eu/api", 400_000, 5000),
+        fetchBoundedJSON("https://agsi.gie.eu/api", 400_000, 8500),
+        fetchBoundedJSON("https://alsi.gie.eu/api", 400_000, 8500),
       ]);
 
       let euStorage = null;
@@ -1614,6 +1668,310 @@ export function createIntelFeeds({
         checkedAt: Date.now(),
         euStorage,
         euLng,
+      };
+    },
+  });
+
+  // ── Live Global IXP Throughput (PCH 1,352 IXPs) + PeeringDB Tier-1 Colocation Data Centers ──
+  const peeringSlot = createFeedSlot({
+    name: "peering",
+    initial: cachedSnapshots.peering,
+    onSave: saveSnap,
+    ttlMs: 6 * 60 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      totalPeakTbps: 0,
+      totalAvgTbps: 0,
+      reportingIxpCount: 0,
+      totalIxpCount: 0,
+      topIxps: [],
+      dcFacilities: [],
+      dcCount: 0,
+      dcCountries: 0,
+    },
+    async load() {
+      const [pchRes, pdbRes] = await Promise.allSettled([
+        fetchBoundedJSON(
+          "https://www.pch.net/api/ixp/directory/active",
+          1_600_000,
+          8000,
+        ),
+        fetchBoundedJSON(
+          "https://www.peeringdb.com/api/fac?net_count__gte=50&depth=0&fields=id,name,org_name,city,country,latitude,longitude,net_count,ix_count,carrier_count",
+          400_000,
+          8000,
+        ),
+      ]);
+
+      let totalPeakTbps = 0;
+      let totalAvgTbps = 0;
+      let reportingIxpCount = 0;
+      let totalIxpCount = 0;
+      const topIxps = [];
+
+      if (pchRes.status === "fulfilled" && Array.isArray(pchRes.value)) {
+        const active = pchRes.value.filter((x) => x && x.stat === "Active");
+        totalIxpCount = active.length;
+        const measured = [];
+        for (const x of active) {
+          const trafKbps = Number(x.traf);
+          const avgKbps = Number(x.avg);
+          const troughKbps = Number(x.trgh);
+          const lat = Number(x.lat);
+          const lon = Number(x.lon);
+          if (Number.isFinite(trafKbps) && trafKbps > 0) {
+            reportingIxpCount++;
+            const peakTbps = trafKbps / 1e9;
+            const avgTbps = Number.isFinite(avgKbps) && avgKbps > 0 ? avgKbps / 1e9 : 0;
+            const troughTbps = Number.isFinite(troughKbps) && troughKbps > 0 ? troughKbps / 1e9 : 0;
+            totalPeakTbps += peakTbps;
+            totalAvgTbps += avgTbps;
+            if (
+              Number.isFinite(lat) &&
+              Number.isFinite(lon) &&
+              lat >= -90 &&
+              lat <= 90 &&
+              lon >= -180 &&
+              lon <= 180 &&
+              (lat !== 0 || lon !== 0)
+            ) {
+              measured.push({
+                id: `ixp:${x.id}`,
+                name: cleanText(x.name, 70),
+                shortName: cleanText(x.name, 22),
+                city: cleanText(x.cit, 36),
+                country: cleanText(x.ctry, 36),
+                region: cleanText(x.reg, 30),
+                lat: Number(lat.toFixed(3)),
+                lon: Number(lon.toFixed(3)),
+                peakTbps: Number(peakTbps.toFixed(2)),
+                avgTbps: Number(avgTbps.toFixed(2)),
+                troughTbps: Number(troughTbps.toFixed(2)),
+                peers: Number(x.prts) || 0,
+                prefixes: Number(x.prfs) || 0,
+                worldRank: Number(x.tw_rank) || null,
+                updated: cleanText(x.updt, 16),
+                url: safeLink(x.url),
+              });
+            }
+          }
+        }
+        measured.sort((a, b) => b.peakTbps - a.peakTbps);
+        topIxps.push(...measured.slice(0, 48));
+      }
+
+      const dcFacilities = [];
+      const dcCountrySet = new Set();
+      if (pdbRes.status === "fulfilled" && Array.isArray(pdbRes.value?.data)) {
+        for (const f of pdbRes.value.data) {
+          const lat = Number(f.latitude);
+          const lon = Number(f.longitude);
+          if (
+            !Number.isFinite(lat) ||
+            !Number.isFinite(lon) ||
+            lat < -90 ||
+            lat > 90 ||
+            lon < -180 ||
+            lon > 180
+          )
+            continue;
+          const country = cleanText(f.country, 8).toUpperCase();
+          if (country) dcCountrySet.add(country);
+          dcFacilities.push({
+            id: `dc:${f.id}`,
+            name: cleanText(f.name, 72),
+            org: cleanText(f.org_name, 48),
+            city: cleanText(f.city, 36),
+            country,
+            lat: Number(lat.toFixed(3)),
+            lon: Number(lon.toFixed(3)),
+            nets: Number(f.net_count) || 0,
+            ixs: Number(f.ix_count) || 0,
+            carriers: Number(f.carrier_count) || 0,
+          });
+        }
+        dcFacilities.sort((a, b) => b.nets - a.nets);
+      }
+
+      return {
+        status: topIxps.length > 0 || dcFacilities.length > 0 ? "live" : "offline",
+        checkedAt: Date.now(),
+        totalPeakTbps: Number(totalPeakTbps.toFixed(1)),
+        totalAvgTbps: Number(totalAvgTbps.toFixed(1)),
+        reportingIxpCount,
+        totalIxpCount,
+        topIxps,
+        dcFacilities: dcFacilities.slice(0, 260),
+        dcCount: dcFacilities.length,
+        dcCountries: dcCountrySet.size,
+      };
+    },
+  });
+
+  // ── Live Power Grids: Fraunhofer ISE Energy-Charts (GW, €/MWh, Cross-Border GW) + UK Grid Mix ──
+  const powerGridSlot = createFeedSlot({
+    name: "powerGrids",
+    initial: cachedSnapshots.powerGrids,
+    onSave: saveSnap,
+    ttlMs: 15 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      byCountry: {},
+      crossBorderGw: [],
+      totalMappedGw: 0,
+      avgSpotEurMwh: null,
+    },
+    async load() {
+      const byCountry = {};
+      const crossBorderGw = [];
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+      // 1. Live UK National Grid Carbon Intensity generation mix (zero-key)
+      try {
+        const uk = await fetchBoundedJSON(
+          "https://api.carbonintensity.org.uk/generation",
+          100_000,
+          5000,
+        );
+        const mix = Array.isArray(uk?.data?.generationmix) ? uk.data.generationmix : [];
+        if (mix.length) {
+          const pct = (fuel) => Number(mix.find((m) => m.fuel === fuel)?.perc || 0);
+          const cleanPct = Number(
+            (pct("wind") + pct("solar") + pct("nuclear") + pct("hydro") + pct("biomass")).toFixed(1),
+          );
+          byCountry.GB = {
+            country: "GB",
+            totalGw: null,
+            cleanPct,
+            windSolarPct: Number((pct("wind") + pct("solar")).toFixed(1)),
+            nuclearPct: pct("nuclear"),
+            gasPct: pct("gas"),
+            spotEurMwh: null,
+          };
+        }
+      } catch {
+        // Optional UK grid source.
+      }
+
+      // 2. Fraunhofer ISE Energy-Charts (sequential staggered fetches -> zero 429 rate limits!)
+      const EU_ZONES = [
+        { code: "DE", country: "de", bzn: "DE-LU" },
+        { code: "FR", country: "fr", bzn: "FR" },
+        { code: "IT", country: "it", bzn: "IT-North" },
+        { code: "ES", country: "es", bzn: "ES" },
+        { code: "NL", country: "nl", bzn: "NL" },
+        { code: "NO", country: "no", bzn: "NO2" },
+      ];
+
+      for (const z of EU_ZONES) {
+        try {
+          const pwr = await fetchBoundedJSON(
+            `https://api.energy-charts.info/public_power?country=${z.country}`,
+            250_000,
+            5500,
+          );
+          const types = Array.isArray(pwr?.production_types) ? pwr.production_types : [];
+          let totalMw = 0;
+          let cleanMw = 0;
+          let nuclearMw = 0;
+          let gasMw = 0;
+          let windSolarMw = 0;
+          for (const t of types) {
+            const name = String(t?.name || "");
+            if (/cross border|pumped storage consumption|load/i.test(name)) continue;
+            const latest = Array.isArray(t.data)
+              ? t.data.filter((v) => Number.isFinite(Number(v))).at(-1)
+              : null;
+            if (!Number.isFinite(Number(latest)) || Number(latest) <= 0) continue;
+            const mw = Number(latest);
+            totalMw += mw;
+            if (/nuclear/i.test(name)) {
+              nuclearMw += mw;
+              cleanMw += mw;
+            } else if (/wind|solar/i.test(name)) {
+              windSolarMw += mw;
+              cleanMw += mw;
+            } else if (/hydro|biomass|geothermal|renewable/i.test(name)) {
+              cleanMw += mw;
+            } else if (/fossil gas/i.test(name)) {
+              gasMw += mw;
+            }
+          }
+          if (totalMw > 0) {
+            byCountry[z.code] = {
+              country: z.code,
+              totalGw: Number((totalMw / 1000).toFixed(1)),
+              cleanPct: Number(((cleanMw / totalMw) * 100).toFixed(1)),
+              nuclearGw: Number((nuclearMw / 1000).toFixed(1)),
+              windSolarGw: Number((windSolarMw / 1000).toFixed(1)),
+              gasGw: Number((gasMw / 1000).toFixed(1)),
+              spotEurMwh: null,
+            };
+          }
+        } catch {
+          // Continue to next zone.
+        }
+        await sleep(160);
+        try {
+          const pr = await fetchBoundedJSON(
+            `https://api.energy-charts.info/price?bzn=${z.bzn}`,
+            120_000,
+            4500,
+          );
+          const latestP = Array.isArray(pr?.price)
+            ? pr.price.filter((v) => Number.isFinite(Number(v))).at(-1)
+            : null;
+          if (Number.isFinite(Number(latestP))) {
+            byCountry[z.code] ||= { country: z.code, totalGw: null, cleanPct: null };
+            byCountry[z.code].spotEurMwh = Number(Number(latestP).toFixed(1));
+          }
+        } catch {
+          // Spot price optional.
+        }
+        await sleep(160);
+      }
+
+      // 3. Germany Cross-Border Physical Power Flows (GW)
+      try {
+        const cb = await fetchBoundedJSON(
+          "https://api.energy-charts.info/cbpf?country=de",
+          160_000,
+          5000,
+        );
+        for (const c of cb?.countries || []) {
+          const val = Array.isArray(c.data)
+            ? c.data.filter((v) => Number.isFinite(Number(v))).at(-1)
+            : null;
+          if (Number.isFinite(Number(val)) && Math.abs(Number(val)) >= 0.1) {
+            crossBorderGw.push({
+              country: cleanText(c.name, 28),
+              gw: Number(Number(val).toFixed(2)),
+            });
+          }
+        }
+        crossBorderGw.sort((a, b) => Math.abs(b.gw) - Math.abs(a.gw));
+      } catch {
+        // Optional cross-border flow.
+      }
+
+      const gwVals = Object.values(byCountry)
+        .map((c) => c.totalGw)
+        .filter((v) => Number.isFinite(v));
+      const spotVals = Object.values(byCountry)
+        .map((c) => c.spotEurMwh)
+        .filter((v) => Number.isFinite(v));
+
+      return {
+        status: Object.keys(byCountry).length > 0 ? "live" : "offline",
+        checkedAt: Date.now(),
+        byCountry,
+        crossBorderGw: crossBorderGw.slice(0, 8),
+        totalMappedGw: Number(gwVals.reduce((s, v) => s + v, 0).toFixed(1)),
+        avgSpotEurMwh: spotVals.length
+          ? Number((spotVals.reduce((s, v) => s + v, 0) / spotVals.length).toFixed(1))
+          : null,
       };
     },
   });
@@ -1698,6 +2056,8 @@ export function createIntelFeeds({
           sec8k: "disabled",
           subsea: "disabled",
           euGas: "disabled",
+          peering: "disabled",
+          powerGrids: "disabled",
         },
         wireCount: 0,
         seismicEvents: [],
@@ -1718,7 +2078,24 @@ export function createIntelFeeds({
         providerHealth: {},
         subseaLiveCables: [],
         subseaTotalCatalogCount: 0,
+        subseaLandingPoints: [],
         euGas: { euStorage: null, euLng: null },
+        peering: {
+          totalPeakTbps: 0,
+          totalAvgTbps: 0,
+          reportingIxpCount: 0,
+          totalIxpCount: 0,
+          topIxps: [],
+          dcFacilities: [],
+          dcCount: 0,
+          dcCountries: 0,
+        },
+        powerGrids: {
+          byCountry: {},
+          crossBorderGw: [],
+          totalMappedGw: 0,
+          avgSpotEurMwh: null,
+        },
         spaceWeather: { status: "disabled", kp: null, scale: "G0", series: [], alerts: [] },
         headlinesByNode: {},
         wireSourcesByNode: {},
@@ -1742,6 +2119,8 @@ export function createIntelFeeds({
       sec8k,
       subsea,
       euGas,
+      peering,
+      powerGrids,
     ] = await Promise.all([
       usgsSlot.read(opts),
       nasaSlot.read(opts),
@@ -1756,6 +2135,8 @@ export function createIntelFeeds({
       sec8kSlot.read(opts),
       subseaSlot.read(opts),
       euGasSlot.read(opts),
+      peeringSlot.read(opts),
+      powerGridSlot.read(opts),
     ]);
 
     const mergedHeadlinesByNode = { ...(osint.headlinesByNode || {}) };
@@ -1799,6 +2180,8 @@ export function createIntelFeeds({
         sec8k: sec8k.status,
         subsea: subsea.status,
         euGas: euGas.status,
+        peering: peering.status,
+        powerGrids: powerGrids.status,
       },
       wireCount:
         (osint.wireCount || 0) +
@@ -1823,7 +2206,24 @@ export function createIntelFeeds({
       providerHealth: infraCyber.providerHealth || {},
       subseaLiveCables: subsea.cables || [],
       subseaTotalCatalogCount: subsea.totalCatalogCount || 0,
+      subseaLandingPoints: subsea.landingPoints || [],
       euGas: { euStorage: euGas.euStorage || null, euLng: euGas.euLng || null },
+      peering: {
+        totalPeakTbps: peering.totalPeakTbps || 0,
+        totalAvgTbps: peering.totalAvgTbps || 0,
+        reportingIxpCount: peering.reportingIxpCount || 0,
+        totalIxpCount: peering.totalIxpCount || 0,
+        topIxps: peering.topIxps || [],
+        dcFacilities: peering.dcFacilities || [],
+        dcCount: peering.dcCount || 0,
+        dcCountries: peering.dcCountries || 0,
+      },
+      powerGrids: {
+        byCountry: powerGrids.byCountry || {},
+        crossBorderGw: powerGrids.crossBorderGw || [],
+        totalMappedGw: powerGrids.totalMappedGw || 0,
+        avgSpotEurMwh: powerGrids.avgSpotEurMwh ?? null,
+      },
       spaceWeather: sw,
       headlinesByNode: mergedHeadlinesByNode,
       wireSourcesByNode: osint.wireSourcesByNode || {},

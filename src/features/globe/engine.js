@@ -44,6 +44,8 @@ export function colorForIntType(intType, severity = "normal") {
       return 0x5ce1ff;
     case "SUBSEA":
       return 0x38e4ff;
+    case "IXP":
+      return 0x2cf2d6;
     case "TECHINT":
     case "CLOUD":
       return 0x42d8ff;
@@ -889,6 +891,100 @@ function createBatchedSubseaMesh(cables = [], opacity = 0.76) {
   return new THREE.LineSegments(geometry, material);
 }
 
+// Single-draw-call GPU Point Constellation for 1,930 Subsea Landing Stations & 249 PeeringDB Data Centers
+function createGeoPointCloud(
+  points = [],
+  { colorHex = 0x38e4ff, baseSize = 4.2, opacity = 0.72, dpr = 1 } = {},
+) {
+  if (!points.length) return null;
+  const positions = new Float32Array(points.length * 3);
+  const sizes = new Float32Array(points.length);
+  const phases = new Float32Array(points.length);
+  let count = 0;
+
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i];
+    const lat = Array.isArray(pt) ? pt[0] : pt?.lat;
+    const lon = Array.isArray(pt) ? pt[1] : pt?.lon;
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    const v = latLonToVec3(lat, lon, GLOBE_RADIUS + 0.0042);
+    positions[count * 3] = v.x;
+    positions[count * 3 + 1] = v.y;
+    positions[count * 3 + 2] = v.z;
+    const weight = Array.isArray(pt)
+      ? 1.0
+      : pt.nets
+        ? Math.min(2.2, 0.85 + Math.log2(Math.max(1, pt.nets)) * 0.14)
+        : 1.0;
+    sizes[count] = baseSize * weight * dpr;
+    phases[count] = ((i * 0.6180339) % 1) * 6.28318;
+    count++;
+  }
+  if (!count) return null;
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new THREE.BufferAttribute(positions.subarray(0, count * 3), 3),
+  );
+  geometry.setAttribute(
+    "aSize",
+    new THREE.BufferAttribute(sizes.subarray(0, count), 1),
+  );
+  geometry.setAttribute(
+    "aPhase",
+    new THREE.BufferAttribute(phases.subarray(0, count), 1),
+  );
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(colorHex) },
+      uOpacity: { value: opacity },
+    },
+    vertexShader: `
+      attribute float aSize;
+      attribute float aPhase;
+      varying float vHorizon;
+      varying float vPhase;
+      void main() {
+        vPhase = aPhase;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vec3 N = normalize(worldPos.xyz);
+        vec3 V = normalize(cameraPosition - worldPos.xyz);
+        vHorizon = smoothstep(-0.02, 0.22, dot(N, V));
+        vec4 mvPos = viewMatrix * worldPos;
+        gl_PointSize = aSize * (2.6 / max(1.0, -mvPos.z));
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying float vHorizon;
+      varying float vPhase;
+      void main() {
+        if (vHorizon <= 0.01) discard;
+        vec2 p = gl_PointCoord - 0.5;
+        float r = length(p);
+        if (r > 0.5) discard;
+        float core = exp(-r * r * 26.0);
+        float halo = exp(-r * r * 7.0) * 0.45;
+        float pulse = 0.82 + 0.18 * sin(uTime * 1.9 + vPhase);
+        vec3 col = mix(uColor, vec3(1.0), core * 0.72);
+        float alpha = uOpacity * vHorizon * pulse * (core + halo);
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  return new THREE.Points(geometry, material);
+}
+
 // Graceful 2D fallback if WebGL is unavailable
 function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
   const canvas = document.createElement("canvas");
@@ -1204,6 +1300,8 @@ export function createGlobeEngine(
     markers = [],
     corridors = [],
     subseaCables = [],
+    subseaLandingPoints = [],
+    dcFacilities = [],
     pipelines = [],
     stormTracks = [],
     stockArcs = [],
@@ -1242,7 +1340,7 @@ export function createGlobeEngine(
       animatedLines.push(line.material);
     }
 
-    // 1b. Batched GPU Photon-Packet Subsea Fiber Mesh (140+ real TeleGeography cables in 1 draw call!)
+    // 1b. Batched GPU Photon-Packet Subsea Fiber Mesh (260+ real TeleGeography cables in 1 draw call!)
     if (subseaCables.length) {
       const subseaMesh = createBatchedSubseaMesh(
         subseaCables,
@@ -1253,17 +1351,44 @@ export function createGlobeEngine(
         animatedLines.push(subseaMesh.material);
       }
     }
+    // 1b-ii. Live 1,930-Point Global TeleGeography Landing Station Coastal Constellation
+    if (subseaLandingPoints.length) {
+      const lpCloud = createGeoPointCloud(subseaLandingPoints, {
+        colorHex: 0x56f0ff,
+        baseSize: 3.5,
+        opacity: dimCorridors ? 0.34 : 0.68,
+        dpr,
+      });
+      if (lpCloud) {
+        subseaGroup.add(lpCloud);
+        animatedLines.push(lpCloud.material);
+      }
+    }
+    // 1b-iii. Live 249-Facility PeeringDB Global Tier-1 Colocation Data Center Constellation
+    if (dcFacilities.length) {
+      const dcCloud = createGeoPointCloud(dcFacilities, {
+        colorHex: 0x72b6ff,
+        baseSize: 5.2,
+        opacity: dimCorridors ? 0.38 : 0.78,
+        dpr,
+      });
+      if (dcCloud) {
+        subseaGroup.add(dcCloud);
+        animatedLines.push(dcCloud.material);
+      }
+    }
 
-    // 1c. Dual-Channel Strategic Energy Pipelines (Oil = Molten Copper, Gas = Luminous Solar Gold)
+    // 1c. Triple-Channel Strategic Energy Corridors (Oil = Copper, Gas = Solar Gold, HVDC Power = Emerald Mint)
     for (const pipe of pipelines) {
       const ptsData = interpolateWaypoints(pipe.waypoints);
       if (ptsData.pts.length < 2) continue;
       const isOil = pipe.commodity === "oil";
+      const isPower = pipe.commodity === "power";
       const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
-        color: isOil ? 0xff7d2e : 0xffd66b,
-        pulseColor: isOil ? 0xffdfb8 : 0xffffff,
-        opacity: dimCorridors ? 0.44 : isOil ? 0.82 : 0.86,
-        speed: isOil ? 0.24 : 0.36,
+        color: isPower ? 0x3dffb2 : isOil ? 0xff7d2e : 0xffd66b,
+        pulseColor: isPower ? 0xe6fff6 : isOil ? 0xffdfb8 : 0xffffff,
+        opacity: dimCorridors ? 0.44 : isPower ? 0.92 : isOil ? 0.82 : 0.86,
+        speed: isPower ? 0.48 : isOil ? 0.24 : 0.36,
       });
       pipelinesGroup.add(line);
       animatedLines.push(line.material);
@@ -1327,7 +1452,7 @@ export function createGlobeEngine(
       const style =
         m.intType === "AI"
           ? 1
-          : m.intType === "SUBSEA"
+          : m.intType === "SUBSEA" || m.intType === "IXP"
             ? 2
             : m.intType === "ENERGY"
               ? 3

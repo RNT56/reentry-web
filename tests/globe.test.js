@@ -334,25 +334,31 @@ test("globe API serves public global intel without account and isolates portfoli
     assert.equal(overview.nodes.length, GLOBE_NODES.length);
     assert.equal(overview.corridors.length, GLOBE_CORRIDORS.length);
     assert.equal(overview.subseaLandings.length, SUBSEA_LANDING_HUBS.length);
-    assert.ok(overview.subseaLandings.length >= 18);
-    assert.ok(overview.subseaMeta && overview.subseaMeta.landingsCount >= 18);
+    assert.ok(overview.subseaLandings.length >= 30);
+    assert.ok(overview.subseaMeta && overview.subseaMeta.landingsCount >= 30);
+    assert.ok(overview.flagshipCables && overview.flagshipCables.length >= 24);
     assert.equal(overview.energyTerminals.length, ENERGY_LNG_TERMINALS.length);
-    assert.ok(overview.energyTerminals.length >= 26);
+    assert.ok(overview.energyTerminals.length >= 36);
     assert.equal(overview.pipelines.length, STRATEGIC_PIPELINES.length);
-    assert.ok(overview.pipelines.length >= 20);
+    assert.ok(overview.pipelines.length >= 33);
     assert.ok(overview.pipelines.some((p) => p.commodity === "oil"));
     assert.ok(overview.pipelines.some((p) => p.commodity === "gas"));
+    assert.ok(overview.pipelines.some((p) => p.commodity === "power"));
     assert.equal(overview.fabMinerals.length, FAB_MINERAL_HUBS.length);
     assert.equal(overview.cloudRegions.length, CLOUD_AI_REGIONS.length);
-    assert.ok(overview.cloudRegions.length >= 34);
+    assert.ok(overview.cloudRegions.length >= 42);
     assert.ok(
       overview.cloudRegions.filter((r) => r.isAiSupercluster && r.powerGw > 0)
-        .length >= 10,
+        .length >= 11,
     );
     assert.ok(overview.euGas && typeof overview.euGas === "object");
+    assert.ok(overview.powerGrids && typeof overview.powerGrids === "object");
+    assert.ok(overview.peeringMeta && typeof overview.peeringMeta === "object");
     assert.ok(overview.providerHealth && typeof overview.providerHealth === "object");
     assert.ok("subsea" in overview.feeds);
     assert.ok("euGas" in overview.feeds);
+    assert.ok("peering" in overview.feeds);
+    assert.ok("powerGrids" in overview.feeds);
     assert.ok(overview.macroCatalysts.length >= 6);
     assert.equal(overview.macro.brent.value, 78.4);
     assert.equal(overview.feeds.fred, "live");

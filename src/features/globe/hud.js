@@ -65,6 +65,8 @@ export function intMeta(intType, severity = "normal") {
       return { label: "TECHINT", cls: "is-cybint", color: "#74d4ff" };
     case "SUBSEA":
       return { label: "SUBSEA CLS", cls: "is-subsea", color: "#38e4ff" };
+    case "IXP":
+      return { label: "GLOBAL IXP", cls: "is-ixp", color: "#2cf2d6" };
     case "AI":
       return { label: "GW AI CAMPUS", cls: "is-ai", color: "#a882ff" };
     case "CLOUD":
@@ -651,6 +653,19 @@ export function renderHoverCardContent(marker) {
     cells.push({ k: "Form", v: "SEC 8-K" });
     cells.push({ k: "Issuer", v: d.symbol || "US Filing" });
     cells.push({ k: "Filed", v: recency || "Live" });
+  } else if (marker.type === "ixp") {
+    cells.push({
+      k: "Peak Flow",
+      v: Number.isFinite(d.peakTbps) ? `${d.peakTbps.toFixed(2)} Tbps` : "Live",
+    });
+    cells.push({
+      k: "Avg Flow",
+      v: Number.isFinite(d.avgTbps) && d.avgTbps > 0 ? `${d.avgTbps.toFixed(2)} Tbps` : "—",
+    });
+    cells.push({
+      k: "Connected",
+      v: d.peers ? `${d.peers.toLocaleString("en-US")} ASNs` : (d.country || "IXP").slice(0, 14),
+    });
   } else if (marker.type === "subsea-landing") {
     cells.push({
       k: "Cables",
@@ -741,9 +756,24 @@ export function renderHoverCardContent(marker) {
   const storagePct = hasEuStorage
     ? Math.max(0, Math.min(100, Number(d.storageFillPct)))
     : 0;
+  const hasLiveGrid =
+    marker.type === "infra-energy" &&
+    (Number.isFinite(d.gridTotalGw) ||
+      Number.isFinite(d.gridCleanPct) ||
+      Number.isFinite(d.gridSpotEurMwh));
+  const hasIxpThroughput =
+    marker.type === "ixp" && Number.isFinite(d.peakTbps) && d.peakTbps > 0;
+  const ixpUtilPct =
+    hasIxpThroughput && Number.isFinite(d.avgTbps)
+      ? Math.max(12, Math.min(100, Math.round((d.avgTbps / d.peakTbps) * 100)))
+      : 60;
   const hasCloudSpecs =
     marker.type === "infra-cloud" &&
-    (d.gpuSpec || d.ixp || (d.providers && d.providers.length));
+    (d.gpuSpec ||
+      d.ixp ||
+      d.liveIxpPeakTbps ||
+      d.liveDcCount ||
+      (d.providers && d.providers.length));
 
   return `<div class="globe-hover-card-inner" style="--card-accent:${im.color}">
     <div class="globe-hover-rim" aria-hidden="true"></div>
@@ -798,9 +828,35 @@ export function renderHoverCardContent(marker) {
     }
 
     ${
+      hasLiveGrid
+        ? `<div class="globe-hover-storage-bar is-grid globe-stagger" style="--stagger:2">
+            <div class="globe-hover-storage-head">
+              <span>LIVE GRID · ${esc(d.countryCode || "EU")}${Number.isFinite(d.gridTotalGw) ? ` (${d.gridTotalGw} GW)` : ""}</span>
+              <strong>${Number.isFinite(d.gridCleanPct) ? `${d.gridCleanPct}% clean` : ""}${Number.isFinite(d.gridSpotEurMwh) ? `${Number.isFinite(d.gridCleanPct) ? " · " : ""}€${d.gridSpotEurMwh}/MWh` : ""}</strong>
+            </div>
+            ${Number.isFinite(d.gridCleanPct) ? `<div class="globe-storage-track"><div class="globe-storage-fill is-clean" style="width:${Math.max(4, Math.min(100, d.gridCleanPct)).toFixed(1)}%"></div></div>` : ""}
+          </div>`
+        : ""
+    }
+
+    ${
+      hasIxpThroughput
+        ? `<div class="globe-hover-storage-bar is-ixp globe-stagger" style="--stagger:2">
+            <div class="globe-hover-storage-head">
+              <span>PCH LIVE THROUGHPUT${d.worldRank ? ` · WORLD #${d.worldRank}` : ""}</span>
+              <strong>${d.peakTbps.toFixed(2)} Tbps peak${d.avgTbps ? ` · ${d.avgTbps.toFixed(2)}T avg` : ""}</strong>
+            </div>
+            <div class="globe-storage-track"><div class="globe-storage-fill is-ixp" style="width:${ixpUtilPct}%"></div></div>
+          </div>`
+        : ""
+    }
+
+    ${
       hasCloudSpecs
         ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
             ${d.providers?.length ? `<div class="globe-spec-providers">${d.providers.slice(0, 5).map((p) => `<span>${esc(p)}</span>`).join("")}</div>` : ""}
+            ${d.liveIxpPeakTbps ? `<div class="globe-spec-line"><strong>Live IXP Flow</strong><span>${d.liveIxpPeakTbps} Tbps peak${d.liveIxpPeers ? ` · ${d.liveIxpPeers.toLocaleString("en-US")} ASNs` : ""}</span></div>` : ""}
+            ${d.liveDcCount ? `<div class="globe-spec-line"><strong>PeeringDB DCs</strong><span>${d.liveDcCount} Tier-1 facilities · ${(d.liveDcNetworks || 0).toLocaleString("en-US")} nets</span></div>` : ""}
             ${d.gpuSpec ? `<div class="globe-spec-line"><strong>Fabric</strong><span>${esc(d.gpuSpec)}</span></div>` : ""}
             ${d.ixp ? `<div class="globe-spec-line"><strong>Grid / IXP</strong><span>${esc(d.ixp)}</span></div>` : ""}
           </div>`
@@ -955,6 +1011,19 @@ export function renderDetailModal({
       label: d.nearestNode ? d.nearestNode.name : "Proximity",
     });
     kpis.push({ val: "USGS/GVP", label: "Source" });
+  } else if (selection.type === "ixp") {
+    kpis.push({
+      val: Number.isFinite(d.peakTbps) ? `${d.peakTbps.toFixed(2)} Tbps` : "Live",
+      label: "Peak Throughput",
+    });
+    kpis.push({
+      val: Number.isFinite(d.avgTbps) && d.avgTbps > 0 ? `${d.avgTbps.toFixed(2)} Tbps` : "—",
+      label: "Average Flow",
+    });
+    kpis.push({
+      val: d.peers ? `${d.peers.toLocaleString("en-US")}` : "—",
+      label: "Connected ASNs",
+    });
   } else if (selection.type === "subsea-landing") {
     kpis.push({
       val: d.cablesCount ? `${d.cablesCount}+` : "CLS",
@@ -1142,13 +1211,48 @@ export function renderDetailModal({
       }
 
       ${
-        selection.type === "infra-cloud" &&
-        (d.providers?.length || d.gpuSpec || d.ixp)
+        selection.type === "infra-energy" &&
+        (Number.isFinite(d.gridTotalGw) ||
+          Number.isFinite(d.gridCleanPct) ||
+          Number.isFinite(d.gridSpotEurMwh))
           ? `<div class="globe-dossier-block">
-              <div class="globe-hud-section-title">TECHINT · Hyperscale & AI Campus Architecture</div>
+              <div class="globe-hud-section-title">LIVE POWER GRID TELEMETRY (${esc(d.countryCode || "EU")})</div>
+              <div class="globe-hover-spec-bar is-dossier">
+                ${Number.isFinite(d.gridTotalGw) ? `<div class="globe-spec-line"><strong>Live Generation</strong><span>${d.gridTotalGw} GW</span></div>` : ""}
+                ${Number.isFinite(d.gridCleanPct) ? `<div class="globe-spec-line"><strong>Zero-Carbon Share</strong><span>${d.gridCleanPct}%</span></div>` : ""}
+                ${Number.isFinite(d.gridNuclearGw) && d.gridNuclearGw > 0 ? `<div class="globe-spec-line"><strong>Nuclear Output</strong><span>${d.gridNuclearGw} GW</span></div>` : ""}
+                ${Number.isFinite(d.gridGasGw) && d.gridGasGw > 0 ? `<div class="globe-spec-line"><strong>Gas Generation</strong><span>${d.gridGasGw} GW</span></div>` : ""}
+                ${Number.isFinite(d.gridSpotEurMwh) ? `<div class="globe-spec-line"><strong>Day-Ahead Spot</strong><span>€${d.gridSpotEurMwh} / MWh</span></div>` : ""}
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "ixp" && Number.isFinite(d.peakTbps)
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">PCH LIVE INTERNET EXCHANGE THROUGHPUT</div>
+              <div class="globe-hover-spec-bar is-dossier">
+                ${d.worldRank ? `<div class="globe-spec-line"><strong>Global Throughput Rank</strong><span>#${d.worldRank} worldwide</span></div>` : ""}
+                <div class="globe-spec-line"><strong>Peak / Avg / Trough</strong><span>${d.peakTbps.toFixed(2)} / ${(d.avgTbps || 0).toFixed(2)} / ${(d.troughTbps || 0).toFixed(2)} Tbps</span></div>
+                ${d.prefixes ? `<div class="globe-spec-line"><strong>Routed BGP Prefixes</strong><span>${d.prefixes.toLocaleString("en-US")}</span></div>` : ""}
+                ${d.updated ? `<div class="globe-spec-line"><strong>Last Measured</strong><span>${esc(d.updated)}</span></div>` : ""}
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "infra-cloud" &&
+        (d.providers?.length || d.gpuSpec || d.ixp || d.liveIxpPeakTbps || d.liveDcCount)
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">TECHINT · Hyperscale, IXP Tbps & PeeringDB Footprint</div>
               <div class="globe-hover-spec-bar is-dossier">
                 ${d.providers?.length ? `<div class="globe-spec-providers">${d.providers.map((p) => `<span>${esc(p)}</span>`).join("")}</div>` : ""}
                 ${d.code ? `<div class="globe-spec-line"><strong>Region Code</strong><span>${esc(d.code)}</span></div>` : ""}
+                ${d.liveIxpPeakTbps ? `<div class="globe-spec-line"><strong>Live IXP Throughput</strong><span>${d.liveIxpPeakTbps} Tbps peak (${(d.liveIxpAvgTbps || 0).toFixed(2)}T avg)</span></div>` : ""}
+                ${d.liveTopIxpName ? `<div class="globe-spec-line"><strong>Lead IXP</strong><span>${esc(d.liveTopIxpName)}</span></div>` : ""}
+                ${d.liveDcCount ? `<div class="globe-spec-line"><strong>PeeringDB Tier-1 DCs</strong><span>${d.liveDcCount} facilities · ${(d.liveDcNetworks || 0).toLocaleString("en-US")} networks</span></div>` : ""}
                 ${d.gpuSpec ? `<div class="globe-spec-line"><strong>Compute Fabric</strong><span>${esc(d.gpuSpec)}</span></div>` : ""}
                 ${d.ixp ? `<div class="globe-spec-line"><strong>Grid / Peering</strong><span>${esc(d.ixp)}</span></div>` : ""}
               </div>
@@ -1494,8 +1598,10 @@ export function renderFeedLedger({
     ["NOAA", feeds.spaceWeather],
     ["CISA", feeds.cisa],
     ["CLD", feeds.infraCyber],
+    ["PCH", feeds.peering],
     ["TG", feeds.subsea],
     ["GIE", feeds.euGas],
+    ["GRID", feeds.powerGrids],
     ["SEC", feeds.sec8k],
     ["OSINT", feeds.osint],
   ];
@@ -1613,11 +1719,18 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
     const totalGw = regions.reduce((sum, r) => sum + (Number(r.powerGw) || 0), 0);
     const aiCount = regions.filter((r) => r.isAiSupercluster).length;
     const health = overview?.providerHealth || {};
+    const pm = overview?.peeringMeta || {};
+    const tbpsText =
+      pm.totalPeakTbps > 0
+        ? `${pm.totalPeakTbps.toFixed(0)} Tbps peak (${pm.reportingIxpCount} IXPs)`
+        : "";
+    const dcText =
+      pm.dcCount > 0 ? `${pm.dcCount} PeeringDB DCs (${pm.dcCountries} countries)` : "";
     strips.push(`<div class="globe-dock-strip is-cloud" data-dock-layer="cloud">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-ai">CLOUD & AI</span>
         <strong class="globe-dock-stat">${totalGw.toFixed(1)} GW</strong>
-        <span class="globe-dock-meta">${regions.length} regions · ${aiCount} GW campuses</span>
+        <span class="globe-dock-meta">${regions.length} hubs · ${aiCount} GW campuses${tbpsText ? ` · ${tbpsText}` : ""}${dcText ? ` · ${dcText}` : ""}</span>
       </div>
       <div class="globe-provider-matrix" role="list" aria-label="Live Cloud and AI provider status">
         ${PROVIDER_MATRIX_SPEC.map(([key, label]) => {
@@ -1645,19 +1758,35 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
   if (layers.energy) {
     const euStorage = overview?.euGas?.euStorage || null;
     const euLng = overview?.euGas?.euLng || null;
+    const grids = overview?.powerGrids || {};
+    const bench = overview?.benchmarks || {};
     const pipes = overview?.pipelines || [];
     const oilCount = pipes.filter((p) => p.commodity === "oil").length;
     const gasCount = pipes.filter((p) => p.commodity === "gas").length;
+    const hvdcCount = pipes.filter((p) => p.commodity === "power").length;
     const fillPct = Number.isFinite(euStorage?.fullPct)
       ? Math.max(0, Math.min(100, euStorage.fullPct))
       : null;
 
+    const benchChips = [];
+    if (Number.isFinite(bench.wtiFutures?.value))
+      benchChips.push(`WTI $${bench.wtiFutures.value.toFixed(1)}`);
+    if (Number.isFinite(bench.henryHub?.value))
+      benchChips.push(`HH $${bench.henryHub.value.toFixed(2)}`);
+    if (Number.isFinite(bench.ttfGas?.value))
+      benchChips.push(`TTF €${bench.ttfGas.value.toFixed(1)}`);
+    if (Number.isFinite(grids.avgSpotEurMwh))
+      benchChips.push(`EU Power €${grids.avgSpotEurMwh}/MWh`);
+    if (Number.isFinite(grids.totalMappedGw) && grids.totalMappedGw > 0)
+      benchChips.push(`Live Grid ${grids.totalMappedGw} GW`);
+
     strips.push(`<div class="globe-dock-strip is-energy" data-dock-layer="energy">
       <div class="globe-dock-strip-head">
-        <span class="globe-dock-badge is-energy">ENERGY & LNG</span>
+        <span class="globe-dock-badge is-energy">ENERGY & GRIDS</span>
         <span class="globe-pipe-legend">
           <span class="is-oil"><i></i>${oilCount} Oil</span>
           <span class="is-gas"><i></i>${gasCount} Gas</span>
+          ${hvdcCount ? `<span class="is-power"><i></i>${hvdcCount} HVDC</span>` : ""}
         </span>
       </div>
       <div class="globe-gas-telemetry">
@@ -1671,7 +1800,7 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
                 </div>
                 <div class="globe-gas-track"><div class="globe-gas-fill" style="width:${fillPct.toFixed(1)}%"></div></div>
               </div>`
-            : `<span class="globe-dock-meta">${(overview?.energyTerminals || []).length} LNG, Oil & Nuclear Hubs</span>`
+            : `<span class="globe-dock-meta">${(overview?.energyTerminals || []).length} LNG, Oil, Nuclear & Hydro Hubs</span>`
         }
         ${
           Number.isFinite(euLng?.sendOutGwh)
@@ -1682,6 +1811,11 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
             : ""
         }
       </div>
+      ${
+        benchChips.length
+          ? `<div class="globe-energy-ticker">${benchChips.map((txt) => `<span>${esc(txt)}</span>`).join("")}</div>`
+          : ""
+      }
       <div class="globe-dock-jumps">
         ${ENERGY_QUICK_HUBS.map(
           ([id, label]) =>
@@ -1695,14 +1829,17 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
     const meta = overview?.subseaMeta || {};
     const rendered = meta.renderedCount || (overview?.subseaCables || []).length;
     const catalog = meta.totalCatalogCount || rendered;
-    const landings = meta.landingsCount || (overview?.subseaLandings || []).length;
+    const lpTotal = meta.totalLandingPoints || meta.landingsCount || (overview?.subseaLandings || []).length;
+    const flagshipPbps = meta.totalFlagshipTbps
+      ? `${(meta.totalFlagshipTbps / 1000).toFixed(1)} Pbps flagship`
+      : "";
     const iodaCount = (overview?.iodaOutages || []).length;
 
     strips.push(`<div class="globe-dock-strip is-subsea" data-dock-layer="subsea">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-subsea">SUBSEA FIBER</span>
         <strong class="globe-dock-stat">${rendered}</strong>
-        <span class="globe-dock-meta">/ ${catalog} TeleGeography cables · ${landings} CLS</span>
+        <span class="globe-dock-meta">/ ${catalog} cables · ${lpTotal.toLocaleString("en-US")} landings${flagshipPbps ? ` · ${flagshipPbps}` : ""}</span>
       </div>
       <div class="globe-subsea-status ${iodaCount > 0 ? "is-alert" : "is-ok"}">
         <i></i>

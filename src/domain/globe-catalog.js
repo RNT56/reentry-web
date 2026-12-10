@@ -1784,6 +1784,7 @@ export const HOTSPOT_MARKET_PROXIES = Object.freeze({
 export {
   CLOUD_AI_REGIONS,
   ENERGY_LNG_TERMINALS,
+  FLAGSHIP_CABLE_SPECS,
   STRATEGIC_PIPELINES,
   SUBSEA_LANDING_HUBS,
 } from "./globe-infra-catalog.js";
