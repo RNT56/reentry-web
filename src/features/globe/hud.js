@@ -1355,6 +1355,7 @@ export function renderFeedLedger({
   wireCount = 0,
   refreshedAt = null,
   refreshing = false,
+  scopeLabel = "",
 }) {
   const entries = [
     ["FRED", feeds.fred],
@@ -1370,9 +1371,12 @@ export function renderFeedLedger({
     ["OSINT", feeds.osint],
   ];
   const updated = refreshedAt ? formatRelativeTime(refreshedAt) : "Live";
+  const countLine = scopeLabel
+    ? `<strong>${esc(scopeLabel)}</strong> · ${totalSignals} relevant node${totalSignals === 1 ? "" : "s"} · ${esc(updated)}`
+    : `<strong>${totalSignals}</strong> live signals${wireCount ? ` · ${wireCount} wires` : ""} · ${esc(updated)}`;
   return `<div class="globe-feed-ledger" aria-label="Live intelligence feed status">
     <div class="globe-ledger-top">
-      <span class="globe-ledger-count"><strong>${totalSignals}</strong> live signals${wireCount ? ` · ${wireCount} wires` : ""} · ${esc(updated)}</span>
+      <span class="globe-ledger-count">${countLine}</span>
       <button type="button" class="globe-ledger-refresh ${refreshing ? "is-spinning" : ""}" data-refresh-feeds title="Refresh all intelligence feeds" aria-label="Refresh all intelligence feeds">${icon("refresh")}</button>
     </div>
     <div class="globe-ledger-dots">

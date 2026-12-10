@@ -225,7 +225,11 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
 
   function nodeMatchesIntFilter(node, exp = null, filter = activeIntFilter) {
     if (filter === "ALL") return true;
-    const primaryInt = exp?.intType || node.intType || "OSINT";
+    // When inspecting a stock, match strictly against the stock's own exposure discipline
+    if (exp) {
+      return matchesIntFilter(exp.intType || "OSINT", filter);
+    }
+    const primaryInt = node.intType || "OSINT";
     if (matchesIntFilter(primaryInt, filter)) return true;
     if (filter === "OSINT") return (node.liveHeadlines?.length || 0) > 0;
     if (filter === "FININT")
@@ -239,7 +243,28 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     return false;
   }
 
+  function activeStockProfiles() {
+    if (compareProfiles.length >= 2) return compareProfiles;
+    if (stockProfile) return [stockProfile];
+    return [];
+  }
+
   function countSignalsForFilter(filter) {
+    const activeProfiles = activeStockProfiles();
+    if (activeProfiles.length) {
+      const seen = new Set();
+      let total = 0;
+      for (const p of activeProfiles) {
+        for (const e of p.exposures || []) {
+          const key = e.nodeId || e.id;
+          if (seen.has(key)) continue;
+          if (!matchesIntFilter(e.intType || "OSINT", filter)) continue;
+          seen.add(key);
+          total += 1;
+        }
+      }
+      return total;
+    }
     if (!overview) return 0;
     const count = (arr, defaultType) =>
       (arr || []).filter(
@@ -267,12 +292,9 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
   }
 
   function buildAllMarkers() {
-    const activeProfiles =
-      compareProfiles.length >= 2
-        ? compareProfiles
-        : stockProfile
-          ? [stockProfile]
-          : [];
+    const activeProfiles = activeStockProfiles();
+    const stockFocused = activeProfiles.length > 0;
+    const activeSymbols = new Set(activeProfiles.map((p) => p.symbol));
     const exposedIds = new Set(
       activeProfiles.flatMap((p) =>
         (p.exposures || []).map((e) => e.nodeId || e.id),
@@ -285,19 +307,27 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     const filteredDiscipline = activeIntFilter !== "ALL";
 
     const list = [];
+    const addedNodeIds = new Set();
 
-    // 1. Canonical strategic nodes (strictly filtered by active INT discipline!)
+    // 1. Canonical strategic nodes (when a stock is selected, ONLY show its exposed nodes!)
     for (const n of overview?.nodes || []) {
-      const exp = primaryExpById.get(n.id);
+      const exp =
+        primaryExpById.get(n.id) ||
+        (stockFocused
+          ? activeProfiles
+              .flatMap((p) => p.exposures || [])
+              .find((e) => (e.nodeId || e.id) === n.id) || null
+          : null);
       const isExposed = exposedIds.has(n.id);
+      if (stockFocused && !isExposed) continue;
       const isPfShared =
-        viewMode === "portfolio" && !!pf?.portfolioByNodeId?.[n.id];
-      if (activeProfiles.length && !isExposed && n.status !== "critical") continue;
+        !stockFocused && viewMode === "portfolio" && !!pf?.portfolioByNodeId?.[n.id];
       if (!nodeMatchesIntFilter(n, exp)) continue;
       const intType =
         filteredDiscipline
           ? activeIntFilter
           : exp?.intType || n.intType || "OSINT";
+      addedNodeIds.add(n.id);
       list.push({
         id: n.id,
         type: "node",
@@ -319,13 +349,46 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
           isExposed ||
           isPfShared ||
           filteredDiscipline ||
-          (!activeProfiles.length && PINNED_LABEL_IDS.has(n.id)),
+          (!stockFocused && PINNED_LABEL_IDS.has(n.id)),
         data: n,
       });
     }
 
-    // 2. Portfolio Constellation Hub Beacons (shown in ALL view; hidden when isolating a pure INT discipline)
-    if (!activeProfiles.length && !filteredDiscipline && pf?.holdingHubs?.length) {
+    // 1b. Stock-specific dynamic exposure nodes not in canonical overview.nodes (direct CISA CVE / Journal / OSINT nodes)
+    if (stockFocused) {
+      for (const p of activeProfiles) {
+        for (const exp of p.exposures || []) {
+          const key = exp.nodeId || exp.id;
+          if (addedNodeIds.has(key)) continue;
+          if (!matchesIntFilter(exp.intType || "OSINT")) continue;
+          addedNodeIds.add(key);
+          list.push({
+            id: key,
+            type: exp.kind === "cybint" ? "cyber" : exp.kind === "journal" ? "journal" : "node",
+            intType: exp.intType || "OSINT",
+            severity: exp.status === "critical" ? "critical" : exp.status === "elevated" ? "elevated" : "normal",
+            name: exp.name,
+            shortName: exp.shortName || exp.name,
+            subtitle: exp.channel,
+            lat: exp.lat,
+            lon: exp.lon,
+            highlighted: true,
+            stockChannel: `${exp.direction.toUpperCase()} · ${exp.channel}`,
+            pinLabel: true,
+            data: {
+              ...exp,
+              liveHeadlines: exp.headlines || [],
+              relatedCyber: exp.cyberRefs || [],
+              nearbyGeoint: exp.geointRefs || [],
+              capitolFilings: exp.disclosures || [],
+            },
+          });
+        }
+      }
+    }
+
+    // 2. Portfolio Constellation Hub Beacons (Global/Portfolio observatory only)
+    if (!stockFocused && !filteredDiscipline && pf?.holdingHubs?.length) {
       for (const hub of pf.holdingHubs) {
         const first = hub.members[0];
         list.push({
@@ -351,8 +414,8 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       }
     }
 
-    // 3. Live GEOINT (USGS Seismic + NASA EONET)
-    if (!activeProfiles.length || activeIntFilter === "GEOINT") {
+    // 3. Live GEOINT (USGS Seismic + NASA EONET) — global observatory only (in stock mode, proximate alerts attach inside the stock's exposed node dossiers so zero unrelated wildfires/quakes clutter the stock map)
+    if (!stockFocused) {
       for (const [idx, q] of (overview?.seismicEvents || []).entries()) {
         if (!matchesIntFilter("GEOINT") || !passesTimeWindow(q.publishedAt)) continue;
         list.push({
@@ -392,12 +455,12 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       }
     }
 
-    // 4. Live CYBINT (US CISA KEV)
+    // 4. Live CYBINT (US CISA KEV) — when stock is selected, ONLY CVEs directly tied to this stock!
     for (const [idx, c] of (overview?.cyberEvents || []).entries()) {
-      const relevant = activeProfiles.some((p) => p.symbol === c.symbol);
-      if (activeProfiles.length && !relevant && activeIntFilter !== "CYBINT") continue;
-      if ((!matchesIntFilter("CYBINT") && !relevant) || !passesTimeWindow(c.publishedAt))
-        continue;
+      const relevant = c.symbol && activeSymbols.has(c.symbol);
+      if (stockFocused && !relevant) continue;
+      if (!matchesIntFilter("CYBINT") || !passesTimeWindow(c.publishedAt)) continue;
+      if (addedNodeIds.has(`cybint-${c.cveId}`)) continue;
       list.push({
         id: c.id,
         type: "cyber",
@@ -416,8 +479,8 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       });
     }
 
-    // 5. Live OSINT, Central Bank FININT & SOCMINT Dispatches
-    if (!activeProfiles.length) {
+    // 5. Live OSINT, Central Bank FININT & SOCMINT Dispatches (global observatory only; stock OSINT lives on its exposed nodes)
+    if (!stockFocused) {
       for (const [idx, cb] of (overview?.centralBankEvents || []).slice(0, 6).entries()) {
         if (!matchesIntFilter("FININT") || !passesTimeWindow(cb.publishedAt)) continue;
         list.push({
@@ -475,11 +538,11 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       }
     }
 
-    // 6. HUMINT (Published Reentry Journal Editions)
+    // 6. HUMINT (Published Reentry Journal Editions) — strictly linked to stock when selected
     for (const j of overview?.journalPins || []) {
-      const linked = activeProfiles.some((p) => j.symbols?.includes(p.symbol));
-      if (activeProfiles.length && !linked && activeIntFilter !== "HUMINT") continue;
-      if (!matchesIntFilter("HUMINT") && !linked) continue;
+      const linked = (j.symbols || []).some((sym) => activeSymbols.has(sym));
+      if (stockFocused && !linked) continue;
+      if (!matchesIntFilter("HUMINT")) continue;
       list.push({
         id: `journal:${j.id}`,
         type: "journal",
@@ -498,7 +561,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     }
 
     // 6b. Tier-1 Official Policy, Maritime/Energy, Active Storms, Volcanoes, Cloud Outages, IODA BGP, CISA ICS & SEC 8-K
-    if (!activeProfiles.length) {
+    if (!stockFocused) {
       const addLiveBatch = (arr, defaultType, defaultInt, maxItems = 8, pinFirst = 2) => {
         let added = 0;
         for (const item of arr || []) {
@@ -561,11 +624,51 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
           });
         }
       }
+    } else {
+      // In stock focus mode, ALSO surface any direct Cloud Incidents, CISA ICS, or SEC 8-K matching this exact stock!
+      const directStockLive = [
+        ...(overview?.cloudIncidents || []),
+        ...(overview?.icsEvents || []),
+        ...(overview?.sec8kEvents || []),
+      ].filter(
+        (ev) =>
+          ev.symbol &&
+          activeSymbols.has(ev.symbol) &&
+          matchesIntFilter(ev.intType || "FININT") &&
+          passesTimeWindow(ev.publishedAt),
+      );
+      for (const ev of directStockLive) {
+        list.push({
+          id: ev.id,
+          type: ev.type || "sec-8k",
+          intType: ev.intType || "FININT",
+          severity: ev.severity || "elevated",
+          name: ev.name,
+          shortName: ev.shortName || ev.symbol,
+          subtitle: ev.subType || ev.provenance,
+          lat: ev.lat,
+          lon: ev.lon,
+          publishedAt: ev.publishedAt,
+          liveEvent: true,
+          highlighted: true,
+          pinLabel: true,
+          data: ev,
+        });
+      }
     }
 
     // 6c. Toggleable Physical Infrastructure & Macro Catalyst Layers
+    // (When a stock is selected, ONLY show infrastructure/catalysts directly linked to that stock!)
+    const matchesSelectedStock = (item) => {
+      if (!stockFocused) return true;
+      if ((item.symbols || []).some((sym) => activeSymbols.has(sym))) return true;
+      if (item.nodeId && exposedIds.has(item.nodeId)) return true;
+      return false;
+    };
+
     if (layers.energy) {
       for (const term of overview?.energyTerminals || []) {
+        if (!matchesSelectedStock(term)) continue;
         list.push({
           id: term.id,
           type: "infra-energy",
@@ -584,6 +687,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     }
     if (layers.fabs) {
       for (const hub of overview?.fabMinerals || []) {
+        if (!matchesSelectedStock(hub)) continue;
         list.push({
           id: hub.id,
           type: "infra-fab",
@@ -602,6 +706,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     }
     if (layers.cloud) {
       for (const reg of overview?.cloudRegions || []) {
+        if (!matchesSelectedStock(reg)) continue;
         list.push({
           id: reg.id,
           type: "infra-cloud",
@@ -620,6 +725,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     }
     if (layers.catalysts) {
       for (const cat of overview?.macroCatalysts || []) {
+        if (!matchesSelectedStock(cat)) continue;
         list.push({
           id: cat.id,
           type: "catalyst",
@@ -869,24 +975,50 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         ? buildMultiAssetComparison(compareProfiles)
         : null;
 
+    const activeProfiles = activeStockProfiles();
+    const stockFocused = activeProfiles.length > 0;
+    const exposedIds = new Set(
+      activeProfiles.flatMap((p) =>
+        (p.exposures || []).map((e) => e.nodeId || e.id),
+      ),
+    );
+    const activeSectors = new Set(activeProfiles.map((p) => p.sector));
+
     const showCorridors =
       activeIntFilter === "ALL" || activeIntFilter === "GEOINT";
-    const showFiber = layers.subsea || activeIntFilter === "CYBINT";
-    const showPipes = layers.energy;
+    const visibleCorridors = !showCorridors
+      ? []
+      : stockFocused
+        ? (overview?.corridors || []).filter(
+            (c) =>
+              exposedIds.has(c.from) ||
+              exposedIds.has(c.to) ||
+              c.chokepoints?.some((id) => exposedIds.has(id)),
+          )
+        : overview?.corridors || [];
+
+    const showFiber =
+      (layers.subsea || activeIntFilter === "CYBINT") &&
+      (!stockFocused ||
+        activeSectors.has("cloud") ||
+        activeSectors.has("tech") ||
+        activeSectors.has("semis"));
+    const showPipes =
+      layers.energy && (!stockFocused || activeSectors.has("energy"));
     const activeStorms =
-      activeIntFilter === "ALL" || activeIntFilter === "GEOINT"
+      !stockFocused && (activeIntFilter === "ALL" || activeIntFilter === "GEOINT")
         ? overview?.stormTracks || []
         : [];
 
     engine?.setData({
       markers,
-      corridors: showCorridors ? overview?.corridors || [] : [],
+      corridors: visibleCorridors,
       subseaCables: showFiber ? overview?.subseaCables || [] : [],
       pipelines: showPipes ? overview?.pipelines || [] : [],
       stormTracks: activeStorms,
       stockArcs: buildActiveArcs(),
       selectedMarkerId: selection?.id || null,
-      dimCorridors: !!stockProfile || compareProfiles.length >= 2,
+      dimCorridors: stockFocused,
     });
 
     updateIntTabs();
@@ -938,6 +1070,10 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       wireCount: overview?.wireCount || 0,
       refreshedAt: overview?.refreshedAt || overview?.generatedAt,
       refreshing: refreshingFeeds,
+      scopeLabel:
+        compareProfiles.length >= 2
+          ? compareProfiles.map((p) => p.symbol).join(" vs ")
+          : stockProfile?.symbol || "",
     });
     searchDropdownSlot.innerHTML = renderSearchDropdown({
       open: searchOpen,
