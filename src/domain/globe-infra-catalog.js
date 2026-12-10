@@ -32,6 +32,42 @@ export const FLAGSHIP_CABLE_SPECS = Object.freeze([
   { id: "jupiter", name: "JUPITER", capacityTbps: 60, lengthKm: 14557, rfs: "2020", owners: "Amazon, Meta, NTT, PLDT, SoftBank" },
 ]);
 
+export const PIPELINE_TECH_SPECS = Object.freeze({
+  "pipe-east-west-saudi": { operator: "Saudi Aramco", spec: "48–56 in dual trunk", commissioned: 1981, route: "Abqaiq -> Yanbu (Red Sea)", status: "Operational" },
+  "pipe-sumed": { operator: "Arab Petroleum Pipelines (SUMED)", spec: "42 in twin parallel", commissioned: 1977, route: "Ain Sokhna -> Sidi Kerir", status: "Operational" },
+  "pipe-btc": { operator: "BP / SOCAR / TPAO Consortium", spec: "42–46 in buried crude", commissioned: 2006, route: "Baku -> Ceyhan (Med)", status: "Operational" },
+  "pipe-cpc": { operator: "CPC (Chevron / Exxon / Transneft)", spec: "40–42 in crude trunk", commissioned: 2001, route: "Tengiz -> Novorossiysk", status: "Elevated Risk" },
+  "pipe-druzhba": { operator: "Transneft / Ukrtransnafta / MOL", spec: "40–48 in dual system", commissioned: 1964, route: "Samara -> Central Europe", status: "Partially Sanctioned" },
+  "pipe-permian-gulf": { operator: "Enterprise / Plains / Energy Transfer", spec: "30–42 in multi-trunk", commissioned: 2019, route: "Midland -> Houston / Corpus", status: "Operational" },
+  "pipe-colonial": { operator: "Colonial Pipeline Company", spec: "36–40 in refined lines", commissioned: 1963, route: "Houston -> Linden, NJ", status: "Operational" },
+  "pipe-keystone": { operator: "South Bow (TC Energy spin-off)", spec: "30–36 in heavy crude", commissioned: 2010, route: "Hardisty, AB -> Cushing / Gulf", status: "Operational" },
+  "pipe-trans-mountain": { operator: "Trans Mountain Corp", spec: "30–36 in twin crude", commissioned: 2024, route: "Edmonton -> Burnaby, BC", status: "Operational" },
+  "pipe-taps": { operator: "Alyeska Pipeline Service Co.", spec: "48 in Arctic insulated", commissioned: 1977, route: "Prudhoe Bay -> Valdez", status: "Operational" },
+  "pipe-norway-eu": { operator: "Gassco / Equinix / Gassled", spec: "42–44 in subsea gas", commissioned: 1999, route: "Kårstø / Nyhamna -> EU / UK", status: "Operational" },
+  "pipe-baltic-pipe": { operator: "Energinet / GAZ-SYSTEM", spec: "36 in offshore subsea", commissioned: 2022, route: "North Sea -> Niechorze, PL", status: "Operational" },
+  "pipe-southern-gas": { operator: "SOCAR / BP / TAP AG", spec: "48–56 in TANAP / 36–48 in TAP", commissioned: 2020, route: "Shah Deniz -> Melendugno, IT", status: "Operational" },
+  "pipe-turkstream": { operator: "Gazprom / South Stream Transport", spec: "32 in twin deepwater (2,200m)", commissioned: 2020, route: "Anapa -> Kıyıköy -> Balkans", status: "Operational" },
+  "pipe-transmed": { operator: "Sonatrach / Eni / TTPC", spec: "48 in land / 20–26 in subsea", commissioned: 1983, route: "Hassi R'Mel -> Sicily / Italy", status: "Operational" },
+  "pipe-medgaz": { operator: "Sonatrach / Naturgy", spec: "24 in ultra-deepwater (2,160m)", commissioned: 2011, route: "Beni Saf -> Almeria, ES", status: "Operational" },
+  "pipe-power-of-siberia": { operator: "Gazprom / PipeChina", spec: "56 in (1,420 mm) high-pressure", commissioned: 2019, route: "Chayanda / Kovykta -> Heihe -> Beijing", status: "Operational" },
+  "pipe-central-asia-china": { operator: "CNPC / Turkmengaz", spec: "42–48 in triple lines A/B/C", commissioned: 2009, route: "Turkmenistan -> Khorgos, CN", status: "Operational" },
+  "pipe-west-east-china": { operator: "PipeChina", spec: "40–48 in continental spine", commissioned: 2004, route: "Xinjiang -> Shanghai / Pearl River", status: "Operational" },
+  "pipe-gasbol": { operator: "TBG / Petrobras / YPFB", spec: "32 in cross-border gas", commissioned: 1999, route: "Santa Cruz, BO -> Sao Paulo", status: "Operational" },
+  "pipe-adcop-fujairah": { operator: "ADNOC", spec: "48 in desert crude", commissioned: 2012, route: "Habshan -> Fujairah (Oman Gulf)", status: "Operational" },
+  "pipe-kirkuk-ceyhan": { operator: "SOMO / BOTAŞ", spec: "40–46 in twin crude", commissioned: 1977, route: "Kirkuk, IQ -> Ceyhan, TR", status: "Disputed / Intermittent" },
+  "pipe-espo-russia-china": { operator: "Transneft / CNPC", spec: "42–48 in Arctic crude", commissioned: 2009, route: "Taishet -> Daqing / Kozmino", status: "Operational" },
+  "pipe-enbridge-mainline": { operator: "Enbridge Inc.", spec: "30–48 in 6-line corridor", commissioned: 1950, route: "Edmonton -> Superior -> Sarnia", status: "Operational" },
+  "pipe-myanmar-china": { operator: "CNPC / MOGE", spec: "32 in oil + 40 in gas twin", commissioned: 2015, route: "Kyaukphyu -> Kunming, CN", status: "Operational" },
+  "pipe-coastal-gaslink": { operator: "TC Energy / KKR / AIMCo", spec: "48 in mountain gas", commissioned: 2024, route: "Dawson Creek -> Kitimat, BC", status: "Operational" },
+  "pipe-matterhorn-permian": { operator: "WhiteWater / EnLink / Devon / MPLX", spec: "42 in Permian express", commissioned: 2024, route: "Waha Hub -> Katy / Houston", status: "Operational" },
+  "pipe-mountain-valley": { operator: "EQT / NextEra / ConEd", spec: "42 in Appalachian gas", commissioned: 2024, route: "Wetzel, WV -> Pittsylvania, VA", status: "Operational" },
+  "pipe-wagp-africa": { operator: "WAPCo (Chevron / NNPC / Shell)", spec: "20 in coastal offshore", commissioned: 2011, route: "Lagos -> Takoradi, Ghana", status: "Operational" },
+  "hvdc-north-sea-link": { operator: "Statnett / National Grid", spec: "515 kV HVDC subsea bipole", commissioned: 2021, route: "Kvilldal, NO <-> Blyth, UK", status: "Operational" },
+  "hvdc-viking-link": { operator: "Energinet / National Grid", spec: "525 kV HVDC subsea bipole", commissioned: 2023, route: "Revsing, DK <-> Bicker Fen, UK", status: "Operational" },
+  "hvdc-nordlink": { operator: "Statnett / TenneT / KfW", spec: "525 kV HVDC subsea bipole", commissioned: 2021, route: "Tonstad, NO <-> Wilster, DE", status: "Operational" },
+  "hvdc-ifa-channel": { operator: "RTE / National Grid / Getlink", spec: "270–320 kV HVDC cluster", commissioned: 2021, route: "Calais / Caen, FR <-> Kent / Hampshire, UK", status: "Operational" },
+});
+
 export const SUBSEA_LANDING_HUBS = Object.freeze([
   {
     id: "land-marseille",

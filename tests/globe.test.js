@@ -344,6 +344,18 @@ test("globe API serves public global intel without account and isolates portfoli
     assert.ok(overview.pipelines.some((p) => p.commodity === "oil"));
     assert.ok(overview.pipelines.some((p) => p.commodity === "gas"));
     assert.ok(overview.pipelines.some((p) => p.commodity === "power"));
+    assert.ok(overview.pipelines.every((p) => p.operator && p.spec && p.route));
+    assert.ok(Array.isArray(overview.gieLngTerminals));
+    assert.ok(Array.isArray(overview.gieStorageFacilities));
+
+    // On-demand entity endpoint validates inputs cleanly
+    const badKind = await app.inject({ method: "GET", url: "/api/globe/entity/bad/1" });
+    assert.equal(badKind.statusCode, 400);
+    const badDc = await app.inject({ method: "GET", url: "/api/globe/entity/dc/not-a-num" });
+    assert.equal(badDc.statusCode, 400);
+    const okEntity = await app.inject({ method: "GET", url: "/api/globe/entity/cable/2africa" });
+    assert.equal(okEntity.statusCode, 200);
+    assert.equal(okEntity.json().kind, "cable");
     assert.equal(overview.fabMinerals.length, FAB_MINERAL_HUBS.length);
     assert.equal(overview.cloudRegions.length, CLOUD_AI_REGIONS.length);
     assert.ok(overview.cloudRegions.length >= 42);

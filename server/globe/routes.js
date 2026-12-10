@@ -47,4 +47,8 @@ export function registerGlobeRoutes(app, globe) {
       days: Number(req.query?.days) || 30,
     });
   });
+
+  app.get("/api/globe/entity/:kind/:id", async (req) =>
+    globe.entityDetail(req.params.kind, req.params.id),
+  );
 }

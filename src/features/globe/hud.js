@@ -654,17 +654,68 @@ export function renderHoverCardContent(marker) {
     cells.push({ k: "Issuer", v: d.symbol || "US Filing" });
     cells.push({ k: "Filed", v: recency || "Live" });
   } else if (marker.type === "ixp") {
-    cells.push({
-      k: "Peak Flow",
-      v: Number.isFinite(d.peakTbps) ? `${d.peakTbps.toFixed(2)} Tbps` : "Live",
-    });
-    cells.push({
-      k: "Avg Flow",
-      v: Number.isFinite(d.avgTbps) && d.avgTbps > 0 ? `${d.avgTbps.toFixed(2)} Tbps` : "—",
-    });
+    const fmtFlow = (v) =>
+      !Number.isFinite(v) || v <= 0
+        ? "—"
+        : v >= 1
+          ? `${v.toFixed(2)} Tbps`
+          : `${Math.round(v * 1000)} Gbps`;
+    cells.push({ k: "Peak Flow", v: fmtFlow(d.peakTbps) });
+    cells.push({ k: "Avg Flow", v: fmtFlow(d.avgTbps) });
     cells.push({
       k: "Connected",
       v: d.peers ? `${d.peers.toLocaleString("en-US")} ASNs` : (d.country || "IXP").slice(0, 14),
+    });
+  } else if (marker.type === "peering-dc") {
+    cells.push({ k: "Networks", v: `${(d.nets || 0).toLocaleString("en-US")} ASNs` });
+    cells.push({ k: "Exchanges", v: `${d.ixs || 0} IXPs` });
+    cells.push({ k: "Carriers", v: `${d.carriers || 0} linked` });
+  } else if (marker.type === "tg-landing") {
+    const parts = String(d.name || "").split(",");
+    cells.push({ k: "Station", v: "Subsea CLS" });
+    cells.push({ k: "Country", v: (parts.at(-1) || "Coastal").trim().slice(0, 14) });
+    cells.push({ k: "Source", v: "TeleGeography" });
+  } else if (marker.type === "pipeline") {
+    const comm =
+      d.commodity === "power"
+        ? "HVDC Power"
+        : d.commodity === "oil"
+          ? "Crude Oil"
+          : "Natural Gas";
+    cells.push({ k: "Commodity", v: comm });
+    cells.push({ k: "Capacity", v: (d.capacity || "Strategic").slice(0, 14) });
+    cells.push({
+      k: "Length",
+      v: d.lengthKm ? `${d.lengthKm.toLocaleString("en-US")} km` : "Trans-Reg.",
+    });
+  } else if (marker.type === "gie-lng") {
+    cells.push({
+      k: "Send-Out",
+      v: Number.isFinite(d.sendOutGwh) ? `${d.sendOutGwh} GWh/d` : "Active",
+    });
+    cells.push({
+      k: "Inventory",
+      v: Number.isFinite(d.inventoryGwh) ? `${Math.round(d.inventoryGwh)} GWh` : "—",
+    });
+    cells.push({
+      k: "Max Regas",
+      v: Number.isFinite(d.dtrsGwh) ? `${d.dtrsGwh} GWh/d` : d.countryCode || "EU",
+    });
+  } else if (marker.type === "gie-storage") {
+    cells.push({
+      k: "Fill Level",
+      v: Number.isFinite(d.fullPct) ? `${d.fullPct.toFixed(1)}%` : "—",
+    });
+    cells.push({
+      k: "Stored Gas",
+      v: Number.isFinite(d.gasInStorageTwh) ? `${d.gasInStorageTwh} TWh` : "—",
+    });
+    cells.push({
+      k: d.withdrawalGwh > 0 ? "Withdrawal" : "Injection",
+      v:
+        d.withdrawalGwh > 0
+          ? `${d.withdrawalGwh} GWh/d`
+          : `${d.injectionGwh || 0} GWh/d`,
     });
   } else if (marker.type === "subsea-landing") {
     cells.push({
@@ -752,10 +803,20 @@ export function renderHoverCardContent(marker) {
   const pfExp = d.portfolioExposure || null;
   const proxies = Array.isArray(d.proxyQuotes) ? d.proxyQuotes.slice(0, 3) : [];
   const hasEuStorage =
-    marker.type === "infra-energy" && Number.isFinite(d.storageFillPct);
+    (marker.type === "infra-energy" && Number.isFinite(d.storageFillPct)) ||
+    (marker.type === "gie-storage" && Number.isFinite(d.fullPct)) ||
+    (marker.type === "gie-lng" && Number.isFinite(d.fillPct));
   const storagePct = hasEuStorage
-    ? Math.max(0, Math.min(100, Number(d.storageFillPct)))
+    ? Math.max(
+        0,
+        Math.min(
+          100,
+          Number(d.storageFillPct ?? d.fullPct ?? d.fillPct ?? 0),
+        ),
+      )
     : 0;
+  const hasPipelineSpec =
+    marker.type === "pipeline" && (d.operator || d.spec || d.route);
   const hasLiveGrid =
     marker.type === "infra-energy" &&
     (Number.isFinite(d.gridTotalGw) ||
@@ -823,6 +884,17 @@ export function renderHoverCardContent(marker) {
               <strong>${storagePct.toFixed(1)}%${d.storageTwh != null ? ` · ${Number(d.storageTwh).toFixed(1)} TWh` : ""}${Number.isFinite(d.storageTrendPct) ? ` (${d.storageTrendPct >= 0 ? "+" : ""}${d.storageTrendPct.toFixed(2)}%/d)` : ""}</strong>
             </div>
             <div class="globe-storage-track"><div class="globe-storage-fill" style="width:${storagePct.toFixed(1)}%"></div></div>
+          </div>`
+        : ""
+    }
+
+    ${
+      hasPipelineSpec
+        ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
+            ${d.operator ? `<div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.operator)}</span></div>` : ""}
+            ${d.spec ? `<div class="globe-spec-line"><strong>Engineering</strong><span>${esc(d.spec)}</span></div>` : ""}
+            ${d.route ? `<div class="globe-spec-line"><strong>Corridor</strong><span>${esc(d.route)}</span></div>` : ""}
+            ${d.commissioned ? `<div class="globe-spec-line"><strong>Commissioned</strong><span>${esc(String(d.commissioned))}${d.status ? ` · ${esc(d.status)}` : ""}</span></div>` : ""}
           </div>`
         : ""
     }
@@ -925,6 +997,8 @@ export function renderHoverCardContent(marker) {
 
 export function renderDetailModal({
   selection,
+  entityDetail = null,
+  entityLoading = false,
   countriesGeo,
   corridors = [],
   stockProfile,
@@ -952,10 +1026,10 @@ export function renderDetailModal({
     countriesGeo,
     centerLat: lat,
     centerLon: lon,
-    spanLat: selection.type === "corridor" ? 28 : 18,
-    spanLon: selection.type === "corridor" ? 44 : 30,
+    spanLat: selection.type === "corridor" || selection.type === "pipeline" ? 26 : 18,
+    spanLon: selection.type === "corridor" || selection.type === "pipeline" ? 42 : 30,
     waypoints:
-      selection.type === "corridor"
+      selection.type === "corridor" || selection.type === "pipeline"
         ? d.waypoints
         : touchingCorridors[0]?.waypoints || null,
     markers: [{ lat, lon, color: im.color }],
@@ -1012,17 +1086,99 @@ export function renderDetailModal({
     });
     kpis.push({ val: "USGS/GVP", label: "Source" });
   } else if (selection.type === "ixp") {
-    kpis.push({
-      val: Number.isFinite(d.peakTbps) ? `${d.peakTbps.toFixed(2)} Tbps` : "Live",
-      label: "Peak Throughput",
-    });
-    kpis.push({
-      val: Number.isFinite(d.avgTbps) && d.avgTbps > 0 ? `${d.avgTbps.toFixed(2)} Tbps` : "—",
-      label: "Average Flow",
-    });
+    const fmtFlow = (v) =>
+      !Number.isFinite(v) || v <= 0
+        ? "—"
+        : v >= 1
+          ? `${v.toFixed(2)} Tbps`
+          : `${Math.round(v * 1000)} Gbps`;
+    kpis.push({ val: fmtFlow(d.peakTbps), label: "Peak Throughput" });
+    kpis.push({ val: fmtFlow(d.avgTbps), label: "Average Flow" });
     kpis.push({
       val: d.peers ? `${d.peers.toLocaleString("en-US")}` : "—",
       label: "Connected ASNs",
+    });
+  } else if (selection.type === "peering-dc") {
+    kpis.push({
+      val: `${(entityDetail?.netCount ?? d.nets ?? 0).toLocaleString("en-US")}`,
+      label: "Networks (ASNs)",
+    });
+    kpis.push({
+      val: `${entityDetail?.ixCount ?? d.ixs ?? 0}`,
+      label: "Internet Exchanges",
+    });
+    kpis.push({
+      val: `${entityDetail?.carrierCount ?? d.carriers ?? 0}`,
+      label: "Carriers",
+    });
+  } else if (selection.type === "tg-landing") {
+    kpis.push({
+      val:
+        entityDetail?.cablesCount != null
+          ? `${entityDetail.cablesCount}`
+          : entityLoading
+            ? "..."
+            : "CLS",
+      label: "Subsea Cables",
+    });
+    kpis.push({
+      val: entityDetail?.country || String(d.name || "").split(",").at(-1)?.trim() || "Coastal",
+      label: "Country",
+    });
+    kpis.push({ val: "TeleGeography", label: "Live Source" });
+  } else if (selection.type === "tg-cable") {
+    kpis.push({
+      val: entityDetail?.capacityTbps
+        ? `${entityDetail.capacityTbps} Tbps`
+        : entityDetail?.length || "Subsea",
+      label: entityDetail?.capacityTbps ? "Design Capacity" : "Cable Length",
+    });
+    kpis.push({
+      val: entityDetail?.length || (d.lengthKm ? `${d.lengthKm.toLocaleString("en-US")} km` : "—"),
+      label: "Total Length",
+    });
+    kpis.push({
+      val: entityDetail?.rfs || d.rfs || (entityDetail?.isPlanned ? "Planned" : "Active"),
+      label: "Ready For Service",
+    });
+  } else if (selection.type === "pipeline") {
+    kpis.push({ val: d.capacity || "Strategic", label: "Design Capacity" });
+    kpis.push({
+      val: d.lengthKm ? `${d.lengthKm.toLocaleString("en-US")} km` : "—",
+      label: "Corridor Length",
+    });
+    kpis.push({
+      val: d.commissioned ? String(d.commissioned) : d.commodity?.toUpperCase() || "Flow",
+      label: d.commissioned ? "Commissioned" : "Commodity",
+    });
+  } else if (selection.type === "gie-lng") {
+    kpis.push({
+      val: Number.isFinite(d.sendOutGwh) ? `${d.sendOutGwh} GWh/d` : "—",
+      label: "Live Send-Out",
+    });
+    kpis.push({
+      val: Number.isFinite(d.fillPct) ? `${d.fillPct.toFixed(1)}%` : "—",
+      label: "LNG Tank Fill",
+    });
+    kpis.push({
+      val: Number.isFinite(d.dtrsGwh) ? `${d.dtrsGwh} GWh/d` : "—",
+      label: "Max Regas Cap",
+    });
+  } else if (selection.type === "gie-storage") {
+    kpis.push({
+      val: Number.isFinite(d.fullPct) ? `${d.fullPct.toFixed(1)}%` : "—",
+      label: "Storage Fill",
+    });
+    kpis.push({
+      val: Number.isFinite(d.gasInStorageTwh) ? `${d.gasInStorageTwh} TWh` : "—",
+      label: `of ${d.workingGasTwh || "—"} TWh`,
+    });
+    kpis.push({
+      val:
+        d.withdrawalGwh > 0
+          ? `-${d.withdrawalGwh} GWh/d`
+          : `+${d.injectionGwh || 0} GWh/d`,
+      label: "Daily Net Flow",
     });
   } else if (selection.type === "subsea-landing") {
     kpis.push({
@@ -1211,6 +1367,139 @@ export function renderDetailModal({
       }
 
       ${
+        selection.type === "pipeline"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">PIPELINE ENGINEERING & OPERATIONS</div>
+              <div class="globe-hover-spec-bar is-dossier">
+                ${d.operator ? `<div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.operator)}</span></div>` : ""}
+                ${d.spec ? `<div class="globe-spec-line"><strong>Diameter / Voltage</strong><span>${esc(d.spec)}</span></div>` : ""}
+                ${d.route ? `<div class="globe-spec-line"><strong>Route</strong><span>${esc(d.route)}</span></div>` : ""}
+                ${d.status ? `<div class="globe-spec-line"><strong>Operational Status</strong><span>${esc(d.status)}</span></div>` : ""}
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "gie-lng"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">GIE ALSI · LIVE LNG TERMINAL TELEMETRY (${esc(d.countryCode || "EU")})</div>
+              <div class="globe-hover-storage-bar is-dossier">
+                <div class="globe-hover-storage-head">
+                  <span>Tank Inventory</span>
+                  <strong>${Number.isFinite(d.inventoryGwh) ? `${d.inventoryGwh.toLocaleString("en-US")} / ${(d.dtmiGwh || 0).toLocaleString("en-US")} GWh` : "Live"}</strong>
+                </div>
+                ${Number.isFinite(d.fillPct) ? `<div class="globe-storage-track"><div class="globe-storage-fill" style="width:${Math.max(2, Math.min(100, d.fillPct)).toFixed(1)}%"></div></div>` : ""}
+              </div>
+              <div class="globe-hover-spec-bar is-dossier" style="margin-top:6px">
+                ${d.operator ? `<div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.operator)}</span></div>` : ""}
+                ${d.gasDay ? `<div class="globe-spec-line"><strong>Gas Day</strong><span>${esc(d.gasDay)}</span></div>` : ""}
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "gie-storage"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">GIE AGSI+ · LIVE UNDERGROUND GAS STORAGE (${esc(d.countryCode || "EU")})</div>
+              <div class="globe-hover-storage-bar is-dossier">
+                <div class="globe-hover-storage-head">
+                  <span>Fill Level</span>
+                  <strong>${Number(d.fullPct || 0).toFixed(1)}% · ${d.gasInStorageTwh} / ${d.workingGasTwh} TWh (${d.trendPct >= 0 ? "+" : ""}${d.trendPct}%/d)</strong>
+                </div>
+                <div class="globe-storage-track"><div class="globe-storage-fill" style="width:${Math.max(2, Math.min(100, Number(d.fullPct || 0))).toFixed(1)}%"></div></div>
+              </div>
+              <div class="globe-hover-spec-bar is-dossier" style="margin-top:6px">
+                ${d.operator ? `<div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.operator)}</span></div>` : ""}
+                ${Number.isFinite(d.withdrawalCapGwh) && d.withdrawalCapGwh > 0 ? `<div class="globe-spec-line"><strong>Max Withdrawal Rate</strong><span>${d.withdrawalCapGwh} GWh/d</span></div>` : ""}
+                ${d.gasDay ? `<div class="globe-spec-line"><strong>Gas Day</strong><span>${esc(d.gasDay)}</span></div>` : ""}
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "peering-dc"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">PEERINGDB · LIVE FACILITY ARCHITECTURE</div>
+              ${
+                entityLoading
+                  ? `<p class="globe-modal-copy">Fetching live PeeringDB power, exchange & carrier records...</p>`
+                  : `<div class="globe-hover-spec-bar is-dossier">
+                      ${entityDetail?.org || d.org ? `<div class="globe-spec-line"><strong>Operator</strong><span>${esc(entityDetail?.org || d.org)}</span></div>` : ""}
+                      ${entityDetail?.address ? `<div class="globe-spec-line"><strong>Address</strong><span>${esc(entityDetail.address)}</span></div>` : ""}
+                      ${entityDetail?.property ? `<div class="globe-spec-line"><strong>Property</strong><span>${esc(entityDetail.property)}</span></div>` : ""}
+                      ${entityDetail?.diverseSubstations != null ? `<div class="globe-spec-line"><strong>Diverse Substations</strong><span>${entityDetail.diverseSubstations ? "Yes" : "Single"}</span></div>` : ""}
+                      ${entityDetail?.voltageServices?.length ? `<div class="globe-spec-line"><strong>Power Voltage</strong><span>${esc(entityDetail.voltageServices.join(", "))}</span></div>` : ""}
+                    </div>
+                    ${
+                      entityDetail?.ixs?.length
+                        ? `<div class="globe-hud-section-title" style="margin-top:10px">Internet Exchanges Inside Facility (${entityDetail.ixs.length})</div>
+                           <div class="globe-spec-providers">${entityDetail.ixs.map((x) => `<span>${esc(x.name)}</span>`).join("")}</div>`
+                        : ""
+                    }
+                    ${
+                      entityDetail?.carriers?.length
+                        ? `<div class="globe-hud-section-title" style="margin-top:8px">Connected Carriers (${entityDetail.carriers.length})</div>
+                           <div class="globe-spec-providers">${entityDetail.carriers.map((c) => `<span>${esc(c.name)}</span>`).join("")}</div>`
+                        : ""
+                    }
+                    ${entityDetail?.notes ? `<p class="globe-modal-copy" style="margin-top:8px">${esc(entityDetail.notes)}</p>` : ""}`
+              }
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "tg-landing" || (selection.type === "subsea-landing" && (entityLoading || entityDetail?.cables?.length))
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">TELEGEOGRAPHY · LIVE SUBMARINE CABLES AT STATION</div>
+              ${
+                entityLoading
+                  ? `<p class="globe-modal-copy">Loading live TeleGeography submarine cable roster...</p>`
+                  : entityDetail?.cables?.length
+                    ? `<div class="globe-evidence-list">${entityDetail.cables
+                        .slice(0, 18)
+                        .map(
+                          (c) => `<button type="button" class="globe-evidence-item is-cable-btn" data-open-cable="${esc(c.id)}" data-cable-name="${esc(c.name)}">
+                            <strong>${esc(c.name)}${c.capacityTbps ? ` · ${c.capacityTbps} Tbps` : ""}</strong>
+                            <span>${c.isPlanned ? "Planned" : "Active"}${c.rfsYear ? ` · RFS ${c.rfsYear}` : ""}${c.landingPointsCount ? ` · ${c.landingPointsCount} landing stations` : ""}</span>
+                          </button>`,
+                        )
+                        .join("")}</div>`
+                    : `<p class="globe-modal-copy">Click any flagship subsea landing hub to inspect connected submarine cable systems.</p>`
+              }
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "tg-cable"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">TELEGEOGRAPHY · SUBMARINE CABLE SPECIFICATION</div>
+              ${
+                entityLoading
+                  ? `<p class="globe-modal-copy">Loading live TeleGeography submarine cable specification...</p>`
+                  : `<div class="globe-hover-spec-bar is-dossier">
+                      ${entityDetail?.owners ? `<div class="globe-spec-line"><strong>Owners</strong><span>${esc(entityDetail.owners)}</span></div>` : ""}
+                      ${entityDetail?.suppliers ? `<div class="globe-spec-line"><strong>Supplier</strong><span>${esc(entityDetail.suppliers)}</span></div>` : ""}
+                      ${entityDetail?.length ? `<div class="globe-spec-line"><strong>Length</strong><span>${esc(entityDetail.length)}</span></div>` : ""}
+                      ${entityDetail?.rfs ? `<div class="globe-spec-line"><strong>RFS</strong><span>${esc(entityDetail.rfs)}</span></div>` : ""}
+                    </div>
+                    ${entityDetail?.notes ? `<p class="globe-modal-copy" style="margin-top:8px">${esc(entityDetail.notes)}</p>` : ""}
+                    ${
+                      entityDetail?.landingPoints?.length
+                        ? `<div class="globe-hud-section-title" style="margin-top:10px">Connected Landing Stations (${entityDetail.landingPoints.length})</div>
+                           <div class="globe-spec-providers">${entityDetail.landingPoints.slice(0, 24).map((lp) => `<button type="button" class="globe-dock-jump" data-open-landing="${esc(lp.id)}" data-landing-name="${esc(lp.name)}">${esc(lp.name)}</button>`).join("")}</div>`
+                        : ""
+                    }`
+              }
+            </div>`
+          : ""
+      }
+
+      ${
         selection.type === "infra-energy" &&
         (Number.isFinite(d.gridTotalGw) ||
           Number.isFinite(d.gridCleanPct) ||
@@ -1236,6 +1525,8 @@ export function renderDetailModal({
                 ${d.worldRank ? `<div class="globe-spec-line"><strong>Global Throughput Rank</strong><span>#${d.worldRank} worldwide</span></div>` : ""}
                 <div class="globe-spec-line"><strong>Peak / Avg / Trough</strong><span>${d.peakTbps.toFixed(2)} / ${(d.avgTbps || 0).toFixed(2)} / ${(d.troughTbps || 0).toFixed(2)} Tbps</span></div>
                 ${d.prefixes ? `<div class="globe-spec-line"><strong>Routed BGP Prefixes</strong><span>${d.prefixes.toLocaleString("en-US")}</span></div>` : ""}
+                ${Number.isFinite(d.ipv6Pct) ? `<div class="globe-spec-line"><strong>IPv6 Traffic Share</strong><span>${d.ipv6Pct}%</span></div>` : ""}
+                ${d.launchYear ? `<div class="globe-spec-line"><strong>Established</strong><span>${esc(d.launchYear)}</span></div>` : ""}
                 ${d.updated ? `<div class="globe-spec-line"><strong>Last Measured</strong><span>${esc(d.updated)}</span></div>` : ""}
               </div>
             </div>`
@@ -1440,8 +1731,8 @@ export function renderDetailModal({
         ${
           selection.type === "journal" && d.slug
             ? `<a class="globe-cta-btn is-light" href="${authenticated ? `#/journal?article=${encodeURIComponent(d.slug)}` : `/journal/${encodeURIComponent(d.slug)}`}">Open Journal Edition</a>`
-            : d.url
-              ? `<a class="globe-cta-btn is-light" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open Primary Source (${esc(d.provenance || "External")})</a>`
+            : entityDetail?.sourceUrl || d.url
+              ? `<a class="globe-cta-btn is-light" href="${esc(entityDetail?.sourceUrl || d.url)}" target="_blank" rel="noopener noreferrer">Open Primary Source (${esc(d.provenance || (entityDetail?.kind === "dc" ? "PeeringDB" : entityDetail?.kind ? "TeleGeography" : "External"))})</a>`
               : ""
         }
         ${

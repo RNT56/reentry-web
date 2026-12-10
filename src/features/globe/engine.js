@@ -1209,6 +1209,9 @@ export function createGlobeEngine(
   const previewAnimatedLines = [];
   const beaconEntries = new Map();
   const hitTargets = [];
+  const interactivePoints = [];
+  const interactivePipelines = [];
+  const hoveredPosMap = new Map();
   let markerDataList = [];
   let hoveredId = null;
   let externalHoverId = null;
@@ -1302,6 +1305,8 @@ export function createGlobeEngine(
     subseaCables = [],
     subseaLandingPoints = [],
     dcFacilities = [],
+    ixpPoints = [],
+    energyFacilities = [],
     pipelines = [],
     stormTracks = [],
     stockArcs = [],
@@ -1320,6 +1325,9 @@ export function createGlobeEngine(
     animatedLines.length = 0;
     beaconEntries.clear();
     hitTargets.length = 0;
+    interactivePoints.length = 0;
+    interactivePipelines.length = 0;
+    hoveredPosMap.clear();
 
     // 1. Tightly ocean-hugging trade & energy corridors
     for (const c of corridors) {
@@ -1340,41 +1348,150 @@ export function createGlobeEngine(
       animatedLines.push(line.material);
     }
 
-    // 1b. Batched GPU Photon-Packet Subsea Fiber Mesh (260+ real TeleGeography cables in 1 draw call!)
+    // 1b. Batched GPU Photon-Packet Subsea Fiber Mesh (ALL 736 real TeleGeography cables in 1 draw call!)
     if (subseaCables.length) {
       const subseaMesh = createBatchedSubseaMesh(
         subseaCables,
-        dimCorridors ? 0.52 : 0.86,
+        dimCorridors ? 0.48 : 0.84,
       );
       if (subseaMesh) {
         subseaGroup.add(subseaMesh);
         animatedLines.push(subseaMesh.material);
       }
     }
-    // 1b-ii. Live 1,930-Point Global TeleGeography Landing Station Coastal Constellation
+    // 1b-ii. Live 1,930-Point Global TeleGeography Landing Station Constellation (100% hoverable & clickable!)
     if (subseaLandingPoints.length) {
       const lpCloud = createGeoPointCloud(subseaLandingPoints, {
         colorHex: 0x56f0ff,
-        baseSize: 3.5,
-        opacity: dimCorridors ? 0.34 : 0.68,
+        baseSize: 3.8,
+        opacity: dimCorridors ? 0.34 : 0.72,
         dpr,
       });
       if (lpCloud) {
         subseaGroup.add(lpCloud);
         animatedLines.push(lpCloud.material);
       }
+      for (const lp of subseaLandingPoints) {
+        if (!lp || !Number.isFinite(lp.lat) || !Number.isFinite(lp.lon)) continue;
+        const pos = latLonToVec3(lp.lat, lp.lon, GLOBE_RADIUS + 0.005);
+        interactivePoints.push({
+          id: `tg-lp:${lp.id}`,
+          type: "tg-landing",
+          intType: "SUBSEA",
+          severity: "normal",
+          name: lp.name || lp.id,
+          shortName: (lp.name || lp.id).split(",")[0],
+          subtitle: "TeleGeography Submarine Cable Landing Station",
+          lat: lp.lat,
+          lon: lp.lon,
+          data: lp,
+          pos,
+          norm: pos.clone().normalize(),
+          priority: 2,
+        });
+      }
     }
-    // 1b-iii. Live 249-Facility PeeringDB Global Tier-1 Colocation Data Center Constellation
+    // 1b-iii. Live 1,130-Facility PeeringDB Global Colocation Data Center Constellation (100% hoverable & clickable!)
     if (dcFacilities.length) {
       const dcCloud = createGeoPointCloud(dcFacilities, {
         colorHex: 0x72b6ff,
-        baseSize: 5.2,
-        opacity: dimCorridors ? 0.38 : 0.78,
+        baseSize: 4.8,
+        opacity: dimCorridors ? 0.38 : 0.82,
         dpr,
       });
       if (dcCloud) {
         subseaGroup.add(dcCloud);
         animatedLines.push(dcCloud.material);
+      }
+      for (const dc of dcFacilities) {
+        if (!dc || !Number.isFinite(dc.lat) || !Number.isFinite(dc.lon)) continue;
+        const pos = latLonToVec3(dc.lat, dc.lon, GLOBE_RADIUS + 0.005);
+        interactivePoints.push({
+          id: dc.id,
+          type: "peering-dc",
+          intType: "CLOUD",
+          severity: "normal",
+          name: dc.name,
+          shortName: dc.city || dc.name,
+          subtitle: `${dc.org || "Colocation DC"} · ${dc.city}, ${dc.country}`,
+          lat: dc.lat,
+          lon: dc.lon,
+          data: dc,
+          pos,
+          norm: pos.clone().normalize(),
+          priority: 2,
+        });
+      }
+    }
+    // 1b-iv. Live 634 Measured PCH Global Internet Exchange Constellation (100% hoverable & clickable!)
+    if (ixpPoints.length) {
+      const ixpCloud = createGeoPointCloud(ixpPoints, {
+        colorHex: 0x2cf2d6,
+        baseSize: 5.4,
+        opacity: dimCorridors ? 0.42 : 0.86,
+        dpr,
+      });
+      if (ixpCloud) {
+        subseaGroup.add(ixpCloud);
+        animatedLines.push(ixpCloud.material);
+      }
+      for (const ix of ixpPoints) {
+        if (!ix || !Number.isFinite(ix.lat) || !Number.isFinite(ix.lon)) continue;
+        const pos = latLonToVec3(ix.lat, ix.lon, GLOBE_RADIUS + 0.0055);
+        const flowTxt =
+          ix.peakTbps >= 1
+            ? `${ix.peakTbps.toFixed(2)} Tbps`
+            : `${Math.round(ix.peakTbps * 1000)} Gbps`;
+        interactivePoints.push({
+          id: ix.id,
+          type: "ixp",
+          intType: "IXP",
+          severity: "normal",
+          name: ix.name,
+          shortName: ix.shortName || ix.name,
+          subtitle: `${ix.city}, ${ix.country} · ${flowTxt} peak · ${ix.peers} ASNs`,
+          lat: ix.lat,
+          lon: ix.lon,
+          data: ix,
+          pos,
+          norm: pos.clone().normalize(),
+          priority: 1,
+        });
+      }
+    }
+    // 1b-v. Live 117 Individual GIE European LNG Terminals & Underground Gas Storage Facilities (100% hoverable & clickable!)
+    if (energyFacilities.length) {
+      const enCloud = createGeoPointCloud(energyFacilities, {
+        colorHex: 0xffd066,
+        baseSize: 5.2,
+        opacity: dimCorridors ? 0.42 : 0.84,
+        dpr,
+      });
+      if (enCloud) {
+        pipelinesGroup.add(enCloud);
+        animatedLines.push(enCloud.material);
+      }
+      for (const ef of energyFacilities) {
+        if (!ef || !Number.isFinite(ef.lat) || !Number.isFinite(ef.lon)) continue;
+        const pos = latLonToVec3(ef.lat, ef.lon, GLOBE_RADIUS + 0.0055);
+        interactivePoints.push({
+          id: ef.id,
+          type: ef.facilityKind === "lng" ? "gie-lng" : "gie-storage",
+          intType: "ENERGY",
+          severity: "normal",
+          name: ef.name,
+          shortName: ef.name,
+          subtitle:
+            ef.facilityKind === "lng"
+              ? `${ef.operator || "EU LNG Terminal"} (${ef.countryCode})`
+              : `${ef.operator || "EU Gas Storage"} (${ef.countryCode})`,
+          lat: ef.lat,
+          lon: ef.lon,
+          data: ef,
+          pos,
+          norm: pos.clone().normalize(),
+          priority: 1,
+        });
       }
     }
 
@@ -1392,6 +1509,21 @@ export function createGlobeEngine(
       });
       pipelinesGroup.add(line);
       animatedLines.push(line.material);
+
+      // Register downsampled 3D vertices for 60fps polyline hover & click picking
+      const pickStep = Math.max(1, Math.floor(ptsData.pts.length / 18));
+      const samplePts = [];
+      for (let i = 0; i < ptsData.pts.length; i += pickStep) {
+        samplePts.push(ptsData.pts[i]);
+      }
+      if (samplePts.at(-1) !== ptsData.pts.at(-1)) {
+        samplePts.push(ptsData.pts.at(-1));
+      }
+      interactivePipelines.push({
+        pipe,
+        pts: samplePts,
+        norms: samplePts.map((v) => v.clone().normalize()),
+      });
     }
 
     // 1d. Live NOAA Active Tropical Cyclone Forecast Tracks
@@ -1561,11 +1693,24 @@ export function createGlobeEngine(
     };
   }
 
+  function distToSegmentSq(px, py, ax, ay, bx, by) {
+    const abx = bx - ax;
+    const aby = by - ay;
+    const lenSq = abx * abx + aby * aby;
+    if (lenSq <= 0.0001) return { dSq: (px - ax) ** 2 + (py - ay) ** 2, t: 0 };
+    const t = Math.max(0, Math.min(1, ((px - ax) * abx + (py - ay) * aby) / lenSq));
+    const cx = ax + t * abx;
+    const cy = ay + t * aby;
+    return { dSq: (px - cx) ** 2 + (py - cy) ** 2, t };
+  }
+
   function pickAt(clientX, clientY) {
     const rect = renderer.domElement.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
-    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    const px = clientX - rect.left;
+    const py = clientY - rect.top;
+    pointerNdc.x = (px / rect.width) * 2 - 1;
+    pointerNdc.y = -(py / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointerNdc, camera);
     const hits = raycaster.intersectObjects(hitTargets, false);
     for (const h of hits) {
@@ -1578,6 +1723,94 @@ export function createGlobeEngine(
         };
       }
     }
+
+    // Priority 2: Fast screen-space pick over exhaustive GPU point constellations (1,930 landings, 1,130 DCs, 634 IXPs, 117 GIE sites)
+    const camDir = camera.position.clone().normalize();
+    const tmp = new THREE.Vector3();
+    if (interactivePoints.length) {
+      let best = null;
+      let bestScore = Infinity;
+      const maxR = 11.5;
+      const maxRSq = maxR * maxR;
+      for (let i = 0; i < interactivePoints.length; i++) {
+        const pt = interactivePoints[i];
+        if (pt.norm.dot(camDir) < 0.12) continue;
+        tmp.copy(pt.pos).project(camera);
+        const sx = ((tmp.x + 1) / 2) * rect.width;
+        const sy = ((-tmp.y + 1) / 2) * rect.height;
+        const dx = sx - px;
+        const dy = sy - py;
+        const dSq = dx * dx + dy * dy;
+        if (dSq <= maxRSq) {
+          const score = dSq + (pt.priority || 1) * 4;
+          if (score < bestScore) {
+            bestScore = score;
+            best = { ...pt, screenX: sx, screenY: sy };
+          }
+        }
+      }
+      if (best) {
+        hoveredPosMap.set(best.id, best.pos);
+        return best;
+      }
+    }
+
+    // Priority 3: Interactive 3D Pipeline & HVDC Interconnector Polyline Picking
+    if (interactivePipelines.length) {
+      let bestPipe = null;
+      let bestDSq = 81; // 9px tolerance
+      let bestScreenX = px;
+      let bestScreenY = py;
+      let bestVec3 = null;
+      for (const entry of interactivePipelines) {
+        let prevX = null;
+        let prevY = null;
+        let prevVis = false;
+        for (let i = 0; i < entry.pts.length; i++) {
+          const vis = entry.norms[i].dot(camDir) >= 0.08;
+          if (!vis) {
+            prevVis = false;
+            continue;
+          }
+          tmp.copy(entry.pts[i]).project(camera);
+          const sx = ((tmp.x + 1) / 2) * rect.width;
+          const sy = ((-tmp.y + 1) / 2) * rect.height;
+          if (prevVis) {
+            const { dSq, t } = distToSegmentSq(px, py, prevX, prevY, sx, sy);
+            if (dSq < bestDSq) {
+              bestDSq = dSq;
+              bestPipe = entry.pipe;
+              bestScreenX = prevX + t * (sx - prevX);
+              bestScreenY = prevY + t * (sy - prevY);
+              bestVec3 = entry.pts[i - 1].clone().lerp(entry.pts[i], t);
+            }
+          }
+          prevX = sx;
+          prevY = sy;
+          prevVis = true;
+        }
+      }
+      if (bestPipe) {
+        const mid = bestPipe.waypoints[Math.floor(bestPipe.waypoints.length / 2)];
+        const marker = {
+          id: bestPipe.id,
+          type: "pipeline",
+          intType: "ENERGY",
+          severity: bestPipe.status === "Elevated Risk" ? "elevated" : "normal",
+          name: bestPipe.name,
+          shortName: bestPipe.code,
+          subtitle: `${bestPipe.capacity} · ${bestPipe.route || bestPipe.commodity.toUpperCase()}`,
+          lat: mid[0],
+          lon: mid[1],
+          data: bestPipe,
+          screenX: bestScreenX,
+          screenY: bestScreenY,
+        };
+        if (bestVec3) hoveredPosMap.set(marker.id, bestVec3);
+        return marker;
+      }
+    }
+
     return null;
   }
 
@@ -1763,15 +1996,20 @@ export function createGlobeEngine(
       }
 
       let hoveredPos = null;
-      if (activeHoverId && beaconEntries.has(activeHoverId)) {
-        const entry = beaconEntries.get(activeHoverId);
-        const proj = projectToScreen(entry.position, rect);
-        if (proj) {
-          hoveredPos = {
-            id: activeHoverId,
-            screenX: proj.screenX,
-            screenY: proj.screenY,
-          };
+      if (activeHoverId) {
+        const vec3 =
+          beaconEntries.get(activeHoverId)?.position ||
+          hoveredPosMap.get(activeHoverId) ||
+          null;
+        if (vec3) {
+          const proj = projectToScreen(vec3, rect);
+          if (proj) {
+            hoveredPos = {
+              id: activeHoverId,
+              screenX: proj.screenX,
+              screenY: proj.screenY,
+            };
+          }
         }
       }
 

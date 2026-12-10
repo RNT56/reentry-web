@@ -97,6 +97,9 @@ export function mountGlobe(
   let historyData = null;
   let timelineScrubPct = 100;
   let selection = null;
+  let entityDetail = null;
+  let entityLoading = false;
+  let entityToken = 0;
   let autoOrbit = true;
   let refreshingFeeds = false;
   let autoRefreshTimer = null;
@@ -1085,6 +1088,20 @@ export function mountGlobe(
         ? overview?.stormTracks || []
         : [];
 
+    const energyFacilities =
+      layers.energy && !stockFocused
+        ? [
+            ...(overview?.gieLngTerminals || []).map((t) => ({
+              ...t,
+              facilityKind: "lng",
+            })),
+            ...(overview?.gieStorageFacilities || []).map((f) => ({
+              ...f,
+              facilityKind: "storage",
+            })),
+          ]
+        : [];
+
     engine?.setData({
       markers,
       corridors: visibleCorridors,
@@ -1093,6 +1110,9 @@ export function mountGlobe(
         layers.subsea && !stockFocused ? overview?.subseaLandingPoints || [] : [],
       dcFacilities:
         layers.cloud && !stockFocused ? overview?.dcFacilities || [] : [],
+      ixpPoints:
+        layers.cloud && !stockFocused ? (overview?.topIxps || []).slice(16) : [],
+      energyFacilities,
       pipelines: showPipes ? overview?.pipelines || [] : [],
       stormTracks: activeStorms,
       stockArcs: buildActiveArcs(),
@@ -1142,6 +1162,8 @@ export function mountGlobe(
     });
     modalSlot.innerHTML = renderDetailModal({
       selection,
+      entityDetail,
+      entityLoading,
       countriesGeo: engine?.countriesGeo,
       corridors: overview?.corridors || [],
       stockProfile,
@@ -1239,6 +1261,59 @@ export function mountGlobe(
     }
   }
 
+  function nearestLandingSlug(lat, lon) {
+    let best = null;
+    let bestD = Infinity;
+    for (const lp of overview?.subseaLandingPoints || []) {
+      if (!lp?.id) continue;
+      const d = Math.hypot(lp.lat - lat, lp.lon - lon);
+      if (d < bestD && d < 2.2) {
+        bestD = d;
+        best = lp.id;
+      }
+    }
+    return best;
+  }
+
+  async function hydrateEntityDetail(sel) {
+    const token = ++entityToken;
+    entityDetail = null;
+    entityLoading = false;
+
+    let kind = null;
+    let slug = null;
+    if (sel.type === "peering-dc") {
+      kind = "dc";
+      slug = String(sel.data?.id || sel.id || "").replace(/^dc:/, "");
+    } else if (sel.type === "tg-landing") {
+      kind = "landing";
+      slug = String(sel.data?.id || sel.id || "").replace(/^tg-lp:/, "");
+    } else if (sel.type === "subsea-landing") {
+      kind = "landing";
+      slug = nearestLandingSlug(sel.lat, sel.lon);
+    } else if (sel.type === "tg-cable") {
+      kind = "cable";
+      slug = String(sel.data?.slug || sel.data?.id || sel.id || "").replace(/^tg:/, "");
+    }
+
+    if (!kind || !slug) return;
+    entityLoading = true;
+    syncScene();
+    try {
+      const data = await request(
+        `/api/globe/entity/${encodeURIComponent(kind)}/${encodeURIComponent(slug)}`,
+      );
+      if (destroyed || token !== entityToken) return;
+      entityDetail = data;
+      entityLoading = false;
+      syncScene();
+    } catch {
+      if (destroyed || token !== entityToken) return;
+      entityLoading = false;
+      syncScene();
+    }
+  }
+
   function openMarker(marker) {
     if (!marker) return;
     scheduleHideHover(true);
@@ -1274,6 +1349,41 @@ export function mountGlobe(
     };
     engine?.flyTo(marker.lat, marker.lon, 2.42);
     syncScene();
+    hydrateEntityDetail(selection);
+  }
+
+  function openSubseaCable(cableSlug, cableName = "") {
+    const known = (overview?.subseaCables || []).find(
+      (c) => c.slug === cableSlug || c.id === `tg:${cableSlug}`,
+    );
+    const firstSeg = known?.segments?.[0];
+    const midPt = firstSeg ? firstSeg[Math.floor(firstSeg.length / 2)] : null;
+    openMarker({
+      id: `tg:${cableSlug}`,
+      type: "tg-cable",
+      intType: "SUBSEA",
+      severity: "normal",
+      name: cableName || known?.name || cableSlug,
+      lat: midPt ? midPt[0] : selection?.lat ?? 20,
+      lon: midPt ? midPt[1] : selection?.lon ?? 12,
+      data: known || { slug: cableSlug, name: cableName || cableSlug },
+    });
+  }
+
+  function openLandingSlug(lpSlug, lpName = "") {
+    const known = (overview?.subseaLandingPoints || []).find((p) => p.id === lpSlug);
+    layers.subsea = true;
+    timelineOpen = false;
+    openMarker({
+      id: `tg-lp:${lpSlug}`,
+      type: "tg-landing",
+      intType: "SUBSEA",
+      severity: "normal",
+      name: lpName || known?.name || lpSlug,
+      lat: known?.lat ?? selection?.lat ?? 20,
+      lon: known?.lon ?? selection?.lon ?? 12,
+      data: known || { id: lpSlug, name: lpName || lpSlug },
+    });
   }
 
   function focusMarkerById(id) {
@@ -1314,7 +1424,100 @@ export function mountGlobe(
       timelineOpen = false;
       syncScene();
       const m = markerById.get(id);
-      if (m) openMarker(m);
+      if (m) {
+        openMarker(m);
+        return;
+      }
+      const ix = (overview?.topIxps || []).find((x) => x.id === id);
+      if (ix) {
+        openMarker({
+          id: ix.id,
+          type: "ixp",
+          intType: "IXP",
+          severity: "normal",
+          name: ix.name,
+          lat: ix.lat,
+          lon: ix.lon,
+          data: ix,
+        });
+      }
+      return;
+    }
+    const dcMatch = (overview?.dcFacilities || []).find((d) => d.id === id);
+    if (dcMatch) {
+      layers.cloud = true;
+      timelineOpen = false;
+      syncScene();
+      openMarker({
+        id: dcMatch.id,
+        type: "peering-dc",
+        intType: "CLOUD",
+        severity: "normal",
+        name: dcMatch.name,
+        lat: dcMatch.lat,
+        lon: dcMatch.lon,
+        data: dcMatch,
+      });
+      return;
+    }
+    const pipeMatch = (overview?.pipelines || []).find((p) => p.id === id);
+    if (pipeMatch) {
+      layers.energy = true;
+      timelineOpen = false;
+      syncScene();
+      const mid = pipeMatch.waypoints[Math.floor(pipeMatch.waypoints.length / 2)];
+      openMarker({
+        id: pipeMatch.id,
+        type: "pipeline",
+        intType: "ENERGY",
+        severity: "normal",
+        name: pipeMatch.name,
+        lat: mid[0],
+        lon: mid[1],
+        data: pipeMatch,
+      });
+      return;
+    }
+    const gieLngMatch = (overview?.gieLngTerminals || []).find((t) => t.id === id);
+    if (gieLngMatch) {
+      layers.energy = true;
+      timelineOpen = false;
+      syncScene();
+      openMarker({
+        id: gieLngMatch.id,
+        type: "gie-lng",
+        intType: "ENERGY",
+        severity: "normal",
+        name: gieLngMatch.name,
+        lat: gieLngMatch.lat,
+        lon: gieLngMatch.lon,
+        data: gieLngMatch,
+      });
+      return;
+    }
+    const gieStorageMatch = (overview?.gieStorageFacilities || []).find((f) => f.id === id);
+    if (gieStorageMatch) {
+      layers.energy = true;
+      timelineOpen = false;
+      syncScene();
+      openMarker({
+        id: gieStorageMatch.id,
+        type: "gie-storage",
+        intType: "ENERGY",
+        severity: "normal",
+        name: gieStorageMatch.name,
+        lat: gieStorageMatch.lat,
+        lon: gieStorageMatch.lon,
+        data: gieStorageMatch,
+      });
+      return;
+    }
+    if (id.startsWith("tg-lp:")) {
+      openLandingSlug(id.slice(6));
+      return;
+    }
+    if (id.startsWith("tg:")) {
+      openSubseaCable(id.slice(3));
       return;
     }
     if ((overview?.macroCatalysts || []).some((t) => t.id === id)) {
@@ -1580,10 +1783,58 @@ export function mountGlobe(
       ...(overview?.topIxps || []).map((ix) => ({
         id: ix.id,
         title: ix.name,
-        subtitle: `${ix.city}, ${ix.country} · ${ix.peakTbps.toFixed(2)} Tbps peak`,
+        subtitle: `${ix.city}, ${ix.country} · ${ix.peakTbps >= 1 ? `${ix.peakTbps.toFixed(2)} Tbps` : `${Math.round(ix.peakTbps * 1000)} Gbps`} peak`,
         intType: "IXP",
         status: "open",
         hay: `${ix.name} ${ix.city} ${ix.country} ixp tbps peering`.toLowerCase(),
+      })),
+      ...(overview?.dcFacilities || []).map((dc) => ({
+        id: dc.id,
+        title: dc.name,
+        subtitle: `${dc.org} · ${dc.city}, ${dc.country} (${dc.nets} ASNs)`,
+        intType: "CLOUD",
+        status: "open",
+        hay: `${dc.name} ${dc.org} ${dc.city} ${dc.country} datacenter colocation`.toLowerCase(),
+      })),
+      ...(overview?.pipelines || []).map((p) => ({
+        id: p.id,
+        title: p.name,
+        subtitle: `${p.capacity} · ${p.route || p.commodity}`,
+        intType: "ENERGY",
+        status: "open",
+        hay: `${p.name} ${p.code} ${p.commodity} ${p.operator || ""} ${p.route || ""} pipeline hvdc`.toLowerCase(),
+      })),
+      ...(overview?.subseaCables || []).map((c) => ({
+        id: c.id,
+        title: c.name,
+        subtitle: `${c.capacityTbps ? `${c.capacityTbps} Tbps · ` : ""}Subsea Cable${c.owners ? ` · ${c.owners.slice(0, 36)}` : ""}`,
+        intType: "SUBSEA",
+        status: "open",
+        hay: `${c.name} ${c.owners || ""} subsea cable`.toLowerCase(),
+      })),
+      ...(overview?.gieLngTerminals || []).map((t) => ({
+        id: t.id,
+        title: t.name,
+        subtitle: `${t.operator} (${t.countryCode}) · ${t.sendOutGwh ?? "—"} GWh/d`,
+        intType: "ENERGY",
+        status: "open",
+        hay: `${t.name} ${t.operator} ${t.countryCode} lng terminal`.toLowerCase(),
+      })),
+      ...(overview?.gieStorageFacilities || []).map((f) => ({
+        id: f.id,
+        title: f.name,
+        subtitle: `${f.operator} (${f.countryCode}) · ${f.fullPct}% full`,
+        intType: "ENERGY",
+        status: "open",
+        hay: `${f.name} ${f.operator} ${f.countryCode} gas storage ugs`.toLowerCase(),
+      })),
+      ...(overview?.subseaLandingPoints || []).map((lp) => ({
+        id: `tg-lp:${lp.id}`,
+        title: lp.name,
+        subtitle: "TeleGeography Submarine Cable Landing Station",
+        intType: "SUBSEA",
+        status: "open",
+        hay: `${lp.name} landing cls subsea`.toLowerCase(),
       })),
       ...(overview?.macroCatalysts || []).map((c) => ({
         id: c.id,
@@ -1804,6 +2055,16 @@ export function mountGlobe(
     const stockBtn = e.target.closest("[data-select-stock]");
     if (stockBtn) {
       selectStock(stockBtn.dataset.selectStock);
+      return;
+    }
+    const cableBtn = e.target.closest("[data-open-cable]");
+    if (cableBtn) {
+      openSubseaCable(cableBtn.dataset.openCable, cableBtn.dataset.cableName || "");
+      return;
+    }
+    const landingBtn = e.target.closest("[data-open-landing]");
+    if (landingBtn) {
+      openLandingSlug(landingBtn.dataset.openLanding, landingBtn.dataset.landingName || "");
       return;
     }
     const markerBtn = e.target.closest("[data-focus-marker]");

@@ -13,6 +13,7 @@ import {
   GLOBE_CORRIDORS,
   GLOBE_NODES,
   HOTSPOT_MARKET_PROXIES,
+  PIPELINE_TECH_SPECS,
   STRATEGIC_PIPELINES,
   SUBSEA_CABLES,
   SUBSEA_LANDING_HUBS,
@@ -82,6 +83,7 @@ export function createGlobeService({
     eventStore,
   });
   const stockCache = createRequestCache({ ttl: 3 * 60 * 1000, limit: 60 });
+  const entityCache = createRequestCache({ ttl: 12 * 60 * 60 * 1000, limit: 250 });
 
   function extractFilingGeoSplits(sources = []) {
     const regions = [
@@ -776,14 +778,19 @@ export function createGlobeService({
       flagshipCables: FLAGSHIP_CABLE_SPECS,
       subseaMeta,
       energyTerminals,
-      euGas: intel.euGas || { euStorage: null, euLng: null },
+      euGas: intel.euGas || { euStorage: null, euLng: null, storageFacilities: [], lngTerminals: [] },
+      gieLngTerminals: intel.euGas?.lngTerminals || [],
+      gieStorageFacilities: intel.euGas?.storageFacilities || [],
       powerGrids: intel.powerGrids || {
         byCountry: {},
         crossBorderGw: [],
         totalMappedGw: 0,
         avgSpotEurMwh: null,
       },
-      pipelines: STRATEGIC_PIPELINES,
+      pipelines: STRATEGIC_PIPELINES.map((p) => ({
+        ...p,
+        ...(PIPELINE_TECH_SPECS[p.id] || {}),
+      })),
       fabMinerals: FAB_MINERAL_HUBS,
       cloudRegions,
       topIxps: intel.peering?.topIxps || [],
@@ -1012,6 +1019,15 @@ export function createGlobeService({
         status: "open",
         hay: `${t.name} ${t.shortName} ${t.region} ${t.subType}`.toLowerCase(),
       })),
+      ...STRATEGIC_PIPELINES.map((p) => ({
+        type: "node",
+        id: p.id,
+        title: p.name,
+        subtitle: `${p.capacity} · ${PIPELINE_TECH_SPECS[p.id]?.route || p.code}`,
+        intType: "ENERGY",
+        status: "open",
+        hay: `${p.name} ${p.code} ${p.commodity} ${PIPELINE_TECH_SPECS[p.id]?.operator || ""} ${PIPELINE_TECH_SPECS[p.id]?.route || ""}`.toLowerCase(),
+      })),
       ...CLOUD_AI_REGIONS.map((t) => ({
         type: "node",
         id: t.id,
@@ -1131,6 +1147,144 @@ export function createGlobeService({
     };
   }
 
+  // Live on-demand authoritative metadata enrichment for any of the 1,930 TeleGeography landing stations,
+  // 736 submarine cables, or 1,130 PeeringDB global colocation data centers (cached 12h).
+  async function entityDetail(rawKind, rawId) {
+    const kind = String(rawKind || "").toLowerCase();
+    const id = String(rawId || "").trim();
+    if (!["landing", "cable", "dc"].includes(kind)) {
+      throw Object.assign(Error("Unsupported entity kind."), { statusCode: 400 });
+    }
+    if (kind === "dc" && !/^\d{1,8}$/.test(id)) {
+      throw Object.assign(Error("Invalid facility id."), { statusCode: 400 });
+    }
+    if ((kind === "landing" || kind === "cable") && !/^[a-z0-9-]{1,96}$/i.test(id)) {
+      throw Object.assign(Error("Invalid TeleGeography slug."), { statusCode: 400 });
+    }
+
+    const specByKey = new Map();
+    for (const s of FLAGSHIP_CABLE_SPECS) {
+      specByKey.set(s.id.toLowerCase(), s);
+      specByKey.set(s.name.toLowerCase(), s);
+    }
+
+    return entityCache(`${kind}:${id}`, async () => {
+      if (!enableLiveFeeds) return { kind, id, live: false };
+
+      const fetchJson = async (url) => {
+        const res = await fetcher(url, {
+          headers: { "user-agent": "Reentry-Global-Intelligence/3.0", accept: "application/json" },
+          signal: AbortSignal.timeout(7000),
+        });
+        if (!res.ok) throw Object.assign(Error(`Upstream HTTP ${res.status}`), { statusCode: 502 });
+        return res.json();
+      };
+
+      if (kind === "landing") {
+        const d = await fetchJson(
+          `https://www.submarinecablemap.com/api/v3/landing-point/${encodeURIComponent(id)}.json`,
+        );
+        const cables = Array.isArray(d?.cables)
+          ? d.cables.map((c) => {
+              const spec =
+                specByKey.get(String(c.id || "").toLowerCase()) ||
+                specByKey.get(String(c.name || "").toLowerCase()) ||
+                null;
+              return {
+                id: String(c.id || ""),
+                name: String(c.name || ""),
+                rfsYear: c.rfs_year || null,
+                isPlanned: Boolean(c.is_planned),
+                landingPointsCount: Array.isArray(c.landing_points) ? c.landing_points.length : 0,
+                capacityTbps: spec?.capacityTbps || null,
+              };
+            })
+          : [];
+        return {
+          kind: "landing",
+          live: true,
+          id: d?.id || id,
+          name: d?.name || id,
+          country: d?.country || "",
+          cablesCount: cables.length,
+          cables,
+          sourceUrl: `https://www.submarinecablemap.com/landing-point/${encodeURIComponent(id)}`,
+        };
+      }
+
+      if (kind === "cable") {
+        const d = await fetchJson(
+          `https://www.submarinecablemap.com/api/v3/cable/${encodeURIComponent(id)}.json`,
+        );
+        const spec =
+          specByKey.get(String(d?.id || id).toLowerCase()) ||
+          specByKey.get(String(d?.name || "").toLowerCase()) ||
+          null;
+        return {
+          kind: "cable",
+          live: true,
+          id: d?.id || id,
+          name: d?.name || id,
+          length: d?.length || (spec?.lengthKm ? `${spec.lengthKm.toLocaleString("en-US")} km` : ""),
+          rfs: d?.rfs || spec?.rfs || "",
+          isPlanned: Boolean(d?.is_planned),
+          owners: d?.owners || spec?.owners || "",
+          suppliers: d?.suppliers || "",
+          capacityTbps: spec?.capacityTbps || null,
+          notes: d?.notes || "",
+          landingPoints: Array.isArray(d?.landing_points)
+            ? d.landing_points.slice(0, 60).map((lp) => ({
+                id: String(lp.id || ""),
+                name: String(lp.name || ""),
+                country: String(lp.country || ""),
+              }))
+            : [],
+          sourceUrl: `https://www.submarinecablemap.com/submarine-cable/${encodeURIComponent(id)}`,
+        };
+      }
+
+      // kind === "dc" (PeeringDB live facility details)
+      const d = await fetchJson(`https://www.peeringdb.com/api/fac/${encodeURIComponent(id)}`);
+      const f = d?.data?.[0];
+      if (!f) return { kind: "dc", id, live: false };
+      return {
+        kind: "dc",
+        live: true,
+        id: String(f.id),
+        name: f.name || "",
+        org: f.org_name || "",
+        address: [f.address1, f.address2, f.city, f.state, f.zipcode, f.country]
+          .filter(Boolean)
+          .join(", "),
+        city: f.city || "",
+        country: f.country || "",
+        website: f.website || "",
+        netCount: Number(f.net_count) || 0,
+        ixCount: Number(f.ix_count) || 0,
+        carrierCount: Number(f.carrier_count) || 0,
+        voltageServices: Array.isArray(f.available_voltage_services)
+          ? f.available_voltage_services
+          : [],
+        property: f.property || "",
+        diverseSubstations: f.diverse_serving_substations,
+        notes: String(f.notes || "").slice(0, 320),
+        ixs: Array.isArray(f.ixfac_set)
+          ? f.ixfac_set.slice(0, 16).map((x) => ({
+              id: x.ix_id,
+              name: x.name || x.local_asn || `IX #${x.ix_id}`,
+            }))
+          : [],
+        carriers: Array.isArray(f.carrierfac_set)
+          ? f.carrierfac_set.slice(0, 16).map((c) => ({
+              id: c.carrier_id,
+              name: c.name || `Carrier #${c.carrier_id}`,
+            }))
+          : [],
+        sourceUrl: `https://www.peeringdb.com/fac/${encodeURIComponent(id)}`,
+      };
+    });
+  }
+
   function start() {
     if (!enableLiveFeeds) return;
     intelFeeds.startBackgroundRefresh();
@@ -1153,5 +1307,5 @@ export function createGlobeService({
     }
   }
 
-  return { overview, stockFocus, search, history, start, stop };
+  return { overview, stockFocus, search, history, entityDetail, start, stop };
 }

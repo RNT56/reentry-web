@@ -2752,6 +2752,20 @@ a.globe-evidence-item:hover {
   color: #e2d4ff;
 }
 
+.globe-evidence-item.is-cable-btn {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  border: 1px solid rgba(56, 228, 255, 0.18);
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.globe-evidence-item.is-cable-btn:hover {
+  background: rgba(56, 228, 255, 0.12);
+  border-color: rgba(56, 228, 255, 0.45);
+}
+
 .globe-spec-line {
   display: flex;
   align-items: baseline;

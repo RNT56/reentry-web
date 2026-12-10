@@ -1533,7 +1533,7 @@ export function createIntelFeeds({
         const segments = [];
         for (const line of lines) {
           if (!Array.isArray(line) || line.length < 2) continue;
-          const simp = simplifyLine(line, 16);
+          const simp = simplifyLine(line, 12);
           if (simp.length < 2) continue;
           for (let i = 1; i < simp.length; i++) {
             const dLat = simp[i][0] - simp[i - 1][0];
@@ -1549,9 +1549,9 @@ export function createIntelFeeds({
           specByKey.get(name.toLowerCase()) ||
           null;
         const isFlagship = Boolean(spec) || FLAGSHIP_RE.test(name);
-        if (!isFlagship && approxSpan < 7) continue;
         scored.push({
           id: `tg:${id || scored.length}`,
+          slug: id || "",
           name,
           flagship: isFlagship,
           capacityTbps: spec?.capacityTbps || null,
@@ -1570,7 +1570,7 @@ export function createIntelFeeds({
           b.span - a.span,
       );
 
-      // Parse all 1,930 real global submarine cable landing station coordinates
+      // Parse ALL 1,930 real global submarine cable landing stations with exact TeleGeography ID & name
       const landingPoints = [];
       const lpFeats =
         lpRes.status === "fulfilled" && Array.isArray(lpRes.value?.features)
@@ -1581,7 +1581,11 @@ export function createIntelFeeds({
         if (!Array.isArray(coords) || coords.length < 2) continue;
         const lon = Number(coords[0]);
         const lat = Number(coords[1]);
+        const lpId = cleanText(f?.properties?.id || "", 80);
+        const lpName = cleanText(f?.properties?.name || "", 80);
         if (
+          lpId &&
+          lpName &&
           Number.isFinite(lat) &&
           Number.isFinite(lon) &&
           lat >= -90 &&
@@ -1589,7 +1593,12 @@ export function createIntelFeeds({
           lon >= -180 &&
           lon <= 180
         ) {
-          landingPoints.push([Number(lat.toFixed(2)), Number(lon.toFixed(2))]);
+          landingPoints.push({
+            id: lpId,
+            name: lpName,
+            lat: Number(lat.toFixed(2)),
+            lon: Number(lon.toFixed(2)),
+          });
         }
       }
 
@@ -1598,11 +1607,16 @@ export function createIntelFeeds({
         checkedAt: Date.now(),
         totalCatalogCount: feats.length,
         totalLandingPoints: landingPoints.length,
-        cables: scored.slice(0, 260),
+        cables: scored,
         landingPoints,
       };
     },
   });
+
+  let lastGoodEuStorage = cachedSnapshots.euGas?.data?.euStorage || null;
+  let lastGoodEuLng = cachedSnapshots.euGas?.data?.euLng || null;
+  let lastGoodStorageFacs = cachedSnapshots.euGas?.data?.storageFacilities || [];
+  let lastGoodLngTerms = cachedSnapshots.euGas?.data?.lngTerminals || [];
 
   // ── Live GIE AGSI+ European Underground Gas Storage & ALSI LNG Send-Out ──
   const euGasSlot = createFeedSlot({
@@ -1622,6 +1636,7 @@ export function createIntelFeeds({
         fetchBoundedJSON("https://alsi.gie.eu/api", 400_000, 8500),
       ]);
 
+      const storageFacilities = [];
       let euStorage = null;
       if (agsiRes.status === "fulfilled" && Array.isArray(agsiRes.value?.data)) {
         const eu = agsiRes.value.data.find((d) => d.code === "EU" || d.name === "EU") || agsiRes.value.data[0];
@@ -1639,6 +1654,38 @@ export function createIntelFeeds({
               gasInStorageTwh: Number(Number(c.gasInStorage || 0).toFixed(1)),
               trendPct: Number(Number(c.trend || 0).toFixed(2)),
             };
+            // Extract individual live European underground gas storage facilities with exact coordinates
+            for (const op of c.children || []) {
+              for (const fac of op.children || []) {
+                if (fac.status === "N") continue;
+                const lat = Number(fac.latitude);
+                const lon = Number(fac.longitude);
+                const fFull = Number(fac.full);
+                if (
+                  !Number.isFinite(lat) ||
+                  !Number.isFinite(lon) ||
+                  (lat === 0 && lon === 0) ||
+                  !Number.isFinite(fFull)
+                )
+                  continue;
+                storageFacilities.push({
+                  id: `agsi:${cleanText(fac.code || storageFacilities.length, 32)}`,
+                  name: cleanText(fac.name, 78),
+                  countryCode: code,
+                  operator: cleanText(op.name, 48),
+                  lat: Number(lat.toFixed(3)),
+                  lon: Number(lon.toFixed(3)),
+                  fullPct: Number(fFull.toFixed(1)),
+                  gasInStorageTwh: Number(Number(fac.gasInStorage || 0).toFixed(2)),
+                  workingGasTwh: Number(Number(fac.workingGasVolume || 0).toFixed(2)),
+                  withdrawalGwh: Number(Number(fac.withdrawal || 0).toFixed(1)),
+                  injectionGwh: Number(Number(fac.injection || 0).toFixed(1)),
+                  withdrawalCapGwh: Number(Number(fac.withdrawalCapacity || 0).toFixed(1)),
+                  trendPct: Number(Number(fac.trend || 0).toFixed(2)),
+                  gasDay: cleanText(fac.gasDayStart || agsiRes.value.gas_day || "", 20),
+                });
+              }
+            }
           }
           euStorage = {
             gasDay: cleanText(agsiRes.value.gas_day || eu.gasDayStart || "", 20),
@@ -1650,6 +1697,7 @@ export function createIntelFeeds({
         }
       }
 
+      const lngTerminals = [];
       let euLng = null;
       if (alsiRes.status === "fulfilled" && Array.isArray(alsiRes.value?.data)) {
         const eu = alsiRes.value.data.find((d) => d.code === "EU" || d.name === "EU") || alsiRes.value.data[0];
@@ -1660,24 +1708,78 @@ export function createIntelFeeds({
             sendOutGwh: Number.isFinite(sendOut) ? Math.round(sendOut) : null,
             countriesCount: Array.isArray(eu.children) ? eu.children.length : 0,
           };
+          // Extract individual live European LNG regasification terminals with exact coordinates
+          for (const c of eu.children || []) {
+            const code = String(c.code || "").toUpperCase();
+            for (const op of c.children || []) {
+              for (const t of op.children || []) {
+                if (t.status === "N") continue;
+                const lat = Number(t.latitude);
+                const lon = Number(t.longitude);
+                if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0))
+                  continue;
+                const invGwh = Number(t.inventory?.gwh);
+                const dtmiGwh = Number(t.dtmi?.gwh);
+                const sendGwh = Number(t.sendOut);
+                const dtrsGwh = Number(t.dtrs);
+                const fillPct =
+                  Number.isFinite(invGwh) && Number.isFinite(dtmiGwh) && dtmiGwh > 0
+                    ? Number(((invGwh / dtmiGwh) * 100).toFixed(1))
+                    : null;
+                lngTerminals.push({
+                  id: `alsi:${cleanText(t.code || lngTerminals.length, 32)}`,
+                  name: cleanText(t.name, 78),
+                  countryCode: code,
+                  operator: cleanText(op.name, 48),
+                  lat: Number(lat.toFixed(3)),
+                  lon: Number(lon.toFixed(3)),
+                  sendOutGwh: Number.isFinite(sendGwh) ? Number(sendGwh.toFixed(1)) : null,
+                  dtrsGwh: Number.isFinite(dtrsGwh) ? Number(dtrsGwh.toFixed(1)) : null,
+                  inventoryGwh: Number.isFinite(invGwh) ? Number(invGwh.toFixed(1)) : null,
+                  dtmiGwh: Number.isFinite(dtmiGwh) ? Number(dtmiGwh.toFixed(1)) : null,
+                  fillPct,
+                  gasDay: cleanText(t.gasDayStart || alsiRes.value.gas_day || "", 20),
+                });
+              }
+            }
+          }
         }
       }
 
+      if (euStorage) lastGoodEuStorage = euStorage;
+      if (euLng) lastGoodEuLng = euLng;
+      if (storageFacilities.length) lastGoodStorageFacs = storageFacilities.sort((a, b) => b.workingGasTwh - a.workingGasTwh).slice(0, 100);
+      if (lngTerminals.length) lastGoodLngTerms = lngTerminals.sort((a, b) => (b.sendOutGwh || 0) - (a.sendOutGwh || 0)).slice(0, 50);
+
+      const finalStorage = euStorage || lastGoodEuStorage;
+      const finalLng = euLng || lastGoodEuLng;
+
       return {
-        status: euStorage || euLng ? "live" : "offline",
+        status: finalStorage || finalLng ? "live" : "offline",
         checkedAt: Date.now(),
-        euStorage,
-        euLng,
+        euStorage: finalStorage,
+        euLng: finalLng,
+        storageFacilities: lastGoodStorageFacs,
+        lngTerminals: lastGoodLngTerms,
       };
     },
   });
 
-  // ── Live Global IXP Throughput (PCH 1,352 IXPs) + PeeringDB Tier-1 Colocation Data Centers ──
+  let lastGoodIxps = cachedSnapshots.peering?.data?.topIxps || [];
+  let lastGoodPeakTbps = cachedSnapshots.peering?.data?.totalPeakTbps || 0;
+  let lastGoodAvgTbps = cachedSnapshots.peering?.data?.totalAvgTbps || 0;
+  let lastGoodRepIxps = cachedSnapshots.peering?.data?.reportingIxpCount || 0;
+  let lastGoodTotIxps = cachedSnapshots.peering?.data?.totalIxpCount || 0;
+  let lastGoodDcs = cachedSnapshots.peering?.data?.dcFacilities || [];
+  let lastGoodDcCount = cachedSnapshots.peering?.data?.dcCount || 0;
+  let lastGoodDcCountries = cachedSnapshots.peering?.data?.dcCountries || 0;
+
+  // ── Live Global IXP Throughput (PCH 1,352 IXPs) + PeeringDB 1,130+ Global Data Centers ──
   const peeringSlot = createFeedSlot({
     name: "peering",
     initial: cachedSnapshots.peering,
     onSave: saveSnap,
-    ttlMs: 6 * 60 * 60 * 1000,
+    ttlMs: 12 * 60 * 60 * 1000,
     fallback: {
       status: enabled ? "offline" : "disabled",
       checkedAt: 0,
@@ -1698,9 +1800,9 @@ export function createIntelFeeds({
           8000,
         ),
         fetchBoundedJSON(
-          "https://www.peeringdb.com/api/fac?net_count__gte=50&depth=0&fields=id,name,org_name,city,country,latitude,longitude,net_count,ix_count,carrier_count",
-          400_000,
-          8000,
+          "https://www.peeringdb.com/api/fac?net_count__gte=10&depth=0&fields=id,name,org_name,city,country,latitude,longitude,net_count,ix_count,carrier_count",
+          900_000,
+          8500,
         ),
       ]);
 
@@ -1745,12 +1847,14 @@ export function createIntelFeeds({
                 region: cleanText(x.reg, 30),
                 lat: Number(lat.toFixed(3)),
                 lon: Number(lon.toFixed(3)),
-                peakTbps: Number(peakTbps.toFixed(2)),
-                avgTbps: Number(avgTbps.toFixed(2)),
-                troughTbps: Number(troughTbps.toFixed(2)),
+                peakTbps: Number(peakTbps.toFixed(3)),
+                avgTbps: Number(avgTbps.toFixed(3)),
+                troughTbps: Number(troughTbps.toFixed(3)),
                 peers: Number(x.prts) || 0,
                 prefixes: Number(x.prfs) || 0,
+                ipv6Pct: Number.isFinite(Number(x.ipv6_avg)) ? Number(Number(x.ipv6_avg).toFixed(1)) : null,
                 worldRank: Number(x.tw_rank) || null,
+                launchYear: x.date && String(x.date).length >= 4 ? String(x.date).slice(0, 4) : null,
                 updated: cleanText(x.updt, 16),
                 url: safeLink(x.url),
               });
@@ -1758,7 +1862,7 @@ export function createIntelFeeds({
           }
         }
         measured.sort((a, b) => b.peakTbps - a.peakTbps);
-        topIxps.push(...measured.slice(0, 48));
+        topIxps.push(...measured);
       }
 
       const dcFacilities = [];
@@ -1794,17 +1898,30 @@ export function createIntelFeeds({
         dcFacilities.sort((a, b) => b.nets - a.nets);
       }
 
+      if (topIxps.length > 0) {
+        lastGoodIxps = topIxps;
+        lastGoodPeakTbps = Number(totalPeakTbps.toFixed(1));
+        lastGoodAvgTbps = Number(totalAvgTbps.toFixed(1));
+        lastGoodRepIxps = reportingIxpCount;
+        lastGoodTotIxps = totalIxpCount;
+      }
+      if (dcFacilities.length > 0) {
+        lastGoodDcs = dcFacilities.slice(0, 1200);
+        lastGoodDcCount = dcFacilities.length;
+        lastGoodDcCountries = dcCountrySet.size;
+      }
+
       return {
-        status: topIxps.length > 0 || dcFacilities.length > 0 ? "live" : "offline",
+        status: lastGoodIxps.length > 0 || lastGoodDcs.length > 0 ? "live" : "offline",
         checkedAt: Date.now(),
-        totalPeakTbps: Number(totalPeakTbps.toFixed(1)),
-        totalAvgTbps: Number(totalAvgTbps.toFixed(1)),
-        reportingIxpCount,
-        totalIxpCount,
-        topIxps,
-        dcFacilities: dcFacilities.slice(0, 260),
-        dcCount: dcFacilities.length,
-        dcCountries: dcCountrySet.size,
+        totalPeakTbps: lastGoodPeakTbps,
+        totalAvgTbps: lastGoodAvgTbps,
+        reportingIxpCount: lastGoodRepIxps,
+        totalIxpCount: lastGoodTotIxps,
+        topIxps: lastGoodIxps,
+        dcFacilities: lastGoodDcs,
+        dcCount: lastGoodDcCount,
+        dcCountries: lastGoodDcCountries,
       };
     },
   });
@@ -2207,7 +2324,12 @@ export function createIntelFeeds({
       subseaLiveCables: subsea.cables || [],
       subseaTotalCatalogCount: subsea.totalCatalogCount || 0,
       subseaLandingPoints: subsea.landingPoints || [],
-      euGas: { euStorage: euGas.euStorage || null, euLng: euGas.euLng || null },
+      euGas: {
+        euStorage: euGas.euStorage || null,
+        euLng: euGas.euLng || null,
+        storageFacilities: euGas.storageFacilities || [],
+        lngTerminals: euGas.lngTerminals || [],
+      },
       peering: {
         totalPeakTbps: peering.totalPeakTbps || 0,
         totalAvgTbps: peering.totalAvgTbps || 0,
