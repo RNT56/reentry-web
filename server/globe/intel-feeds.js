@@ -204,13 +204,28 @@ function nearestStrategicNode(lat, lon, maxKm = 950) {
 
 function parseRssItems(xml, sourceLabel, priority = 1) {
   const items = [];
-  const matches = String(xml || "").matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi);
+  const raw = String(xml || "");
+  const isAtom = !/<item\b/i.test(raw) && /<entry\b/i.test(raw);
+  const blockRe = isAtom
+    ? /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi
+    : /<item\b[^>]*>([\s\S]*?)<\/item>/gi;
+  const matches = raw.matchAll(blockRe);
   for (const m of matches) {
     const block = m[1];
     const title = cleanText(block.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1], 190);
-    const link = safeLink(cleanText(block.match(/<link[^>]*>([\s\S]*?)<\/link>/i)?.[1], 450));
-    const desc = cleanText(block.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1], 240);
-    const pubRaw = cleanText(block.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i)?.[1], 80);
+    const rawLink = isAtom
+      ? block.match(/<link[^>]*\bhref=["']([^"']+)["']/i)?.[1]
+      : block.match(/<link[^>]*>([\s\S]*?)<\/link>/i)?.[1] ||
+        block.match(/<link[^>]*\bhref=["']([^"']+)["']/i)?.[1];
+    const link = safeLink(cleanText(rawLink, 450));
+    const desc = cleanText(
+      block.match(/<(?:description|summary|content)[^>]*>([\s\S]*?)<\/(?:description|summary|content)>/i)?.[1],
+      240,
+    );
+    const pubRaw = cleanText(
+      block.match(/<(?:pubDate|dc:date|published|updated)[^>]*>([\s\S]*?)<\/(?:pubDate|dc:date|published|updated)>/i)?.[1],
+      80,
+    );
     const publishedAt = Date.parse(pubRaw);
     if (!title) continue;
     items.push({
@@ -254,6 +269,13 @@ function createFeedSlot({ name, ttlMs, fallback, load, initial = null, onSave = 
     inFlight = Promise.resolve()
       .then(load)
       .then((next) => {
+        // Never overwrite a good live dataset with an empty transient failure
+        if (next?.status !== "live" && value?.status === "live") {
+          failures++;
+          const backoffMs = Math.min(15 * 60_000, 15_000 * Math.pow(2, failures - 1));
+          nextAllowedAt = Date.now() + backoffMs;
+          return value;
+        }
         value = next;
         updatedAt = Date.now();
         failures = 0;

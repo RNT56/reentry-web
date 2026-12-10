@@ -106,9 +106,11 @@ export function createGlobeService({
   const benchCache = createRequestCache({ ttl: 4 * 60 * 1000, limit: 4 });
   const portfolioRepo = portfolioRepository(db);
 
-  // Stale-while-revalidate macro cache so FRED never blocks or stalls overview
-  let lastMacroSnapshot = null;
-  let lastMacroAt = 0;
+  // Stale-while-revalidate macro & benchmark caches hydrated from SQLite for 0ms warm boot
+  const bootSnaps = enableLiveFeeds ? eventStore.loadFeedSnapshots() : {};
+  let lastMacroSnapshot = bootSnaps.macro?.data || null;
+  let lastMacroAt = bootSnaps.macro?.fetchedAt || 0;
+  let lastBenchmarks = bootSnaps.benchmarks?.data || {};
   let macroInFlight = null;
   let macroTimer = null;
 
@@ -121,6 +123,7 @@ export function createGlobeService({
         if (snap && (snap.indicators?.length || snap.series?.length)) {
           lastMacroSnapshot = snap;
           lastMacroAt = Date.now();
+          eventStore.saveFeedSnapshot("macro", snap, "live", lastMacroAt);
         }
         return lastMacroSnapshot;
       })
@@ -214,6 +217,12 @@ export function createGlobeService({
           demo: !!h.demo,
           source: "portfolio",
         });
+      }
+      // Prefer real user holdings whenever present; ignore demo placeholders alongside real positions
+      const realOnly = holdings.filter((item) => !item.demo);
+      if (realOnly.length > 0 && realOnly.length < holdings.length) {
+        holdings.length = 0;
+        holdings.push(...realOnly);
       }
     } catch {
       // Ignore if user has no portfolio row yet.
@@ -416,8 +425,12 @@ export function createGlobeService({
       if (brentHist?.points?.length >= 2) {
         out.brentSeries = brentHist.points.slice(-36).map((p) => p.price);
       }
-      return out;
-    }).catch(() => ({}));
+      if (Object.keys(out).length > 0) {
+        lastBenchmarks = { ...lastBenchmarks, ...out };
+        eventStore.saveFeedSnapshot("benchmarks", lastBenchmarks, "live", Date.now());
+      }
+      return Object.keys(out).length > 0 ? lastBenchmarks : lastBenchmarks;
+    }).catch(() => lastBenchmarks);
   }
 
   async function overview(userId, { force = false } = {}) {
@@ -1005,9 +1018,11 @@ export function createGlobeService({
     if (!enableLiveFeeds) return;
     intelFeeds.startBackgroundRefresh();
     refreshMacroInBackground().catch(() => {});
+    fetchLiveBenchmarks().catch(() => {});
     if (!macroTimer) {
       macroTimer = setInterval(() => {
         refreshMacroInBackground().catch(() => {});
+        fetchLiveBenchmarks().catch(() => {});
       }, 10 * 60 * 1000);
       macroTimer.unref?.();
     }

@@ -69,7 +69,15 @@ export function createGlobeEventStore(db) {
            payload=excluded.payload`,
       );
       for (const ev of events) {
-        if (!ev?.id || !Number.isFinite(ev.lat) || !Number.isFinite(ev.lon))
+        const lat = Number(ev?.lat);
+        const lon = Number(ev?.lon);
+        if (
+          !ev?.id ||
+          !Number.isFinite(lat) ||
+          !Number.isFinite(lon) ||
+          Math.abs(lat) > 90 ||
+          Math.abs(lon) > 180
+        )
           continue;
         stmt.run(
           String(ev.id).slice(0, 140),
@@ -77,8 +85,8 @@ export function createGlobeEventStore(db) {
           String(ev.intType || "OSINT").slice(0, 24),
           String(ev.severity || "normal").slice(0, 24),
           String(ev.name || ev.headline || "Signal").slice(0, 240),
-          Number(ev.lat),
-          Number(ev.lon),
+          lat,
+          lon,
           ev.nodeId ? String(ev.nodeId).slice(0, 64) : null,
           ev.symbol ? String(ev.symbol).slice(0, 24) : null,
           Number.isFinite(ev.publishedAt) ? ev.publishedAt : now,
