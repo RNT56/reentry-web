@@ -873,6 +873,7 @@ export function renderDetailModal({
   corridors = [],
   stockProfile,
   trackedStocks = [],
+  authenticated = true,
 }) {
   if (!selection) return "";
   const d = selection.data || {};
@@ -1291,7 +1292,7 @@ export function renderDetailModal({
               <div class="globe-hud-section-title">HUMINT · Reentry Journal</div>
               <div class="globe-evidence-list">${journalRefs
                 .map(
-                  (j) => `<a class="globe-evidence-item" href="#/journal?article=${encodeURIComponent(j.slug)}">
+                  (j) => `<a class="globe-evidence-item" href="${authenticated ? `#/journal?article=${encodeURIComponent(j.slug)}` : `/journal/${encodeURIComponent(j.slug)}`}">
                     <strong>${esc(j.title)}</strong>
                     <span>Verified Edition · ${esc(j.author || "RNT")}</span>
                   </a>`,
@@ -1334,13 +1335,13 @@ export function renderDetailModal({
       <div class="globe-modal-actions">
         ${
           selection.type === "journal" && d.slug
-            ? `<a class="globe-cta-btn is-light" href="#/journal?article=${encodeURIComponent(d.slug)}">Open Journal Edition</a>`
+            ? `<a class="globe-cta-btn is-light" href="${authenticated ? `#/journal?article=${encodeURIComponent(d.slug)}` : `/journal/${encodeURIComponent(d.slug)}`}">Open Journal Edition</a>`
             : d.url
               ? `<a class="globe-cta-btn is-light" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open Primary Source (${esc(d.provenance || "External")})</a>`
               : ""
         }
         ${
-          stockProfile
+          authenticated && stockProfile
             ? `<a class="globe-cta-secondary" href="#/explore?symbol=${encodeURIComponent(stockProfile.symbol)}">Open ${esc(stockProfile.symbol)} in Research</a>`
             : ""
         }

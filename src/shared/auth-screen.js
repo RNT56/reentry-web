@@ -4,11 +4,13 @@ import { brandMark } from "./brand.js";
 import { icon } from "./icons.js";
 import { esc } from "./format.js";
 
-export const authFooter = `<p class="auth-footer"><a href="/journal">Read the investment journal ${icon("arrow")}</a></p>`;
+export const authFooter = `<p class="auth-footer"><a href="/globe">Open Global Intelligence Globe ${icon("arrow")}</a> · <a href="/journal">Read the investment journal ${icon("arrow")}</a></p>`;
 
 export function authIntent(hash) {
   const { page } = parseRoute(hash);
   const params = routeParams(hash);
+  if (page === "globe")
+    return "Sign in to map your personal portfolio onto the Global Intelligence Globe.";
   if (page === "journal" && params.has("article"))
     return "Sign in to take this edition into your private scenarios.";
   if (page === "politics")

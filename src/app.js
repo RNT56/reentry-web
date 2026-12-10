@@ -1,15 +1,32 @@
-import { initialRoute } from "./app/router.js";
-import { prepareDestination } from "./app/route-modules.js";
+import { initialRoute, routeParams, workspaceURL } from "./app/router.js";
+import { loadRoute, prepareDestination } from "./app/route-modules.js";
 import { showAuth } from "./features/identity/session.js";
 import { esc } from "./shared/format.js";
 import { request } from "./shared/http.js";
 import { installTheme, themePicker } from "./shared/theme.js";
+import { icon, logo } from "./shared/ui.js";
 import { mountViewport } from "./shared/viewport.js";
 
 const app = document.querySelector("#app");
 installTheme();
 mountViewport(app);
-let signedIn, styles;
+let signedIn,
+  styles,
+  activeUser = null,
+  lastSession = null,
+  publicGlobe = null,
+  publicGlobeToken = 0;
+
+function isPublicGlobeHash(hash = location.hash) {
+  return /^#\/?globe(?:$|\?)/.test(hash || "");
+}
+
+function destroyPublicGlobe() {
+  publicGlobeToken++;
+  publicGlobe?.destroy?.();
+  publicGlobe = null;
+}
+
 function workspaceStyles() {
   const href = app.dataset.workspaceCss || "/style.css";
   if (
@@ -33,6 +50,8 @@ function workspaceStyles() {
 }
 
 async function enter(user, newAccount = false) {
+  destroyPublicGlobe();
+  activeUser = user;
   prepareDestination(initialRoute(user, newAccount), user);
   const [workspace, portfolio] = await Promise.all([
     import("./app/workspace.js"),
@@ -42,12 +61,87 @@ async function enter(user, newAccount = false) {
   signedIn ||= workspace.startWorkspace(boot);
   await signedIn(user, newAccount, portfolio);
 }
+
+function openGuestAuth(session = lastSession) {
+  destroyPublicGlobe();
+  showAuth(enter, session?.registration ?? true);
+}
+
+async function enterPublicGlobe(session = lastSession) {
+  const token = ++publicGlobeToken;
+  publicGlobe?.destroy?.();
+  publicGlobe = null;
+  document.title = "Globe · Reentry";
+  app.innerHTML =
+    '<main class="auth-shell"><p role="status">Opening Global Intelligence Globe…</p></main>';
+  try {
+    const [{ mountGlobe }, initialPage] = await Promise.all([
+      loadRoute("globe"),
+      request("/api/globe/overview").catch(() => null),
+      workspaceStyles(),
+    ]);
+    if (token !== publicGlobeToken || activeUser) return;
+    app.innerHTML = `<div class="shell" data-view="globe">
+      <a class="workspace-skip" href="#workspace-content">Skip to globe</a>
+      <header class="app-header">
+        <a class="brand" href="#/globe" aria-label="Reentry Global Intelligence">${logo()}<span>reentry</span></a>
+        <nav class="nav" aria-label="Public navigation">
+          <a href="#/globe" class="active" aria-current="page"><i class="nav-selection" aria-hidden="true"></i>${icon("globe")}<span>Globe</span></a>
+          <a href="/journal">${icon("journal")}<span>Journal</span></a>
+          <a href="/buyback-calculator">${icon("portfolio")}<span>Buybacks</span></a>
+        </nav>
+        <div class="header-right">
+          ${themePicker()}
+          <button type="button" class="account-username" id="public-globe-signin" aria-label="Sign in to map your portfolio">${icon("sliders")}<span>Sign in</span></button>
+        </div>
+      </header>
+      <main id="workspace-content" tabindex="-1" class="workspace-main">
+        <section id="globe-workspace" class="globe-workspace"></section>
+      </main>
+    </div>`;
+    const signInBtn = app.querySelector("#public-globe-signin");
+    if (signInBtn) signInBtn.onclick = () => openGuestAuth(session);
+    const writeContext = (page, values = {}, { replace = true } = {}) => {
+      const next = workspaceURL(page, values);
+      if (location.hash === next) return;
+      if (replace) history.replaceState(history.state, "", next);
+      else location.hash = next;
+    };
+    publicGlobe = mountGlobe(app.querySelector("#globe-workspace"), {
+      initialPage,
+      params: routeParams(location.hash),
+      writeContext,
+      authenticated: false,
+      onSignIn: () => openGuestAuth(session),
+    });
+  } catch (error) {
+    if (token !== publicGlobeToken || activeUser) return;
+    app.innerHTML = `<main class="auth-shell">${themePicker()}<section class="auth-card"><h1>Connection paused.</h1><p class="sub">${esc(error.message)}</p><button class="primary" id="retry-start">Retry</button></section></main>`;
+    app.querySelector("#retry-start").onclick = () => enterPublicGlobe(session);
+  }
+}
+
+window.addEventListener("hashchange", () => {
+  if (activeUser || !lastSession) return;
+  if (isPublicGlobeHash(location.hash)) {
+    if (!publicGlobe) enterPublicGlobe(lastSession);
+  } else if (publicGlobe) {
+    openGuestAuth(lastSession);
+  }
+});
+
 async function boot(session) {
   const fromDocument = !!session;
+  activeUser = null;
   try {
     session ||= await request("/api/auth/me");
+    lastSession = session;
     if (session.user) await enter(session.user);
-    else showAuth(enter, session.registration);
+    else if (isPublicGlobeHash(location.hash)) await enterPublicGlobe(session);
+    else {
+      destroyPublicGlobe();
+      showAuth(enter, session.registration);
+    }
   } catch (error) {
     if (fromDocument && [401, 409].includes(error.status)) return boot();
     app.innerHTML = `<main class="auth-shell">${themePicker()}<section class="auth-card"><h1>Connection paused.</h1><p class="sub">${esc(error.message)}</p><button class="primary" id="retry-start">Retry</button></section></main>`;

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { openStore } from "../server/store.js";
+import { openStore, emptyPortfolio } from "../server/store.js";
 import { createApp } from "../server/app.js";
 import {
   geocodeHeadlineText,
@@ -152,7 +152,7 @@ test("portfolio constellation weights holdings, clusters colocated hubs, maps gl
   assert.ok(SUBSEA_CABLES.length >= 4);
 });
 
-test("globe API enforces authentication and serves real-world Multi-INT overview, stock focus, and search", async () => {
+test("globe API serves public global intel without account and isolates portfolio data to signed-in users", async () => {
   const db = openStore(":memory:");
   const fakeMarket = {
     source: "fake",
@@ -225,12 +225,50 @@ test("globe API enforces authentication and serves real-world Multi-INT overview
   });
 
   try {
-    const unauth = await app.inject({
+    // Public entry route /globe redirects cleanly into the guest Globe view
+    const publicRedirect = await app.inject({
+      method: "GET",
+      url: "/globe?symbol=NVDA",
+    });
+    assert.equal(publicRedirect.statusCode, 302);
+    assert.equal(publicRedirect.headers.location, "/#/globe?symbol=NVDA");
+
+    // Unauthenticated visitors get full global intel, search, stock focus & history — zero portfolio data
+    const guestOverviewRes = await app.inject({
       method: "GET",
       url: "/api/globe/overview",
     });
-    assert.equal(unauth.statusCode, 401);
+    assert.equal(guestOverviewRes.statusCode, 200);
+    const guestOverview = guestOverviewRes.json();
+    assert.equal(guestOverview.authenticated, false);
+    assert.equal(guestOverview.portfolio.holdingCount, 0);
+    assert.deepEqual(guestOverview.trackedStocks, []);
+    assert.equal(guestOverview.nodes.length, GLOBE_NODES.length);
+    assert.equal(guestOverview.macro.brent.value, 78.4);
 
+    const guestStockRes = await app.inject({
+      method: "GET",
+      url: "/api/globe/stock/NVDA",
+    });
+    assert.equal(guestStockRes.statusCode, 200);
+    const guestStock = guestStockRes.json();
+    assert.equal(guestStock.symbol, "NVDA");
+    assert.equal(guestStock.ownership.status, "external");
+
+    const guestSearchRes = await app.inject({
+      method: "GET",
+      url: "/api/globe/search?q=hormuz",
+    });
+    assert.equal(guestSearchRes.statusCode, 200);
+    assert.ok(guestSearchRes.json().nodes.some((n) => n.id === "hormuz"));
+
+    const guestHistRes = await app.inject({
+      method: "GET",
+      url: "/api/globe/history?days=30",
+    });
+    assert.equal(guestHistRes.statusCode, 200);
+
+    // Authenticated user gets their own portfolio mapped, strictly isolated from guest view
     const reg = await app.inject({
       method: "POST",
       url: "/api/auth/register",
@@ -244,6 +282,36 @@ test("globe API enforces authentication and serves real-world Multi-INT overview
     assert.equal(reg.statusCode, 200);
     const cookie = reg.headers["set-cookie"];
 
+    const savePortfolioRes = await app.inject({
+      method: "PUT",
+      url: "/api/portfolio",
+      headers: {
+        cookie,
+        origin: "http://localhost:4173",
+        "x-reentry-request": "1",
+        "content-type": "application/json",
+      },
+      payload: {
+        revision: 0,
+        state: {
+          ...emptyPortfolio(),
+          holdings: [
+            {
+              id: "h-aapl",
+              symbol: "AAPL",
+              name: "Apple Inc.",
+              broker: "Trade Republic",
+              currency: "USD",
+              lots: [
+                { id: "lot-1", qty: 10, price: 200, fee: 1, date: "2026-01-01" },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    assert.equal(savePortfolioRes.statusCode, 200);
+
     const overviewRes = await app.inject({
       method: "GET",
       url: "/api/globe/overview",
@@ -251,6 +319,18 @@ test("globe API enforces authentication and serves real-world Multi-INT overview
     });
     assert.equal(overviewRes.statusCode, 200);
     const overview = overviewRes.json();
+    assert.equal(overview.authenticated, true);
+    assert.equal(overview.portfolio.holdingCount, 1);
+    assert.equal(overview.portfolio.holdings[0].symbol, "AAPL");
+
+    // Confirm unauthenticated overview STILL leaks zero portfolio holdings
+    const guestCheckRes = await app.inject({
+      method: "GET",
+      url: "/api/globe/overview",
+    });
+    assert.equal(guestCheckRes.statusCode, 200);
+    assert.equal(guestCheckRes.json().authenticated, false);
+    assert.equal(guestCheckRes.json().portfolio.holdingCount, 0);
     assert.equal(overview.nodes.length, GLOBE_NODES.length);
     assert.equal(overview.corridors.length, GLOBE_CORRIDORS.length);
     assert.equal(overview.subseaLandings.length, SUBSEA_LANDING_HUBS.length);

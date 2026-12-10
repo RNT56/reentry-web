@@ -1,37 +1,50 @@
 export function registerGlobeRoutes(app, globe) {
-  app.get(
-    "/api/globe/overview",
-    { preHandler: app.requireUser },
-    async (req) =>
-      globe.overview(req.auth.user_id, {
-        force: req.query?.refresh === "1",
-      }),
-  );
+  let lastPublicRefreshAt = 0;
 
-  app.get(
-    "/api/globe/stock/:symbol",
-    { preHandler: app.requireUser },
-    async (req) =>
-      globe.stockFocus(
-        req.auth.user_id,
-        req.params.symbol,
-        String(req.query?.name || "").slice(0, 120),
-      ),
-  );
+  async function optionalUserId(req) {
+    const auth = await app.readSession(req);
+    return auth?.user_id || null;
+  }
 
-  app.get(
-    "/api/globe/search",
-    { preHandler: app.requireUser },
-    async (req) =>
-      globe.search(req.auth.user_id, String(req.query?.q || "").slice(0, 100)),
-  );
+  function redirectToGlobeHash(req, reply) {
+    const qs = req.raw.url?.includes("?")
+      ? req.raw.url.slice(req.raw.url.indexOf("?"))
+      : "";
+    return reply.redirect("/#/globe" + qs, 302);
+  }
 
-  app.get(
-    "/api/globe/history",
-    { preHandler: app.requireUser },
-    async (req) =>
-      globe.history(req.auth.user_id, {
-        days: Number(req.query?.days) || 30,
-      }),
-  );
+  app.get("/globe", redirectToGlobeHash);
+  app.get("/globe/", redirectToGlobeHash);
+
+  app.get("/api/globe/overview", async (req) => {
+    const userId = await optionalUserId(req);
+    let force = req.query?.refresh === "1";
+    if (force && !userId) {
+      const now = Date.now();
+      if (now - lastPublicRefreshAt < 60_000) force = false;
+      else lastPublicRefreshAt = now;
+    }
+    return globe.overview(userId, { force });
+  });
+
+  app.get("/api/globe/stock/:symbol", async (req) => {
+    const userId = await optionalUserId(req);
+    return globe.stockFocus(
+      userId,
+      req.params.symbol,
+      String(req.query?.name || "").slice(0, 120),
+    );
+  });
+
+  app.get("/api/globe/search", async (req) => {
+    const userId = await optionalUserId(req);
+    return globe.search(userId, String(req.query?.q || "").slice(0, 100));
+  });
+
+  app.get("/api/globe/history", async (req) => {
+    const userId = await optionalUserId(req);
+    return globe.history(userId, {
+      days: Number(req.query?.days) || 30,
+    });
+  });
 }

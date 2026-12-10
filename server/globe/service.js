@@ -198,6 +198,7 @@ export function createGlobeService({
   }
 
   function readUserAssets(userId) {
+    if (!userId) return { holdings: [], watchlist: [], research: [] };
     const holdings = [];
     const seen = new Set();
     try {
@@ -307,6 +308,7 @@ export function createGlobeService({
   }
 
   function readStockSources(userId, symbol) {
+    if (!userId) return [];
     try {
       return db
         .prepare(
@@ -355,6 +357,7 @@ export function createGlobeService({
   }
 
   function readStockScenarios(userId, symbol) {
+    if (!userId) return [];
     try {
       const rows = db
         .prepare(
@@ -692,9 +695,11 @@ export function createGlobeService({
     };
 
     const macroCatalysts = buildUpcomingMacroCatalysts(Date.now());
-    const visit = eventStore.touchUserVisit(userId);
+    const visit = userId
+      ? eventStore.touchUserVisit(userId)
+      : { previousVisitAt: 0 };
     const newSinceLastVisit =
-      visit.previousVisitAt > 0
+      userId && visit.previousVisitAt > 0
         ? breakingSignals.filter(
             (s) => s.publishedAt && s.publishedAt > visit.previousVisitAt,
           ).length
@@ -705,6 +710,7 @@ export function createGlobeService({
     });
 
     return {
+      authenticated: Boolean(userId),
       generatedAt: Date.now(),
       refreshedAt: intel.checkedAt || Date.now(),
       wireCount: intel.wireCount || 0,
@@ -798,7 +804,7 @@ export function createGlobeService({
       ...userAssets.research,
     ].find((a) => a.symbol === sym);
 
-    const cacheKey = `stock:${userId}:${sym}`;
+    const cacheKey = `stock:${userId || "public"}:${sym}`;
     const [liveData, intel] = await Promise.all([
       stockCache(cacheKey, async () => {
         const storedSources = readStockSources(userId, sym);

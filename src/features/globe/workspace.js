@@ -61,7 +61,17 @@ function loadWorldAtlas() {
   return cachedAtlasPromise;
 }
 
-export function mountGlobe(root, { initialPage, params, writeContext, ready } = {}) {
+export function mountGlobe(
+  root,
+  {
+    initialPage,
+    params,
+    writeContext,
+    ready,
+    authenticated = true,
+    onSignIn = null,
+  } = {},
+) {
   let destroyed = false;
   let engine = null;
   let overview = null;
@@ -810,9 +820,13 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     return countSignalsForFilter(activeIntFilter);
   }
 
+  function isSignedIn() {
+    return authenticated && overview?.authenticated !== false;
+  }
+
   function renderBrandAndRail() {
     const pf = overview?.portfolio;
-    const hasPortfolio = (pf?.holdingCount || 0) > 0;
+    const hasPortfolio = isSignedIn() && (pf?.holdingCount || 0) > 0;
 
     if (compareProfiles.length >= 2) {
       brandEl.innerHTML = `<div class="globe-brand-title">Asset Compare <span>${compareProfiles.map((p) => esc(p.symbol)).join(" vs ")}</span></div>
@@ -826,7 +840,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         <div class="globe-brand-actions">
           <button type="button" class="globe-mini-pill" data-clear-stock>${icon("close")} Back</button>
           <button type="button" class="globe-mini-pill" data-start-compare="${esc(stockProfile.symbol)}">${icon("plus")} Compare</button>
-          <a class="globe-mini-pill" href="#/explore?symbol=${encodeURIComponent(stockProfile.symbol)}">Research ${icon("arrowRight")}</a>
+          ${isSignedIn() ? `<a class="globe-mini-pill" href="#/explore?symbol=${encodeURIComponent(stockProfile.symbol)}">Research ${icon("arrowRight")}</a>` : ""}
         </div>`;
     } else {
       const liveCount = Object.values(overview?.feeds || {}).filter(
@@ -841,7 +855,11 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
                 <button type="button" role="tab" class="${viewMode === "global" ? "is-active" : ""}" data-view-mode="global">Global</button>
                 <button type="button" role="tab" class="${viewMode === "portfolio" ? "is-active" : ""}" data-view-mode="portfolio">My Portfolio (${pf.holdingCount})</button>
               </div>`
-            : ""
+            : !isSignedIn() && onSignIn
+              ? `<div class="globe-brand-actions">
+                  <button type="button" class="globe-mini-pill" data-globe-signin>Sign in to map portfolio ${icon("arrowRight")}</button>
+                </div>`
+              : ""
         }`;
     }
 
@@ -1105,6 +1123,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       corridors: overview?.corridors || [],
       stockProfile,
       trackedStocks: overview?.trackedStocks || [],
+      authenticated: isSignedIn(),
     });
     bottomRightSlot.innerHTML = renderFeedLedger({
       feeds: overview?.feeds,
@@ -1700,6 +1719,10 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
   }
 
   function onRootClick(e) {
+    if (e.target.closest("[data-globe-signin]")) {
+      onSignIn?.();
+      return;
+    }
     if (e.target.closest("[data-refresh-feeds]")) {
       refreshOverview({ force: true });
       return;
