@@ -244,6 +244,8 @@ test("globe API serves public global intel without account and isolates portfoli
     assert.equal(guestOverview.portfolio.holdingCount, 0);
     assert.deepEqual(guestOverview.trackedStocks, []);
     assert.equal(guestOverview.nodes.length, GLOBE_NODES.length);
+    assert.ok(guestOverview.dcFacilities.length >= 30);
+    assert.ok(guestOverview.peeringMeta.dcCount >= 30);
     assert.equal(guestOverview.macro.brent.value, 78.4);
 
     const guestStockRes = await app.inject({

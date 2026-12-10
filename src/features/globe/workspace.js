@@ -15,6 +15,8 @@ import {
   renderDetailModal,
   renderFeedLedger,
   renderHoverCardContent,
+  renderInfrastructureDirectory,
+  renderInfrastructureDirectoryList,
   renderLayerTelemetryDock,
   renderLeftHUD,
   renderSearchDropdown,
@@ -93,6 +95,11 @@ export function mountGlobe(
     catalysts: false,
   };
   let layersMenuOpen = false;
+  let activeDirectory = null; // "chokepoints" | "cloud" | "energy" | "subsea" | null
+  let dirSubTab = "";
+  let dirQuery = "";
+  let dirSort = "";
+  let lastDirFrameKey = "";
   let timelineOpen = false;
   let historyDays = 30;
   let historyData = null;
@@ -158,6 +165,7 @@ export function mountGlobe(
     <div id="globe-modal-slot"></div>
     <div id="globe-timeline-slot"></div>
     <div id="globe-layer-dock-slot"></div>
+    <div id="globe-directory-slot"></div>
 
     <div class="globe-bottom-center" role="toolbar" aria-label="Globe camera, time window, and infrastructure controls">
       <div class="globe-layers-popover" id="globe-layers-popover" hidden>
@@ -203,6 +211,7 @@ export function mountGlobe(
   const modalSlot = root.querySelector("#globe-modal-slot");
   const timelineSlot = root.querySelector("#globe-timeline-slot");
   const layerDockSlot = root.querySelector("#globe-layer-dock-slot");
+  const directorySlot = root.querySelector("#globe-directory-slot");
   const layersPopover = root.querySelector("#globe-layers-popover");
   const bottomRightSlot = root.querySelector("#globe-bottom-right-slot");
   const searchInput = root.querySelector("#globe-search-input");
@@ -951,6 +960,7 @@ export function mountGlobe(
 
   function bottomDockClearance() {
     if (timelineOpen) return 168;
+    if (activeDirectory && !activeStockProfiles().length) return 426;
     const n = activeFlagshipDockCount();
     if (n === 1) return 148;
     if (n === 2) return 204;
@@ -1179,10 +1189,42 @@ export function mountGlobe(
         totalArchived,
       });
     }
+    if (activeDirectory && (!layers[activeDirectory] || timelineOpen || stockFocused)) {
+      activeDirectory = null;
+    }
     layerDockSlot.innerHTML =
-      !timelineOpen && !stockFocused
+      !timelineOpen && !stockFocused && !activeDirectory
         ? renderLayerTelemetryDock({ layers, overview })
         : "";
+    if (activeDirectory && !timelineOpen && !stockFocused) {
+      const frameKey = `${activeDirectory}|${dirSubTab}|${dirSort}`;
+      const existingList = directorySlot.querySelector("#globe-dir-list");
+      if (existingList && frameKey === lastDirFrameKey) {
+        const prevScroll = existingList.scrollTop;
+        existingList.innerHTML = renderInfrastructureDirectoryList({
+          layer: activeDirectory,
+          subTab: dirSubTab,
+          query: dirQuery,
+          sortBy: dirSort,
+          overview,
+          selectedId: selection?.id || null,
+        });
+        existingList.scrollTop = prevScroll;
+      } else {
+        lastDirFrameKey = frameKey;
+        directorySlot.innerHTML = renderInfrastructureDirectory({
+          layer: activeDirectory,
+          subTab: dirSubTab,
+          query: dirQuery,
+          sortBy: dirSort,
+          overview,
+          selectedId: selection?.id || null,
+        });
+      }
+    } else {
+      lastDirFrameKey = "";
+      directorySlot.innerHTML = "";
+    }
     leftSlot.innerHTML = renderLeftHUD({
       overview,
       viewMode,
@@ -1254,7 +1296,7 @@ export function mountGlobe(
       if (activeHoverMarker && p.id === activeHoverMarker.id) continue;
       const collides = placed.some(
         (q) =>
-          Math.abs(q.screenX - p.screenX) < 92 &&
+          Math.abs(q.screenX - p.screenX) < 126 &&
           Math.abs(q.screenY - p.screenY) < 22,
       );
       if (collides) continue;
@@ -2156,8 +2198,45 @@ export function mountGlobe(
       syncScene();
       return;
     }
+    const openDirBtn = e.target.closest("[data-open-directory]");
+    if (openDirBtn) {
+      const targetLayer = openDirBtn.dataset.openDirectory;
+      if (targetLayer in layers) {
+        layers[targetLayer] = true;
+        timelineOpen = false;
+        layersMenuOpen = false;
+        updateTimeButtons();
+        if (activeDirectory !== targetLayer) {
+          dirSubTab = "";
+          dirQuery = "";
+          dirSort = "";
+        }
+        activeDirectory = targetLayer;
+        scheduleHideHover(true);
+        syncScene();
+      }
+      return;
+    }
+    if (e.target.closest("[data-close-directory]")) {
+      activeDirectory = null;
+      syncScene();
+      return;
+    }
+    const dirTabBtn = e.target.closest("[data-dir-tab]");
+    if (dirTabBtn) {
+      dirSubTab = dirTabBtn.dataset.dirTab;
+      syncScene();
+      return;
+    }
+    const dirSortBtn = e.target.closest("[data-dir-sort]");
+    if (dirSortBtn) {
+      dirSort = dirSortBtn.dataset.dirSort;
+      syncScene();
+      return;
+    }
     if (e.target.closest("[data-toggle-timeline]")) {
       timelineOpen = !timelineOpen;
+      if (timelineOpen) activeDirectory = null;
       layersMenuOpen = false;
       updateTimeButtons();
       if (timelineOpen && !historyData) {
@@ -2199,6 +2278,9 @@ export function mountGlobe(
         ) {
           timelineOpen = false;
           updateTimeButtons();
+        }
+        if (!layers[key] && activeDirectory === key) {
+          activeDirectory = null;
         }
         syncScene();
       }
@@ -2267,6 +2349,9 @@ export function mountGlobe(
         searchDropdownSlot.innerHTML = "";
       } else if (selection) {
         closeDossierSmooth();
+      } else if (activeDirectory) {
+        activeDirectory = null;
+        syncScene();
       } else if (timelineOpen) {
         timelineOpen = false;
         timelineScrubPct = 100;
@@ -2322,6 +2407,20 @@ export function mountGlobe(
     if (e.target?.id === "globe-timeline-range") {
       timelineScrubPct = Number(e.target.value) || 100;
       syncScene({ preserveTimelineSlider: true });
+    } else if (e.target?.id === "globe-dir-search") {
+      dirQuery = e.target.value;
+      const listEl = directorySlot.querySelector("#globe-dir-list");
+      if (listEl && activeDirectory) {
+        listEl.innerHTML = renderInfrastructureDirectoryList({
+          layer: activeDirectory,
+          subTab: dirSubTab,
+          query: dirQuery,
+          sortBy: dirSort,
+          overview,
+          selectedId: selection?.id || null,
+        });
+        listEl.scrollTop = 0;
+      }
     }
   });
   root.addEventListener("click", onRootClick);

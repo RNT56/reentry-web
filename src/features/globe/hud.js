@@ -2089,41 +2089,168 @@ const PROVIDER_MATRIX_SPEC = [
   ["vercel", "VERCEL"],
 ];
 
-const CLOUD_QUICK_HUBS = [
-  ["cloud-us-east-1", "Ashburn 4.5GW"],
-  ["ai-amazon-rainier", "Rainier 2.2GW"],
-  ["ai-meta-prometheus", "Meta LA 2.0GW"],
-  ["ai-stargate-abilene", "Stargate 1.2GW"],
-  ["cloud-ap-southeast-1", "SG/Johor 1.8GW"],
-  ["ai-abudhabi-stargate", "UAE AI 1.0GW"],
-];
+function formatTbpsShort(v) {
+  if (!Number.isFinite(v) || v <= 0) return "";
+  if (v >= 10) return `${v.toFixed(1)}T`;
+  if (v >= 1) return `${v.toFixed(2)}T`;
+  return `${Math.round(v * 1000)}G`;
+}
 
-const ENERGY_QUICK_HUBS = [
-  ["lng-ras-laffan", "Ras Laffan"],
-  ["lng-sabine-pass", "Sabine Pass"],
-  ["lng-rotterdam-gate", "TTF Gate"],
-  ["ref-ras-tanura", "Abqaiq Core"],
-  ["oil-permian-midland", "Permian"],
-  ["nuc-susquehanna-tmi", "US Nuclear AI"],
-];
+function buildChokepointQuickRail(overview) {
+  const cps = [...(overview?.maritimeChokepoints || [])];
+  if (!cps.length) return [];
+  // Prioritize major disrupted straits first, then busiest global straits by daily AIS transits
+  const disrupted = cps
+    .filter((c) => Number.isFinite(c.deltaVsBaselinePct) && c.deltaVsBaselinePct <= -20)
+    .sort((a, b) => a.deltaVsBaselinePct - b.deltaVsBaselinePct)
+    .slice(0, 3);
+  const seen = new Set(disrupted.map((c) => c.id));
+  const busiest = cps
+    .filter((c) => !seen.has(c.id))
+    .sort((a, b) => (b.avg7dTotal || b.annualTotal / 365 || 0) - (a.avg7dTotal || a.annualTotal / 365 || 0));
+  return [...disrupted, ...busiest].slice(0, 16).map((c) => ({
+    attr: `data-focus-marker="${esc(c.canonicalNodeId || c.id)}"`,
+    label: c.shortName || c.name,
+    metric:
+      Number.isFinite(c.deltaVsBaselinePct) && c.deltaVsBaselinePct <= -20
+        ? `${c.deltaVsBaselinePct}%`
+        : Number.isFinite(c.avg7dTotal) && c.avg7dTotal > 0
+          ? `${c.avg7dTotal}/d`
+          : "",
+    alert: Number.isFinite(c.deltaVsBaselinePct) && c.deltaVsBaselinePct <= -20,
+  }));
+}
 
-const SUBSEA_QUICK_HUBS = [
-  ["land-suez-zafarana", "Suez Fiber"],
-  ["land-marseille", "Marseille"],
-  ["land-singapore-tuas", "Singapore"],
-  ["land-taiwan-toucheng", "Taiwan"],
-  ["land-virginia-beach", "VA Beach"],
-  ["land-bude", "Bude UK"],
-];
+function buildCloudQuickRail(overview) {
+  const hubs = [...(overview?.cloudRegions || [])]
+    .sort((a, b) => (b.powerGw || 0) - (a.powerGw || 0))
+    .slice(0, 9)
+    .map((r) => ({
+      attr: `data-focus-marker="${esc(r.id)}"`,
+      label: r.shortName || r.name,
+      metric: Number.isFinite(r.powerGw)
+        ? r.powerGw >= 1
+          ? `${r.powerGw.toFixed(1)}GW`
+          : `${Math.round(r.powerGw * 1000)}MW`
+        : "",
+    }));
+  const ixps = [...(overview?.topIxps || [])]
+    .sort((a, b) => (b.peakTbps || 0) - (a.peakTbps || 0))
+    .slice(0, 5)
+    .map((ix) => ({
+      attr: `data-focus-marker="${esc(ix.id)}"`,
+      label: (ix.shortName || ix.name).split(/\s+/)[0],
+      metric: formatTbpsShort(ix.peakTbps),
+    }));
+  const dcs = [...(overview?.dcFacilities || [])]
+    .sort((a, b) => (b.nets || 0) - (a.nets || 0))
+    .slice(0, 3)
+    .map((dc) => ({
+      attr: `data-focus-marker="${esc(dc.id)}"`,
+      label: (dc.name || "").split(" - ")[0].slice(0, 15),
+      metric: dc.nets ? `${dc.nets} ASNs` : "",
+    }));
+  return [...hubs, ...ixps, ...dcs];
+}
 
-const CHOKEPOINT_QUICK_HUBS = [
-  ["cp-gibraltar", "Gibraltar"],
-  ["suez", "Suez Canal"],
-  ["hormuz", "Hormuz"],
-  ["panama", "Panama Canal"],
-  ["malacca", "Malacca"],
-  ["cp-bosporus", "Bosporus"],
-];
+function buildEnergyQuickRail(overview) {
+  const hubs = (overview?.energyTerminals || []).slice(0, 6).map((t) => ({
+    attr: `data-focus-marker="${esc(t.id)}"`,
+    label: t.shortName || t.name,
+    metric: Number.isFinite(t.gridTotalGw)
+      ? `${t.gridTotalGw.toFixed(0)}GW`
+      : t.role === "nuclear"
+        ? "Nuclear"
+        : t.role === "export"
+          ? "LNG Exp"
+          : t.role === "import"
+            ? "LNG Imp"
+            : "Oil",
+  }));
+  const pipes = (overview?.pipelines || [])
+    .slice(0, 5)
+    .map((p) => ({
+      attr: `data-focus-marker="${esc(p.id)}"`,
+      label: p.shortName || p.name.slice(0, 16),
+      metric:
+        p.commodity === "power"
+          ? "HVDC"
+          : p.commodity === "oil"
+            ? "Oil"
+            : "Gas",
+    }));
+  const lng = [...(overview?.gieLngTerminals || [])]
+    .sort((a, b) => (b.sendOutGwh || 0) - (a.sendOutGwh || 0))
+    .slice(0, 5)
+    .map((t) => ({
+      attr: `data-focus-marker="${esc(t.id)}"`,
+      label: t.name.slice(0, 14),
+      metric: Number.isFinite(t.sendOutGwh) ? `${Math.round(t.sendOutGwh)}GWh` : t.countryCode || "LNG",
+    }));
+  return [...hubs, ...pipes, ...lng];
+}
+
+function dedupeSubseaCables(cables = []) {
+  const byKey = new Map();
+  for (const c of cables) {
+    const key = String(c.name || c.slug || String(c.id || "").replace(/^tg:/, ""))
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "");
+    if (!key) continue;
+    const prev = byKey.get(key);
+    if (!prev) {
+      byKey.set(key, c);
+      continue;
+    }
+    const prevScore =
+      (Number.isFinite(prev.capacityTbps) ? 4 : 0) +
+      (prev.owners ? 2 : 0) +
+      (prev.lengthKm ? 1 : 0);
+    const nextScore =
+      (Number.isFinite(c.capacityTbps) ? 4 : 0) +
+      (c.owners ? 2 : 0) +
+      (c.lengthKm ? 1 : 0);
+    if (nextScore > prevScore) byKey.set(key, c);
+  }
+  return [...byKey.values()];
+}
+
+function buildSubseaQuickRail(overview) {
+  const cables = dedupeSubseaCables(overview?.subseaCables || [])
+    .filter((c) => Number.isFinite(c.capacityTbps) && c.capacityTbps > 0)
+    .sort((a, b) => (b.capacityTbps || 0) - (a.capacityTbps || 0))
+    .slice(0, 8)
+    .map((c) => {
+      const slug = c.slug || String(c.id || "").replace(/^tg:/, "");
+      return {
+        attr: `data-open-cable="${esc(slug)}" data-cable-name="${esc(c.name)}"`,
+        label: c.name.slice(0, 16),
+        metric: `${c.capacityTbps}T`,
+      };
+    });
+  const landings = [...(overview?.subseaLandings || [])]
+    .sort((a, b) => (b.cablesCount || 0) - (a.cablesCount || 0))
+    .slice(0, 8)
+    .map((l) => ({
+      attr: `data-focus-marker="${esc(l.id)}"`,
+      label: l.shortName || l.name,
+      metric: l.cablesCount ? `${l.cablesCount}+` : "CLS",
+    }));
+  return [...cables, ...landings];
+}
+
+function renderQuickJumpRail(items) {
+  if (!items.length) return "";
+  return `<div class="globe-dock-jumps" role="list" aria-label="Top ranked quick jump targets">
+    ${items
+      .map(
+        (it) =>
+          `<button type="button" class="globe-dock-jump ${it.alert ? "is-alert" : ""}" ${it.attr}><span>${esc(it.label)}</span>${it.metric ? `<em>${esc(it.metric)}</em>` : ""}</button>`,
+      )
+      .join("")}
+  </div>`;
+}
 
 export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) {
   const strips = [];
@@ -2142,7 +2269,8 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-chokepoint">CHOKEPOINTS</span>
         <strong class="globe-dock-stat">${cps.length} straits</strong>
-        <span class="globe-dock-meta">${shipsDay ? `${shipsDay.toLocaleString("en-US")} ships/d` : ""}${mTonsDay ? ` · ${mTonsDay}M t/d` : ""} · IMF PortWatch AIS</span>
+        <span class="globe-dock-meta">${shipsDay ? `${shipsDay.toLocaleString("en-US")} ships/d` : ""}${mTonsDay ? ` · ${mTonsDay}M t/d` : ""} · IMF PortWatch</span>
+        <button type="button" class="globe-dock-explore-btn is-chokepoint" data-open-directory="chokepoints">Explore all ${cps.length} ${icon("arrowRight")}</button>
       </div>
       ${
         movers.length
@@ -2154,12 +2282,7 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
               .join("")}</div>`
           : ""
       }
-      <div class="globe-dock-jumps">
-        ${CHOKEPOINT_QUICK_HUBS.map(
-          ([id, label]) =>
-            `<button type="button" class="globe-dock-jump" data-focus-marker="${esc(id)}">${esc(label)}</button>`,
-        ).join("")}
-      </div>
+      ${renderQuickJumpRail(buildChokepointQuickRail(overview))}
     </div>`);
   }
 
@@ -2169,17 +2292,21 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
     const aiCount = regions.filter((r) => r.isAiSupercluster).length;
     const health = overview?.providerHealth || {};
     const pm = overview?.peeringMeta || {};
+    const ixpCount = (overview?.topIxps || []).length;
+    const dcCount = (overview?.dcFacilities || []).length;
+    const totalCloudEntities = regions.length + ixpCount + dcCount;
     const tbpsText =
       pm.totalPeakTbps > 0
-        ? `${pm.totalPeakTbps.toFixed(0)} Tbps peak (${pm.reportingIxpCount} IXPs)`
+        ? `${pm.totalPeakTbps.toFixed(0)} Tbps (${pm.reportingIxpCount || ixpCount} IXPs)`
         : "";
-    const dcText =
-      pm.dcCount > 0 ? `${pm.dcCount} PeeringDB DCs (${pm.dcCountries} countries)` : "";
+    const dcText = dcCount > 0 ? `${dcCount} DCs` : "";
+
     strips.push(`<div class="globe-dock-strip is-cloud" data-dock-layer="cloud">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-ai">CLOUD & AI</span>
         <strong class="globe-dock-stat">${totalGw.toFixed(1)} GW</strong>
-        <span class="globe-dock-meta">${regions.length} hubs · ${aiCount} GW campuses${tbpsText ? ` · ${tbpsText}` : ""}${dcText ? ` · ${dcText}` : ""}</span>
+        <span class="globe-dock-meta">${regions.length} hubs · ${aiCount} GW${tbpsText ? ` · ${tbpsText}` : ""}${dcText ? ` · ${dcText}` : ""}</span>
+        <button type="button" class="globe-dock-explore-btn is-cloud" data-open-directory="cloud">Explore all ${totalCloudEntities.toLocaleString("en-US")} ${icon("arrowRight")}</button>
       </div>
       <div class="globe-provider-matrix" role="list" aria-label="Live Cloud and AI provider status">
         ${PROVIDER_MATRIX_SPEC.map(([key, label]) => {
@@ -2195,12 +2322,7 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
           return `<span class="globe-provider-led ${cls}" role="listitem" title="${esc(label)}: ${esc(st)}"><i></i>${esc(label)}</span>`;
         }).join("")}
       </div>
-      <div class="globe-dock-jumps">
-        ${CLOUD_QUICK_HUBS.map(
-          ([id, label]) =>
-            `<button type="button" class="globe-dock-jump" data-focus-marker="${esc(id)}">${esc(label)}</button>`,
-        ).join("")}
-      </div>
+      ${renderQuickJumpRail(buildCloudQuickRail(overview))}
     </div>`);
   }
 
@@ -2210,6 +2332,10 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
     const grids = overview?.powerGrids || {};
     const bench = overview?.benchmarks || {};
     const pipes = overview?.pipelines || [];
+    const hubs = overview?.energyTerminals || [];
+    const gieLng = overview?.gieLngTerminals || [];
+    const gieStor = overview?.gieStorageFacilities || [];
+    const totalEnergyEntities = pipes.length + hubs.length + gieLng.length + gieStor.length;
     const oilCount = pipes.filter((p) => p.commodity === "oil").length;
     const gasCount = pipes.filter((p) => p.commodity === "gas").length;
     const hvdcCount = pipes.filter((p) => p.commodity === "power").length;
@@ -2237,6 +2363,7 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
           <span class="is-gas"><i></i>${gasCount} Gas</span>
           ${hvdcCount ? `<span class="is-power"><i></i>${hvdcCount} HVDC</span>` : ""}
         </span>
+        <button type="button" class="globe-dock-explore-btn is-energy" data-open-directory="energy">Explore all ${totalEnergyEntities} ${icon("arrowRight")}</button>
       </div>
       <div class="globe-gas-telemetry">
         ${
@@ -2249,7 +2376,7 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
                 </div>
                 <div class="globe-gas-track"><div class="globe-gas-fill" style="width:${fillPct.toFixed(1)}%"></div></div>
               </div>`
-            : `<span class="globe-dock-meta">${(overview?.energyTerminals || []).length} LNG, Oil, Nuclear & Hydro Hubs</span>`
+            : `<span class="globe-dock-meta">${hubs.length} LNG, Oil, Nuclear & Hydro Hubs</span>`
         }
         ${
           Number.isFinite(euLng?.sendOutGwh)
@@ -2265,20 +2392,17 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
           ? `<div class="globe-energy-ticker">${benchChips.map((txt) => `<span>${esc(txt)}</span>`).join("")}</div>`
           : ""
       }
-      <div class="globe-dock-jumps">
-        ${ENERGY_QUICK_HUBS.map(
-          ([id, label]) =>
-            `<button type="button" class="globe-dock-jump" data-focus-marker="${esc(id)}">${esc(label)}</button>`,
-        ).join("")}
-      </div>
+      ${renderQuickJumpRail(buildEnergyQuickRail(overview))}
     </div>`);
   }
 
   if (layers.subsea) {
     const meta = overview?.subseaMeta || {};
-    const rendered = meta.renderedCount || (overview?.subseaCables || []).length;
-    const catalog = meta.totalCatalogCount || rendered;
-    const lpTotal = meta.totalLandingPoints || meta.landingsCount || (overview?.subseaLandings || []).length;
+    const uniqueCables = dedupeSubseaCables(overview?.subseaCables || []);
+    const rendered = uniqueCables.length || meta.renderedCount || 0;
+    const catalog = Math.max(rendered, meta.totalCatalogCount || rendered);
+    const lpTotal = meta.totalLandingPoints || meta.landingsCount || (overview?.subseaLandingPoints || []).length || (overview?.subseaLandings || []).length;
+    const totalSubseaEntities = rendered + lpTotal;
     const flagshipPbps = meta.totalFlagshipTbps
       ? `${(meta.totalFlagshipTbps / 1000).toFixed(1)} Pbps flagship`
       : "";
@@ -2289,20 +2413,636 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
         <span class="globe-dock-badge is-subsea">SUBSEA FIBER</span>
         <strong class="globe-dock-stat">${rendered}</strong>
         <span class="globe-dock-meta">/ ${catalog} cables · ${lpTotal.toLocaleString("en-US")} landings${flagshipPbps ? ` · ${flagshipPbps}` : ""}</span>
+        <button type="button" class="globe-dock-explore-btn is-subsea" data-open-directory="subsea">Explore all ${totalSubseaEntities.toLocaleString("en-US")} ${icon("arrowRight")}</button>
       </div>
       <div class="globe-subsea-status ${iodaCount > 0 ? "is-alert" : "is-ok"}">
         <i></i>
         <span>${iodaCount > 0 ? `${iodaCount} live IODA BGP outage${iodaCount === 1 ? "" : "s"}` : "Global IODA BGP telemetry nominal"}</span>
       </div>
-      <div class="globe-dock-jumps">
-        ${SUBSEA_QUICK_HUBS.map(
-          ([id, label]) =>
-            `<button type="button" class="globe-dock-jump" data-focus-marker="${esc(id)}">${esc(label)}</button>`,
-        ).join("")}
-      </div>
+      ${renderQuickJumpRail(buildSubseaQuickRail(overview))}
     </div>`);
   }
 
   if (!strips.length) return "";
   return `<div class="globe-layer-dock" role="region" aria-label="Live physical infrastructure telemetry">${strips.join("")}</div>`;
+}
+
+// ── Exhaustive Holographic Infrastructure Explorer Drawer ────────────────────
+// Lets analysts search, filter, sort, and 1-click fly to EVERY entity across
+// Straits (28), Cloud & AI (42 hubs + 634 live IXPs + 30-1,130 PeeringDB DCs),
+// Energy (33 pipelines/HVDC + 36 global hubs + 30 EU LNG + 87 EU Gas Storage),
+// and Subsea Fiber (736 submarine cables + 30 flagship CLS + 1,930 landings).
+
+const DIR_ROW_CAP = 120;
+
+function dirDefaultSubTab(layer) {
+  if (layer === "chokepoints") return "all";
+  if (layer === "cloud") return "ixps";
+  if (layer === "energy") return "pipelines";
+  if (layer === "subsea") return "cables";
+  return "all";
+}
+
+function dirDefaultSort(layer) {
+  if (layer === "chokepoints") return "ships";
+  return "default";
+}
+
+function getDirectorySubTabs(layer, overview) {
+  if (layer === "chokepoints") {
+    const cps = overview?.maritimeChokepoints || [];
+    const disrupted = cps.filter(
+      (c) => Number.isFinite(c.deltaVsBaselinePct) && c.deltaVsBaselinePct <= -15,
+    ).length;
+    return [
+      ["all", `All (${cps.length})`],
+      ["disrupted", `Disrupted (${disrupted})`],
+      ["energy", "Oil & LNG"],
+      ["containers", "Containers"],
+      ["bulk", "Grain & Bulk"],
+    ];
+  }
+  if (layer === "cloud") {
+    const regions = overview?.cloudRegions || [];
+    const ai = regions.filter((r) => r.isAiSupercluster).length;
+    const ixps = (overview?.topIxps || []).length;
+    const dcs = (overview?.dcFacilities || []).length;
+    return [
+      ["hubs", `Cloud & AI (${regions.length})`],
+      ["ai", `GW Campuses (${ai})`],
+      ["ixps", `Live IXPs (${ixps})`],
+      ["dcs", `Data Centers (${dcs.toLocaleString("en-US")})`],
+    ];
+  }
+  if (layer === "energy") {
+    const pipes = (overview?.pipelines || []).length;
+    const hubs = (overview?.energyTerminals || []).length;
+    const lng = (overview?.gieLngTerminals || []).length;
+    const stor = (overview?.gieStorageFacilities || []).length;
+    return [
+      ["pipelines", `Pipelines & HVDC (${pipes})`],
+      ["hubs", `Global Hubs (${hubs})`],
+      ["lng", `EU LNG Live (${lng})`],
+      ["storage", `EU Gas Storage (${stor})`],
+    ];
+  }
+  if (layer === "subsea") {
+    const cables = dedupeSubseaCables(overview?.subseaCables || []);
+    const flagship = cables.filter((c) => Number.isFinite(c.capacityTbps) && c.capacityTbps > 0).length;
+    const majorCls = (overview?.subseaLandings || []).length;
+    const allLp = (overview?.subseaLandingPoints || []).length;
+    return [
+      ["flagship", `Flagship Tbps (${flagship})`],
+      ["cables", `All Cables (${cables.length})`],
+      ["major-cls", `Major CLS (${majorCls})`],
+      ["landings", `All Landings (${allLp.toLocaleString("en-US")})`],
+    ];
+  }
+  return [];
+}
+
+function buildDirectoryRows({
+  layer,
+  subTab,
+  query = "",
+  sortBy = "",
+  overview = null,
+  selectedId = null,
+}) {
+  const ql = String(query || "").trim().toLowerCase();
+  const activeTab = subTab || dirDefaultSubTab(layer);
+  const activeSort = sortBy || dirDefaultSort(layer);
+  const rows = [];
+
+  if (layer === "chokepoints") {
+    let items = [...(overview?.maritimeChokepoints || [])];
+    if (activeTab === "disrupted") {
+      items = items.filter(
+        (c) => Number.isFinite(c.deltaVsBaselinePct) && c.deltaVsBaselinePct <= -15,
+      );
+    } else if (activeTab === "energy") {
+      items = items.filter((c) =>
+        `${(c.commodities || []).join(" ")} ${c.tradeShare || ""}`
+          .toLowerCase()
+          .match(/oil|crude|lng|gas|energy|refined/),
+      );
+    } else if (activeTab === "containers") {
+      items = items.filter((c) =>
+        `${(c.commodities || []).join(" ")} ${c.tradeShare || ""}`
+          .toLowerCase()
+          .match(/container|electronics|auto|machinery|trade/),
+      );
+    } else if (activeTab === "bulk") {
+      items = items.filter((c) =>
+        `${(c.commodities || []).join(" ")} ${c.tradeShare || ""}`
+          .toLowerCase()
+          .match(/grain|wheat|soy|iron|coal|ore|copper|bulk|fertilizer/),
+      );
+    }
+    if (ql) {
+      items = items.filter((c) =>
+        `${c.name} ${c.shortName} ${c.region} ${c.tradeShare} ${(c.commodities || []).join(" ")} ${(c.industries || []).join(" ")}`
+          .toLowerCase()
+          .includes(ql),
+      );
+    }
+    items.sort((a, b) => {
+      if (activeSort === "cargo") return (b.avg7dTons || 0) - (a.avg7dTons || 0);
+      if (activeSort === "disruption")
+        return (a.deltaVsBaselinePct ?? 999) - (b.deltaVsBaselinePct ?? 999);
+      if (activeSort === "annual") return (b.annualTotal || 0) - (a.annualTotal || 0);
+      return (b.avg7dTotal || b.annualTotal / 365 || 0) - (a.avg7dTotal || a.annualTotal / 365 || 0);
+    });
+
+    for (const c of items) {
+      const targetId = c.canonicalNodeId || c.id;
+      const tot = Math.max(1, c.avg7dTotal || 0);
+      const tPct = Math.round(((c.avg7dTanker || 0) / tot) * 100);
+      const cPct = Math.round(((c.avg7dContainer || 0) / tot) * 100);
+      const bPct = Math.round(((c.avg7dBulk || 0) / tot) * 100);
+      const oPct = Math.max(0, 100 - tPct - cPct - bPct);
+      const delta = c.deltaVsBaselinePct;
+      const deltaHtml = Number.isFinite(delta)
+        ? `<span class="globe-dir-delta ${delta <= -15 ? "is-drop" : delta >= 15 ? "is-surge" : ""}">${delta >= 0 ? "+" : ""}${delta}%</span>`
+        : "";
+      const comms = (c.commodities || []).slice(0, 3).join(" · ");
+      rows.push({
+        html: `<button type="button" class="globe-dir-row ${selectedId === targetId ? "is-selected" : ""}" data-focus-marker="${esc(targetId)}">
+          <div class="globe-dir-row-main">
+            <div class="globe-dir-row-title">
+              <strong>${esc(c.name)}</strong>
+              <span class="globe-dir-sub-tag">${esc(c.region || "Global")}</span>
+            </div>
+            <div class="globe-dir-row-sub">${esc(comms || c.tradeShare || "Maritime chokepoint")}</div>
+          </div>
+          <div class="globe-dir-row-metrics">
+            <div class="globe-dir-metric-top">
+              <strong>${Number.isFinite(c.avg7dTotal) ? `${c.avg7dTotal}/d` : "—"}</strong>
+              <span>${esc(formatMetricTons(c.avg7dTons))}</span>
+              ${deltaHtml}
+            </div>
+            <div class="globe-dir-mini-bar" title="Vessel mix: Tanker ${tPct}% · Container ${cPct}% · Bulk ${bPct}%">
+              <i class="is-tanker" style="width:${tPct}%"></i>
+              <i class="is-container" style="width:${cPct}%"></i>
+              <i class="is-bulk" style="width:${bPct}%"></i>
+              <i class="is-other" style="width:${oPct}%"></i>
+            </div>
+          </div>
+        </button>`,
+      });
+    }
+  } else if (layer === "cloud") {
+    if (activeTab === "hubs" || activeTab === "ai") {
+      let items = [...(overview?.cloudRegions || [])];
+      if (activeTab === "ai") items = items.filter((r) => r.isAiSupercluster);
+      if (ql) {
+        items = items.filter((r) =>
+          `${r.name} ${r.code} ${r.region} ${r.subType} ${r.gpuSpec || ""} ${(r.providers || []).join(" ")}`
+            .toLowerCase()
+            .includes(ql),
+        );
+      }
+      items.sort((a, b) => (b.powerGw || 0) - (a.powerGw || 0));
+      for (const r of items) {
+        const power = Number.isFinite(r.powerGw)
+          ? r.powerGw >= 1
+            ? `${r.powerGw.toFixed(1)} GW`
+            : `${Math.round(r.powerGw * 1000)} MW`
+          : "—";
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === r.id ? "is-selected" : ""}" data-focus-marker="${esc(r.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(r.name)}</strong>
+                <span class="globe-dir-sub-tag ${r.isAiSupercluster ? "is-ai" : ""}">${esc(r.isAiSupercluster ? "GW AI" : r.code || "CLOUD")}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(r.gpuSpec || r.subType || r.region || "")}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${esc(power)}</strong>
+                ${r.liveIxpPeakTbps ? `<span>${esc(formatTbpsShort(r.liveIxpPeakTbps))}</span>` : `<span>${esc(r.region || "")}</span>`}
+              </div>
+            </div>
+          </button>`,
+        });
+      }
+    } else if (activeTab === "ixps") {
+      let items = [...(overview?.topIxps || [])];
+      if (ql) {
+        items = items.filter((ix) =>
+          `${ix.name} ${ix.shortName} ${ix.city} ${ix.country} ${ix.region}`
+            .toLowerCase()
+            .includes(ql),
+        );
+      }
+      items.sort((a, b) => (b.peakTbps || 0) - (a.peakTbps || 0));
+      const maxPeak = Math.max(1, items[0]?.peakTbps || 30);
+      for (const ix of items) {
+        const pct = Math.max(5, Math.min(100, Math.round(((ix.peakTbps || 0) / maxPeak) * 100)));
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === ix.id ? "is-selected" : ""}" data-focus-marker="${esc(ix.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(ix.name)}</strong>
+                ${ix.rank ? `<span class="globe-dir-sub-tag is-ixp">#${ix.rank}</span>` : ""}
+              </div>
+              <div class="globe-dir-row-sub">${esc([ix.city, ix.country].filter(Boolean).join(", "))}${ix.peers ? ` · ${ix.peers.toLocaleString("en-US")} ASNs` : ""}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${esc(ix.peakTbps >= 1 ? `${ix.peakTbps.toFixed(2)} Tbps` : `${Math.round(ix.peakTbps * 1000)} Gbps`)}</strong>
+                ${Number.isFinite(ix.avgTbps) && ix.avgTbps > 0 ? `<span>avg ${esc(formatTbpsShort(ix.avgTbps))}</span>` : ""}
+              </div>
+              <div class="globe-dir-mini-bar"><i class="is-ixp" style="width:${pct}%"></i></div>
+            </div>
+          </button>`,
+        });
+      }
+    } else if (activeTab === "dcs") {
+      let items = [...(overview?.dcFacilities || [])];
+      if (ql) {
+        items = items.filter((dc) =>
+          `${dc.name} ${dc.org} ${dc.city} ${dc.country}`.toLowerCase().includes(ql),
+        );
+      }
+      items.sort((a, b) => (b.nets || 0) - (a.nets || 0));
+      for (const dc of items) {
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === dc.id ? "is-selected" : ""}" data-focus-marker="${esc(dc.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(dc.name)}</strong>
+                <span class="globe-dir-sub-tag">${esc(dc.country || "DC")}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc([dc.org, dc.city].filter(Boolean).join(" · "))}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${(dc.nets || 0).toLocaleString("en-US")} ASNs</strong>
+                <span>${dc.ixs || 0} IXPs · ${dc.carriers || 0} car.</span>
+              </div>
+            </div>
+          </button>`,
+        });
+      }
+    }
+  } else if (layer === "energy") {
+    if (activeTab === "pipelines") {
+      let items = [...(overview?.pipelines || [])];
+      if (ql) {
+        items = items.filter((p) =>
+          `${p.name} ${p.code} ${p.commodity} ${p.operator || ""} ${p.route || ""} ${p.capacity || ""}`
+            .toLowerCase()
+            .includes(ql),
+        );
+      }
+      for (const p of items) {
+        const commCls =
+          p.commodity === "power"
+            ? "is-power"
+            : p.commodity === "oil"
+              ? "is-oil"
+              : "is-gas";
+        const commLbl =
+          p.commodity === "power" ? "HVDC" : p.commodity === "oil" ? "OIL" : "GAS";
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === p.id ? "is-selected" : ""}" data-focus-marker="${esc(p.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(p.name)}</strong>
+                <span class="globe-dir-sub-tag ${commCls}">${commLbl}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(p.route || p.operator || "Strategic energy corridor")}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${esc(p.capacity || "Strategic")}</strong>
+                ${p.lengthKm ? `<span>${p.lengthKm.toLocaleString("en-US")} km</span>` : ""}
+              </div>
+            </div>
+          </button>`,
+        });
+      }
+    } else if (activeTab === "hubs") {
+      let items = [...(overview?.energyTerminals || [])];
+      if (ql) {
+        items = items.filter((t) =>
+          `${t.name} ${t.shortName} ${t.region} ${t.subType} ${t.role || ""} ${t.capacity || ""}`
+            .toLowerCase()
+            .includes(ql),
+        );
+      }
+      for (const t of items) {
+        const roleTag =
+          t.role === "export"
+            ? "LNG EXP"
+            : t.role === "import"
+              ? "LNG IMP"
+              : t.role === "nuclear"
+                ? "NUCLEAR"
+                : "OIL/REF";
+        const liveGrid = Number.isFinite(t.gridTotalGw)
+          ? `${t.gridTotalGw.toFixed(1)} GW${Number.isFinite(t.gridSpotEurMwh) ? ` · €${t.gridSpotEurMwh}` : ""}`
+          : t.capacity || "";
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === t.id ? "is-selected" : ""}" data-focus-marker="${esc(t.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(t.name)}</strong>
+                <span class="globe-dir-sub-tag is-energy">${roleTag}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(t.subType || t.region || "")}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${esc(liveGrid || "Active")}</strong>
+                <span>${esc(t.region || "")}</span>
+              </div>
+            </div>
+          </button>`,
+        });
+      }
+    } else if (activeTab === "lng") {
+      let items = [...(overview?.gieLngTerminals || [])];
+      if (ql) {
+        items = items.filter((t) =>
+          `${t.name} ${t.operator} ${t.countryCode}`.toLowerCase().includes(ql),
+        );
+      }
+      items.sort((a, b) => (b.sendOutGwh || 0) - (a.sendOutGwh || 0));
+      for (const t of items) {
+        const pct = Number.isFinite(t.fillPct) ? Math.max(0, Math.min(100, t.fillPct)) : 0;
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === t.id ? "is-selected" : ""}" data-focus-marker="${esc(t.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(t.name)}</strong>
+                <span class="globe-dir-sub-tag is-energy">${esc(t.countryCode || "EU")}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(t.operator || "GIE ALSI LNG Terminal")}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${Number.isFinite(t.sendOutGwh) ? `${t.sendOutGwh} GWh/d` : "Active"}</strong>
+                ${Number.isFinite(t.inventoryGwh) ? `<span>${Math.round(t.inventoryGwh)} GWh</span>` : ""}
+              </div>
+              ${pct > 0 ? `<div class="globe-dir-mini-bar"><i class="is-tanker" style="width:${pct}%"></i></div>` : ""}
+            </div>
+          </button>`,
+        });
+      }
+    } else if (activeTab === "storage") {
+      let items = [...(overview?.gieStorageFacilities || [])];
+      if (ql) {
+        items = items.filter((f) =>
+          `${f.name} ${f.operator} ${f.countryCode}`.toLowerCase().includes(ql),
+        );
+      }
+      items.sort((a, b) => (b.gasInStorageTwh || 0) - (a.gasInStorageTwh || 0));
+      for (const f of items) {
+        const pct = Number.isFinite(f.fullPct) ? Math.max(0, Math.min(100, f.fullPct)) : 0;
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === f.id ? "is-selected" : ""}" data-focus-marker="${esc(f.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(f.name)}</strong>
+                <span class="globe-dir-sub-tag is-energy">${esc(f.countryCode || "EU")}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(f.operator || "GIE AGSI+ Underground Storage")}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${pct.toFixed(1)}%</strong>
+                ${Number.isFinite(f.gasInStorageTwh) ? `<span>${f.gasInStorageTwh} TWh</span>` : ""}
+              </div>
+              <div class="globe-dir-mini-bar"><i class="is-bulk" style="width:${pct}%"></i></div>
+            </div>
+          </button>`,
+        });
+      }
+    }
+  } else if (layer === "subsea") {
+    if (activeTab === "flagship" || activeTab === "cables") {
+      let items = dedupeSubseaCables(overview?.subseaCables || []);
+      if (activeTab === "flagship") {
+        items = items.filter((c) => Number.isFinite(c.capacityTbps) && c.capacityTbps > 0);
+      }
+      if (ql) {
+        items = items.filter((c) =>
+          `${c.name} ${c.owners || ""} ${c.slug || ""} ${c.rfs || ""}`
+            .toLowerCase()
+            .includes(ql),
+        );
+      }
+      items.sort(
+        (a, b) =>
+          (b.capacityTbps || 0) - (a.capacityTbps || 0) ||
+          (b.lengthKm || 0) - (a.lengthKm || 0) ||
+          String(a.name).localeCompare(String(b.name)),
+      );
+      for (const c of items) {
+        const slug = c.slug || String(c.id || "").replace(/^tg:/, "");
+        const selMatch = selectedId === `tg:${slug}` || selectedId === c.id;
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selMatch ? "is-selected" : ""}" data-open-cable="${esc(slug)}" data-cable-name="${esc(c.name)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(c.name)}</strong>
+                ${c.rfs ? `<span class="globe-dir-sub-tag is-subsea">RFS ${esc(String(c.rfs))}</span>` : ""}
+              </div>
+              <div class="globe-dir-row-sub">${esc(c.owners || "TeleGeography Global Submarine Fiber")}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${c.capacityTbps ? `${c.capacityTbps} Tbps` : c.lengthKm ? `${c.lengthKm.toLocaleString("en-US")} km` : "Live Route"}</strong>
+                ${c.capacityTbps && c.lengthKm ? `<span>${c.lengthKm.toLocaleString("en-US")} km</span>` : ""}
+              </div>
+            </div>
+          </button>`,
+        });
+      }
+    } else if (activeTab === "major-cls") {
+      let items = [...(overview?.subseaLandings || [])];
+      if (ql) {
+        items = items.filter((l) =>
+          `${l.name} ${l.shortName} ${l.region} ${l.subType || ""}`.toLowerCase().includes(ql),
+        );
+      }
+      items.sort((a, b) => (b.cablesCount || 0) - (a.cablesCount || 0));
+      for (const l of items) {
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === l.id ? "is-selected" : ""}" data-focus-marker="${esc(l.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(l.name)}</strong>
+                <span class="globe-dir-sub-tag is-subsea">${esc(l.region || "CLS")}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(l.subType || "Intercontinental cable landing station")}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${l.cablesCount ? `${l.cablesCount}+ cables` : "Major CLS"}</strong>
+              </div>
+            </div>
+          </button>`,
+        });
+      }
+    } else if (activeTab === "landings") {
+      let items = [...(overview?.subseaLandingPoints || [])];
+      if (ql) {
+        items = items.filter((lp) => String(lp.name || "").toLowerCase().includes(ql));
+      }
+      for (const lp of items) {
+        const slug = String(lp.id || "").replace(/^tg-lp:/, "");
+        const selMatch = selectedId === `tg-lp:${slug}`;
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selMatch ? "is-selected" : ""}" data-open-landing="${esc(slug)}" data-landing-name="${esc(lp.name)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(lp.name)}</strong>
+                <span class="globe-dir-sub-tag is-subsea">CLS</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(formatCoords(lp.lat, lp.lon))} · TeleGeography Coastal Station</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>Inspect</strong>
+              </div>
+            </div>
+          </button>`,
+        });
+      }
+    }
+  }
+
+  return { totalMatched: rows.length, rows: rows.slice(0, DIR_ROW_CAP) };
+}
+
+export function renderInfrastructureDirectoryList(opts) {
+  const { totalMatched, rows } = buildDirectoryRows(opts);
+  if (!rows.length) {
+    return `<div class="globe-dir-empty">No matching entities${opts.query ? ` for "${esc(opts.query)}"` : ""}. Try clearing the filter or switching sub-tabs.</div>`;
+  }
+  const footer =
+    totalMatched > rows.length
+      ? `<div class="globe-dir-footer">Showing top ${rows.length.toLocaleString("en-US")} of ${totalMatched.toLocaleString("en-US")} matches — type in filter above to narrow</div>`
+      : `<div class="globe-dir-footer">Showing all ${totalMatched.toLocaleString("en-US")} ${totalMatched === 1 ? "entity" : "entities"} · Click any row to fly & inspect live dossier</div>`;
+  return `${rows.map((r) => r.html).join("")}${footer}`;
+}
+
+export function renderInfrastructureDirectory({
+  layer = null,
+  subTab = "",
+  query = "",
+  sortBy = "",
+  overview = null,
+  selectedId = null,
+} = {}) {
+  if (!layer || !overview) return "";
+  const activeTab = subTab || dirDefaultSubTab(layer);
+  const activeSort = sortBy || dirDefaultSort(layer);
+  const subTabs = getDirectorySubTabs(layer, overview);
+
+  const layerSwitchers = [
+    ["chokepoints", "Straits", (overview.maritimeChokepoints || []).length, "is-chokepoint"],
+    [
+      "cloud",
+      "Cloud & AI",
+      (overview.cloudRegions || []).length +
+        (overview.topIxps || []).length +
+        (overview.dcFacilities || []).length,
+      "is-cloud",
+    ],
+    [
+      "energy",
+      "Energy",
+      (overview.pipelines || []).length +
+        (overview.energyTerminals || []).length +
+        (overview.gieLngTerminals || []).length +
+        (overview.gieStorageFacilities || []).length,
+      "is-energy",
+    ],
+    [
+      "subsea",
+      "Subsea",
+      dedupeSubseaCables(overview.subseaCables || []).length +
+        (overview.subseaLandingPoints || []).length,
+      "is-subsea",
+    ],
+  ];
+
+  const subseaCableCount = dedupeSubseaCables(overview.subseaCables || []).length;
+  const subseaLpCount = (overview.subseaLandingPoints || []).length;
+  const ixpTotalCount = (overview.topIxps || []).length;
+  const straitTotalCount = (overview.maritimeChokepoints || []).length;
+
+  const placeholder =
+    layer === "chokepoints"
+      ? `Filter ${straitTotalCount} straits, regions, or commodities...`
+      : layer === "cloud"
+        ? `Filter cloud hubs, ${ixpTotalCount} live IXPs, or DCs...`
+        : layer === "energy"
+          ? "Filter pipelines, HVDC, LNG, or storage..."
+          : `Filter ${subseaCableCount} cables or ${subseaLpCount.toLocaleString("en-US")} landings...`;
+
+  const sorts =
+    layer === "chokepoints"
+      ? [
+          ["ships", "Ships/d"],
+          ["cargo", "Cargo t/d"],
+          ["disruption", "Disrupted"],
+          ["annual", "Annual"],
+        ]
+      : [];
+
+  return `<div class="globe-directory-drawer is-${esc(layer)}" role="region" aria-label="Exhaustive infrastructure explorer">
+    <div class="globe-dir-head">
+      <div class="globe-dir-layers" role="tablist" aria-label="Infrastructure layer directory">
+        ${layerSwitchers
+          .map(
+            ([key, label, count, cls]) =>
+              `<button type="button" role="tab" class="globe-dir-layer-btn ${cls} ${key === layer ? "is-active" : ""}" data-open-directory="${key}" aria-selected="${key === layer ? "true" : "false"}">${esc(label)} <em>${count.toLocaleString("en-US")}</em></button>`,
+          )
+          .join("")}
+      </div>
+      <div class="globe-dir-search-wrap">
+        ${icon("research", "globe-dir-search-icon")}
+        <input id="globe-dir-search" type="text" class="globe-dir-search" value="${esc(query)}" placeholder="${esc(placeholder)}" autocomplete="off" spellcheck="false" aria-label="Filter infrastructure directory" />
+      </div>
+      <button type="button" class="globe-dir-close" data-close-directory title="Collapse explorer" aria-label="Collapse explorer">${icon("close")}</button>
+    </div>
+    <div class="globe-dir-toolbar">
+      <div class="globe-dir-tabs" role="tablist">
+        ${subTabs
+          .map(
+            ([id, label]) =>
+              `<button type="button" role="tab" class="globe-dir-tab ${id === activeTab ? "is-active" : ""}" data-dir-tab="${esc(id)}" aria-selected="${id === activeTab ? "true" : "false"}">${esc(label)}</button>`,
+          )
+          .join("")}
+      </div>
+      ${
+        sorts.length
+          ? `<div class="globe-dir-sorts" aria-label="Sort chokepoints">
+              ${sorts
+                .map(
+                  ([id, label]) =>
+                    `<button type="button" class="globe-dir-sort ${id === activeSort ? "is-active" : ""}" data-dir-sort="${esc(id)}">${esc(label)}</button>`,
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
+    </div>
+    <div class="globe-dir-list" id="globe-dir-list">
+      ${renderInfrastructureDirectoryList({
+        layer,
+        subTab: activeTab,
+        query,
+        sortBy: activeSort,
+        overview,
+        selectedId,
+      })}
+    </div>
+  </div>`;
 }

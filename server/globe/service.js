@@ -10,6 +10,7 @@ import {
   ENERGY_LNG_TERMINALS,
   FAB_MINERAL_HUBS,
   FLAGSHIP_CABLE_SPECS,
+  FLAGSHIP_COLOCATION_DCS,
   GLOBE_CORRIDORS,
   GLOBE_NODES,
   HOTSPOT_MARKET_PROXIES,
@@ -704,7 +705,14 @@ export function createGlobeService({
 
     // Annotate Cloud & AI regions with power specs, live PCH IXP Tbps, PeeringDB DC counts & cloud incidents
     const liveIxps = intel.peering?.topIxps || [];
-    const liveDcs = intel.peering?.dcFacilities || [];
+    const liveDcs =
+      intel.peering?.dcFacilities?.length > 0
+        ? intel.peering.dcFacilities
+        : FLAGSHIP_COLOCATION_DCS;
+    const liveDcCountries =
+      intel.peering?.dcFacilities?.length > 0
+        ? intel.peering.dcCountries
+        : new Set(FLAGSHIP_COLOCATION_DCS.map((d) => d.country)).size;
     const cloudRegions = CLOUD_AI_REGIONS.map((reg) => {
       const incidents = (intel.cloudIncidents || []).filter(
         (inc) => inc.regionId === reg.id,
@@ -848,14 +856,15 @@ export function createGlobeService({
       fabMinerals: FAB_MINERAL_HUBS,
       cloudRegions,
       topIxps: intel.peering?.topIxps || [],
-      dcFacilities: intel.peering?.dcFacilities || [],
+      dcFacilities: liveDcs,
       peeringMeta: {
         totalPeakTbps: intel.peering?.totalPeakTbps || 0,
         totalAvgTbps: intel.peering?.totalAvgTbps || 0,
         reportingIxpCount: intel.peering?.reportingIxpCount || 0,
         totalIxpCount: intel.peering?.totalIxpCount || 0,
-        dcCount: intel.peering?.dcCount || 0,
-        dcCountries: intel.peering?.dcCountries || 0,
+        dcCount: liveDcs.length,
+        dcCountries: liveDcCountries,
+        dcLive: (intel.peering?.dcFacilities?.length || 0) > 0,
       },
       providerHealth: intel.providerHealth || {},
       macroCatalysts,
