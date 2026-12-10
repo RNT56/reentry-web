@@ -2735,6 +2735,80 @@ export function createIntelFeeds({
     },
   });
 
+  // ── Live Wikidata Global Operating Oil Refineries Registry Supplement (24h TTL) ──
+  let lastGoodWdRefineries = cachedSnapshots.refineries?.data?.items || [];
+  const refineriesSlot = createFeedSlot({
+    name: "refineries",
+    initial: cachedSnapshots.refineries,
+    onSave: saveSnap,
+    ttlMs: 24 * 60 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      items: [],
+    },
+    async load() {
+      const sparql = `SELECT ?item ?itemLabel ?coord ?countryLabel (SAMPLE(?opLabel) AS ?operator) WHERE {
+        ?item wdt:P31 wd:Q12353044 ; wdt:P625 ?coord .
+        FILTER NOT EXISTS { ?item wdt:P576 ?dissolved }
+        FILTER NOT EXISTS { ?item wdt:P3999 ?closed }
+        OPTIONAL { ?item wdt:P17 ?country }
+        OPTIONAL { ?item wdt:P137|wdt:P127 ?op . ?op rdfs:label ?opLabel . FILTER(LANG(?opLabel) = "en") }
+        SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
+      } GROUP BY ?item ?itemLabel ?coord ?countryLabel LIMIT 320`;
+      const data = await fetchBoundedJSON(
+        `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
+        1_200_000,
+        8500,
+      );
+      const bindings = Array.isArray(data?.results?.bindings) ? data.results.bindings : [];
+      const seen = new Set();
+      const parsed = [];
+      for (const b of bindings) {
+        const uri = b?.item?.value || "";
+        const qid = uri.split("/").pop();
+        const name = cleanText(b?.itemLabel?.value || "", 80);
+        if (!qid || !name || /^Q\d+$/.test(name) || seen.has(qid)) continue;
+        const m = String(b?.coord?.value || "").match(/Point\(([-\d.]+)\s+([-\d.]+)\)/i);
+        if (!m) continue;
+        const lon = Number(m[1]);
+        const lat = Number(m[2]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        seen.add(qid);
+        const country = cleanText(b?.countryLabel?.value || "", 40);
+        const operator = cleanText(b?.operator?.value || "", 60);
+        parsed.push({
+          id: `wd-ref:${qid}`,
+          name,
+          shortName: name.replace(/\s+Oil\s+Refinery$/i, "").slice(0, 22),
+          category: "oil",
+          subCategory: "Operating Crude Refinery (Wikidata Registry)",
+          operator: operator || "Regional Refining Operator",
+          country: country || "Global",
+          region: country || "Global",
+          lat: Number(lat.toFixed(4)),
+          lon: Number(lon.toFixed(4)),
+          capacity: "Regional Refinery",
+          capacityNumeric: 80,
+          process: "Atmospheric & Vacuum Crude Distillation / Downstream Fuels",
+          inputs: ["Regional & Seaborne Crude Oil Feedstock"],
+          outputs: ["Motor Gasoline", "Diesel / Gasoil", "Jet Fuel / Heating Oil & Bitumen"],
+          globalRole: `Registered operating crude oil refinery in ${country || "global refining network"} (Wikidata ${qid}).`,
+          symbols: ["BZ=F", "XLE"],
+          url: safeLink(`https://www.wikidata.org/wiki/${qid}`),
+          flagship: false,
+          source: "Wikidata Global Registry",
+        });
+      }
+      if (parsed.length > 0) lastGoodWdRefineries = parsed;
+      return {
+        status: lastGoodWdRefineries.length > 0 ? "live" : "offline",
+        checkedAt: Date.now(),
+        items: lastGoodWdRefineries,
+      };
+    },
+  });
+
   // ── Tier-1 Real-Time SEC EDGAR 8-K Material Disclosures Slot ──────────────
   const sec8kSlot = createFeedSlot({
     name: "sec8k",
@@ -2819,6 +2893,7 @@ export function createIntelFeeds({
           powerGrids: "disabled",
           chokepoints: "disabled",
           ais: "disabled",
+          refineries: "disabled",
         },
         wireCount: 0,
         seismicEvents: [],
@@ -2874,6 +2949,7 @@ export function createIntelFeeds({
           activeStations: 0,
           corridorsCovered: 0,
         },
+        wikidataRefineries: [],
         spaceWeather: { status: "disabled", kp: null, scale: "G0", series: [], alerts: [] },
         headlinesByNode: {},
         wireSourcesByNode: {},
@@ -2901,6 +2977,7 @@ export function createIntelFeeds({
       powerGrids,
       chokepoints,
       vesselsRes,
+      wdRefineries,
     ] = await Promise.all([
       usgsSlot.read(opts),
       nasaSlot.read(opts),
@@ -2919,6 +2996,7 @@ export function createIntelFeeds({
       powerGridSlot.read(opts),
       chokepointsSlot.read(opts),
       vesselsSlot.read(opts),
+      refineriesSlot.read(opts),
     ]);
 
     const mergedHeadlinesByNode = { ...(osint.headlinesByNode || {}) };
@@ -2966,6 +3044,7 @@ export function createIntelFeeds({
         powerGrids: powerGrids.status,
         chokepoints: chokepoints.status,
         ais: vesselsRes.status,
+        refineries: wdRefineries.status,
       },
       wireCount:
         (osint.wireCount || 0) +
@@ -3030,6 +3109,7 @@ export function createIntelFeeds({
         activeStations: 0,
         corridorsCovered: 0,
       },
+      wikidataRefineries: wdRefineries.items || [],
       spaceWeather: sw,
       headlinesByNode: mergedHeadlinesByNode,
       wireSourcesByNode: osint.wireSourcesByNode || {},

@@ -1812,7 +1812,7 @@ a.globe-evidence-item:hover {
   z-index: 16;
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .globe-layers-popover {
@@ -2003,8 +2003,8 @@ a.globe-evidence-item:hover {
 .globe-layer-pill {
   display: inline-flex;
   align-items: center;
-  padding: 4px;
-  gap: 2px;
+  padding: 3.5px;
+  gap: 1.5px;
   border-radius: 999px;
   background: rgba(10, 13, 20, 0.8);
   backdrop-filter: blur(18px);
@@ -2014,11 +2014,11 @@ a.globe-evidence-item:hover {
 
 .globe-layer-pill button {
   border: 0;
-  padding: 5px 9px;
+  padding: 4.5px 6.5px;
   border-radius: 999px;
   background: transparent;
   color: rgba(196, 206, 226, 0.66);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   cursor: pointer;
   transition: background 140ms ease, color 140ms ease;
@@ -2031,16 +2031,16 @@ a.globe-evidence-item:hover {
 
 .globe-pill-sep {
   width: 1px;
-  height: 14px;
+  height: 13px;
   background: rgba(255, 255, 255, 0.14);
-  margin: 0 3px;
+  margin: 0 2px;
 }
 
 .globe-control-pill {
   display: inline-flex;
   align-items: center;
-  padding: 4px;
-  gap: 2px;
+  padding: 3.5px;
+  gap: 1.5px;
   border-radius: 999px;
   background: rgba(10, 13, 20, 0.8);
   backdrop-filter: blur(18px);
@@ -2049,8 +2049,8 @@ a.globe-evidence-item:hover {
 }
 
 .globe-control-pill button {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   border: 0;
   border-radius: 50%;
   background: transparent;
@@ -2259,10 +2259,11 @@ a.globe-evidence-item:hover {
 .globe-layer-pill button.globe-dock-layer-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 10px;
+  gap: 4px;
+  padding: 4.5px 7px;
   border: 1px solid transparent;
   color: rgba(214, 224, 240, 0.78);
+  font-size: 10px;
   font-weight: 500;
   white-space: nowrap;
   transition:
@@ -2305,6 +2306,11 @@ a.globe-evidence-item:hover {
   box-shadow: 0 0 6px rgba(46, 242, 196, 0.76);
 }
 
+.globe-dock-layer-btn.is-refineries i {
+  background: #e066ff;
+  box-shadow: 0 0 6px rgba(224, 102, 255, 0.78);
+}
+
 .globe-dock-layer-btn:hover {
   background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
@@ -2343,6 +2349,13 @@ a.globe-evidence-item:hover {
   border-color: rgba(46, 242, 196, 0.6);
   color: #e4fff8;
   box-shadow: 0 0 18px rgba(46, 242, 196, 0.26), inset 0 1px 0 rgba(175, 255, 236, 0.26);
+}
+
+.globe-dock-layer-btn.is-refineries.is-active {
+  background: linear-gradient(135deg, rgba(224, 102, 255, 0.24), rgba(255, 125, 46, 0.16));
+  border-color: rgba(224, 102, 255, 0.62);
+  color: #f9e6ff;
+  box-shadow: 0 0 18px rgba(224, 102, 255, 0.28), inset 0 1px 0 rgba(244, 195, 255, 0.26);
 }
 
 .globe-dock-layer-btn.is-active i {
@@ -2432,6 +2445,10 @@ a.globe-evidence-item:hover {
   background: linear-gradient(90deg, transparent, rgba(46, 242, 196, 0.94), rgba(56, 228, 255, 0.75), transparent);
 }
 
+.globe-dock-strip.is-refineries::before {
+  background: linear-gradient(90deg, transparent, rgba(224, 102, 255, 0.94), rgba(255, 125, 46, 0.78), transparent);
+}
+
 .globe-dock-badge.is-chokepoint {
   background: rgba(255, 169, 64, 0.18);
   border: 1px solid rgba(255, 169, 64, 0.5);
@@ -2442,6 +2459,18 @@ a.globe-evidence-item:hover {
   background: rgba(46, 242, 196, 0.16);
   border: 1px solid rgba(46, 242, 196, 0.48);
   color: #9effe6;
+}
+
+.globe-dock-badge.is-refineries {
+  background: rgba(224, 102, 255, 0.18);
+  border: 1px solid rgba(224, 102, 255, 0.52);
+  color: #f2c4ff;
+}
+
+.globe-int-pill.is-ree {
+  background: rgba(224, 102, 255, 0.2);
+  border-color: rgba(224, 102, 255, 0.52);
+  color: #f3c6ff;
 }
 
 .globe-int-pill.is-tanker {
@@ -2664,6 +2693,12 @@ a.globe-evidence-item:hover {
   color: #afffeb;
 }
 
+.globe-dock-explore-btn.is-refineries {
+  border-color: rgba(224, 102, 255, 0.5);
+  background: rgba(224, 102, 255, 0.16);
+  color: #f3c8ff;
+}
+
 .globe-dock-explore-btn.is-cloud {
   border-color: rgba(168, 130, 255, 0.48);
   background: rgba(168, 130, 255, 0.16);
@@ -2814,6 +2849,11 @@ a.globe-evidence-item:hover {
 .globe-pipe-legend .is-container i {
   background: #38e4ff;
   box-shadow: 0 0 6px rgba(56, 228, 255, 0.85);
+}
+
+.globe-pipe-legend .is-ree i {
+  background: #e066ff;
+  box-shadow: 0 0 6px rgba(224, 102, 255, 0.88);
 }
 
 .globe-storage-fill.is-lng {
@@ -3073,6 +3113,10 @@ a.globe-evidence-item:hover {
   background: linear-gradient(90deg, transparent, rgba(46, 242, 196, 0.94), rgba(56, 228, 255, 0.78), transparent);
 }
 
+.globe-directory-drawer.is-refineries::before {
+  background: linear-gradient(90deg, transparent, rgba(224, 102, 255, 0.94), rgba(255, 125, 46, 0.78), transparent);
+}
+
 .globe-directory-drawer.is-cloud::before {
   background: linear-gradient(90deg, transparent, rgba(168, 130, 255, 0.95), rgba(66, 216, 255, 0.75), transparent);
 }
@@ -3087,9 +3131,10 @@ a.globe-evidence-item:hover {
 
 .globe-dir-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  padding: 9px 11px 7px;
+  gap: 6px 8px;
+  padding: 8px 11px 7px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   flex-shrink: 0;
 }
@@ -3097,6 +3142,7 @@ a.globe-evidence-item:hover {
 .globe-dir-layers {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 4px;
   flex-shrink: 0;
 }
@@ -3127,6 +3173,12 @@ a.globe-evidence-item:hover {
   background: rgba(46, 242, 196, 0.2);
   border-color: rgba(46, 242, 196, 0.56);
   color: #b4ffec;
+}
+
+.globe-dir-layer-btn.is-refineries.is-active {
+  background: rgba(224, 102, 255, 0.22);
+  border-color: rgba(224, 102, 255, 0.58);
+  color: #f4cbff;
 }
 
 .globe-dir-layer-btn.is-chokepoint.is-active {
@@ -3376,6 +3428,11 @@ a.globe-evidence-item:hover {
 .globe-dir-sub-tag.is-lng {
   background: rgba(255, 98, 200, 0.2);
   color: #ffc2eb;
+}
+
+.globe-dir-sub-tag.is-ree {
+  background: rgba(224, 102, 255, 0.22);
+  color: #f3c8ff;
 }
 
 .globe-dir-row-sub {

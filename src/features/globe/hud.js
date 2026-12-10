@@ -83,6 +83,14 @@ export function intMeta(intType, severity = "normal") {
       return { label: "TANKER · AIS", cls: "is-tanker", color: "#ff7d2e" };
     case "VESSEL":
       return { label: "CARGO · AIS", cls: "is-subsea", color: "#38e4ff" };
+    case "REF_OIL":
+      return { label: "OIL REFINERY", cls: "is-tanker", color: "#ff7d2e" };
+    case "REF_GAS":
+      return { label: "GAS / LNG PLANT", cls: "is-finint", color: "#ffd66b" };
+    case "REF_REE":
+      return { label: "RARE EARTHS", cls: "is-ree", color: "#e066ff" };
+    case "REF_METALS":
+      return { label: "CRITICAL METALS", cls: "is-humint", color: "#4de8b4" };
     case "CATALYST":
       return { label: "CATALYST", cls: "is-finint", color: "#ffe17d" };
     case "GEOINT":
@@ -613,6 +621,13 @@ export function computeHoverPlacement(
   return { cardX, cardY, kneeX, kneeY, anchorX, anchorY, goLeft };
 }
 
+function formatHeadingCardinal(deg) {
+  if (!Number.isFinite(deg)) return "";
+  const dirs = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
+  const idx = Math.round((((deg % 360) + 360) % 360) / 22.5) % 16;
+  return `${Math.round(deg)} deg ${dirs[idx]}`;
+}
+
 export function renderHoverCardContent(marker) {
   const im = intMeta(marker.intType, marker.severity);
   const d = marker.data || {};
@@ -736,9 +751,10 @@ export function renderHoverCardContent(marker) {
       v: d.annualTotal ? `${(d.annualTotal / 1000).toFixed(1)}k /yr` : (d.region || "Global").slice(0, 14),
     });
   } else if (marker.type === "vessel") {
+    const hdgStr = formatHeadingCardinal(Number.isFinite(d.heading) ? d.heading : d.cog);
     cells.push({
-      k: "Speed / Hdg",
-      v: `${Number.isFinite(d.sog) ? `${d.sog} kt` : "0 kt"}${Number.isFinite(d.heading) ? ` · ${d.heading} deg` : ""}`,
+      k: "Speed / Course",
+      v: `${Number.isFinite(d.sog) ? `${d.sog} kt` : "0 kt"}${hdgStr ? ` · ${hdgStr}` : ""}`,
     });
     cells.push({
       k: "Draught",
@@ -747,6 +763,19 @@ export function renderHoverCardContent(marker) {
     cells.push({
       k: "Destination",
       v: (d.destination || d.corridor || "At Sea").slice(0, 14),
+    });
+  } else if (marker.type === "refinery") {
+    cells.push({
+      k: "Capacity",
+      v: (d.capacity || "Active").slice(0, 15),
+    });
+    cells.push({
+      k: "Operator",
+      v: (d.operator || "Industrial").slice(0, 15),
+    });
+    cells.push({
+      k: "Country",
+      v: (d.country || d.region || "Global").slice(0, 14),
     });
   } else if (marker.type === "ixp") {
     const fmtFlow = (v) =>
@@ -1020,6 +1049,23 @@ export function renderHoverCardContent(marker) {
                 : ""
             }`;
           })()
+        : ""
+    }
+
+    ${
+      marker.type === "refinery"
+        ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
+            ${d.process ? `<div class="globe-spec-line"><strong>Process</strong><span>${esc(d.process)}</span></div>` : ""}
+            ${d.inputs?.length ? `<div class="globe-spec-line"><strong>Input Feed</strong><span>${esc(d.inputs.join(" · "))}</span></div>` : ""}
+            ${
+              d.outputs?.length
+                ? `<div class="globe-cp-commodities" style="margin-top:5px">${d.outputs
+                    .slice(0, 4)
+                    .map((out) => `<span>${esc(out)}</span>`)
+                    .join("")}</div>`
+                : ""
+            }
+          </div>`
         : ""
     }
 
@@ -1400,9 +1446,10 @@ export function renderDetailModal({
     });
   } else if (selection.type === "vessel") {
     const v = entityDetail?.kind === "vessel" ? { ...d, ...entityDetail } : d;
+    const hdgStr = formatHeadingCardinal(Number.isFinite(v.heading) ? v.heading : v.cog);
     kpis.push({
       val: Number.isFinite(v.sog) ? `${v.sog} kt` : "0 kt",
-      label: Number.isFinite(v.heading) ? `Heading ${v.heading} deg` : "Live Speed",
+      label: hdgStr ? `Course ${hdgStr}` : "Live Speed",
     });
     kpis.push({
       val: Number.isFinite(v.draught) ? `${v.draught} m` : "—",
@@ -1420,6 +1467,20 @@ export function renderDetailModal({
           ? `Traced (${entityDetail.trackPointsCount || 0} pts)`
           : "Hull Length",
     });
+  } else if (selection.type === "refinery") {
+    kpis.push({ val: d.capacity || "Active", label: "Nameplate Capacity" });
+    kpis.push({
+      val:
+        d.category === "ree"
+          ? "Rare Earths"
+          : d.category === "metals"
+            ? "Crit. Metals"
+            : d.category === "gas"
+              ? "Gas / LNG"
+              : "Crude Oil",
+      label: "Refining Class",
+    });
+    kpis.push({ val: d.country || d.region || "Global", label: "Jurisdiction" });
   } else if (selection.type === "node") {
     if (d.globalSharePct)
       kpis.push({ val: `${d.globalSharePct}%`, label: "Global Share" });
@@ -1594,6 +1655,32 @@ export function renderDetailModal({
                 }
               </div>`;
             })()
+          : ""
+      }
+
+      ${
+        selection.type === "refinery"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">PRODUCTION · INPUT FEEDSTOCK & OUTPUT YIELDS</div>
+              <div class="globe-hover-spec-bar is-dossier">
+                ${d.operator ? `<div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.operator)}</span></div>` : ""}
+                ${d.subCategory ? `<div class="globe-spec-line"><strong>Classification</strong><span>${esc(d.subCategory)}</span></div>` : ""}
+                ${d.process ? `<div class="globe-spec-line"><strong>Process / NCI</strong><span>${esc(d.process)}</span></div>` : ""}
+              </div>
+              ${
+                d.inputs?.length
+                  ? `<div class="globe-hud-section-title" style="margin-top:10px">Input Feedstock</div>
+                     <div class="globe-spec-providers">${d.inputs.map((inp) => `<span>${esc(inp)}</span>`).join("")}</div>`
+                  : ""
+              }
+              ${
+                d.outputs?.length
+                  ? `<div class="globe-hud-section-title" style="margin-top:8px">Production Outputs & Yield Split</div>
+                     <div class="globe-cp-commodities">${d.outputs.map((out) => `<span>${esc(out)}</span>`).join("")}</div>`
+                  : ""
+              }
+              ${d.globalRole ? `<p class="globe-modal-copy" style="margin-top:8px">${esc(d.globalRole)}</p>` : ""}
+            </div>`
           : ""
       }
 
@@ -2227,6 +2314,28 @@ function formatTbpsShort(v) {
   return `${Math.round(v * 1000)}G`;
 }
 
+function buildRefineryQuickRail(overview) {
+  const list = (overview?.refineries || []).filter((r) => r.flagship);
+  if (!list.length) return [];
+  const topOil = list.filter((r) => r.category === "oil").slice(0, 6);
+  const topGas = list.filter((r) => r.category === "gas").slice(0, 4);
+  const topRee = list.filter((r) => r.category === "ree").slice(0, 4);
+  const topMet = list.filter((r) => r.category === "metals").slice(0, 4);
+  return [...topOil, ...topRee, ...topGas, ...topMet].map((r) => ({
+    attr: `data-focus-marker="${esc(r.id)}"`,
+    label: r.shortName || r.name.slice(0, 15),
+    metric:
+      r.category === "ree"
+        ? "REE"
+        : r.category === "metals"
+          ? "Metal"
+          : r.category === "gas"
+            ? "Gas/LNG"
+            : "Oil",
+    alert: r.category === "ree",
+  }));
+}
+
 function buildVesselQuickRail(overview) {
   const list = [...(overview?.vessels || [])];
   if (!list.length) return [];
@@ -2401,6 +2510,26 @@ function renderQuickJumpRail(items) {
 
 export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) {
   const strips = [];
+
+  if (layers.refineries) {
+    const refs = overview?.refineries || [];
+    const rm = overview?.refineriesMeta || {};
+    strips.push(`<div class="globe-dock-strip is-refineries" data-dock-layer="refineries">
+      <div class="globe-dock-strip-head">
+        <span class="globe-dock-badge is-refineries">REFINERIES</span>
+        <strong class="globe-dock-stat">${refs.length.toLocaleString("en-US")}</strong>
+        <span class="globe-dock-meta">${rm.countriesCount || 55}+ countries · ${rm.flagshipCount || 105} flagship I/O profiles</span>
+        <button type="button" class="globe-dock-explore-btn is-refineries" data-open-directory="refineries">Explore all ${refs.length.toLocaleString("en-US")} ${icon("arrowRight")}</button>
+      </div>
+      <div class="globe-pipe-legend">
+        <span class="is-oil"><i></i>${rm.oilCount || 0} Crude Oil</span>
+        <span class="is-gas"><i></i>${rm.gasCount || 0} Gas & LNG</span>
+        <span class="is-ree"><i></i>${rm.reeCount || 0} Rare Earths</span>
+        <span class="is-power"><i></i>${rm.metalsCount || 0} Crit. Metals</span>
+      </div>
+      ${renderQuickJumpRail(buildRefineryQuickRail(overview))}
+    </div>`);
+  }
 
   if (layers.vessels) {
     const vessels = overview?.vessels || [];
@@ -2609,6 +2738,7 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
 const DIR_ROW_CAP = 120;
 
 function dirDefaultSubTab(layer) {
+  if (layer === "refineries") return "all";
   if (layer === "vessels") return "all";
   if (layer === "chokepoints") return "all";
   if (layer === "cloud") return "ixps";
@@ -2636,6 +2766,22 @@ function isRussiaOrArctic(item) {
 }
 
 function getDirectorySubTabs(layer, overview) {
+  if (layer === "refineries") {
+    const refs = overview?.refineries || [];
+    const oil = refs.filter((r) => r.category === "oil").length;
+    const gas = refs.filter((r) => r.category === "gas").length;
+    const ree = refs.filter((r) => r.category === "ree").length;
+    const metals = refs.filter((r) => r.category === "metals").length;
+    const cnRu = refs.filter((r) => isChinaOrBri(r) || isRussiaOrArctic(r)).length;
+    return [
+      ["all", `All (${refs.length})`],
+      ["oil", `Oil (${oil})`],
+      ["gas", `Gas & LNG (${gas})`],
+      ["ree", `Rare Earths (${ree})`],
+      ["metals", `Metals (${metals})`],
+      ["cn-ru", `China & Russia (${cnRu})`],
+    ];
+  }
   if (layer === "vessels") {
     const v = overview?.vessels || [];
     const tankers = v.filter((x) => x.vesselClass === "tanker").length;
@@ -2725,7 +2871,63 @@ function buildDirectoryRows({
   const activeSort = sortBy || dirDefaultSort(layer);
   const rows = [];
 
-  if (layer === "vessels") {
+  if (layer === "refineries") {
+    let items = [...(overview?.refineries || [])];
+    if (activeTab === "oil") items = items.filter((r) => r.category === "oil");
+    else if (activeTab === "gas") items = items.filter((r) => r.category === "gas");
+    else if (activeTab === "ree") items = items.filter((r) => r.category === "ree");
+    else if (activeTab === "metals") items = items.filter((r) => r.category === "metals");
+    else if (activeTab === "cn-ru")
+      items = items.filter((r) => isChinaOrBri(r) || isRussiaOrArctic(r));
+    if (ql) {
+      items = items.filter((r) =>
+        `${r.name} ${r.operator} ${r.country} ${r.region} ${r.category} ${r.subCategory} ${r.capacity} ${(r.inputs || []).join(" ")} ${(r.outputs || []).join(" ")}`
+          .toLowerCase()
+          .includes(ql),
+      );
+    }
+    items.sort(
+      (a, b) =>
+        Number(Boolean(b.flagship)) - Number(Boolean(a.flagship)) ||
+        (b.capacityNumeric || 0) - (a.capacityNumeric || 0),
+    );
+    for (const r of items) {
+      const catCls =
+        r.category === "ree"
+          ? "is-ree"
+          : r.category === "metals"
+            ? "is-power"
+            : r.category === "gas"
+              ? "is-gas"
+              : "is-oil";
+      const catLbl =
+        r.category === "ree"
+          ? "REE"
+          : r.category === "metals"
+            ? "METALS"
+            : r.category === "gas"
+              ? "GAS/LNG"
+              : "OIL";
+      const outSummary = (r.outputs || []).slice(0, 2).join(" · ");
+      rows.push({
+        html: `<button type="button" class="globe-dir-row ${selectedId === r.id ? "is-selected" : ""}" data-focus-marker="${esc(r.id)}">
+          <div class="globe-dir-row-main">
+            <div class="globe-dir-row-title">
+              <strong>${esc(r.name)}</strong>
+              <span class="globe-dir-sub-tag ${catCls}">${catLbl}</span>
+              <span class="globe-dir-sub-tag">${esc(r.country || "Global")}</span>
+            </div>
+            <div class="globe-dir-row-sub">${esc(r.operator || "Refinery")}${outSummary ? ` · Out: ${esc(outSummary)}` : ""}</div>
+          </div>
+          <div class="globe-dir-row-metrics">
+            <div class="globe-dir-metric-top">
+              <strong>${esc(r.capacity || "Active")}</strong>
+            </div>
+          </div>
+        </button>`,
+      });
+    }
+  } else if (layer === "vessels") {
     const rawQ = String(query || "").trim();
     if (/^\d{7,9}$/.test(rawQ)) {
       rows.push({
@@ -2795,6 +2997,7 @@ function buildDirectoryRows({
           <div class="globe-dir-row-metrics">
             <div class="globe-dir-metric-top">
               <strong>${v.sog ? `${v.sog} kt` : "Moored"}</strong>
+              ${Number.isFinite(v.heading ?? v.cog) && v.sog >= 0.5 ? `<span>${esc(formatHeadingCardinal(v.heading ?? v.cog).replace(" deg ", " "))}</span>` : ""}
               ${Number.isFinite(v.draught) ? `<span>${v.draught}m</span>` : ""}
             </div>
             ${dPct > 0 ? `<div class="globe-dir-mini-bar"><i class="${v.vesselClass === "lng" ? "is-lng" : v.vesselClass === "tanker" ? "is-tanker" : "is-container"}" style="width:${dPct}%"></i></div>` : ""}
@@ -3276,6 +3479,7 @@ export function renderInfrastructureDirectory({
   const subTabs = getDirectorySubTabs(layer, overview);
 
   const layerSwitchers = [
+    ["refineries", "Refineries", (overview.refineries || []).length, "is-refineries"],
     ["vessels", "Vessels", (overview.vessels || []).length, "is-vessels"],
     ["chokepoints", "Straits", (overview.maritimeChokepoints || []).length, "is-chokepoint"],
     [
@@ -3309,17 +3513,20 @@ export function renderInfrastructureDirectory({
   const ixpTotalCount = (overview.topIxps || []).length;
   const straitTotalCount = (overview.maritimeChokepoints || []).length;
   const vesselTotalCount = (overview.vessels || []).length;
+  const refineryTotalCount = (overview.refineries || []).length;
 
   const placeholder =
-    layer === "vessels"
-      ? `Search ${vesselTotalCount.toLocaleString("en-US")} ships or enter any 9-digit MMSI...`
-      : layer === "chokepoints"
-        ? `Filter ${straitTotalCount} straits, regions, or commodities...`
-        : layer === "cloud"
-          ? `Filter cloud hubs, ${ixpTotalCount} live IXPs, or DCs...`
-          : layer === "energy"
-            ? "Filter pipelines, HVDC, LNG, or storage..."
-            : `Filter ${subseaCableCount} cables or ${subseaLpCount.toLocaleString("en-US")} landings...`;
+    layer === "refineries"
+      ? `Filter ${refineryTotalCount} oil, gas, rare earth & metal refineries...`
+      : layer === "vessels"
+        ? `Search ${vesselTotalCount.toLocaleString("en-US")} ships or enter any 9-digit MMSI...`
+        : layer === "chokepoints"
+          ? `Filter ${straitTotalCount} straits, regions, or commodities...`
+          : layer === "cloud"
+            ? `Filter cloud hubs, ${ixpTotalCount} live IXPs, or DCs...`
+            : layer === "energy"
+              ? "Filter pipelines, HVDC, LNG, or storage..."
+              : `Filter ${subseaCableCount} cables or ${subseaLpCount.toLocaleString("en-US")} landings...`;
 
   const sorts =
     layer === "chokepoints"

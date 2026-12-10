@@ -49,6 +49,14 @@ export function colorForIntType(intType, severity = "normal") {
       return 0xff7d2e;
     case "LNG":
       return 0xff62c8;
+    case "REF_OIL":
+      return 0xff7d2e;
+    case "REF_GAS":
+      return 0xffd66b;
+    case "REF_REE":
+      return 0xe066ff;
+    case "REF_METALS":
+      return 0x4de8b4;
     case "CATALYST":
       return 0xffe17d;
     case "GEOINT":
@@ -74,12 +82,14 @@ function buildEarthTextures(countriesGeo) {
   canvas.height = height;
   const ctx = canvas.getContext("2d");
 
+  const maskW = 2048;
+  const maskH = 1024;
   const maskCanvas = document.createElement("canvas");
-  maskCanvas.width = 1024;
-  maskCanvas.height = 512;
+  maskCanvas.width = maskW;
+  maskCanvas.height = maskH;
   const mctx = maskCanvas.getContext("2d");
   mctx.fillStyle = "#ffffff";
-  mctx.fillRect(0, 0, 1024, 512);
+  mctx.fillRect(0, 0, maskW, maskH);
 
   // Satin deep-space obsidian ocean
   const oceanGrad = ctx.createLinearGradient(0, 0, 0, height);
@@ -137,13 +147,13 @@ function buildEarthTextures(countriesGeo) {
       if (geom.type === "Polygon") {
         for (const ring of geom.coordinates) {
           drawRing(ctx, ring, width, height);
-          drawRing(mctx, ring, 1024, 512);
+          drawRing(mctx, ring, maskW, maskH);
         }
       } else if (geom.type === "MultiPolygon") {
         for (const poly of geom.coordinates) {
           for (const ring of poly) {
             drawRing(ctx, ring, width, height);
-            drawRing(mctx, ring, 1024, 512);
+            drawRing(mctx, ring, maskW, maskH);
           }
         }
       }
@@ -164,7 +174,59 @@ function buildEarthTextures(countriesGeo) {
   const oceanMask = new THREE.CanvasTexture(maskCanvas);
   oceanMask.needsUpdate = true;
 
-  return { colorMap, oceanMask };
+  // High-resolution ocean-mask sampler so vessels NEVER render on land (snaps coastal port ships seaward, drops inland river barges)
+  const maskData = mctx.getImageData(0, 0, maskW, maskH).data;
+  const isPureOceanPx = (px, py) => {
+    if (py < 0 || py >= maskH) return false;
+    const wx = ((px % maskW) + maskW) % maskW;
+    return maskData[(py * maskW + wx) * 4] >= 190;
+  };
+  const resolveOceanPosition = (lat, lon) => {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    if (Math.abs(lat) < 0.05 && Math.abs(lon) < 0.05) return null; // Drop AIS null-island 0,0
+    const gx = Math.round(((lon + 180) / 360) * (maskW - 1));
+    const gy = Math.round(((90 - lat) / 180) * (maskH - 1));
+    if (isPureOceanPx(gx, gy)) {
+      return { lat, lon, snapped: false };
+    }
+    // Search up to 3 pixels (~0.45 deg) seaward for vessels moored at coastal berths or narrow straits
+    for (let rad = 1; rad <= 3; rad++) {
+      let best = null;
+      let bestScore = -1;
+      for (let dy = -rad; dy <= rad; dy++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
+          const nx = gx + dx;
+          const ny = gy + dy;
+          if (!isPureOceanPx(nx, ny)) continue;
+          // Prefer pixels surrounded by open water so chevrons sit cleanly offshore
+          let waterNeighbors = 0;
+          for (let oy = -1; oy <= 1; oy++) {
+            for (let ox = -1; ox <= 1; ox++) {
+              if (isPureOceanPx(nx + ox, ny + oy)) waterNeighbors++;
+            }
+          }
+          const score = waterNeighbors * 10 - (dx * dx + dy * dy);
+          if (score > bestScore) {
+            bestScore = score;
+            best = [nx, ny];
+          }
+        }
+      }
+      if (best) {
+        const [bx, by] = best;
+        const wx = ((bx % maskW) + maskW) % maskW;
+        return {
+          lat: Number((90 - (by / (maskH - 1)) * 180).toFixed(4)),
+          lon: Number(((wx / (maskW - 1)) * 360 - 180).toFixed(4)),
+          snapped: true,
+        };
+      }
+    }
+    return null; // Deep inland river/canal vessel — exclude from ocean shipping layer
+  };
+
+  return { colorMap, oceanMask, resolveOceanPosition };
 }
 
 function buildVectorBorders(topology) {
@@ -1140,7 +1202,7 @@ export function createGlobeEngine(
   const stars = buildStarfield();
   scene.add(stars);
 
-  const { colorMap, oceanMask } = buildEarthTextures(countriesGeo);
+  const { colorMap, oceanMask, resolveOceanPosition } = buildEarthTextures(countriesGeo);
   const earthGeometry = new THREE.SphereGeometry(GLOBE_RADIUS, 128, 84);
   const earthMaterial = createEarthMaterial(colorMap, oceanMask);
   scene.add(new THREE.Mesh(earthGeometry, earthMaterial));
@@ -1160,6 +1222,7 @@ export function createGlobeEngine(
   const corridorsGroup = new THREE.Group();
   const subseaGroup = new THREE.Group();
   const pipelinesGroup = new THREE.Group();
+  const refineriesGroup = new THREE.Group();
   const vesselsGroup = new THREE.Group();
   const vesselTrackGroup = new THREE.Group();
   const stormsGroup = new THREE.Group();
@@ -1169,6 +1232,7 @@ export function createGlobeEngine(
   scene.add(corridorsGroup);
   scene.add(subseaGroup);
   scene.add(pipelinesGroup);
+  scene.add(refineriesGroup);
   scene.add(vesselsGroup);
   scene.add(vesselTrackGroup);
   scene.add(stormsGroup);
@@ -1254,6 +1318,152 @@ export function createGlobeEngine(
         child.material.dispose();
       }
     }
+  }
+
+  function createVesselVectorLines(vessels = [], { opacity = 0.72 } = {}) {
+    const moving = vessels.filter((v) => Number(v.sog) >= 1.5);
+    if (!moving.length) return null;
+    const R = GLOBE_RADIUS + 0.0066;
+    const positions = [];
+    const colors = [];
+    const tmpCol = new THREE.Color();
+    const fadeCol = new THREE.Color();
+
+    for (const v of moving) {
+      const pos = latLonToVec3(v.lat, v.lon, R);
+      const north = latLonToVec3(Math.min(89.5, v.lat + 0.25), v.lon, R).sub(pos).normalize();
+      const east = latLonToVec3(v.lat, v.lon + 0.25, R).sub(pos).normalize();
+      const hdgRad = ((Number.isFinite(v.heading) ? v.heading : v.cog || 0) * Math.PI) / 180;
+      const dirVec = north
+        .multiplyScalar(Math.cos(hdgRad))
+        .addScaledVector(east, Math.sin(hdgRad))
+        .normalize();
+
+      const hex =
+        v.vesselClass === "lng"
+          ? 0xff62c8
+          : v.vesselClass === "tanker"
+            ? 0xff7d2e
+            : v.vesselClass === "container"
+              ? 0x38e4ff
+              : 0xffd66b;
+      tmpCol.setHex(hex);
+      fadeCol.copy(tmpCol).multiplyScalar(0.18);
+
+      // Speed-proportional forward course vector (longer = faster ship!)
+      const spd = Math.min(24, Math.max(1.5, Number(v.sog) || 0));
+      const fwdLen = 0.0045 + spd * 0.00105;
+      const bowTip = pos.clone().addScaledVector(dirVec, fwdLen).normalize().multiplyScalar(R);
+      positions.push(pos.x, pos.y, pos.z, bowTip.x, bowTip.y, bowTip.z);
+      colors.push(tmpCol.r, tmpCol.g, tmpCol.b, fadeCol.r, fadeCol.g, fadeCol.b);
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    const material = new THREE.LineBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    return new THREE.LineSegments(geometry, material);
+  }
+
+  function createRefineryPointCloud(refineries = [], { opacity = 0.94, dpr = 1 } = {}) {
+    if (!refineries.length) return null;
+    const count = refineries.length;
+    const R = GLOBE_RADIUS + 0.0062;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
+    const phases = new Float32Array(count);
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      const r = refineries[i];
+      const pos = latLonToVec3(r.lat, r.lon, R);
+      positions[i * 3] = pos.x;
+      positions[i * 3 + 1] = pos.y;
+      positions[i * 3 + 2] = pos.z;
+
+      const hex =
+        r.category === "ree"
+          ? 0xe066ff
+          : r.category === "metals"
+            ? 0x4de8b4
+            : r.category === "gas"
+              ? 0xffd66b
+              : 0xff7d2e;
+      tmpCol.setHex(hex);
+      colors[i * 3] = tmpCol.r;
+      colors[i * 3 + 1] = tmpCol.g;
+      colors[i * 3 + 2] = tmpCol.b;
+
+      sizes[i] = r.flagship ? (r.category === "ree" ? 10.2 : 9.4) : 6.4;
+      phases[i] = (i * 1.13) % (Math.PI * 2);
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+    geometry.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: opacity },
+        uPixelRatio: { value: dpr },
+      },
+      vertexShader: `
+        attribute vec3 aColor;
+        attribute float aSize;
+        attribute float aPhase;
+        uniform float uTime;
+        uniform float uPixelRatio;
+        varying vec3 vColor;
+        varying float vFacing;
+        varying float vPulse;
+
+        void main() {
+          vec3 worldNormal = normalize((modelMatrix * vec4(position, 0.0)).xyz);
+          vec3 worldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+          vec3 viewDir = normalize(cameraPosition - worldPos);
+          vFacing = dot(worldNormal, viewDir);
+          vColor = aColor;
+          vPulse = 0.82 + 0.18 * sin(uTime * 2.2 + aPhase);
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = aSize * uPixelRatio * clamp(3.0 / max(1.1, -mv.z), 0.72, 2.2);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vFacing;
+        varying float vPulse;
+
+        void main() {
+          if (vFacing < 0.06) discard;
+          vec2 p = gl_PointCoord - vec2(0.5);
+          // Crisp faceted industrial diamond/hexagon SDF
+          float hex = max(abs(p.x) * 0.866 + abs(p.y) * 0.5, abs(p.y));
+          float core = smoothstep(0.28, 0.16, hex);
+          float ring = smoothstep(0.39, 0.33, hex) * smoothstep(0.24, 0.30, hex);
+          float halo = exp(-dot(p, p) * 20.0) * 0.28;
+          float alpha = clamp((core * 0.95 + ring * 0.65 + halo) * vPulse * uOpacity * smoothstep(0.06, 0.22, vFacing), 0.0, 0.96);
+          if (alpha < 0.04) discard;
+          vec3 col = mix(vColor, vec3(1.0), core * 0.42);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+    return new THREE.Points(geometry, material);
   }
 
   function createVesselFleetCloud(vessels = [], { opacity = 0.94, dpr = 1 } = {}) {
@@ -1457,6 +1667,7 @@ export function createGlobeEngine(
     dcFacilities = [],
     ixpPoints = [],
     energyFacilities = [],
+    refineries = [],
     vessels = [],
     pipelines = [],
     stormTracks = [],
@@ -1470,6 +1681,7 @@ export function createGlobeEngine(
     clearGroup(corridorsGroup);
     clearGroup(subseaGroup);
     clearGroup(pipelinesGroup);
+    clearGroup(refineriesGroup);
     clearGroup(vesselsGroup);
     clearGroup(stormsGroup);
     clearGroup(stockArcsGroup);
@@ -1648,9 +1860,20 @@ export function createGlobeEngine(
       }
     }
 
-    // 1b-vi. Real-Time Global Live AIS Commercial Vessels (Tankers, LNG, Containers, Bulk — 100% directional, animated & interactive!)
+    // 1b-vi. Real-Time Global Live AIS Commercial Vessels — ocean-mask verified (ZERO vessels on land!) + 3D speed/heading vectors!
     if (vessels.length) {
-      const fleetCloud = createVesselFleetCloud(vessels, {
+      const oceanVessels = [];
+      for (const v of vessels) {
+        if (!v || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) continue;
+        const resolved = resolveOceanPosition(v.lat, v.lon);
+        if (!resolved) continue; // Filter out deep inland river/canal barges or corrupt AIS fixes
+        oceanVessels.push(
+          resolved.snapped
+            ? { ...v, lat: resolved.lat, lon: resolved.lon }
+            : v,
+        );
+      }
+      const fleetCloud = createVesselFleetCloud(oceanVessels, {
         opacity: dimCorridors ? 0.55 : 0.95,
         dpr,
       });
@@ -1658,8 +1881,13 @@ export function createGlobeEngine(
         vesselsGroup.add(fleetCloud);
         animatedLines.push(fleetCloud.material);
       }
-      for (const v of vessels) {
-        if (!v || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) continue;
+      const vecLines = createVesselVectorLines(oceanVessels, {
+        opacity: dimCorridors ? 0.35 : 0.72,
+      });
+      if (vecLines) {
+        vesselsGroup.add(vecLines);
+      }
+      for (const v of oceanVessels) {
         const pos = latLonToVec3(v.lat, v.lon, GLOBE_RADIUS + 0.0068);
         const classLabel =
           v.vesselClass === "lng"
@@ -1699,6 +1927,49 @@ export function createGlobeEngine(
                 ? 0xff7d2e
                 : 0x38e4ff,
           );
+        }
+      }
+    }
+
+    // 1b-vii. Exhaustive Global Refineries & Processing Complexes (Oil, Gas/LNG, Rare Earths, Critical Metals — 100% hoverable & clickable!)
+    if (refineries.length) {
+      const refCloud = createRefineryPointCloud(refineries, {
+        opacity: dimCorridors ? 0.48 : 0.94,
+        dpr,
+      });
+      if (refCloud) {
+        refineriesGroup.add(refCloud);
+        animatedLines.push(refCloud.material);
+      }
+      for (const r of refineries) {
+        if (!r || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)) continue;
+        const pos = latLonToVec3(r.lat, r.lon, GLOBE_RADIUS + 0.0062);
+        const intType =
+          r.category === "ree"
+            ? "REF_REE"
+            : r.category === "metals"
+              ? "REF_METALS"
+              : r.category === "gas"
+                ? "REF_GAS"
+                : "REF_OIL";
+        interactivePoints.push({
+          id: r.id,
+          type: "refinery",
+          intType,
+          severity: r.flagship && r.category === "ree" ? "elevated" : "normal",
+          name: r.name,
+          shortName: r.shortName || r.name,
+          subtitle: `${r.operator || "Industrial Refinery"} · ${r.country || r.region || "Global"}${r.capacity ? ` · ${r.capacity}` : ""}`,
+          lat: r.lat,
+          lon: r.lon,
+          data: r,
+          pos,
+          norm: pos.clone().normalize(),
+          priority: r.flagship ? 0 : 2,
+        });
+        if (r.id === selectedId) {
+          hoveredPosMap.set(r.id, pos);
+          hoveredColorMap.set(r.id, colorForIntType(intType));
         }
       }
     }
@@ -2289,6 +2560,7 @@ export function createGlobeEngine(
       clearGroup(corridorsGroup);
       clearGroup(subseaGroup);
       clearGroup(pipelinesGroup);
+      clearGroup(refineriesGroup);
       clearGroup(vesselsGroup);
       clearGroup(vesselTrackGroup);
       clearGroup(stormsGroup);

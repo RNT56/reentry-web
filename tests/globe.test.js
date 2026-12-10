@@ -252,6 +252,11 @@ test("globe API serves public global intel without account and isolates portfoli
     assert.ok(guestOverview.cloudRegions.some((r) => r.id === "ai-china-guian"));
     assert.ok(guestOverview.cloudRegions.some((r) => r.id === "cloud-russia-moscow"));
     assert.ok(Array.isArray(guestOverview.vessels));
+    assert.ok(guestOverview.refineries.length >= 100);
+    assert.ok(guestOverview.refineriesMeta.oilCount >= 45);
+    assert.ok(guestOverview.refineriesMeta.gasCount >= 20);
+    assert.ok(guestOverview.refineriesMeta.reeCount >= 14);
+    assert.ok(guestOverview.refineriesMeta.metalsCount >= 16);
     assert.equal(guestOverview.macro.brent.value, 78.4);
 
     const guestVesselRes = await app.inject({

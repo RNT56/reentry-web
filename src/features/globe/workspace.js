@@ -91,6 +91,7 @@ export function mountGlobe(
     energy: false,
     chokepoints: false,
     vessels: false,
+    refineries: false,
     fabs: false,
     cloud: false,
     catalysts: false,
@@ -186,6 +187,7 @@ export function mountGlobe(
         <button type="button" class="globe-dock-layer-btn is-cloud" data-toggle-layer="cloud" title="Toggle 42 cloud/AI hubs, 1,130 PeeringDB DCs & 634 live PCH IXPs"><i></i>Cloud & AI</button>
         <button type="button" class="globe-dock-layer-btn is-chokepoint" data-toggle-layer="chokepoints" title="Toggle all 28 IMF PortWatch maritime chokepoints & live daily AIS transits"><i></i>Straits</button>
         <button type="button" class="globe-dock-layer-btn is-vessels" data-toggle-layer="vessels" title="Toggle real-time global AIS tankers, LNG carriers & cargo vessels with live wake tracing"><i></i>Vessels</button>
+        <button type="button" class="globe-dock-layer-btn is-refineries" data-toggle-layer="refineries" title="Toggle 300+ global Oil, Gas/LNG, Rare Earths & Critical Metals refineries with Input/Output data"><i></i>Refineries</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
         <button type="button" data-toggle-layers-menu>More</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
@@ -957,7 +959,8 @@ export function mountGlobe(
       Number(layers.energy) +
       Number(layers.cloud) +
       Number(layers.chokepoints) +
-      Number(layers.vessels)
+      Number(layers.vessels) +
+      Number(layers.refineries)
     );
   }
 
@@ -1159,6 +1162,7 @@ export function mountGlobe(
       ixpPoints:
         layers.cloud && !stockFocused ? (overview?.topIxps || []).slice(16) : [],
       energyFacilities,
+      refineries: layers.refineries && !stockFocused ? overview?.refineries || [] : [],
       vessels: layers.vessels && !stockFocused ? overview?.vessels || [] : [],
       pipelines: showPipes ? overview?.pipelines || [] : [],
       stormTracks: activeStorms,
@@ -1583,6 +1587,30 @@ export function mountGlobe(
       }
       return;
     }
+    const refMatch = (overview?.refineries || []).find((r) => r.id === id);
+    if (refMatch) {
+      layers.refineries = true;
+      timelineOpen = false;
+      syncScene();
+      openMarker({
+        id: refMatch.id,
+        type: "refinery",
+        intType:
+          refMatch.category === "ree"
+            ? "REF_REE"
+            : refMatch.category === "metals"
+              ? "REF_METALS"
+              : refMatch.category === "gas"
+                ? "REF_GAS"
+                : "REF_OIL",
+        severity: refMatch.flagship && refMatch.category === "ree" ? "elevated" : "normal",
+        name: refMatch.name,
+        lat: refMatch.lat,
+        lon: refMatch.lon,
+        data: refMatch,
+      });
+      return;
+    }
     const dcMatch = (overview?.dcFacilities || []).find((d) => d.id === id);
     if (dcMatch) {
       layers.cloud = true;
@@ -1927,6 +1955,21 @@ export function mountGlobe(
         intType: "SUBSEA",
         status: "open",
         hay: `${t.name} ${t.shortName} ${t.region} ${t.subType} subsea cable landing ${(t.symbols || []).join(" ")}`.toLowerCase(),
+      })),
+      ...(overview?.refineries || []).map((r) => ({
+        id: r.id,
+        title: r.name,
+        subtitle: `${r.capacity || "Refinery"} · ${r.operator} (${r.country})`,
+        intType:
+          r.category === "ree"
+            ? "REF_REE"
+            : r.category === "metals"
+              ? "REF_METALS"
+              : r.category === "gas"
+                ? "REF_GAS"
+                : "REF_OIL",
+        status: "open",
+        hay: `${r.name} ${r.shortName} ${r.operator} ${r.country} ${r.region} ${r.category} ${r.subCategory} ${(r.inputs || []).join(" ")} ${(r.outputs || []).join(" ")} refinery rare earth`.toLowerCase(),
       })),
       ...(overview?.energyTerminals || []).map((t) => ({
         id: t.id,
@@ -2358,7 +2401,8 @@ export function mountGlobe(
             key === "energy" ||
             key === "cloud" ||
             key === "chokepoints" ||
-            key === "vessels")
+            key === "vessels" ||
+            key === "refineries")
         ) {
           timelineOpen = false;
           updateTimeButtons();

@@ -11,6 +11,7 @@ import {
   FAB_MINERAL_HUBS,
   FLAGSHIP_CABLE_SPECS,
   FLAGSHIP_COLOCATION_DCS,
+  GLOBAL_REFINERIES,
   GLOBE_CORRIDORS,
   GLOBE_NODES,
   HOTSPOT_MARKET_PROXIES,
@@ -801,6 +802,24 @@ export function createGlobeService({
       totalFlagshipTbps,
     };
 
+    // Merge 105 Authoritative Flagship Refineries (Oil, Gas/LNG, Rare Earths, Critical Metals)
+    // with live Wikidata operating crude refineries (deduplicated within 22 km so flagship specs win!)
+    const extraWdRefineries = (intel.wikidataRefineries || []).filter((wd) =>
+      !GLOBAL_REFINERIES.some(
+        (fl) => haversineKm({ lat: fl.lat, lon: fl.lon }, { lat: wd.lat, lon: wd.lon }) < 22,
+      ),
+    );
+    const refineries = [...GLOBAL_REFINERIES, ...extraWdRefineries];
+    const refineriesMeta = {
+      totalCount: refineries.length,
+      flagshipCount: GLOBAL_REFINERIES.length,
+      oilCount: refineries.filter((r) => r.category === "oil").length,
+      gasCount: refineries.filter((r) => r.category === "gas").length,
+      reeCount: refineries.filter((r) => r.category === "ree").length,
+      metalsCount: refineries.filter((r) => r.category === "metals").length,
+      countriesCount: new Set(refineries.map((r) => r.country).filter(Boolean)).size,
+    };
+
     const macroCatalysts = buildUpcomingMacroCatalysts(Date.now());
     const visit = userId
       ? eventStore.touchUserVisit(userId)
@@ -868,6 +887,8 @@ export function createGlobeService({
         ...(PIPELINE_TECH_SPECS[p.id] || {}),
       })),
       fabMinerals: FAB_MINERAL_HUBS,
+      refineries,
+      refineriesMeta,
       cloudRegions,
       topIxps: intel.peering?.topIxps || [],
       dcFacilities: liveDcs,
@@ -1115,6 +1136,22 @@ export function createGlobeService({
         intType: "ENERGY",
         status: "open",
         hay: `${p.name} ${p.code} ${p.commodity} ${PIPELINE_TECH_SPECS[p.id]?.operator || ""} ${PIPELINE_TECH_SPECS[p.id]?.route || ""}`.toLowerCase(),
+      })),
+      ...GLOBAL_REFINERIES.map((r) => ({
+        type: "node",
+        id: r.id,
+        title: r.name,
+        subtitle: `${r.capacity} · ${r.operator} (${r.country})`,
+        intType:
+          r.category === "ree"
+            ? "REF_REE"
+            : r.category === "metals"
+              ? "REF_METALS"
+              : r.category === "gas"
+                ? "REF_GAS"
+                : "REF_OIL",
+        status: "open",
+        hay: `${r.name} ${r.shortName} ${r.operator} ${r.country} ${r.region} ${r.category} ${r.subCategory} ${(r.inputs || []).join(" ")} ${(r.outputs || []).join(" ")} refinery rare earth`.toLowerCase(),
       })),
       ...CLOUD_AI_REGIONS.map((t) => ({
         type: "node",

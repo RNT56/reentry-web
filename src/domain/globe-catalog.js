@@ -2071,6 +2071,7 @@ export {
   STRATEGIC_PIPELINES,
   SUBSEA_LANDING_HUBS,
 } from "./globe-infra-catalog.js";
+export { GLOBAL_REFINERIES } from "./globe-refineries-catalog.js";
 
 export const FAB_MINERAL_HUBS = Object.freeze([
   {
