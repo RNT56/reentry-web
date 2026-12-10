@@ -75,6 +75,8 @@ export function intMeta(intType, severity = "normal") {
       return { label: "FAB / MINERAL", cls: "is-socmint", color: "#c696ff" };
     case "ENERGY":
       return { label: "ENERGY / LNG", cls: "is-finint", color: "#ffbe55" };
+    case "CHOKEPOINT":
+      return { label: "CHOKEPOINT", cls: "is-chokepoint", color: "#ffa940" };
     case "CATALYST":
       return { label: "CATALYST", cls: "is-finint", color: "#ffe17d" };
     case "GEOINT":
@@ -511,6 +513,67 @@ export function renderLeftHUD({
   </div>`;
 }
 
+function formatMetricTons(tons) {
+  if (!Number.isFinite(tons) || tons <= 0) return "—";
+  if (tons >= 1_000_000) return `${(tons / 1_000_000).toFixed(2)}M t/d`;
+  if (tons >= 1_000) return `${Math.round(tons / 1_000)}k t/d`;
+  return `${Math.round(tons)} t/d`;
+}
+
+function renderChokepointTransitBlock(cp, { compact = false } = {}) {
+  if (!cp) return "";
+  const mix = cp.vesselMixPct || null;
+  const delta = cp.deltaVsBaselinePct;
+  const deltaBadge = Number.isFinite(delta)
+    ? `<em class="globe-cp-delta ${delta <= -10 ? "is-drop" : delta >= 10 ? "is-surge" : ""}">${delta >= 0 ? "+" : ""}${delta}% vs baseline</em>`
+    : "";
+  const comms = Array.isArray(cp.commodities) ? cp.commodities : [];
+  const spark = Array.isArray(cp.sparkline) && cp.sparkline.length >= 4
+    ? renderSparklineSVG(cp.sparkline, { accent: "#ffa940", height: compact ? 24 : 32, width: 316, animate: true })
+    : "";
+
+  return `<div class="globe-cp-block ${compact ? "is-compact" : "is-dossier"}">
+    ${
+      comms.length
+        ? `<div class="globe-cp-commodities">
+            ${comms.slice(0, compact ? 4 : 6).map((c) => `<span>${esc(c)}</span>`).join("")}
+          </div>`
+        : ""
+    }
+    ${
+      mix && Number.isFinite(cp.avg7dTotal)
+        ? `<div class="globe-cp-mix">
+            <div class="globe-cp-mix-head">
+              <span>IMF PORTWATCH AIS · <strong>${cp.avg7dTotal} ships/d</strong>${cp.avg7dTons ? ` · ${formatMetricTons(cp.avg7dTons)}` : ""}</span>
+              ${deltaBadge}
+            </div>
+            <div class="globe-cp-mix-bar" title="Live 7-day vessel class mix (Tankers / Containers / Dry Bulk / Other)">
+              <i class="is-tanker" style="width:${mix.tanker}%"></i>
+              <i class="is-container" style="width:${mix.container}%"></i>
+              <i class="is-bulk" style="width:${mix.dryBulk}%"></i>
+              <i class="is-other" style="width:${mix.other}%"></i>
+            </div>
+            <div class="globe-cp-mix-legend">
+              <span class="is-tanker"><i></i>${cp.avg7dTanker ?? 0} Tankers (${mix.tanker}%)</span>
+              <span class="is-container"><i></i>${cp.avg7dContainer ?? 0} Cont. (${mix.container}%)</span>
+              <span class="is-bulk"><i></i>${cp.avg7dDryBulk ?? 0} Bulk (${mix.dryBulk}%)</span>
+            </div>
+          </div>`
+        : ""
+    }
+    ${spark ? `<div class="globe-cp-spark"><div class="globe-cp-spark-cap"><span>14-Day AIS Daily Transits</span><em>${esc(cp.latestDate || "Live")}</em></div>${spark}</div>` : ""}
+    ${
+      !compact
+        ? `<div class="globe-hover-spec-bar is-dossier" style="margin-top:6px">
+            ${cp.tradeShare ? `<div class="globe-spec-line"><strong>Global Trade Role</strong><span>${esc(cp.tradeShare)}</span></div>` : ""}
+            ${cp.industries?.length ? `<div class="globe-spec-line"><strong>IMF Top Cargo</strong><span>${esc(cp.industries.join(", "))}</span></div>` : ""}
+            ${cp.bypassRoute ? `<div class="globe-spec-line"><strong>Strategic Bypass</strong><span>${esc(cp.bypassRoute)}</span></div>` : ""}
+          </div>`
+        : ""
+    }
+  </div>`;
+}
+
 // ── Optical-Aperture Interactive Hover Card ──────────────────────────────────
 
 export function computeHoverPlacement(
@@ -653,6 +716,19 @@ export function renderHoverCardContent(marker) {
     cells.push({ k: "Form", v: "SEC 8-K" });
     cells.push({ k: "Issuer", v: d.symbol || "US Filing" });
     cells.push({ k: "Filed", v: recency || "Live" });
+  } else if (marker.type === "chokepoint") {
+    cells.push({
+      k: "Ships / Day",
+      v: Number.isFinite(d.avg7dTotal) ? `${d.avg7dTotal} /d` : "Tracked",
+    });
+    cells.push({
+      k: "Cargo / Day",
+      v: formatMetricTons(d.avg7dTons),
+    });
+    cells.push({
+      k: "Annual Traffic",
+      v: d.annualTotal ? `${(d.annualTotal / 1000).toFixed(1)}k /yr` : (d.region || "Global").slice(0, 14),
+    });
   } else if (marker.type === "ixp") {
     const fmtFlow = (v) =>
       !Number.isFinite(v) || v <= 0
@@ -828,6 +904,12 @@ export function renderHoverCardContent(marker) {
     hasIxpThroughput && Number.isFinite(d.avgTbps)
       ? Math.max(12, Math.min(100, Math.round((d.avgTbps / d.peakTbps) * 100)))
       : 60;
+  const chokepointData =
+    marker.type === "chokepoint"
+      ? d
+      : marker.type === "node" && d.chokepointTransit
+        ? d.chokepointTransit
+        : null;
   const hasCloudSpecs =
     marker.type === "infra-cloud" &&
     (d.gpuSpec ||
@@ -885,6 +967,12 @@ export function renderHoverCardContent(marker) {
             </div>
             <div class="globe-storage-track"><div class="globe-storage-fill" style="width:${storagePct.toFixed(1)}%"></div></div>
           </div>`
+        : ""
+    }
+
+    ${
+      chokepointData
+        ? `<div class="globe-stagger" style="--stagger:2">${renderChokepointTransitBlock(chokepointData, { compact: true })}</div>`
         : ""
     }
 
@@ -1085,6 +1173,19 @@ export function renderDetailModal({
       label: d.nearestNode ? d.nearestNode.name : "Proximity",
     });
     kpis.push({ val: "USGS/GVP", label: "Source" });
+  } else if (selection.type === "chokepoint") {
+    kpis.push({
+      val: Number.isFinite(d.avg7dTotal) ? `${d.avg7dTotal}/d` : "Live",
+      label: "7D Avg Ships",
+    });
+    kpis.push({
+      val: formatMetricTons(d.avg7dTons),
+      label: "Cargo Volume",
+    });
+    kpis.push({
+      val: d.annualTotal ? `${d.annualTotal.toLocaleString("en-US")}` : "—",
+      label: "Annual Vessels",
+    });
   } else if (selection.type === "ixp") {
     const fmtFlow = (v) =>
       !Number.isFinite(v) || v <= 0
@@ -1362,6 +1463,18 @@ export function renderDetailModal({
                 </div>
                 <div class="globe-storage-track"><div class="globe-storage-fill" style="width:${Math.max(0, Math.min(100, Number(d.storageFillPct))).toFixed(1)}%"></div></div>
               </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "chokepoint" || (selection.type === "node" && d.chokepointTransit)
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">MARITIME CHOKEPOINT · WHAT PASSES THROUGH & LIVE AIS</div>
+              ${renderChokepointTransitBlock(
+                selection.type === "chokepoint" ? d : d.chokepointTransit,
+                { compact: false },
+              )}
             </div>`
           : ""
       }
@@ -1891,6 +2004,7 @@ export function renderFeedLedger({
     ["CLD", feeds.infraCyber],
     ["PCH", feeds.peering],
     ["TG", feeds.subsea],
+    ["IMF", feeds.chokepoints],
     ["GIE", feeds.euGas],
     ["GRID", feeds.powerGrids],
     ["SEC", feeds.sec8k],
@@ -2002,8 +2116,52 @@ const SUBSEA_QUICK_HUBS = [
   ["land-bude", "Bude UK"],
 ];
 
+const CHOKEPOINT_QUICK_HUBS = [
+  ["cp-gibraltar", "Gibraltar"],
+  ["suez", "Suez Canal"],
+  ["hormuz", "Hormuz"],
+  ["panama", "Panama Canal"],
+  ["malacca", "Malacca"],
+  ["cp-bosporus", "Bosporus"],
+];
+
 export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) {
   const strips = [];
+
+  if (layers.chokepoints) {
+    const cps = overview?.maritimeChokepoints || [];
+    const meta = overview?.chokepointsMeta || {};
+    const shipsDay = meta.totalDailyShips || 0;
+    const mTonsDay = meta.totalDailyMillionTons || 0;
+    const movers = cps
+      .filter((c) => Number.isFinite(c.deltaVsBaselinePct) && Math.abs(c.deltaVsBaselinePct) >= 12)
+      .sort((a, b) => Math.abs(b.deltaVsBaselinePct) - Math.abs(a.deltaVsBaselinePct))
+      .slice(0, 3);
+
+    strips.push(`<div class="globe-dock-strip is-chokepoint" data-dock-layer="chokepoints">
+      <div class="globe-dock-strip-head">
+        <span class="globe-dock-badge is-chokepoint">CHOKEPOINTS</span>
+        <strong class="globe-dock-stat">${cps.length} straits</strong>
+        <span class="globe-dock-meta">${shipsDay ? `${shipsDay.toLocaleString("en-US")} ships/d` : ""}${mTonsDay ? ` · ${mTonsDay}M t/d` : ""} · IMF PortWatch AIS</span>
+      </div>
+      ${
+        movers.length
+          ? `<div class="globe-energy-ticker">${movers
+              .map(
+                (m) =>
+                  `<span class="${m.deltaVsBaselinePct < 0 ? "is-drop" : "is-surge"}">${esc(m.shortName)} ${m.deltaVsBaselinePct >= 0 ? "+" : ""}${m.deltaVsBaselinePct}%</span>`,
+              )
+              .join("")}</div>`
+          : ""
+      }
+      <div class="globe-dock-jumps">
+        ${CHOKEPOINT_QUICK_HUBS.map(
+          ([id, label]) =>
+            `<button type="button" class="globe-dock-jump" data-focus-marker="${esc(id)}">${esc(label)}</button>`,
+        ).join("")}
+      </div>
+    </div>`);
+  }
 
   if (layers.cloud) {
     const regions = overview?.cloudRegions || [];

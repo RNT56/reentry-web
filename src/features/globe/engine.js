@@ -11,20 +11,6 @@ import { feature as topoFeature, mesh as topoMesh } from "topojson-client";
 const DEG2RAD = Math.PI / 180;
 const GLOBE_RADIUS = 1;
 
-const ORBITAL_CITIES = [
-  [51.51, -0.13], [48.86, 2.35], [52.37, 4.9], [50.11, 8.68], [52.52, 13.4],
-  [45.46, 9.19], [40.42, -3.7], [47.37, 8.54], [59.33, 18.07], [52.23, 21.01],
-  [55.76, 37.62], [50.45, 30.52], [41.01, 28.98], [30.04, 31.24], [32.08, 34.78],
-  [24.71, 46.68], [25.2, 55.27], [25.29, 51.53], [35.69, 51.39], [19.08, 72.88],
-  [28.61, 77.21], [12.97, 77.59], [22.57, 88.36], [1.35, 103.82], [13.76, 100.5],
-  [22.32, 114.17], [22.54, 114.06], [31.23, 121.47], [39.9, 116.4], [25.03, 121.56],
-  [37.57, 126.98], [35.68, 139.65], [34.69, 135.5], [-6.21, 106.85], [-33.87, 151.21],
-  [-37.81, 144.96], [40.71, -74.01], [38.9, -77.04], [42.36, -71.06], [41.88, -87.63],
-  [29.76, -95.37], [32.78, -96.8], [37.77, -122.42], [34.05, -118.24], [47.61, -122.33],
-  [43.65, -79.38], [19.43, -99.13], [-23.55, -46.63], [-22.91, -43.17], [-34.6, -58.38],
-  [-33.45, -70.66], [6.52, 3.38], [-26.2, 28.05], [-33.92, 18.42], [33.57, -7.59],
-];
-
 export function latLonToVec3(lat, lon, radius = GLOBE_RADIUS) {
   const phi = (lon + 180) * DEG2RAD;
   const theta = (90 - lat) * DEG2RAD;
@@ -55,6 +41,8 @@ export function colorForIntType(intType, severity = "normal") {
       return 0xc696ff;
     case "ENERGY":
       return 0xffbe55;
+    case "CHOKEPOINT":
+      return 0xffa940;
     case "CATALYST":
       return 0xffe17d;
     case "GEOINT":
@@ -160,34 +148,7 @@ function buildEarthTextures(countriesGeo) {
     ctx.restore();
   }
 
-  // Delicate ISS-style warm micro night-lights on world metros
-  let seed = 4242;
-  const rand = () => {
-    seed = (seed * 16807) % 2147483647;
-    return (seed - 1) / 2147483646;
-  };
-  for (const [lat, lon] of ORBITAL_CITIES) {
-    const cx = ((lon + 180) / 360) * width;
-    const cy = ((90 - lat) / 180) * height;
-    const halo = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, 16);
-    halo.addColorStop(0, "rgba(255, 206, 140, 0.24)");
-    halo.addColorStop(0.55, "rgba(242, 152, 82, 0.06)");
-    halo.addColorStop(1, "rgba(0, 0, 0, 0)");
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 16, 0, Math.PI * 2);
-    ctx.fill();
-
-    for (let k = 0; k < 12; k++) {
-      const angle = rand() * Math.PI * 2;
-      const dist = Math.pow(rand(), 1.65) * 12;
-      const px = cx + Math.cos(angle) * dist;
-      const py = cy + Math.sin(angle) * dist * 0.7;
-      const alpha = 0.14 + rand() * 0.26;
-      ctx.fillStyle = `rgba(255, 218, 166, ${alpha.toFixed(2)})`;
-      ctx.fillRect(px, py, 1.4, 1.4);
-    }
-  }
+  // Zero decorative city dots: every glowing point on Earth is a real, interactive data signal!
 
   const colorMap = new THREE.CanvasTexture(canvas);
   colorMap.colorSpace = THREE.SRGBColorSpace;
@@ -1586,7 +1547,7 @@ export function createGlobeEngine(
           ? 1
           : m.intType === "SUBSEA" || m.intType === "IXP"
             ? 2
-            : m.intType === "ENERGY"
+            : m.intType === "ENERGY" || m.intType === "CHOKEPOINT"
               ? 3
               : 0;
 
@@ -1730,11 +1691,11 @@ export function createGlobeEngine(
     if (interactivePoints.length) {
       let best = null;
       let bestScore = Infinity;
-      const maxR = 11.5;
+      const maxR = 15.0;
       const maxRSq = maxR * maxR;
       for (let i = 0; i < interactivePoints.length; i++) {
         const pt = interactivePoints[i];
-        if (pt.norm.dot(camDir) < 0.12) continue;
+        if (pt.norm.dot(camDir) < 0.08) continue;
         tmp.copy(pt.pos).project(camera);
         const sx = ((tmp.x + 1) / 2) * rect.width;
         const sy = ((-tmp.y + 1) / 2) * rect.height;

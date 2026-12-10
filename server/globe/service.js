@@ -13,6 +13,7 @@ import {
   GLOBE_CORRIDORS,
   GLOBE_NODES,
   HOTSPOT_MARKET_PROXIES,
+  MARITIME_CHOKEPOINT_PROFILES,
   PIPELINE_TECH_SPECS,
   STRATEGIC_PIPELINES,
   SUBSEA_CABLES,
@@ -563,6 +564,32 @@ export function createGlobeService({
       };
     });
 
+    const cpByPortId = intel.chokepoints?.byPortId || {};
+    const maritimeChokepoints = MARITIME_CHOKEPOINT_PROFILES.map((cp) => {
+      const live = cpByPortId[cp.portid] || null;
+      return {
+        ...cp,
+        liveTransit: live,
+        avg7dTotal: live?.avg7dTotal ?? null,
+        avg7dTanker: live?.avg7dTanker ?? null,
+        avg7dContainer: live?.avg7dContainer ?? null,
+        avg7dDryBulk: live?.avg7dDryBulk ?? null,
+        avg7dTons: live?.avg7dTons ?? null,
+        annualTotal: live?.annualTotal ?? null,
+        deltaVsBaselinePct: live?.deltaVsBaselinePct ?? null,
+        vesselMixPct: live?.vesselMixPct || null,
+        industries: live?.industries?.length ? live.industries : [],
+        sparkline: live?.sparkline || [],
+        latestDate: live?.latestDate || "",
+        url: "https://portwatch.imf.org/",
+      };
+    });
+    const chokepointByCanonicalNode = new Map(
+      maritimeChokepoints
+        .filter((cp) => cp.canonicalNodeId)
+        .map((cp) => [cp.canonicalNodeId, cp]),
+    );
+
     const nodes = GLOBE_NODES.map((node) => {
       const macroMetrics = (node.macroIds || [])
         .map((id) => macroById[id])
@@ -617,6 +644,7 @@ export function createGlobeService({
               ? "TECHINT"
               : "GEOINT";
 
+      const linkedCp = chokepointByCanonicalNode.get(node.id) || null;
       return {
         ...node,
         intType,
@@ -631,6 +659,25 @@ export function createGlobeService({
         relatedCyber,
         capitolFilings:
           node.id === "us-tariff-corridor" ? capitolRecent.slice(0, 6) : [],
+        chokepointTransit: linkedCp
+          ? {
+              portid: linkedCp.portid,
+              tradeShare: linkedCp.tradeShare,
+              commodities: linkedCp.commodities,
+              bypassRoute: linkedCp.bypassRoute,
+              avg7dTotal: linkedCp.avg7dTotal,
+              avg7dTanker: linkedCp.avg7dTanker,
+              avg7dContainer: linkedCp.avg7dContainer,
+              avg7dDryBulk: linkedCp.avg7dDryBulk,
+              avg7dTons: linkedCp.avg7dTons,
+              annualTotal: linkedCp.annualTotal,
+              deltaVsBaselinePct: linkedCp.deltaVsBaselinePct,
+              vesselMixPct: linkedCp.vesselMixPct,
+              industries: linkedCp.industries,
+              sparkline: linkedCp.sparkline,
+              latestDate: linkedCp.latestDate,
+            }
+          : null,
       };
     });
 
@@ -777,6 +824,13 @@ export function createGlobeService({
       subseaLandingPoints,
       flagshipCables: FLAGSHIP_CABLE_SPECS,
       subseaMeta,
+      maritimeChokepoints,
+      chokepointsMeta: intel.chokepoints?.meta || {
+        totalDailyShips: 0,
+        totalDailyMillionTons: 0,
+        latestDate: "",
+        count: maritimeChokepoints.length,
+      },
       energyTerminals,
       euGas: intel.euGas || { euStorage: null, euLng: null, storageFacilities: [], lngTerminals: [] },
       gieLngTerminals: intel.euGas?.lngTerminals || [],
@@ -849,6 +903,7 @@ export function createGlobeService({
         euGas: intel.status.euGas,
         peering: intel.status.peering,
         powerGrids: intel.status.powerGrids,
+        chokepoints: intel.status.chokepoints,
         journal: journalPins.length > 0 ? "live" : "ready",
         capitol: capitolRecent.length > 0 ? "live" : "ready",
       },
@@ -1018,6 +1073,15 @@ export function createGlobeService({
         intType: "FABS",
         status: "open",
         hay: `${t.name} ${t.shortName} ${t.region} ${t.subType}`.toLowerCase(),
+      })),
+      ...MARITIME_CHOKEPOINT_PROFILES.map((cp) => ({
+        type: "node",
+        id: cp.id,
+        title: cp.name,
+        subtitle: `${cp.tradeShare} · ${cp.region}`,
+        intType: "CHOKEPOINT",
+        status: "open",
+        hay: `${cp.name} ${cp.shortName} ${cp.region} ${cp.tradeShare} ${cp.commodities.join(" ")} chokepoint strait canal`.toLowerCase(),
       })),
       ...STRATEGIC_PIPELINES.map((p) => ({
         type: "node",

@@ -2093,6 +2093,171 @@ export function createIntelFeeds({
     },
   });
 
+  // ── Live IMF PortWatch: All 28 Global Maritime Chokepoints (Daily Satellite AIS Vessel Transits & Cargo Metric Tons) ──
+  const PORTWATCH_BASE =
+    "https://services9.arcgis.com/weJ1QsnbMYJlCHdG/arcgis/rest/services";
+  let lastGoodChokepoints = cachedSnapshots.chokepoints?.data?.byPortId || {};
+  let lastGoodCpMeta = cachedSnapshots.chokepoints?.data?.meta || null;
+
+  const chokepointsSlot = createFeedSlot({
+    name: "chokepoints",
+    initial: cachedSnapshots.chokepoints,
+    onSave: saveSnap,
+    ttlMs: 6 * 60 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      byPortId: {},
+      meta: { totalDailyShips: 0, totalDailyMillionTons: 0, latestDate: "", count: 0 },
+    },
+    async load() {
+      const [dbRes, dailyRes] = await Promise.allSettled([
+        fetchBoundedJSON(
+          `${PORTWATCH_BASE}/PortWatch_chokepoints_database/FeatureServer/0/query?where=1%3D1&outFields=portid,portname,lat,lon,vessel_count_total,vessel_count_container,vessel_count_dry_bulk,vessel_count_general_cargo,vessel_count_RoRo,vessel_count_tanker,industry_top1,industry_top2,industry_top3&returnGeometry=false&f=json`,
+          250_000,
+          8500,
+        ),
+        fetchBoundedJSON(
+          `${PORTWATCH_BASE}/Daily_Chokepoints_Data/FeatureServer/0/query?where=1%3D1&outFields=date,portid,portname,n_container,n_dry_bulk,n_general_cargo,n_roro,n_tanker,n_total,capacity,capacity_container,capacity_dry_bulk,capacity_tanker&orderByFields=date%20DESC&resultRecordCount=420&returnGeometry=false&f=json`,
+          500_000,
+          9000,
+        ),
+      ]);
+
+      const metaByPort = {};
+      if (dbRes.status === "fulfilled" && Array.isArray(dbRes.value?.features)) {
+        for (const f of dbRes.value.features) {
+          const a = f?.attributes;
+          if (!a?.portid) continue;
+          metaByPort[a.portid] = {
+            portid: String(a.portid),
+            portname: cleanText(a.portname, 60),
+            lat: Number(a.lat),
+            lon: Number(a.lon),
+            annualTotal: Number(a.vessel_count_total) || 0,
+            annualTanker: Number(a.vessel_count_tanker) || 0,
+            annualContainer: Number(a.vessel_count_container) || 0,
+            annualDryBulk: Number(a.vessel_count_dry_bulk) || 0,
+            annualGeneral: Number(a.vessel_count_general_cargo) || 0,
+            annualRoro: Number(a.vessel_count_RoRo) || 0,
+            industries: [a.industry_top1, a.industry_top2, a.industry_top3]
+              .filter((s) => s && s !== "null")
+              .map((s) => cleanText(s, 48)),
+          };
+        }
+      }
+
+      const dailyByPort = {};
+      let latestDate = "";
+      if (dailyRes.status === "fulfilled" && Array.isArray(dailyRes.value?.features)) {
+        for (const f of dailyRes.value.features) {
+          const a = f?.attributes;
+          if (!a?.portid || !a?.date) continue;
+          if (String(a.date) > latestDate) latestDate = String(a.date);
+          dailyByPort[a.portid] ||= [];
+          dailyByPort[a.portid].push({
+            date: String(a.date),
+            total: Number(a.n_total) || 0,
+            tanker: Number(a.n_tanker) || 0,
+            container: Number(a.n_container) || 0,
+            dryBulk: Number(a.n_dry_bulk) || 0,
+            general: Number(a.n_general_cargo) || 0,
+            roro: Number(a.n_roro) || 0,
+            tons: Number(a.capacity) || 0,
+            tonsTanker: Number(a.capacity_tanker) || 0,
+            tonsContainer: Number(a.capacity_container) || 0,
+            tonsDryBulk: Number(a.capacity_dry_bulk) || 0,
+          });
+        }
+      }
+
+      const byPortId = {};
+      let totalDailyShips = 0;
+      let totalDailyTons = 0;
+      const allIds = new Set([...Object.keys(metaByPort), ...Object.keys(dailyByPort)]);
+      for (const pid of allIds) {
+        const base = metaByPort[pid] || {};
+        const days = (dailyByPort[pid] || []).sort((a, b) => a.date.localeCompare(b.date));
+        const recent7 = days.slice(-7);
+        const n = recent7.length || 1;
+        const avg = (k) => recent7.reduce((s, d) => s + (d[k] || 0), 0) / n;
+
+        const avg7dTotal = recent7.length ? Number(avg("total").toFixed(1)) : Number(((base.annualTotal || 0) / 365).toFixed(1));
+        const avg7dTanker = recent7.length ? Number(avg("tanker").toFixed(1)) : Number(((base.annualTanker || 0) / 365).toFixed(1));
+        const avg7dContainer = recent7.length ? Number(avg("container").toFixed(1)) : Number(((base.annualContainer || 0) / 365).toFixed(1));
+        const avg7dDryBulk = recent7.length ? Number(avg("dryBulk").toFixed(1)) : Number(((base.annualDryBulk || 0) / 365).toFixed(1));
+        const avg7dGeneral = recent7.length ? Number(avg("general").toFixed(1)) : Number(((base.annualGeneral || 0) / 365).toFixed(1));
+        const avg7dRoro = recent7.length ? Number(avg("roro").toFixed(1)) : Number(((base.annualRoro || 0) / 365).toFixed(1));
+        const avg7dTons = recent7.length ? Math.round(avg("tons")) : 0;
+        const avg7dTonsTanker = recent7.length ? Math.round(avg("tonsTanker")) : 0;
+        const avg7dTonsContainer = recent7.length ? Math.round(avg("tonsContainer")) : 0;
+        const avg7dTonsDryBulk = recent7.length ? Math.round(avg("tonsDryBulk")) : 0;
+
+        const baselineDaily = (base.annualTotal || 0) / 365;
+        const deltaVsBaselinePct =
+          baselineDaily >= 1 && recent7.length
+            ? Number((((avg7dTotal - baselineDaily) / baselineDaily) * 100).toFixed(1))
+            : null;
+
+        const sumClass = Math.max(0.01, avg7dTanker + avg7dContainer + avg7dDryBulk + avg7dGeneral + avg7dRoro);
+        const vesselMixPct = {
+          tanker: Math.round((avg7dTanker / sumClass) * 100),
+          container: Math.round((avg7dContainer / sumClass) * 100),
+          dryBulk: Math.round((avg7dDryBulk / sumClass) * 100),
+          other: Math.max(
+            0,
+            100 -
+              Math.round((avg7dTanker / sumClass) * 100) -
+              Math.round((avg7dContainer / sumClass) * 100) -
+              Math.round((avg7dDryBulk / sumClass) * 100),
+          ),
+        };
+
+        totalDailyShips += avg7dTotal;
+        totalDailyTons += avg7dTons;
+
+        byPortId[pid] = {
+          portid: pid,
+          portname: base.portname || days.at(-1)?.portname || pid,
+          latestDate: days.at(-1)?.date || latestDate,
+          annualTotal: base.annualTotal || 0,
+          industries: base.industries || [],
+          avg7dTotal,
+          avg7dTanker,
+          avg7dContainer,
+          avg7dDryBulk,
+          avg7dGeneral,
+          avg7dRoro,
+          avg7dTons,
+          avg7dTonsTanker,
+          avg7dTonsContainer,
+          avg7dTonsDryBulk,
+          deltaVsBaselinePct,
+          vesselMixPct,
+          sparkline: days.slice(-14).map((d) => d.total),
+        };
+      }
+
+      if (Object.keys(byPortId).length > 0) {
+        lastGoodChokepoints = byPortId;
+        lastGoodCpMeta = {
+          totalDailyShips: Math.round(totalDailyShips),
+          totalDailyMillionTons: Number((totalDailyTons / 1e6).toFixed(1)),
+          latestDate,
+          count: Object.keys(byPortId).length,
+        };
+      }
+
+      const hasData = Object.keys(lastGoodChokepoints).length > 0;
+      return {
+        status: hasData ? "live" : "offline",
+        checkedAt: Date.now(),
+        byPortId: lastGoodChokepoints,
+        meta: lastGoodCpMeta || { totalDailyShips: 0, totalDailyMillionTons: 0, latestDate: "", count: 0 },
+      };
+    },
+  });
+
   // ── Tier-1 Real-Time SEC EDGAR 8-K Material Disclosures Slot ──────────────
   const sec8kSlot = createFeedSlot({
     name: "sec8k",
@@ -2175,6 +2340,7 @@ export function createIntelFeeds({
           euGas: "disabled",
           peering: "disabled",
           powerGrids: "disabled",
+          chokepoints: "disabled",
         },
         wireCount: 0,
         seismicEvents: [],
@@ -2213,6 +2379,10 @@ export function createIntelFeeds({
           totalMappedGw: 0,
           avgSpotEurMwh: null,
         },
+        chokepoints: {
+          byPortId: {},
+          meta: { totalDailyShips: 0, totalDailyMillionTons: 0, latestDate: "", count: 0 },
+        },
         spaceWeather: { status: "disabled", kp: null, scale: "G0", series: [], alerts: [] },
         headlinesByNode: {},
         wireSourcesByNode: {},
@@ -2238,6 +2408,7 @@ export function createIntelFeeds({
       euGas,
       peering,
       powerGrids,
+      chokepoints,
     ] = await Promise.all([
       usgsSlot.read(opts),
       nasaSlot.read(opts),
@@ -2254,6 +2425,7 @@ export function createIntelFeeds({
       euGasSlot.read(opts),
       peeringSlot.read(opts),
       powerGridSlot.read(opts),
+      chokepointsSlot.read(opts),
     ]);
 
     const mergedHeadlinesByNode = { ...(osint.headlinesByNode || {}) };
@@ -2299,6 +2471,7 @@ export function createIntelFeeds({
         euGas: euGas.status,
         peering: peering.status,
         powerGrids: powerGrids.status,
+        chokepoints: chokepoints.status,
       },
       wireCount:
         (osint.wireCount || 0) +
@@ -2345,6 +2518,10 @@ export function createIntelFeeds({
         crossBorderGw: powerGrids.crossBorderGw || [],
         totalMappedGw: powerGrids.totalMappedGw || 0,
         avgSpotEurMwh: powerGrids.avgSpotEurMwh ?? null,
+      },
+      chokepoints: {
+        byPortId: chokepoints.byPortId || {},
+        meta: chokepoints.meta || { totalDailyShips: 0, totalDailyMillionTons: 0, latestDate: "", count: 0 },
       },
       spaceWeather: sw,
       headlinesByNode: mergedHeadlinesByNode,

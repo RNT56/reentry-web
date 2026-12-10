@@ -337,6 +337,10 @@ test("globe API serves public global intel without account and isolates portfoli
     assert.ok(overview.subseaLandings.length >= 30);
     assert.ok(overview.subseaMeta && overview.subseaMeta.landingsCount >= 30);
     assert.ok(overview.flagshipCables && overview.flagshipCables.length >= 24);
+    assert.ok(Array.isArray(overview.maritimeChokepoints) && overview.maritimeChokepoints.length >= 28);
+    assert.ok(overview.maritimeChokepoints.every((c) => Array.isArray(c.commodities) && c.commodities.length >= 3));
+    assert.ok(overview.nodes.find((n) => n.id === "suez")?.chokepointTransit?.commodities?.length >= 3);
+    assert.ok("chokepoints" in overview.feeds);
     assert.equal(overview.energyTerminals.length, ENERGY_LNG_TERMINALS.length);
     assert.ok(overview.energyTerminals.length >= 36);
     assert.equal(overview.pipelines.length, STRATEGIC_PIPELINES.length);

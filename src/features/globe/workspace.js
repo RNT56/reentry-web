@@ -87,6 +87,7 @@ export function mountGlobe(
   const layers = {
     subsea: false,
     energy: false,
+    chokepoints: false,
     fabs: false,
     cloud: false,
     catalysts: false,
@@ -171,9 +172,10 @@ export function mountGlobe(
         <button type="button" data-toggle-orbit class="is-active" title="Toggle auto-orbit" aria-label="Toggle auto-orbit">${icon("compass")}</button>
       </div>
       <div class="globe-layer-pill" role="group" aria-label="Flagship infrastructure layers and timeline">
-        <button type="button" class="globe-dock-layer-btn is-subsea" data-toggle-layer="subsea" title="Toggle live TeleGeography 140/736 subsea fiber cables & landing stations"><i></i>Subsea</button>
-        <button type="button" class="globe-dock-layer-btn is-energy" data-toggle-layer="energy" title="Toggle 20 oil/gas pipelines, 26 LNG & nuclear hubs, and live EU gas storage"><i></i>Energy</button>
-        <button type="button" class="globe-dock-layer-btn is-cloud" data-toggle-layer="cloud" title="Toggle 34 cloud regions, gigawatt AI superclusters & 8-provider live status"><i></i>Cloud & AI</button>
+        <button type="button" class="globe-dock-layer-btn is-subsea" data-toggle-layer="subsea" title="Toggle live TeleGeography 736 subsea fiber cables & 1,930 landing stations"><i></i>Subsea</button>
+        <button type="button" class="globe-dock-layer-btn is-energy" data-toggle-layer="energy" title="Toggle 33 oil/gas/HVDC pipelines, 117 live GIE sites, grids & energy hubs"><i></i>Energy</button>
+        <button type="button" class="globe-dock-layer-btn is-cloud" data-toggle-layer="cloud" title="Toggle 42 cloud/AI hubs, 1,130 PeeringDB DCs & 634 live PCH IXPs"><i></i>Cloud & AI</button>
+        <button type="button" class="globe-dock-layer-btn is-chokepoint" data-toggle-layer="chokepoints" title="Toggle all 28 IMF PortWatch maritime chokepoints & live daily AIS transits"><i></i>Straits</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
         <button type="button" data-toggle-layers-menu>More</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
@@ -683,6 +685,32 @@ export function mountGlobe(
       return false;
     };
 
+    if (layers.chokepoints) {
+      for (const cp of overview?.maritimeChokepoints || []) {
+        if (!matchesSelectedStock(cp)) continue;
+        // Canonical strategic chokepoints already have enriched liveTransit attached; render all remaining global straits cleanly
+        if (cp.canonicalNodeId && addedNodeIds.has(cp.canonicalNodeId)) continue;
+        list.push({
+          id: cp.id,
+          type: "chokepoint",
+          intType: "CHOKEPOINT",
+          severity:
+            Number.isFinite(cp.deltaVsBaselinePct) && cp.deltaVsBaselinePct <= -20
+              ? "elevated"
+              : "normal",
+          name: cp.name,
+          shortName: cp.shortName,
+          subtitle: cp.tradeShare,
+          lat: cp.lat,
+          lon: cp.lon,
+          highlighted: true,
+          pinLabel:
+            ["cp-gibraltar", "cp-dover", "cp-bosporus", "cp-cape-good-hope", "cp-oresund", "cp-luzon", "cp-lombok", "cp-korea-strait", "cp-kerch", "cp-bering"].includes(cp.id) ||
+            stockFocused,
+          data: cp,
+        });
+      }
+    }
     if (layers.subsea) {
       for (const hub of overview?.subseaLandings || []) {
         if (!matchesSelectedStock(hub)) continue;
@@ -913,7 +941,12 @@ export function mountGlobe(
 
   function activeFlagshipDockCount() {
     if (timelineOpen || activeStockProfiles().length > 0) return 0;
-    return Number(layers.subsea) + Number(layers.energy) + Number(layers.cloud);
+    return (
+      Number(layers.subsea) +
+      Number(layers.energy) +
+      Number(layers.cloud) +
+      Number(layers.chokepoints)
+    );
   }
 
   function bottomDockClearance() {
@@ -1214,7 +1247,8 @@ export function mountGlobe(
         p.screenX > rect.width - 120 ||
         p.screenY < 54 ||
         p.screenY > rect.height - bottomClamp ||
-        (p.screenX < 360 && p.screenY < 145)
+        (p.screenX < 360 && p.screenY < 145) ||
+        (p.screenX < 312 && p.screenY > rect.height - 440)
       )
         continue;
       if (activeHoverMarker && p.id === activeHoverMarker.id) continue;
@@ -1393,6 +1427,17 @@ export function mountGlobe(
       return;
     }
     // Auto-enable physical infrastructure or catalyst layers when focused from search or telemetry dock
+    const cpMatch = (overview?.maritimeChokepoints || []).find((c) => c.id === id);
+    if (cpMatch) {
+      layers.chokepoints = true;
+      timelineOpen = false;
+      syncScene();
+      const m =
+        markerById.get(id) ||
+        (cpMatch.canonicalNodeId ? markerById.get(cpMatch.canonicalNodeId) : null);
+      if (m) openMarker(m);
+      return;
+    }
     if ((overview?.subseaLandings || []).some((t) => t.id === id)) {
       layers.subsea = true;
       timelineOpen = false;
@@ -1748,6 +1793,14 @@ export function mountGlobe(
       .trim()
       .toLowerCase();
     const infraHits = [
+      ...(overview?.maritimeChokepoints || []).map((cp) => ({
+        id: cp.id,
+        title: cp.name,
+        subtitle: `${cp.tradeShare}${Number.isFinite(cp.avg7dTotal) ? ` · ${cp.avg7dTotal} ships/d` : ""}`,
+        intType: "CHOKEPOINT",
+        status: "open",
+        hay: `${cp.name} ${cp.shortName} ${cp.region} ${cp.tradeShare} ${(cp.commodities || []).join(" ")} chokepoint strait canal`.toLowerCase(),
+      })),
       ...(overview?.subseaLandings || []).map((t) => ({
         id: t.id,
         title: t.name,
@@ -2139,7 +2192,10 @@ export function mountGlobe(
         layers[key] = !layers[key];
         if (
           layers[key] &&
-          (key === "subsea" || key === "energy" || key === "cloud")
+          (key === "subsea" ||
+            key === "energy" ||
+            key === "cloud" ||
+            key === "chokepoints")
         ) {
           timelineOpen = false;
           updateTimeButtons();
