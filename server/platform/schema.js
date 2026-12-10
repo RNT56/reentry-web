@@ -116,6 +116,37 @@ export const platformMigrations = [
       CREATE TABLE IF NOT EXISTS journal_edition_geography(id TEXT PRIMARY KEY REFERENCES article_revisions(id) ON DELETE CASCADE, geography TEXT NOT NULL);
     `,
   },
+  {
+    version: 15,
+    sql: `
+      CREATE TABLE IF NOT EXISTS globe_events(
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        int_type TEXT NOT NULL,
+        severity TEXT NOT NULL,
+        title TEXT NOT NULL,
+        lat REAL NOT NULL,
+        lon REAL NOT NULL,
+        node_id TEXT,
+        symbol TEXT,
+        published_at INTEGER NOT NULL,
+        seen_at INTEGER NOT NULL,
+        payload TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS globe_events_time ON globe_events(published_at DESC);
+      CREATE INDEX IF NOT EXISTS globe_events_int ON globe_events(int_type, published_at DESC);
+      CREATE TABLE IF NOT EXISTS globe_feed_snapshots(
+        slot TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL,
+        status TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS globe_user_state(
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        last_visit_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 export function migratePlatform(db) {
   db.exec(

@@ -25,4 +25,13 @@ export function registerGlobeRoutes(app, globe) {
     async (req) =>
       globe.search(req.auth.user_id, String(req.query?.q || "").slice(0, 100)),
   );
+
+  app.get(
+    "/api/globe/history",
+    { preHandler: app.requireUser },
+    async (req) =>
+      globe.history(req.auth.user_id, {
+        days: Number(req.query?.days) || 30,
+      }),
+  );
 }

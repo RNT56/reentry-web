@@ -63,6 +63,14 @@ export function intMeta(intType, severity = "normal") {
       return { label: "CYBINT", cls: "is-cybint", color: "#5ce1ff" };
     case "TECHINT":
       return { label: "TECHINT", cls: "is-cybint", color: "#74d4ff" };
+    case "CLOUD":
+      return { label: "CLOUD / AI", cls: "is-cybint", color: "#42d8ff" };
+    case "FABS":
+      return { label: "FAB / MINERAL", cls: "is-socmint", color: "#c696ff" };
+    case "ENERGY":
+      return { label: "ENERGY / LNG", cls: "is-finint", color: "#ffbe55" };
+    case "CATALYST":
+      return { label: "CATALYST", cls: "is-finint", color: "#ffe17d" };
     case "GEOINT":
     case "MASINT":
       return { label: "GEOINT", cls: "is-geoint", color: "#ff7b42" };
@@ -237,6 +245,22 @@ export function renderLeftHUD({
           ? `<div class="globe-spark-wrap">
               ${renderSparklineSVG(histPrices, { accent, animate: true })}
               <div class="globe-spark-axis"><span>1Y Market Path</span><span>Now</span></div>
+            </div>`
+          : ""
+      }
+      ${
+        stockProfile.filingGeoSplits?.length
+          ? `<div class="globe-filing-geo">
+              <div class="globe-hud-section-title">Filing-Cited Geographic Mix</div>
+              <div class="globe-region-legend">
+                ${stockProfile.filingGeoSplits
+                  .slice(0, 3)
+                  .map(
+                    (g, i) =>
+                      `<span><i style="background:${["#4de8b4", "#5ce1ff", "#f5a352"][i % 3]}"></i>${esc(g.region)} <strong>${g.pct}%</strong></span>`,
+                  )
+                  .join("")}
+              </div>
             </div>`
           : ""
       }
@@ -591,7 +615,57 @@ export function renderHoverCardContent(marker) {
       cells.push({ k: "Capitol", v: `${d.capitolFilings.length} filings` });
     else if (d.region)
       cells.push({ k: "Region", v: d.region.slice(0, 14) });
-  } else if (marker.type === "osint" || marker.type === "socmint" || marker.type === "central-bank") {
+  } else if (marker.type === "storm") {
+    cells.push({ k: "Winds", v: d.windKt ? `${d.windKt} kt` : "Active" });
+    cells.push({ k: "Pressure", v: d.pressureMb ? `${d.pressureMb} mb` : "—" });
+    cells.push({ k: "Source", v: "NOAA NHC" });
+  } else if (marker.type === "volcano") {
+    cells.push({ k: "Hazard", v: "Eruption" });
+    cells.push({
+      k: "Nearest Hub",
+      v: d.nearestNode ? `${d.nearestNode.km} km` : "Remote",
+    });
+    cells.push({ k: "Source", v: "Smithsonian" });
+  } else if (marker.type === "cloud-incident") {
+    cells.push({ k: "Provider", v: (d.provider || "Cloud").slice(0, 14) });
+    cells.push({ k: "Region", v: (d.regionCode || "Global").slice(0, 14) });
+    cells.push({ k: "Status", v: d.active ? "ACTIVE" : "Resolved" });
+  } else if (marker.type === "ioda-outage") {
+    cells.push({ k: "Country", v: d.countryCode || "Global" });
+    cells.push({ k: "Telemetry", v: "IODA BGP" });
+    cells.push({ k: "Status", v: recency || "Alert" });
+  } else if (marker.type === "ics") {
+    cells.push({ k: "Sector", v: "Grid / ICS" });
+    cells.push({ k: "Agency", v: "CISA ICS" });
+    cells.push({ k: "Status", v: recency || "Live" });
+  } else if (marker.type === "sec-8k") {
+    cells.push({ k: "Form", v: "SEC 8-K" });
+    cells.push({ k: "Issuer", v: d.symbol || "US Filing" });
+    cells.push({ k: "Filed", v: recency || "Live" });
+  } else if (marker.type === "infra-energy") {
+    cells.push({ k: "Capacity", v: (d.capacity || "Strategic").slice(0, 14) });
+    cells.push({ k: "Region", v: (d.region || "Global").slice(0, 14) });
+    cells.push({ k: "Layer", v: "Energy/LNG" });
+  } else if (marker.type === "infra-fab") {
+    cells.push({ k: "Region", v: (d.region || "Global").slice(0, 14) });
+    cells.push({ k: "Type", v: "Fab / Metal" });
+    cells.push({ k: "Tickers", v: `${(d.symbols || []).length} linked` });
+  } else if (marker.type === "infra-cloud") {
+    cells.push({ k: "Region", v: (d.code || "Cloud").slice(0, 14) });
+    cells.push({ k: "Health", v: d.status === "critical" ? "OUTAGE" : d.status === "elevated" ? "ADVISORY" : "Nominal" });
+    cells.push({ k: "Incidents", v: `${(d.incidents || []).length} live` });
+  } else if (marker.type === "catalyst") {
+    cells.push({ k: "Countdown", v: d.daysAway === 0 ? "TODAY" : `In ${d.daysAway}d` });
+    cells.push({ k: "Category", v: (d.category || "Macro").slice(0, 14) });
+    cells.push({ k: "Hub", v: (d.city || "Global").slice(0, 14) });
+  } else if (
+    marker.type === "osint" ||
+    marker.type === "socmint" ||
+    marker.type === "central-bank" ||
+    marker.type === "policy" ||
+    marker.type === "maritime" ||
+    marker.type === "energy"
+  ) {
     cells.push({ k: "Source", v: (d.provenance || marker.intType).slice(0, 14) });
     if (d.points) cells.push({ k: "Velocity", v: `${d.points} pts` });
     cells.push({ k: "Status", v: recency || "Live" });
@@ -802,6 +876,35 @@ export function renderDetailModal({
     });
     kpis.push({ val: `${d.transitDays}d`, label: "Transit" });
     kpis.push({ val: `${d.chokepoints?.length || 0}`, label: "Chokepoints" });
+  } else if (selection.type === "storm") {
+    kpis.push({ val: d.windKt ? `${d.windKt} kt` : "Active", label: "Max Winds" });
+    kpis.push({ val: d.pressureMb ? `${d.pressureMb} mb` : "—", label: "Pressure" });
+    kpis.push({ val: "NOAA NHC", label: "Source" });
+  } else if (selection.type === "volcano") {
+    kpis.push({ val: "Active", label: "Volcano" });
+    kpis.push({
+      val: d.nearestNode ? `${d.nearestNode.km} km` : "Remote",
+      label: d.nearestNode ? d.nearestNode.name : "Proximity",
+    });
+    kpis.push({ val: "USGS/GVP", label: "Source" });
+  } else if (selection.type === "infra-cloud") {
+    kpis.push({ val: d.code || "Cloud", label: "Region" });
+    kpis.push({
+      val: d.status === "critical" ? "OUTAGE" : d.status === "elevated" ? "ADVISORY" : "Nominal",
+      label: "Live Health",
+    });
+    kpis.push({ val: `${(d.incidents || []).length}`, label: "Incidents" });
+  } else if (selection.type === "catalyst") {
+    kpis.push({ val: d.daysAway === 0 ? "TODAY" : `${d.daysAway}d`, label: "Countdown" });
+    kpis.push({ val: d.category || "Macro", label: "Event Type" });
+    kpis.push({
+      val: d.scheduledAt ? new Date(d.scheduledAt).toISOString().slice(0, 10) : "—",
+      label: "Target Date",
+    });
+  } else if (selection.type === "infra-energy") {
+    kpis.push({ val: d.capacity || "Strategic", label: "Capacity" });
+    kpis.push({ val: d.region || "Global", label: "Region" });
+    kpis.push({ val: "Energy/LNG", label: "Layer" });
   } else if (selection.type === "node") {
     if (d.globalSharePct)
       kpis.push({ val: `${d.globalSharePct}%`, label: "Global Share" });
@@ -991,6 +1094,24 @@ export function renderDetailModal({
                     <strong>${esc(c.cveId)} · ${esc(c.vendor)} ${esc(c.product || "")}</strong>
                     <span>${esc(c.headline.slice(0, 88))} · Added ${esc(c.dateAdded || "")}</span>
                   </a>`,
+                )
+                .join("")}</div>
+            </div>`
+          : ""
+      }
+
+      ${
+        d.incidents?.length
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">CYBINT · Live Cloud Status Incidents</div>
+              <div class="globe-evidence-list">${d.incidents
+                .map((inc) =>
+                  inc.url
+                    ? `<a class="globe-evidence-item" href="${esc(inc.url)}" target="_blank" rel="noopener noreferrer">
+                        <strong>${esc(inc.name)}</strong>
+                        <span>${esc(inc.subType)} · ${formatRelativeTime(inc.publishedAt)}</span>
+                      </a>`
+                    : `<div class="globe-evidence-item"><strong>${esc(inc.name)}</strong><span>${esc(inc.subType)}</span></div>`,
                 )
                 .join("")}</div>
             </div>`
@@ -1233,10 +1354,14 @@ export function renderFeedLedger({
   const entries = [
     ["FRED", feeds.fred],
     ["CB", feeds.centralBanks],
+    ["POL", feeds.policy],
+    ["MAR", feeds.maritimeEnergy],
     ["USGS", feeds.usgs],
     ["NASA", feeds.nasa],
     ["NOAA", feeds.spaceWeather],
     ["CISA", feeds.cisa],
+    ["CLD", feeds.infraCyber],
+    ["SEC", feeds.sec8k],
     ["OSINT", feeds.osint],
   ];
   const updated = refreshedAt ? formatRelativeTime(refreshedAt) : "Live";
@@ -1253,5 +1378,49 @@ export function renderFeedLedger({
         )
         .join("")}
     </div>
+  </div>`;
+}
+
+// ── Real Historical 90-Day SQLite Timeline Scrubber ──────────────────────────
+
+export function renderTimelineScrubber({
+  open = false,
+  days = 30,
+  buckets = [],
+  scrubPct = 100,
+  cutoffDateLabel = "Live Now",
+  matchedCount = 0,
+  totalArchived = 0,
+}) {
+  if (!open) return "";
+  const maxCount = Math.max(1, ...buckets.map((b) => b.count || 0));
+  return `<div class="globe-timeline-bar" role="region" aria-label="Historical Multi-INT event timeline scrubber">
+    <div class="globe-timeline-head">
+      <span class="globe-timeline-title">SQLITE EVENT ARCHIVE · <strong>${esc(cutoffDateLabel)}</strong></span>
+      <span class="globe-timeline-meta">${matchedCount} signals shown · ${totalArchived} archived (${days}D window)</span>
+      <div class="globe-timeline-days">
+        ${[7, 30, 90]
+          .map(
+            (d) =>
+              `<button type="button" class="${days === d ? "is-active" : ""}" data-history-days="${d}">${d}D</button>`,
+          )
+          .join("")}
+        <button type="button" data-close-timeline aria-label="Close timeline">${icon("close")}</button>
+      </div>
+    </div>
+    <div class="globe-timeline-bars" aria-hidden="true">
+      ${
+        buckets.length
+          ? buckets
+              .slice(-30)
+              .map((b) => {
+                const h = Math.max(18, Math.round((b.count / maxCount) * 100));
+                return `<span class="${b.critical ? "is-crit" : ""}" style="height:${h}%" title="${esc(b.date)}: ${b.count} signals"></span>`;
+              })
+              .join("")
+          : `<span style="height:40%"></span>`
+      }
+    </div>
+    <input type="range" class="globe-timeline-range" id="globe-timeline-range" min="10" max="100" value="${scrubPct}" aria-label="Scrub historical Multi-INT timeline" />
   </div>`;
 }

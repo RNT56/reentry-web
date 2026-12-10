@@ -10,12 +10,16 @@
 
 import { safeURL } from "../platform/util.js";
 import {
+  COUNTRY_COORDS,
   geocodeHeadlineText,
   haversineKm,
 } from "../../src/domain/globe-geography.js";
-import { GLOBE_NODES } from "../../src/domain/globe-catalog.js";
+import {
+  CLOUD_AI_REGIONS,
+  GLOBE_NODES,
+} from "../../src/domain/globe-catalog.js";
 
-const UA = "Reentry-Global-Intelligence/2.0";
+const UA = "Reentry-Global-Intelligence/3.0 (contact@reentry.app)";
 
 const cleanText = (value, max = 240) =>
   String(value || "")
@@ -101,7 +105,71 @@ const CENTRAL_BANK_FEEDS = [
     lon: -0.09,
     url: "https://www.bankofengland.co.uk/rss/news",
   },
+  {
+    id: "boj",
+    label: "Bank of Japan",
+    nodeId: "tokyo-precision",
+    lat: 35.68,
+    lon: 139.77,
+    url: "https://www.boj.or.jp/en/rss/whatsnew.xml",
+  },
+  {
+    id: "snb",
+    label: "Swiss National Bank",
+    nodeId: "frankfurt-ecb",
+    lat: 47.37,
+    lon: 8.54,
+    url: "https://www.snb.ch/public/en/rss/news",
+  },
+  {
+    id: "rba",
+    label: "Reserve Bank of Australia",
+    nodeId: "pilbara-aus",
+    lat: -33.87,
+    lon: 151.21,
+    url: "https://www.rba.gov.au/rss/rss-cb-media-releases.xml",
+  },
+  {
+    id: "boc",
+    label: "Bank of Canada",
+    nodeId: "wall-street",
+    lat: 45.42,
+    lon: -75.7,
+    url: "https://www.bankofcanada.ca/content_type/press-releases/feed/",
+  },
 ];
+
+const US_STATE_COORDS = Object.freeze({
+  CA: [37.4, -122.0],
+  NY: [40.71, -74.01],
+  TX: [29.76, -95.37],
+  WA: [47.61, -122.33],
+  MA: [42.36, -71.06],
+  IL: [41.88, -87.63],
+  FL: [25.76, -80.19],
+  NJ: [40.73, -74.17],
+  PA: [39.95, -75.17],
+  GA: [33.75, -84.39],
+  NC: [35.23, -80.84],
+  OH: [39.96, -83.0],
+  MI: [42.33, -83.05],
+  VA: [38.9, -77.26],
+  MD: [39.29, -76.61],
+  CO: [39.74, -104.99],
+  AZ: [33.45, -112.07],
+  MN: [44.98, -93.27],
+  WI: [43.04, -87.91],
+  DE: [39.74, -75.55],
+  CT: [41.18, -73.19],
+});
+
+function matchCloudRegion(text = "") {
+  const hay = String(text || "");
+  for (const reg of CLOUD_AI_REGIONS) {
+    if (reg.matchRe.test(hay)) return reg;
+  }
+  return CLOUD_AI_REGIONS[0];
+}
 
 const OSINT_RSS_WIRES = [
   { id: "bbc-world", label: "BBC World", url: "https://feeds.bbci.co.uk/news/world/rss.xml", priority: 2 },
@@ -169,25 +237,36 @@ function titleFingerprint(title = "") {
     .join(":");
 }
 
-// Per-feed Stale-While-Revalidate Slot with single-flight coalescing & failure isolation
-function createFeedSlot({ ttlMs, fallback, load }) {
-  let value = fallback;
-  let updatedAt = 0;
+// Per-feed Stale-While-Revalidate Slot with SQLite warm-boot hydration,
+// single-flight coalescing, and exponential backoff circuit breaker
+function createFeedSlot({ name, ttlMs, fallback, load, initial = null, onSave = null }) {
+  let value = initial?.data || fallback;
+  let updatedAt = initial?.fetchedAt || 0;
   let inFlight = null;
   let failures = 0;
+  let nextAllowedAt = 0;
 
-  async function refresh() {
+  async function refresh({ force = false } = {}) {
     if (inFlight) return inFlight;
+    if (!force && failures >= 2 && Date.now() < nextAllowedAt) {
+      return value;
+    }
     inFlight = Promise.resolve()
       .then(load)
       .then((next) => {
         value = next;
         updatedAt = Date.now();
         failures = 0;
+        nextAllowedAt = 0;
+        if (onSave && next?.status === "live") {
+          onSave(name, next, next.status, updatedAt);
+        }
         return value;
       })
       .catch(() => {
         failures++;
+        const backoffMs = Math.min(15 * 60_000, 15_000 * Math.pow(2, failures - 1));
+        nextAllowedAt = Date.now() + backoffMs;
         return value;
       })
       .finally(() => {
@@ -196,8 +275,9 @@ function createFeedSlot({ ttlMs, fallback, load }) {
     return inFlight;
   }
 
-  async function read({ allowStale = true } = {}) {
+  async function read({ allowStale = true, force = false } = {}) {
     const age = Date.now() - updatedAt;
+    if (force) return refresh({ force: true });
     if (updatedAt === 0) {
       return refresh();
     }
@@ -219,13 +299,20 @@ function createFeedSlot({ ttlMs, fallback, load }) {
   };
 }
 
-export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
+export function createIntelFeeds({
+  fetcher = fetch,
+  enabled = true,
+  eventStore = null,
+} = {}) {
   let bgTimer = null;
+  const cachedSnapshots = enabled && eventStore ? eventStore.loadFeedSnapshots() : {};
+  const saveSnap = (slot, data, status, ts) =>
+    eventStore?.saveFeedSnapshot?.(slot, data, status, ts);
 
   async function fetchBoundedText(url, limit = 2_800_000, timeoutMs = 4800) {
     const res = await fetcher(url, {
       headers: { Accept: "*/*", "User-Agent": UA },
-      redirect: "error",
+      redirect: "follow",
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok) {
@@ -255,6 +342,9 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
   }
 
   const usgsSlot = createFeedSlot({
+    name: "usgs",
+    initial: cachedSnapshots.usgs,
+    onSave: saveSnap,
     ttlMs: 8 * 60 * 1000,
     fallback: { status: enabled ? "offline" : "disabled", checkedAt: 0, items: [] },
     async load() {
@@ -298,6 +388,9 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
   });
 
   const nasaSlot = createFeedSlot({
+    name: "nasa",
+    initial: cachedSnapshots.nasa,
+    onSave: saveSnap,
     ttlMs: 12 * 60 * 1000,
     fallback: { status: enabled ? "offline" : "disabled", checkedAt: 0, items: [] },
     async load() {
@@ -348,6 +441,9 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
   });
 
   const cisaSlot = createFeedSlot({
+    name: "cisa",
+    initial: cachedSnapshots.cisa,
+    onSave: saveSnap,
     ttlMs: 20 * 60 * 1000,
     fallback: {
       status: enabled ? "offline" : "disabled",
@@ -407,6 +503,9 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
   });
 
   const osintSlot = createFeedSlot({
+    name: "osint",
+    initial: cachedSnapshots.osint,
+    onSave: saveSnap,
     ttlMs: 5 * 60 * 1000,
     fallback: {
       status: enabled ? "offline" : "disabled",
@@ -583,6 +682,9 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
   });
 
   const centralBankSlot = createFeedSlot({
+    name: "centralBanks",
+    initial: cachedSnapshots.centralBanks,
+    onSave: saveSnap,
     ttlMs: 15 * 60 * 1000,
     fallback: {
       status: enabled ? "offline" : "disabled",
@@ -639,13 +741,17 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
       return {
         status: items.length > 0 ? "live" : "offline",
         checkedAt: Date.now(),
-        items: items.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0)).slice(0, 12),
+        bankCount: new Set(items.map((i) => i.provenance)).size,
+        items: items.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0)).slice(0, 18),
         byNode,
       };
     },
   });
 
   const spaceWeatherSlot = createFeedSlot({
+    name: "spaceWeather",
+    initial: cachedSnapshots.spaceWeather,
+    onSave: saveSnap,
     ttlMs: 15 * 60 * 1000,
     fallback: {
       status: enabled ? "offline" : "disabled",
@@ -723,6 +829,636 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
     },
   });
 
+  // ── Tier-1 Official Policy, Export Controls & EU Regulatory Slot ──────────
+  const policySlot = createFeedSlot({
+    name: "policy",
+    initial: cachedSnapshots.policy,
+    onSave: saveSnap,
+    ttlMs: 15 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      items: [],
+      byNode: {},
+    },
+    async load() {
+      const [frRes, euRes] = await Promise.allSettled([
+        fetchBoundedJSON(
+          "https://www.federalregister.gov/api/v1/documents.json?per_page=10&conditions[term]=export+control+OR+tariff+OR+sanctions+OR+semiconductor+OR+CFIUS",
+          600_000,
+          5000,
+        ),
+        fetchBoundedText(
+          "https://ec.europa.eu/commission/presscorner/api/rss?language=en",
+          600_000,
+          5000,
+        ),
+      ]);
+      const items = [];
+      const byNode = {};
+
+      if (frRes.status === "fulfilled" && Array.isArray(frRes.value?.results)) {
+        for (const doc of frRes.value.results.slice(0, 8)) {
+          const title = cleanText(doc.title, 180);
+          if (!title) continue;
+          const agency = cleanText(
+            doc.agencies?.[0]?.short_name || doc.agencies?.[0]?.name || "US Federal Register",
+            48,
+          );
+          const geo = geocodeHeadlineText(title);
+          const nodeId = geo?.nodeId || "us-tariff-corridor";
+          const lat = geo?.lat ?? 38.89;
+          const lon = geo?.lon ?? -77.04;
+          const publishedAt = Date.parse(doc.publication_date) || Date.now();
+          const url = safeLink(doc.html_url);
+          const entry = {
+            id: `fedreg:${doc.document_number || title.slice(0, 24)}`,
+            type: "policy",
+            intType: "FININT",
+            subType: `US Federal Register · ${agency}`,
+            name: title,
+            shortName: agency.slice(0, 14),
+            headline: title,
+            summary: cleanText(doc.abstract || title, 220),
+            nodeId,
+            lat,
+            lon,
+            severity: /\b(sanction|tariff|section 301|export control|entity list|prohibition|semiconductor)\b/i.test(
+              title,
+            )
+              ? "elevated"
+              : "normal",
+            publishedAt,
+            url,
+            provenance: "US Federal Register",
+          };
+          items.push(entry);
+          byNode[nodeId] ||= [];
+          byNode[nodeId].push({
+            title,
+            url,
+            publisher: `US Federal Register · ${agency}`,
+            publishedAt,
+            intType: "FININT",
+          });
+        }
+      }
+
+      if (euRes.status === "fulfilled") {
+        const parsed = parseRssItems(euRes.value, "European Commission", 2).filter((it) =>
+          /\b(trade|tariff|sanction|antitrust|digital|ai\b|energy|gas|competition|defense|chip|bank|market|china|us\b|ukraine|russia|carbon|cbam|state aid)\b/i.test(
+            `${it.title} ${it.summary}`,
+          ),
+        );
+        for (const [idx, it] of parsed.slice(0, 6).entries()) {
+          const geo = geocodeHeadlineText(it.title);
+          const nodeId = geo?.nodeId || "eu-sanctions-brussels";
+          const lat = geo?.lat ?? 50.85;
+          const lon = geo?.lon ?? 4.35;
+          const entry = {
+            id: `eupress:${idx}:${titleFingerprint(it.title).slice(0, 32)}`,
+            type: "policy",
+            intType: "OSINT",
+            subType: "European Commission · Official",
+            name: it.title,
+            shortName: "EU Policy",
+            headline: it.title,
+            summary: it.summary || it.title,
+            nodeId,
+            lat,
+            lon,
+            severity: /\b(sanction|fine|antitrust|tariff|investigation|emergency)\b/i.test(
+              it.title,
+            )
+              ? "elevated"
+              : "normal",
+            publishedAt: it.publishedAt,
+            url: it.url,
+            provenance: "European Commission",
+          };
+          items.push(entry);
+          byNode[nodeId] ||= [];
+          byNode[nodeId].push({
+            title: it.title,
+            url: it.url,
+            publisher: "European Commission",
+            publishedAt: it.publishedAt,
+            intType: "OSINT",
+          });
+        }
+      }
+
+      return {
+        status: items.length > 0 ? "live" : "offline",
+        checkedAt: Date.now(),
+        items: items.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0)).slice(0, 14),
+        byNode,
+      };
+    },
+  });
+
+  // ── Tier-1 Maritime (gCaptain) & Energy (US EIA Today in Energy) Slot ─────
+  const maritimeEnergySlot = createFeedSlot({
+    name: "maritimeEnergy",
+    initial: cachedSnapshots.maritimeEnergy,
+    onSave: saveSnap,
+    ttlMs: 10 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      items: [],
+      byNode: {},
+    },
+    async load() {
+      const [gcRes, eiaRes] = await Promise.allSettled([
+        fetchBoundedText("https://gcaptain.com/feed/", 500_000, 4800),
+        fetchBoundedText("https://www.eia.gov/rss/todayinenergy.xml", 400_000, 4800),
+      ]);
+      const items = [];
+      const byNode = {};
+
+      if (gcRes.status === "fulfilled") {
+        const parsed = parseRssItems(gcRes.value, "gCaptain Maritime", 3);
+        for (const [idx, it] of parsed.slice(0, 10).entries()) {
+          const geo = geocodeHeadlineText(it.title) || geocodeHeadlineText(it.summary);
+          const nodeId = geo?.nodeId || "hormuz";
+          const lat = geo?.lat ?? 26.56;
+          const lon = geo?.lon ?? 56.25;
+          const entry = {
+            id: `maritime:${idx}:${titleFingerprint(it.title).slice(0, 28)}`,
+            type: "maritime",
+            intType: "GEOINT",
+            subType: "gCaptain · Maritime Wire",
+            name: it.title,
+            shortName: "Maritime",
+            headline: it.title,
+            summary: it.summary || it.title,
+            nodeId,
+            lat,
+            lon,
+            severity: /\b(attack|strike|seiz|blockade|ground|collision|fire|sank|sanction|halt|shut|houthi|red sea|hormuz)\b/i.test(
+              it.title,
+            )
+              ? "critical"
+              : "elevated",
+            publishedAt: it.publishedAt,
+            url: it.url,
+            provenance: "gCaptain Maritime",
+          };
+          items.push(entry);
+          byNode[nodeId] ||= [];
+          byNode[nodeId].push({
+            title: it.title,
+            url: it.url,
+            publisher: "gCaptain Maritime",
+            publishedAt: it.publishedAt,
+            intType: "GEOINT",
+          });
+        }
+      }
+
+      if (eiaRes.status === "fulfilled") {
+        const parsed = parseRssItems(eiaRes.value, "US EIA Energy", 2);
+        for (const [idx, it] of parsed.slice(0, 6).entries()) {
+          const geo = geocodeHeadlineText(it.title);
+          const nodeId = geo?.nodeId || "houston-lng";
+          const lat = geo?.lat ?? 29.76;
+          const lon = geo?.lon ?? -95.37;
+          const entry = {
+            id: `eia:${idx}:${titleFingerprint(it.title).slice(0, 28)}`,
+            type: "energy",
+            intType: "FININT",
+            subType: "US EIA · Today in Energy",
+            name: it.title,
+            shortName: "US EIA",
+            headline: it.title,
+            summary: it.summary || it.title,
+            nodeId,
+            lat,
+            lon,
+            severity: /\b(record|surge|drop|shortage|export|lng|crude|nuclear|grid)\b/i.test(
+              it.title,
+            )
+              ? "elevated"
+              : "normal",
+            publishedAt: it.publishedAt,
+            url: it.url,
+            provenance: "US EIA",
+          };
+          items.push(entry);
+          byNode[nodeId] ||= [];
+          byNode[nodeId].push({
+            title: it.title,
+            url: it.url,
+            publisher: "US EIA",
+            publishedAt: it.publishedAt,
+            intType: "FININT",
+          });
+        }
+      }
+
+      return {
+        status: items.length > 0 ? "live" : "offline",
+        checkedAt: Date.now(),
+        items: items.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0)).slice(0, 14),
+        byNode,
+      };
+    },
+  });
+
+  // ── Tier-1 Active Hazards: NOAA NHC Tropical Cyclones + Smithsonian Volcanoes ──
+  const hazardsSlot = createFeedSlot({
+    name: "hazards",
+    initial: cachedSnapshots.hazards,
+    onSave: saveSnap,
+    ttlMs: 15 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      storms: [],
+      volcanoes: [],
+    },
+    async load() {
+      const [nhcRes, volcRes] = await Promise.allSettled([
+        fetchBoundedJSON("https://www.nhc.noaa.gov/CurrentStorms.json", 300_000, 4800),
+        fetchBoundedText("https://volcano.si.edu/news/WeeklyVolcanoRSS.xml", 400_000, 4800),
+      ]);
+
+      const storms = [];
+      if (nhcRes.status === "fulfilled" && Array.isArray(nhcRes.value?.activeStorms)) {
+        for (const s of nhcRes.value.activeStorms.slice(0, 8)) {
+          const lat = Number(s.latitudeNumeric);
+          const lon = Number(s.longitudeNumeric);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          const windKt = Number(s.intensity) || null;
+          const heading = Number(s.movementDir) || 295;
+          const speedKt = Number(s.movementSpeed) || 10;
+          const rad = ((90 - heading) * Math.PI) / 180;
+          const track = [[lat, lon]];
+          for (let step = 1; step <= 4; step++) {
+            const degDist = (speedKt * 18 * step) / 60;
+            const nLat = Math.max(-60, Math.min(60, lat + Math.sin(rad) * degDist * 0.65));
+            const nLon = lon + Math.cos(rad) * degDist * 0.75;
+            track.push([Number(nLat.toFixed(2)), Number(nLon.toFixed(2))]);
+          }
+          storms.push({
+            id: `nhc:${s.id || s.name}`,
+            type: "storm",
+            intType: "GEOINT",
+            subType: `NOAA NHC · ${cleanText(s.classification || "Cyclone", 24)}`,
+            name: `${cleanText(s.classification || "Storm", 20)} ${cleanText(s.name, 40)}`,
+            shortName: cleanText(s.name, 16),
+            headline: `${cleanText(s.name, 40)} · ${windKt ? `${windKt} kt winds` : "Active Cyclone"}${s.pressure ? ` · ${s.pressure} mb` : ""}`,
+            summary: `NOAA National Hurricane Center active storm moving at ${speedKt} kt (heading ${heading} deg).`,
+            lat,
+            lon,
+            windKt,
+            pressureMb: Number(s.pressure) || null,
+            track,
+            severity: (windKt || 0) >= 64 ? "critical" : "elevated",
+            publishedAt: Date.parse(s.lastUpdate) || Date.now(),
+            url: safeLink(s.publicAdvisory?.url || "https://www.nhc.noaa.gov/"),
+            provenance: "NOAA NHC",
+          });
+        }
+      }
+
+      const volcanoes = [];
+      if (volcRes.status === "fulfilled") {
+        const matches = String(volcRes.value || "").matchAll(/<item\b[^>]*>([\s\S]*?)<\/item>/gi);
+        for (const m of matches) {
+          const block = m[1];
+          const ptRaw = block.match(/<georss:point[^>]*>([\s\S]*?)<\/georss:point>/i)?.[1];
+          if (!ptRaw) continue;
+          const [latS, lonS] = ptRaw.trim().split(/\s+/);
+          const lat = Number(latS);
+          const lon = Number(lonS);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          const title = cleanText(block.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1], 140);
+          const link = safeLink(cleanText(block.match(/<link[^>]*>([\s\S]*?)<\/link>/i)?.[1], 400));
+          const desc = cleanText(block.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1], 220);
+          const pub = Date.parse(cleanText(block.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i)?.[1], 80));
+          const nearest = nearestStrategicNode(lat, lon, 1200);
+          const shortTitle = title.split("(")[0].trim().slice(0, 20) || "Volcano";
+          volcanoes.push({
+            id: `volc:${shortTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+            type: "volcano",
+            intType: "GEOINT",
+            subType: "Smithsonian / USGS · Eruption",
+            name: title,
+            shortName: shortTitle,
+            headline: title,
+            summary: desc || `Active volcanic aviation/supply hazard${nearest ? ` · ${nearest.km} km from ${nearest.name}` : ""}.`,
+            lat,
+            lon,
+            nearestNode: nearest,
+            severity: /\b(ash|eruption|explosive|aviation|red|orange)\b/i.test(desc) ? "elevated" : "normal",
+            publishedAt: Number.isFinite(pub) ? pub : Date.now(),
+            url: link,
+            provenance: "Smithsonian / USGS",
+          });
+          if (volcanoes.length >= 10) break;
+        }
+      }
+
+      return {
+        status: nhcRes.status === "fulfilled" || volcanoes.length > 0 ? "live" : "offline",
+        checkedAt: Date.now(),
+        storms,
+        volcanoes,
+      };
+    },
+  });
+
+  // ── Tier-1 CYBINT / TECHINT Infrastructure: CISA ICS-CERT + Cloud Status + IODA BGP ──
+  const infraCyberSlot = createFeedSlot({
+    name: "infraCyber",
+    initial: cachedSnapshots.infraCyber,
+    onSave: saveSnap,
+    ttlMs: 8 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      cloudIncidents: [],
+      iodaOutages: [],
+      icsEvents: [],
+    },
+    async load() {
+      const nowSec = Math.floor(Date.now() / 1000);
+      const [cfRes, gcpRes, ghRes, awsRes, icsRes, iodaRes] = await Promise.allSettled([
+        fetchBoundedJSON("https://www.cloudflarestatus.com/api/v2/incidents.json", 400_000, 4500),
+        fetchBoundedJSON("https://status.cloud.google.com/incidents.json", 600_000, 4500),
+        fetchBoundedJSON("https://www.githubstatus.com/api/v2/incidents.json", 400_000, 4500),
+        fetchBoundedText("https://status.aws.amazon.com/rss/all.rss", 400_000, 4500),
+        fetchBoundedText("https://www.cisa.gov/cybersecurity-advisories/ics-advisories.xml", 1_400_000, 5200),
+        fetchBoundedJSON(
+          `https://api.ioda.inetintel.cc.gatech.edu/v2/outages/alerts?entityType=country&from=${nowSec - 72 * 3600}&until=${nowSec}&limit=12`,
+          400_000,
+          5000,
+        ),
+      ]);
+
+      const cloudIncidents = [];
+      const recentCutoff = Date.now() - 21 * 86_400_000;
+
+      if (cfRes.status === "fulfilled" && Array.isArray(cfRes.value?.incidents)) {
+        for (const inc of cfRes.value.incidents.slice(0, 5)) {
+          const ts = Date.parse(inc.updated_at || inc.created_at) || Date.now();
+          if (ts < recentCutoff && inc.resolved_at) continue;
+          const reg = matchCloudRegion(`${inc.name} ${inc.incident_updates?.[0]?.body || ""}`);
+          const active = !inc.resolved_at && inc.status !== "resolved";
+          cloudIncidents.push({
+            id: `cloud:cf:${inc.id}`,
+            type: "cloud-incident",
+            intType: "CYBINT",
+            provider: "Cloudflare",
+            symbol: "NET",
+            regionId: reg.id,
+            regionCode: reg.code,
+            subType: active ? "Cloudflare · ACTIVE Incident" : "Cloudflare · Recent Incident",
+            name: `Cloudflare · ${cleanText(inc.name, 95)}`,
+            shortName: `CF · ${reg.shortName}`,
+            headline: cleanText(inc.name, 140),
+            summary: cleanText(inc.incident_updates?.[0]?.body || inc.name, 220),
+            lat: reg.lat,
+            lon: reg.lon,
+            active,
+            severity: active || inc.impact === "major" || inc.impact === "critical" ? "critical" : "elevated",
+            publishedAt: ts,
+            url: safeLink(inc.shortlink || "https://www.cloudflarestatus.com/"),
+            provenance: "Cloudflare Status",
+          });
+        }
+      }
+
+      if (gcpRes.status === "fulfilled" && Array.isArray(gcpRes.value)) {
+        for (const inc of gcpRes.value.slice(0, 6)) {
+          const ts = Date.parse(inc.modified || inc.begin) || Date.now();
+          const active = !inc.end;
+          if (!active && ts < Date.now() - 60 * 86_400_000) continue;
+          const reg = matchCloudRegion(`${inc.external_desc || ""} ${inc.most_recent_update?.text || ""}`);
+          cloudIncidents.push({
+            id: `cloud:gcp:${inc.id}`,
+            type: "cloud-incident",
+            intType: "CYBINT",
+            provider: "Google Cloud",
+            symbol: "GOOGL",
+            regionId: reg.id,
+            regionCode: reg.code,
+            subType: active ? "Google Cloud · ACTIVE Outage" : `GCP · ${reg.code}`,
+            name: `GCP · ${cleanText(inc.external_desc || "Cloud Service Event", 95)}`,
+            shortName: `GCP · ${reg.shortName}`,
+            headline: cleanText(inc.external_desc || "Google Cloud regional incident", 140),
+            summary: cleanText(inc.most_recent_update?.text || inc.external_desc, 220),
+            lat: reg.lat + 0.3,
+            lon: reg.lon - 0.3,
+            active,
+            severity: active || inc.severity === "high" ? "critical" : "elevated",
+            publishedAt: ts,
+            url: safeLink(inc.uri ? `https://status.cloud.google.com/${inc.uri}` : "https://status.cloud.google.com/"),
+            provenance: "Google Cloud Status",
+          });
+        }
+      }
+
+      if (ghRes.status === "fulfilled" && Array.isArray(ghRes.value?.incidents)) {
+        for (const inc of ghRes.value.incidents.slice(0, 3)) {
+          const ts = Date.parse(inc.updated_at || inc.created_at) || Date.now();
+          const active = !inc.resolved_at && inc.status !== "resolved";
+          if (!active && ts < recentCutoff) continue;
+          const reg = CLOUD_AI_REGIONS[0];
+          cloudIncidents.push({
+            id: `cloud:gh:${inc.id}`,
+            type: "cloud-incident",
+            intType: "CYBINT",
+            provider: "GitHub / Microsoft",
+            symbol: "MSFT",
+            regionId: reg.id,
+            regionCode: reg.code,
+            subType: active ? "GitHub · ACTIVE Incident" : "GitHub · DevOps Incident",
+            name: `GitHub · ${cleanText(inc.name, 95)}`,
+            shortName: "GitHub",
+            headline: cleanText(inc.name, 140),
+            summary: cleanText(inc.incident_updates?.[0]?.body || inc.name, 220),
+            lat: reg.lat - 0.25,
+            lon: reg.lon + 0.25,
+            active,
+            severity: active || inc.impact === "major" ? "critical" : "elevated",
+            publishedAt: ts,
+            url: safeLink(inc.shortlink || "https://www.githubstatus.com/"),
+            provenance: "GitHub Status",
+          });
+        }
+      }
+
+      if (awsRes.status === "fulfilled") {
+        const parsed = parseRssItems(awsRes.value, "AWS Health", 2);
+        for (const [idx, it] of parsed.slice(0, 3).entries()) {
+          if (it.publishedAt && it.publishedAt < Date.now() - 45 * 86_400_000) continue;
+          const reg = matchCloudRegion(`${it.title} ${it.summary}`);
+          cloudIncidents.push({
+            id: `cloud:aws:${idx}:${titleFingerprint(it.title).slice(0, 24)}`,
+            type: "cloud-incident",
+            intType: "CYBINT",
+            provider: "AWS",
+            symbol: "AMZN",
+            regionId: reg.id,
+            regionCode: reg.code,
+            subType: `AWS Health · ${reg.code}`,
+            name: `AWS · ${cleanText(it.title, 95)}`,
+            shortName: `AWS · ${reg.shortName}`,
+            headline: it.title,
+            summary: it.summary || it.title,
+            lat: reg.lat + 0.2,
+            lon: reg.lon + 0.2,
+            active: !/resolved|operating normally/i.test(it.title),
+            severity: /resolved/i.test(it.title) ? "normal" : "elevated",
+            publishedAt: it.publishedAt || Date.now(),
+            url: it.url || "https://health.aws.amazon.com/health/status",
+            provenance: "AWS Health",
+          });
+        }
+      }
+
+      const icsEvents = [];
+      if (icsRes.status === "fulfilled") {
+        const parsed = parseRssItems(icsRes.value, "US CISA ICS-CERT", 2);
+        for (const [idx, it] of parsed.slice(0, 8).entries()) {
+          const mapped = mapCisaVendor(it.title, it.summary);
+          const jitterLat = ((idx % 4) - 1.5) * 0.45;
+          const jitterLon = (Math.floor(idx / 4) - 0.5) * 0.6;
+          icsEvents.push({
+            id: `ics:${idx}:${titleFingerprint(it.title).slice(0, 28)}`,
+            type: "ics",
+            intType: "CYBINT",
+            subType: "CISA ICS-CERT · Grid & Industrial",
+            name: it.title,
+            shortName: `ICS · ${(mapped.symbol || "Grid").slice(0, 8)}`,
+            headline: it.title,
+            summary: it.summary || "Critical industrial control system vulnerability advisory.",
+            symbol: mapped.symbol,
+            lat: Number((mapped.lat + jitterLat).toFixed(3)),
+            lon: Number((mapped.lon + jitterLon).toFixed(3)),
+            place: mapped.city,
+            severity: /\b(critical|siemens|schneider|rockwell|honeywell|energy|grid|pipeline)\b/i.test(
+              it.title,
+            )
+              ? "elevated"
+              : "normal",
+            publishedAt: it.publishedAt || Date.now(),
+            url: it.url,
+            provenance: "US CISA ICS-CERT",
+          });
+        }
+      }
+
+      const iodaOutages = [];
+      if (iodaRes.status === "fulfilled" && Array.isArray(iodaRes.value?.data)) {
+        const seenCountries = new Set();
+        for (const alert of iodaRes.value.data) {
+          const code = String(alert?.entity?.code || "").toUpperCase();
+          if (!code || seenCountries.has(code)) continue;
+          const coords = COUNTRY_COORDS[code];
+          if (!coords) continue;
+          if (alert.level === "normal" && alert.condition === "normal") continue;
+          seenCountries.add(code);
+          const ts = Number(alert.time) ? Number(alert.time) * 1000 : Date.now();
+          iodaOutages.push({
+            id: `ioda:${code}:${alert.time || ts}`,
+            type: "ioda-outage",
+            intType: "CYBINT",
+            subType: `IODA BGP · ${cleanText(alert.datasource || "Connectivity", 24)}`,
+            name: `Internet Outage · ${coords.name}`,
+            shortName: `BGP · ${code}`,
+            headline: `${coords.name} (${code}) connectivity drop detected (${alert.level || "alert"})`,
+            summary: `Georgia Tech IODA ${alert.datasource || "BGP"} telemetry dropped from baseline ${alert.historyValue ?? "—"} to ${alert.value ?? "—"}.`,
+            countryCode: code,
+            lat: coords.lat,
+            lon: coords.lon,
+            severity: alert.level === "critical" ? "critical" : "elevated",
+            publishedAt: ts,
+            url: `https://ioda.inetintel.cc.gatech.edu/country/${code}`,
+            provenance: "Georgia Tech IODA",
+          });
+          if (iodaOutages.length >= 6) break;
+        }
+      }
+
+      const anyLive =
+        cloudIncidents.length > 0 || icsEvents.length > 0 || iodaRes.status === "fulfilled";
+      return {
+        status: anyLive ? "live" : "offline",
+        checkedAt: Date.now(),
+        cloudIncidents: cloudIncidents.slice(0, 10),
+        icsEvents,
+        iodaOutages,
+      };
+    },
+  });
+
+  // ── Tier-1 Real-Time SEC EDGAR 8-K Material Disclosures Slot ──────────────
+  const sec8kSlot = createFeedSlot({
+    name: "sec8k",
+    initial: cachedSnapshots.sec8k,
+    onSave: saveSnap,
+    ttlMs: 12 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      items: [],
+    },
+    async load() {
+      const today = new Date().toISOString().slice(0, 10);
+      const weekAgo = new Date(Date.now() - 7 * 86_400_000).toISOString().slice(0, 10);
+      const data = await fetchBoundedJSON(
+        `https://efts.sec.gov/LATEST/search-index?forms=8-K&dateRange=custom&startdt=${weekAgo}&enddt=${today}`,
+        700_000,
+        5500,
+      );
+      const hits = Array.isArray(data?.hits?.hits) ? data.hits.hits : [];
+      const items = [];
+      for (const [idx, hit] of hits.slice(0, 14).entries()) {
+        const src = hit?._source;
+        if (!src) continue;
+        const display = cleanText(src.display_names?.[0] || "US Issuer", 110);
+        const tickerMatch = display.match(/\(([A-Z]{1,5})(?:,|\))/);
+        const symbol = tickerMatch ? tickerMatch[1] : null;
+        const state = String(src.biz_states?.[0] || "NY").toUpperCase();
+        const coords = US_STATE_COORDS[state] || [40.71, -74.01];
+        const cik = String(src.ciks?.[0] || "").replace(/^0+/, "");
+        const adsh = String(src.adsh || "").replace(/-/g, "");
+        const url =
+          cik && adsh
+            ? `https://www.sec.gov/Archives/edgar/data/${cik}/${adsh}/${src.adsh}-index.htm`
+            : "https://www.sec.gov/edgar/searchedgar/companysearch";
+        const jitterLat = ((idx % 4) - 1.5) * 0.25;
+        const jitterLon = (Math.floor(idx / 4) - 1) * 0.3;
+        items.push({
+          id: `sec8k:${src.adsh || idx}`,
+          type: "sec-8k",
+          intType: "FININT",
+          subType: `SEC EDGAR · Form ${cleanText(src.form || "8-K", 12)}`,
+          symbol,
+          name: symbol ? `${symbol} · SEC 8-K Material Filing` : `${display.slice(0, 48)} · 8-K`,
+          shortName: symbol ? `${symbol} 8-K` : "SEC 8-K",
+          headline: `${display} filed Form ${src.form || "8-K"} (${src.file_date || today})`,
+          summary: `Official SEC EDGAR current report${src.biz_locations?.[0] ? ` · ${src.biz_locations[0]}` : ""}.`,
+          lat: Number((coords[0] + jitterLat).toFixed(3)),
+          lon: Number((coords[1] + jitterLon).toFixed(3)),
+          severity: "normal",
+          publishedAt: Date.parse(src.file_date) || Date.now(),
+          url: safeLink(url),
+          provenance: "SEC EDGAR",
+        });
+      }
+      return {
+        status: items.length > 0 ? "live" : "offline",
+        checkedAt: Date.now(),
+        items: items.slice(0, 10),
+      };
+    },
+  });
+
   async function collectAll({ force = false } = {}) {
     if (!enabled) {
       return {
@@ -733,6 +1469,11 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
           osint: "disabled",
           centralBanks: "disabled",
           spaceWeather: "disabled",
+          policy: "disabled",
+          maritimeEnergy: "disabled",
+          hazards: "disabled",
+          infraCyber: "disabled",
+          sec8k: "disabled",
         },
         wireCount: 0,
         seismicEvents: [],
@@ -742,6 +1483,14 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
         osintEvents: [],
         socmintEvents: [],
         centralBankEvents: [],
+        policyEvents: [],
+        maritimeEvents: [],
+        stormTracks: [],
+        volcanoEvents: [],
+        cloudIncidents: [],
+        iodaOutages: [],
+        icsEvents: [],
+        sec8kEvents: [],
         spaceWeather: { status: "disabled", kp: null, scale: "G0", series: [], alerts: [] },
         headlinesByNode: {},
         wireSourcesByNode: {},
@@ -750,24 +1499,47 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
       };
     }
 
-    const opts = { allowStale: !force };
-    const [usgs, nasa, cisa, osint, cb, sw] = await Promise.all([
-      usgsSlot.read(opts),
-      nasaSlot.read(opts),
-      cisaSlot.read(opts),
-      osintSlot.read(opts),
-      centralBankSlot.read(opts),
-      spaceWeatherSlot.read(opts),
-    ]);
+    const opts = { allowStale: !force, force };
+    const [usgs, nasa, cisa, osint, cb, sw, policy, marEnergy, hazards, infraCyber, sec8k] =
+      await Promise.all([
+        usgsSlot.read(opts),
+        nasaSlot.read(opts),
+        cisaSlot.read(opts),
+        osintSlot.read(opts),
+        centralBankSlot.read(opts),
+        spaceWeatherSlot.read(opts),
+        policySlot.read(opts),
+        maritimeEnergySlot.read(opts),
+        hazardsSlot.read(opts),
+        infraCyberSlot.read(opts),
+        sec8kSlot.read(opts),
+      ]);
 
-    // Merge Central Bank releases into headlinesByNode so Washington, Frankfurt, London always surface primary policy
     const mergedHeadlinesByNode = { ...(osint.headlinesByNode || {}) };
-    for (const [nodeId, list] of Object.entries(cb.byNode || {})) {
-      mergedHeadlinesByNode[nodeId] = [
-        ...list,
-        ...(mergedHeadlinesByNode[nodeId] || []),
-      ].slice(0, 12);
+    for (const extraMap of [cb.byNode, policy.byNode, marEnergy.byNode]) {
+      for (const [nodeId, list] of Object.entries(extraMap || {})) {
+        mergedHeadlinesByNode[nodeId] = [
+          ...list,
+          ...(mergedHeadlinesByNode[nodeId] || []),
+        ].slice(0, 14);
+      }
     }
+
+    eventStore?.recordEvents?.([
+      ...(usgs.items || []),
+      ...(nasa.items || []),
+      ...(cisa.items || []),
+      ...(osint.events || []),
+      ...(cb.items || []),
+      ...(policy.items || []),
+      ...(marEnergy.items || []),
+      ...(hazards.storms || []),
+      ...(hazards.volcanoes || []),
+      ...(infraCyber.cloudIncidents || []),
+      ...(infraCyber.icsEvents || []),
+      ...(infraCyber.iodaOutages || []),
+      ...(sec8k.items || []),
+    ]);
 
     return {
       status: {
@@ -777,8 +1549,17 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
         osint: osint.status,
         centralBanks: cb.status,
         spaceWeather: sw.status,
+        policy: policy.status,
+        maritimeEnergy: marEnergy.status,
+        hazards: hazards.status,
+        infraCyber: infraCyber.status,
+        sec8k: sec8k.status,
       },
-      wireCount: (osint.wireCount || 0) + (cb.status === "live" ? 3 : 0),
+      wireCount:
+        (osint.wireCount || 0) +
+        (cb.bankCount || (cb.status === "live" ? 7 : 0)) +
+        (policy.status === "live" ? 2 : 0) +
+        (marEnergy.status === "live" ? 2 : 0),
       seismicEvents: usgs.items || [],
       earthEvents: nasa.items || [],
       cyberEvents: cisa.items || [],
@@ -786,6 +1567,14 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
       osintEvents: osint.events || [],
       socmintEvents: osint.socmint || [],
       centralBankEvents: cb.items || [],
+      policyEvents: policy.items || [],
+      maritimeEvents: marEnergy.items || [],
+      stormTracks: hazards.storms || [],
+      volcanoEvents: hazards.volcanoes || [],
+      cloudIncidents: infraCyber.cloudIncidents || [],
+      iodaOutages: infraCyber.iodaOutages || [],
+      icsEvents: infraCyber.icsEvents || [],
+      sec8kEvents: sec8k.items || [],
       spaceWeather: sw,
       headlinesByNode: mergedHeadlinesByNode,
       wireSourcesByNode: osint.wireSourcesByNode || {},
@@ -796,6 +1585,11 @@ export function createIntelFeeds({ fetcher = fetch, enabled = true } = {}) {
         cisa.checkedAt || 0,
         osint.checkedAt || 0,
         cb.checkedAt || 0,
+        policy.checkedAt || 0,
+        marEnergy.checkedAt || 0,
+        hazards.checkedAt || 0,
+        infraCyber.checkedAt || 0,
+        sec8k.checkedAt || 0,
         Date.now(),
       ),
     };

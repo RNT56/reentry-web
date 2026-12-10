@@ -13,10 +13,16 @@ import {
   buildStockGlobalProfile,
 } from "../src/domain/globe-simulation.js";
 import {
+  buildUpcomingMacroCatalysts,
+  CLOUD_AI_REGIONS,
+  ENERGY_LNG_TERMINALS,
+  FAB_MINERAL_HUBS,
   GLOBE_NODES,
   GLOBE_CORRIDORS,
+  STRATEGIC_PIPELINES,
   SUBSEA_CABLES,
 } from "../src/domain/globe-catalog.js";
+import { createGlobeEventStore } from "../server/globe/event-store.js";
 import { validateHistoryInput } from "../src/domain/market-history.js";
 import { parseRoute } from "../src/app/router.js";
 
@@ -246,9 +252,42 @@ test("globe API enforces authentication and serves real-world Multi-INT overview
     const overview = overviewRes.json();
     assert.equal(overview.nodes.length, GLOBE_NODES.length);
     assert.equal(overview.corridors.length, GLOBE_CORRIDORS.length);
+    assert.equal(overview.energyTerminals.length, ENERGY_LNG_TERMINALS.length);
+    assert.equal(overview.pipelines.length, STRATEGIC_PIPELINES.length);
+    assert.equal(overview.fabMinerals.length, FAB_MINERAL_HUBS.length);
+    assert.equal(overview.cloudRegions.length, CLOUD_AI_REGIONS.length);
+    assert.ok(overview.macroCatalysts.length >= 6);
     assert.equal(overview.macro.brent.value, 78.4);
     assert.equal(overview.feeds.fred, "live");
     assert.equal(overview.scenarios, undefined);
+
+    // SQLite 90-day event archive & feed snapshot persistence
+    const store = createGlobeEventStore(db);
+    store.saveFeedSnapshot("policy", { status: "live", items: [{ id: "fr:1" }] }, "live");
+    const snaps = store.loadFeedSnapshots();
+    assert.equal(snaps.policy.status, "live");
+    store.recordEvents([
+      {
+        id: "test-ev-1",
+        type: "policy",
+        intType: "FININT",
+        severity: "elevated",
+        name: "Section 301 Semiconductor Tariff Notice",
+        lat: 38.89,
+        lon: -77.04,
+        publishedAt: Date.now() - 3_600_000,
+      },
+    ]);
+    const histRes = await app.inject({
+      method: "GET",
+      url: "/api/globe/history?days=30",
+      headers: { cookie },
+    });
+    assert.equal(histRes.statusCode, 200);
+    const hist = histRes.json();
+    assert.ok(hist.events.some((e) => e.id === "test-ev-1"));
+    assert.ok(hist.buckets.length >= 1);
+    assert.ok(buildUpcomingMacroCatalysts().length >= 6);
 
     const stockRes = await app.inject({
       method: "GET",

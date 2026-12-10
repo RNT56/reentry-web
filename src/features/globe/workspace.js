@@ -17,6 +17,7 @@ import {
   renderHoverCardContent,
   renderLeftHUD,
   renderSearchDropdown,
+  renderTimelineScrubber,
 } from "./hud.js";
 
 const DEFAULT_BELLWETHERS = ["NVDA", "AAPL", "XOM", "RHM.DE", "TSM"];
@@ -72,7 +73,18 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
 
   let activeIntFilter = "ALL";
   let timeWindow = "ALL"; // "24H" | "7D" | "ALL"
-  let showSubsea = false;
+  const layers = {
+    subsea: false,
+    energy: false,
+    fabs: false,
+    cloud: false,
+    catalysts: false,
+  };
+  let layersMenuOpen = false;
+  let timelineOpen = false;
+  let historyDays = 30;
+  let historyData = null;
+  let timelineScrubPct = 100;
   let selection = null;
   let autoOrbit = true;
   let refreshingFeeds = false;
@@ -127,20 +139,30 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
 
     <div id="globe-left-slot"></div>
     <div id="globe-modal-slot"></div>
+    <div id="globe-timeline-slot"></div>
 
     <div class="globe-bottom-center" role="toolbar" aria-label="Globe camera, time window, and infrastructure controls">
+      <div class="globe-layers-popover" id="globe-layers-popover" hidden>
+        <div class="globe-layers-head">PHYSICAL & CATALYST LAYERS</div>
+        <button type="button" class="globe-layer-item" data-toggle-layer="subsea"><span class="globe-layer-dot" style="background:#56d8ff"></span><span>Subsea Fiber Cables</span><em>OFF</em></button>
+        <button type="button" class="globe-layer-item" data-toggle-layer="energy"><span class="globe-layer-dot" style="background:#ffbe55"></span><span>Energy, LNG & Pipelines</span><em>OFF</em></button>
+        <button type="button" class="globe-layer-item" data-toggle-layer="fabs"><span class="globe-layer-dot" style="background:#c696ff"></span><span>Fabs & Critical Minerals</span><em>OFF</em></button>
+        <button type="button" class="globe-layer-item" data-toggle-layer="cloud"><span class="globe-layer-dot" style="background:#42d8ff"></span><span>Cloud & AI Regions</span><em>OFF</em></button>
+        <button type="button" class="globe-layer-item" data-toggle-layer="catalysts"><span class="globe-layer-dot" style="background:#ffe17d"></span><span>Macro Catalyst Calendar</span><em>OFF</em></button>
+      </div>
       <div class="globe-control-pill">
         <button type="button" data-zoom="0.34" title="Zoom out" aria-label="Zoom out">${icon("minus")}</button>
         <button type="button" data-zoom="-0.34" title="Zoom in" aria-label="Zoom in">${icon("plus")}</button>
         <button type="button" data-reset-cam title="Reset view" aria-label="Reset view">${icon("refresh")}</button>
         <button type="button" data-toggle-orbit class="is-active" title="Toggle auto-orbit" aria-label="Toggle auto-orbit">${icon("compass")}</button>
       </div>
-      <div class="globe-layer-pill" role="group" aria-label="Recency & infrastructure layers">
+      <div class="globe-layer-pill" role="group" aria-label="Recency, timeline, and infrastructure layers">
         <button type="button" data-time-window="24H">24H</button>
         <button type="button" data-time-window="7D">7D</button>
         <button type="button" data-time-window="ALL" class="is-active">All</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
-        <button type="button" data-toggle-subsea>Subsea</button>
+        <button type="button" data-toggle-timeline>Timeline</button>
+        <button type="button" data-toggle-layers-menu>Layers</button>
       </div>
     </div>
 
@@ -159,14 +181,29 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
   const stockRailEl = root.querySelector("#globe-stock-rail");
   const leftSlot = root.querySelector("#globe-left-slot");
   const modalSlot = root.querySelector("#globe-modal-slot");
+  const timelineSlot = root.querySelector("#globe-timeline-slot");
+  const layersPopover = root.querySelector("#globe-layers-popover");
   const bottomRightSlot = root.querySelector("#globe-bottom-right-slot");
   const searchInput = root.querySelector("#globe-search-input");
   const searchDropdownSlot = root.querySelector("#globe-search-dropdown-slot");
 
   let markerById = new Map();
 
+  function timelineCutoffMs() {
+    if (!timelineOpen || timelineScrubPct >= 100) return Date.now();
+    const spanMs = historyDays * 86_400_000;
+    const startMs = Date.now() - spanMs;
+    return startMs + (spanMs * timelineScrubPct) / 100;
+  }
+
   function passesTimeWindow(ts) {
-    if (timeWindow === "ALL" || !ts) return true;
+    if (!ts) return true;
+    if (timelineOpen) {
+      const cutoff = timelineCutoffMs();
+      const startMs = Date.now() - historyDays * 86_400_000;
+      return ts >= startMs && ts <= cutoff;
+    }
+    if (timeWindow === "ALL") return true;
     const ms = timeWindow === "24H" ? 24 * 3_600_000 : 7 * 86_400_000;
     return Date.now() - ts <= ms;
   }
@@ -202,16 +239,26 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
 
   function countSignalsForFilter(filter) {
     if (!overview) return 0;
-    const count = (arr, type) =>
-      matchesIntFilter(type, filter)
-        ? (arr || []).filter((item) => passesTimeWindow(item?.publishedAt)).length
-        : 0;
+    const count = (arr, defaultType) =>
+      (arr || []).filter(
+        (item) =>
+          matchesIntFilter(item?.intType || defaultType, filter) &&
+          passesTimeWindow(item?.publishedAt),
+      ).length;
     return (
       count(overview.seismicEvents, "GEOINT") +
       count(overview.earthEvents, "GEOINT") +
+      count(overview.stormTracks, "GEOINT") +
+      count(overview.volcanoEvents, "GEOINT") +
       count(overview.cyberEvents, "CYBINT") +
+      count(overview.icsEvents, "CYBINT") +
+      count(overview.cloudIncidents, "CYBINT") +
+      count(overview.iodaOutages, "CYBINT") +
       count(overview.osintEvents, "OSINT") +
       count(overview.centralBankEvents, "FININT") +
+      count(overview.policyEvents, "FININT") +
+      count(overview.maritimeEvents, "GEOINT") +
+      count(overview.sec8kEvents, "FININT") +
       count(overview.socmintEvents, "SOCMINT") +
       (matchesIntFilter("HUMINT", filter) ? overview.journalPins?.length || 0 : 0)
     );
@@ -448,6 +495,146 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       });
     }
 
+    // 6b. Tier-1 Official Policy, Maritime/Energy, Active Storms, Volcanoes, Cloud Outages, IODA BGP, CISA ICS & SEC 8-K
+    if (!activeProfiles.length) {
+      const addLiveBatch = (arr, defaultType, defaultInt, maxItems = 8, pinFirst = 2) => {
+        let added = 0;
+        for (const item of arr || []) {
+          const iType = item.intType || defaultInt;
+          if (!matchesIntFilter(iType) || !passesTimeWindow(item.publishedAt)) continue;
+          list.push({
+            id: item.id,
+            type: item.type || defaultType,
+            intType: iType,
+            severity: item.severity || "normal",
+            name: item.name,
+            shortName: item.shortName || defaultInt,
+            subtitle: item.subType || item.provenance,
+            lat: item.lat,
+            lon: item.lon,
+            publishedAt: item.publishedAt,
+            liveEvent: true,
+            highlighted: item.severity === "critical" || activeIntFilter !== "ALL",
+            pinLabel:
+              item.severity === "critical" ||
+              (activeIntFilter !== "ALL" && added < pinFirst),
+            data: item,
+          });
+          added++;
+          if (added >= maxItems) break;
+        }
+      };
+
+      addLiveBatch(overview?.stormTracks, "storm", "GEOINT", 6, 4);
+      addLiveBatch(overview?.volcanoEvents, "volcano", "GEOINT", 8, 2);
+      addLiveBatch(overview?.policyEvents, "policy", "FININT", 8, 2);
+      addLiveBatch(overview?.maritimeEvents, "maritime", "GEOINT", 8, 2);
+      addLiveBatch(overview?.cloudIncidents, "cloud-incident", "CYBINT", 8, 3);
+      addLiveBatch(overview?.iodaOutages, "ioda-outage", "CYBINT", 6, 3);
+      addLiveBatch(overview?.icsEvents, "ics", "CYBINT", 6, 2);
+      addLiveBatch(overview?.sec8kEvents, "sec-8k", "FININT", 6, 2);
+
+      // Archived historical events from SQLite when Timeline Scrubber is active
+      if (timelineOpen && historyData?.events?.length) {
+        const existingIds = new Set(list.map((m) => m.id));
+        for (const ev of historyData.events) {
+          if (existingIds.has(ev.id)) continue;
+          if (!matchesIntFilter(ev.intType || "OSINT") || !passesTimeWindow(ev.publishedAt))
+            continue;
+          existingIds.add(ev.id);
+          list.push({
+            id: ev.id,
+            type: ev.type || "osint",
+            intType: ev.intType || "OSINT",
+            severity: ev.severity || "normal",
+            name: ev.name || ev.headline || "Archived Signal",
+            shortName: ev.shortName || ev.intType || "Signal",
+            subtitle: ev.subType || ev.provenance || "Archived Multi-INT",
+            lat: ev.lat,
+            lon: ev.lon,
+            publishedAt: ev.publishedAt,
+            liveEvent: true,
+            pinLabel: false,
+            data: ev,
+          });
+        }
+      }
+    }
+
+    // 6c. Toggleable Physical Infrastructure & Macro Catalyst Layers
+    if (layers.energy) {
+      for (const term of overview?.energyTerminals || []) {
+        list.push({
+          id: term.id,
+          type: "infra-energy",
+          intType: "ENERGY",
+          severity: "normal",
+          name: term.name,
+          shortName: term.shortName,
+          subtitle: term.subType,
+          lat: term.lat,
+          lon: term.lon,
+          highlighted: true,
+          pinLabel: true,
+          data: term,
+        });
+      }
+    }
+    if (layers.fabs) {
+      for (const hub of overview?.fabMinerals || []) {
+        list.push({
+          id: hub.id,
+          type: "infra-fab",
+          intType: "FABS",
+          severity: "normal",
+          name: hub.name,
+          shortName: hub.shortName,
+          subtitle: hub.subType,
+          lat: hub.lat,
+          lon: hub.lon,
+          highlighted: true,
+          pinLabel: true,
+          data: hub,
+        });
+      }
+    }
+    if (layers.cloud) {
+      for (const reg of overview?.cloudRegions || []) {
+        list.push({
+          id: reg.id,
+          type: "infra-cloud",
+          intType: "CLOUD",
+          severity: reg.status === "critical" ? "critical" : reg.status === "elevated" ? "elevated" : "normal",
+          name: reg.name,
+          shortName: reg.shortName,
+          subtitle: reg.subType,
+          lat: reg.lat,
+          lon: reg.lon,
+          highlighted: true,
+          pinLabel: true,
+          data: reg,
+        });
+      }
+    }
+    if (layers.catalysts) {
+      for (const cat of overview?.macroCatalysts || []) {
+        list.push({
+          id: cat.id,
+          type: "catalyst",
+          intType: "CATALYST",
+          severity: cat.daysAway <= 3 ? "elevated" : "normal",
+          name: cat.title,
+          shortName: `${cat.shortName} · ${cat.daysAway}d`,
+          subtitle: `${cat.category} · ${cat.city}`,
+          lat: cat.lat + 0.55,
+          lon: cat.lon - 0.55,
+          highlighted: true,
+          pinLabel: true,
+          data: cat,
+        });
+      }
+    }
+
     // 7. Focused Stock / Compare HQ Origin Beacons
     for (const [idx, p] of activeProfiles.entries()) {
       if (!p.origin) continue;
@@ -513,8 +700,9 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       const liveCount = Object.values(overview?.feeds || {}).filter(
         (v) => v === "live",
       ).length;
+      const newCount = overview?.visit?.newSinceLastVisit || 0;
       brandEl.innerHTML = `<div class="globe-brand-title">Global Intelligence</div>
-        <div class="globe-brand-sub"><span class="globe-live-dot"></span>${totalLiveSignalCount()} live signals · ${liveCount} active INT feeds</div>
+        <div class="globe-brand-sub"><span class="globe-live-dot"></span>${totalLiveSignalCount()} live signals · ${liveCount} active INT feeds${newCount > 0 ? ` <span class="globe-new-pill">+${newCount} new</span>` : ""}</div>
         ${
           hasPortfolio
             ? `<div class="globe-mode-switch" role="tablist" aria-label="Observatory mode">
@@ -671,19 +859,40 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
 
     const showCorridors =
       activeIntFilter === "ALL" || activeIntFilter === "GEOINT";
-    const showFiber = showSubsea || activeIntFilter === "CYBINT";
+    const showFiber = layers.subsea || activeIntFilter === "CYBINT";
+    const showPipes = layers.energy;
+    const activeStorms =
+      activeIntFilter === "ALL" || activeIntFilter === "GEOINT"
+        ? overview?.stormTracks || []
+        : [];
 
     engine?.setData({
       markers,
       corridors: showCorridors ? overview?.corridors || [] : [],
       subseaCables: showFiber ? overview?.subseaCables || [] : [],
+      pipelines: showPipes ? overview?.pipelines || [] : [],
+      stormTracks: activeStorms,
       stockArcs: buildActiveArcs(),
       selectedMarkerId: selection?.id || null,
       dimCorridors: !!stockProfile || compareProfiles.length >= 2,
     });
 
     updateIntTabs();
+    updateLayerControls();
     renderBrandAndRail();
+    const cutoffDateLabel =
+      timelineScrubPct >= 100
+        ? "Live Now"
+        : new Date(timelineCutoffMs()).toISOString().slice(0, 10);
+    timelineSlot.innerHTML = renderTimelineScrubber({
+      open: timelineOpen,
+      days: historyDays,
+      buckets: historyData?.buckets || [],
+      scrubPct: timelineScrubPct,
+      cutoffDateLabel,
+      matchedCount: markers.filter((m) => m.liveEvent).length,
+      totalArchived: historyData?.total || overview?.archiveTotal || 0,
+    });
     leftSlot.innerHTML = renderLeftHUD({
       overview,
       viewMode,
@@ -981,8 +1190,44 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
 
   function updateTimeButtons() {
     root.querySelectorAll("[data-time-window]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.timeWindow === timeWindow);
+      btn.classList.toggle(
+        "is-active",
+        !timelineOpen && btn.dataset.timeWindow === timeWindow,
+      );
     });
+    const tlBtn = root.querySelector("[data-toggle-timeline]");
+    if (tlBtn) tlBtn.classList.toggle("is-active", timelineOpen);
+  }
+
+  function updateLayerControls() {
+    const activeCount = Object.values(layers).filter(Boolean).length;
+    const layersBtn = root.querySelector("[data-toggle-layers-menu]");
+    if (layersBtn) {
+      layersBtn.classList.toggle("is-active", layersMenuOpen || activeCount > 0);
+      layersBtn.textContent = activeCount > 0 ? `Layers (${activeCount})` : "Layers";
+    }
+    if (layersPopover) {
+      layersPopover.hidden = !layersMenuOpen;
+      layersPopover.querySelectorAll("[data-toggle-layer]").forEach((btn) => {
+        const key = btn.dataset.toggleLayer;
+        const on = !!layers[key];
+        btn.classList.toggle("is-active", on);
+        const em = btn.querySelector("em");
+        if (em) em.textContent = on ? "ON" : "OFF";
+      });
+    }
+  }
+
+  async function loadHistory(days = historyDays) {
+    historyDays = days;
+    try {
+      const data = await request(`/api/globe/history?days=${days}`);
+      if (destroyed) return;
+      historyData = data;
+      syncScene();
+    } catch {
+      // Retain existing view if history fetch fails
+    }
   }
 
   function localSearchSnapshot(q) {
@@ -1207,17 +1452,54 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     }
     const timeBtn = e.target.closest("[data-time-window]");
     if (timeBtn) {
+      timelineOpen = false;
+      timelineScrubPct = 100;
       timeWindow = timeBtn.dataset.timeWindow;
       updateTimeButtons();
       syncScene();
       return;
     }
-    const subseaBtn = e.target.closest("[data-toggle-subsea]");
-    if (subseaBtn) {
-      showSubsea = !showSubsea;
-      subseaBtn.classList.toggle("is-active", showSubsea);
+    if (e.target.closest("[data-toggle-timeline]")) {
+      timelineOpen = !timelineOpen;
+      layersMenuOpen = false;
+      updateTimeButtons();
+      if (timelineOpen && !historyData) {
+        loadHistory(historyDays);
+      } else {
+        syncScene();
+      }
+      return;
+    }
+    if (e.target.closest("[data-close-timeline]")) {
+      timelineOpen = false;
+      timelineScrubPct = 100;
+      updateTimeButtons();
       syncScene();
       return;
+    }
+    const histDayBtn = e.target.closest("[data-history-days]");
+    if (histDayBtn) {
+      timelineScrubPct = 100;
+      loadHistory(Number(histDayBtn.dataset.historyDays) || 30);
+      return;
+    }
+    if (e.target.closest("[data-toggle-layers-menu]")) {
+      layersMenuOpen = !layersMenuOpen;
+      updateLayerControls();
+      return;
+    }
+    const layerBtn = e.target.closest("[data-toggle-layer]");
+    if (layerBtn) {
+      const key = layerBtn.dataset.toggleLayer;
+      if (key in layers) {
+        layers[key] = !layers[key];
+        syncScene();
+      }
+      return;
+    }
+    if (layersMenuOpen && !e.target.closest(".globe-bottom-center")) {
+      layersMenuOpen = false;
+      updateLayerControls();
     }
     const zoomBtn = e.target.closest("[data-zoom]");
     if (zoomBtn) {
@@ -1321,6 +1603,12 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     searchTimer = setTimeout(() => runSearch(searchQuery), 150);
   });
 
+  root.addEventListener("input", (e) => {
+    if (e.target?.id === "globe-timeline-range") {
+      timelineScrubPct = Number(e.target.value) || 100;
+      syncScene();
+    }
+  });
   root.addEventListener("click", onRootClick);
   root.addEventListener("pointerover", onRootPointerOver);
   root.addEventListener("pointerout", onRootPointerOut);

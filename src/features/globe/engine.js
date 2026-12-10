@@ -43,7 +43,14 @@ export function colorForIntType(intType, severity = "normal") {
     case "CYBINT":
       return 0x5ce1ff;
     case "TECHINT":
-      return 0x74d4ff;
+    case "CLOUD":
+      return 0x42d8ff;
+    case "FABS":
+      return 0xc696ff;
+    case "ENERGY":
+      return 0xffbe55;
+    case "CATALYST":
+      return 0xffe17d;
     case "GEOINT":
     case "MASINT":
       return 0xff7b42;
@@ -862,11 +869,15 @@ export function createGlobeEngine(
   // Dynamic data layers (all flush/surface-hugging, zero protruding sticks!)
   const corridorsGroup = new THREE.Group();
   const subseaGroup = new THREE.Group();
+  const pipelinesGroup = new THREE.Group();
+  const stormsGroup = new THREE.Group();
   const stockArcsGroup = new THREE.Group();
   const previewArcsGroup = new THREE.Group();
   const markersGroup = new THREE.Group();
   scene.add(corridorsGroup);
   scene.add(subseaGroup);
+  scene.add(pipelinesGroup);
+  scene.add(stormsGroup);
   scene.add(stockArcsGroup);
   scene.add(previewArcsGroup);
   scene.add(markersGroup);
@@ -963,6 +974,8 @@ export function createGlobeEngine(
     markers = [],
     corridors = [],
     subseaCables = [],
+    pipelines = [],
+    stormTracks = [],
     stockArcs = [],
     selectedMarkerId = null,
     dimCorridors = false,
@@ -972,6 +985,8 @@ export function createGlobeEngine(
 
     clearGroup(corridorsGroup);
     clearGroup(subseaGroup);
+    clearGroup(pipelinesGroup);
+    clearGroup(stormsGroup);
     clearGroup(stockArcsGroup);
     clearGroup(markersGroup);
     animatedLines.length = 0;
@@ -1008,6 +1023,35 @@ export function createGlobeEngine(
         speed: 0.42,
       });
       subseaGroup.add(line);
+      animatedLines.push(line.material);
+    }
+
+    // 1c. Strategic Energy & LNG Pipelines (warm amber-gold surface curves)
+    for (const pipe of pipelines) {
+      const ptsData = interpolateWaypoints(pipe.waypoints);
+      if (ptsData.pts.length < 2) continue;
+      const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
+        color: 0xffbe55,
+        pulseColor: 0xfff5d6,
+        opacity: dimCorridors ? 0.4 : 0.78,
+        speed: 0.28,
+      });
+      pipelinesGroup.add(line);
+      animatedLines.push(line.material);
+    }
+
+    // 1d. Live NOAA Active Tropical Cyclone Forecast Tracks
+    for (const storm of stormTracks) {
+      if (!Array.isArray(storm.track) || storm.track.length < 2) continue;
+      const ptsData = interpolateWaypoints(storm.track);
+      if (ptsData.pts.length < 2) continue;
+      const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
+        color: 0xff5242,
+        pulseColor: 0xffffff,
+        opacity: 0.92,
+        speed: 0.48,
+      });
+      stormsGroup.add(line);
       animatedLines.push(line.material);
     }
 

@@ -3,10 +3,16 @@ import { portfolioRepository } from "../portfolio/repository.js";
 import { resolvedArticleGeography } from "../journal/geography.js";
 import { publishedAssetFilter } from "../journal/assets.js";
 import { createIntelFeeds } from "./intel-feeds.js";
+import { createGlobeEventStore } from "./event-store.js";
 import {
+  buildUpcomingMacroCatalysts,
+  CLOUD_AI_REGIONS,
+  ENERGY_LNG_TERMINALS,
+  FAB_MINERAL_HUBS,
   GLOBE_CORRIDORS,
   GLOBE_NODES,
   HOTSPOT_MARKET_PROXIES,
+  STRATEGIC_PIPELINES,
   SUBSEA_CABLES,
 } from "../../src/domain/globe-catalog.js";
 import { basis, qty } from "../../src/domain/portfolio.js";
@@ -61,8 +67,42 @@ export function createGlobeService({
   fetcher = fetch,
   enableLiveFeeds = true,
 } = {}) {
-  const intelFeeds = createIntelFeeds({ fetcher, enabled: enableLiveFeeds });
+  const eventStore = createGlobeEventStore(db);
+  const intelFeeds = createIntelFeeds({
+    fetcher,
+    enabled: enableLiveFeeds,
+    eventStore,
+  });
   const stockCache = createRequestCache({ ttl: 3 * 60 * 1000, limit: 60 });
+
+  function extractFilingGeoSplits(sources = []) {
+    const regions = [
+      ["Americas / US", /\b(?:united states|u\.s\.|americas|north america)\b[^.%]{0,48}?(\d{1,2}(?:\.\d)?)\s*%/i],
+      ["Europe / EMEA", /\b(?:europe|emea|germany|united kingdom)\b[^.%]{0,48}?(\d{1,2}(?:\.\d)?)\s*%/i],
+      ["Greater China", /\b(?:greater china|china|taiwan)\b[^.%]{0,48}?(\d{1,2}(?:\.\d)?)\s*%/i],
+      ["Asia-Pacific", /\b(?:asia[- ]pacific|apac|japan|rest of asia)\b[^.%]{0,48}?(\d{1,2}(?:\.\d)?)\s*%/i],
+    ];
+    const found = [];
+    for (const [label, re] of regions) {
+      for (const s of sources) {
+        const hay = `${s.title || ""} ${s.content || ""}`;
+        const m = hay.match(re);
+        if (m) {
+          const pct = Number(m[1]);
+          if (pct >= 3 && pct <= 98) {
+            found.push({
+              region: label,
+              pct,
+              sourceTitle: s.title || "Filing / Research",
+              sourceUrl: s.url || null,
+            });
+            break;
+          }
+        }
+      }
+    }
+    return found.sort((a, b) => b.pct - a.pct);
+  }
   const benchCache = createRequestCache({ ttl: 4 * 60 * 1000, limit: 4 });
   const portfolioRepo = portfolioRepository(db);
 
@@ -521,12 +561,18 @@ export function createGlobeService({
       );
       const liveHeadlines = intel.headlinesByNode[node.id] || [];
       const wireSources = intel.wireSourcesByNode?.[node.id] || [];
-      const nearbyGeoint = [...intel.seismicEvents, ...intel.earthEvents].filter(
-        (g) => g.nearestNode?.id === node.id,
-      );
+      const nearbyGeoint = [
+        ...(intel.seismicEvents || []),
+        ...(intel.earthEvents || []),
+        ...(intel.volcanoEvents || []),
+      ].filter((g) => g.nearestNode?.id === node.id);
       const relatedCyber =
         node.id === "silicon-valley" || node.id === "us-tariff-corridor"
-          ? intel.cyberEvents.slice(0, 6)
+          ? [
+              ...(intel.cyberEvents || []).slice(0, 4),
+              ...(intel.icsEvents || []).slice(0, 2),
+              ...(intel.cloudIncidents || []).slice(0, 2),
+            ]
           : [];
       const proxyQuotes = (HOTSPOT_MARKET_PROXIES[node.id] || [])
         .map((sym) => benchBySymbol.get(sym))
@@ -563,26 +609,89 @@ export function createGlobeService({
     });
 
     const breakingSignals = [
-      ...(intel.centralBankEvents || []).slice(0, 4),
+      ...(intel.stormTracks || []).slice(0, 4),
+      ...(intel.iodaOutages || []).slice(0, 4),
+      ...(intel.cloudIncidents || []).filter((c) => c.active).slice(0, 4),
+      ...(intel.policyEvents || []).slice(0, 6),
+      ...(intel.maritimeEvents || []).slice(0, 6),
+      ...(intel.centralBankEvents || []).slice(0, 5),
       ...(intel.osintEvents || []).slice(0, 10),
       ...(intel.cyberEvents || []).slice(0, 8),
+      ...(intel.icsEvents || []).slice(0, 4),
+      ...(intel.cloudIncidents || []).slice(0, 4),
       ...(intel.seismicEvents || []).slice(0, 6),
-      ...(intel.earthEvents || []).slice(0, 6),
+      ...(intel.earthEvents || []).slice(0, 5),
+      ...(intel.volcanoEvents || []).slice(0, 4),
+      ...(intel.sec8kEvents || []).slice(0, 4),
       ...(intel.socmintEvents || []).slice(0, 4),
     ]
+      .filter((item, idx, arr) => arr.findIndex((x) => x.id === item.id) === idx)
       .sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0))
-      .slice(0, 34);
+      .slice(0, 48);
+
+    // Annotate Cloud & AI regions with any live cloud status incidents
+    const cloudRegions = CLOUD_AI_REGIONS.map((reg) => {
+      const incidents = (intel.cloudIncidents || []).filter(
+        (inc) => inc.regionId === reg.id,
+      );
+      const hasActive = incidents.some((i) => i.active);
+      return {
+        id: reg.id,
+        code: reg.code,
+        name: reg.name,
+        shortName: reg.shortName,
+        subType: reg.subType,
+        region: reg.region,
+        lat: reg.lat,
+        lon: reg.lon,
+        symbols: reg.symbols,
+        summary: reg.summary,
+        status: hasActive ? "critical" : incidents.length ? "elevated" : "open",
+        incidents: incidents.slice(0, 3),
+      };
+    });
+
+    const macroCatalysts = buildUpcomingMacroCatalysts(Date.now());
+    const visit = eventStore.touchUserVisit(userId);
+    const newSinceLastVisit =
+      visit.previousVisitAt > 0
+        ? breakingSignals.filter(
+            (s) => s.publishedAt && s.publishedAt > visit.previousVisitAt,
+          ).length
+        : 0;
+    const historyMeta = eventStore.queryHistory({
+      sinceMs: Date.now() - 90 * 86_400_000,
+      limit: 20,
+    });
 
     return {
       generatedAt: Date.now(),
       refreshedAt: intel.checkedAt || Date.now(),
       wireCount: intel.wireCount || 0,
+      visit: {
+        previousVisitAt: visit.previousVisitAt,
+        newSinceLastVisit,
+      },
+      archiveTotal: historyMeta.total,
       nodes,
       corridors: GLOBE_CORRIDORS,
       subseaCables: SUBSEA_CABLES,
+      energyTerminals: ENERGY_LNG_TERMINALS,
+      pipelines: STRATEGIC_PIPELINES,
+      fabMinerals: FAB_MINERAL_HUBS,
+      cloudRegions,
+      macroCatalysts,
       portfolio: portfolioConstellation,
       spaceWeather: intel.spaceWeather,
       centralBankEvents: intel.centralBankEvents || [],
+      policyEvents: intel.policyEvents || [],
+      maritimeEvents: intel.maritimeEvents || [],
+      stormTracks: intel.stormTracks || [],
+      volcanoEvents: intel.volcanoEvents || [],
+      cloudIncidents: intel.cloudIncidents || [],
+      iodaOutages: intel.iodaOutages || [],
+      icsEvents: intel.icsEvents || [],
+      sec8kEvents: intel.sec8kEvents || [],
       macro: {
         brent: macroById.DCOILBRENTEU || null,
         vix: macroById.VIXCLS || null,
@@ -607,6 +716,11 @@ export function createGlobeService({
         osint: intel.status.osint,
         centralBanks: intel.status.centralBanks,
         spaceWeather: intel.status.spaceWeather,
+        policy: intel.status.policy,
+        maritimeEnergy: intel.status.maritimeEnergy,
+        hazards: intel.status.hazards,
+        infraCyber: intel.status.infraCyber,
+        sec8k: intel.status.sec8k,
         journal: journalPins.length > 0 ? "live" : "ready",
         capitol: capitolRecent.length > 0 ? "live" : "ready",
       },
@@ -729,6 +843,19 @@ export function createGlobeService({
           ? { status: "watchlist" }
           : { status: "external" },
       secFilings,
+      filingGeoSplits: extractFilingGeoSplits(liveData.sources || []),
+    };
+  }
+
+  async function history(_userId, { days = 30 } = {}) {
+    const safeDays = Math.min(90, Math.max(1, Number(days) || 30));
+    const sinceMs = Date.now() - safeDays * 86_400_000;
+    const data = eventStore.queryHistory({ sinceMs, limit: 300 });
+    return {
+      days: safeDays,
+      sinceMs,
+      untilMs: Date.now(),
+      ...data,
     };
   }
 
@@ -842,5 +969,5 @@ export function createGlobeService({
     }
   }
 
-  return { overview, stockFocus, search, start, stop };
+  return { overview, stockFocus, search, history, start, stop };
 }

@@ -1,0 +1,192 @@
+// Durable SQLite 90-day Multi-INT Event Store, Feed Snapshot Warm-Boot Cache,
+// and per-user "New Since Last Visit" tracking for the Global Intelligence Globe.
+
+const RETENTION_MS = 90 * 86_400_000;
+
+export function createGlobeEventStore(db) {
+  if (!db) {
+    return {
+      loadFeedSnapshots: () => ({}),
+      saveFeedSnapshot: () => {},
+      recordEvents: () => {},
+      queryHistory: () => ({ events: [], buckets: [], total: 0 }),
+      touchUserVisit: () => ({ previousVisitAt: 0, now: Date.now() }),
+    };
+  }
+
+  let lastPruneAt = 0;
+
+  function loadFeedSnapshots() {
+    try {
+      const rows = db
+        .prepare("SELECT slot, payload, fetched_at, status FROM globe_feed_snapshots")
+        .all();
+      const out = {};
+      for (const row of rows) {
+        try {
+          out[row.slot] = {
+            data: JSON.parse(row.payload),
+            fetchedAt: row.fetched_at,
+            status: row.status,
+          };
+        } catch {
+          // Skip malformed cached slot
+        }
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  function saveFeedSnapshot(slot, data, status = "live", fetchedAt = Date.now()) {
+    try {
+      const payload = JSON.stringify(data);
+      db.prepare(
+        `INSERT INTO globe_feed_snapshots(slot, payload, fetched_at, status)
+         VALUES(?, ?, ?, ?)
+         ON CONFLICT(slot) DO UPDATE SET
+           payload=excluded.payload,
+           fetched_at=excluded.fetched_at,
+           status=excluded.status`,
+      ).run(slot, payload, fetchedAt, status);
+    } catch {
+      // Non-fatal persistence miss
+    }
+  }
+
+  function recordEvents(events = []) {
+    if (!Array.isArray(events) || !events.length) return;
+    const now = Date.now();
+    try {
+      const stmt = db.prepare(
+        `INSERT INTO globe_events(id, kind, int_type, severity, title, lat, lon, node_id, symbol, published_at, seen_at, payload)
+         VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           severity=excluded.severity,
+           title=excluded.title,
+           seen_at=excluded.seen_at,
+           payload=excluded.payload`,
+      );
+      for (const ev of events) {
+        if (!ev?.id || !Number.isFinite(ev.lat) || !Number.isFinite(ev.lon))
+          continue;
+        stmt.run(
+          String(ev.id).slice(0, 140),
+          String(ev.type || ev.kind || "signal").slice(0, 40),
+          String(ev.intType || "OSINT").slice(0, 24),
+          String(ev.severity || "normal").slice(0, 24),
+          String(ev.name || ev.headline || "Signal").slice(0, 240),
+          Number(ev.lat),
+          Number(ev.lon),
+          ev.nodeId ? String(ev.nodeId).slice(0, 64) : null,
+          ev.symbol ? String(ev.symbol).slice(0, 24) : null,
+          Number.isFinite(ev.publishedAt) ? ev.publishedAt : now,
+          now,
+          JSON.stringify(ev),
+        );
+      }
+      if (now - lastPruneAt > 3_600_000) {
+        lastPruneAt = now;
+        db.prepare("DELETE FROM globe_events WHERE published_at < ?").run(
+          now - RETENTION_MS,
+        );
+      }
+    } catch {
+      // Keep live ingestion resilient even if SQLite is busy
+    }
+  }
+
+  function queryHistory({ sinceMs, untilMs = Date.now(), limit = 240 } = {}) {
+    const start = Number.isFinite(sinceMs)
+      ? sinceMs
+      : Date.now() - 30 * 86_400_000;
+    const end = Number.isFinite(untilMs) ? untilMs : Date.now();
+    try {
+      const rows = db
+        .prepare(
+          `SELECT id, kind, int_type, severity, title, lat, lon, node_id, symbol, published_at, payload
+           FROM globe_events
+           WHERE published_at >= ? AND published_at <= ?
+           ORDER BY published_at DESC
+           LIMIT ?`,
+        )
+        .all(start, end, Math.min(500, Math.max(10, limit)));
+
+      const events = [];
+      const dayBuckets = new Map();
+      for (const r of rows) {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(r.payload);
+        } catch {
+          parsed = {
+            id: r.id,
+            type: r.kind,
+            intType: r.int_type,
+            severity: r.severity,
+            name: r.title,
+            lat: r.lat,
+            lon: r.lon,
+            nodeId: r.node_id,
+            symbol: r.symbol,
+            publishedAt: r.published_at,
+          };
+        }
+        events.push(parsed);
+        const dayKey = new Date(r.published_at).toISOString().slice(0, 10);
+        const bucket = dayBuckets.get(dayKey) || {
+          date: dayKey,
+          ts: Date.parse(`${dayKey}T12:00:00Z`),
+          count: 0,
+          critical: 0,
+        };
+        bucket.count += 1;
+        if (r.severity === "critical") bucket.critical += 1;
+        dayBuckets.set(dayKey, bucket);
+      }
+
+      const buckets = [...dayBuckets.values()].sort((a, b) => a.ts - b.ts);
+      const totalRow = db
+        .prepare("SELECT COUNT(*) AS n FROM globe_events")
+        .get();
+      return {
+        events,
+        buckets,
+        total: totalRow?.n || events.length,
+      };
+    } catch {
+      return { events: [], buckets: [], total: 0 };
+    }
+  }
+
+  function touchUserVisit(userId) {
+    const now = Date.now();
+    if (!userId) return { previousVisitAt: 0, now };
+    try {
+      const existing = db
+        .prepare("SELECT last_visit_at FROM globe_user_state WHERE user_id = ?")
+        .get(userId);
+      const previousVisitAt = existing?.last_visit_at || 0;
+      // Only advance last_visit_at if > 5 minutes since last touch so refreshes inside one session preserve "new" badges
+      if (!existing || now - previousVisitAt > 5 * 60_000) {
+        db.prepare(
+          `INSERT INTO globe_user_state(user_id, last_visit_at)
+           VALUES(?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET last_visit_at = excluded.last_visit_at`,
+        ).run(userId, now);
+      }
+      return { previousVisitAt, now };
+    } catch {
+      return { previousVisitAt: 0, now };
+    }
+  }
+
+  return {
+    loadFeedSnapshots,
+    saveFeedSnapshot,
+    recordEvents,
+    queryHistory,
+    touchUserVisit,
+  };
+}
