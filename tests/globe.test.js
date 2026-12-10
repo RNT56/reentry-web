@@ -1,0 +1,274 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { openStore } from "../server/store.js";
+import { createApp } from "../server/app.js";
+import {
+  geocodeHeadlineText,
+  inferListingLocation,
+  coordinatesForGeography,
+} from "../src/domain/globe-geography.js";
+import {
+  buildPortfolioGlobalConstellation,
+  buildMultiAssetComparison,
+  buildStockGlobalProfile,
+} from "../src/domain/globe-simulation.js";
+import {
+  GLOBE_NODES,
+  GLOBE_CORRIDORS,
+  SUBSEA_CABLES,
+} from "../src/domain/globe-catalog.js";
+import { validateHistoryInput } from "../src/domain/market-history.js";
+import { parseRoute } from "../src/app/router.js";
+
+test("globe route parses cleanly in workspace router", () => {
+  assert.equal(parseRoute("#/globe").page, "globe");
+  assert.equal(parseRoute("#/globe?symbol=NVDA").page, "globe");
+});
+
+test("geography helpers resolve exchange locations, journal regions, and headline keywords", () => {
+  assert.equal(inferListingLocation("SAP.DE").code, "DE");
+  assert.equal(inferListingLocation("VOD.L").code, "GB");
+  assert.equal(inferListingLocation("NVDA").code, "US");
+  assert.equal(
+    geocodeHeadlineText("Tankers halt near Strait of Hormuz amid Iran tensions")
+      ?.nodeId,
+    "hormuz",
+  );
+  assert.equal(
+    geocodeHeadlineText("Ukraine Black Sea grain corridor shipments rise")
+      ?.nodeId,
+    "ukraine-black-sea",
+  );
+  const geo = coordinatesForGeography({ countries: ["TW"], regions: ["asia"] });
+  assert.equal(geo.code, "TW");
+  assert.ok(Number.isFinite(geo.lat) && Number.isFinite(geo.lon));
+});
+
+test("stock global exposure correlates CYBINT, GEOINT proximity, HUMINT journal, OSINT news, and Capitol FININT", () => {
+  const profile = buildStockGlobalProfile({
+    symbol: "NVDA",
+    name: "NVIDIA Corporation",
+    sources: [
+      {
+        kind: "headline",
+        title: "TSMC expands Hsinchu packaging capacity amid Taiwan Strait drills",
+        url: "https://example.com/tsmc",
+        content: "Taiwan foundry expansion",
+      },
+    ],
+    journalArticles: [
+      {
+        id: "rev-1",
+        slug: "nvda-global",
+        title: "Semiconductor Chokepoints",
+        geography: { countries: ["TW"], regions: ["asia"] },
+      },
+    ],
+    politicalDisclosures: [
+      { member: "Rep. Example", side: "buy", date: "2026-10-01" },
+    ],
+    cyberAlerts: [
+      {
+        id: "cisa:CVE-2026-9999",
+        cveId: "CVE-2026-9999",
+        vendor: "NVIDIA",
+        product: "GPU Driver",
+        symbol: "NVDA",
+        headline: "NVIDIA driver privilege escalation",
+        lat: 37.37,
+        lon: -122.04,
+        place: "Santa Clara, US",
+        ransomware: true,
+        url: "https://nvd.nist.gov/vuln/detail/CVE-2026-9999",
+      },
+    ],
+    geointAlerts: [
+      {
+        id: "usgs:tw1",
+        intType: "GEOINT",
+        name: "Hualien, Taiwan",
+        headline: "Magnitude 5.8 earthquake near Hsinchu",
+        lat: 24.1,
+        lon: 121.6,
+        severity: "elevated",
+        provenance: "USGS Seismic Network",
+      },
+    ],
+  });
+
+  assert.equal(profile.symbol, "NVDA");
+  assert.equal(profile.sector, "semis");
+  assert.ok(profile.exposures.length >= 6);
+  assert.equal(profile.arcs.length, profile.exposures.length);
+  assert.ok(profile.liveSignalCount >= 4);
+  assert.ok(profile.exposures.some((e) => e.id === "cybint-CVE-2026-9999"));
+  assert.ok(
+    profile.exposures.some(
+      (e) => e.id === "hsinchu-tsmc" && e.geointRefs.length === 1,
+    ),
+  );
+  assert.ok(
+    profile.exposures.some(
+      (e) => e.id === "us-tariff-corridor" && e.disclosures.length === 1,
+    ),
+  );
+});
+
+test("portfolio constellation weights holdings, clusters colocated hubs, maps global ETFs, and identifies compare hedges", () => {
+  const pf = buildPortfolioGlobalConstellation({
+    holdings: [
+      { symbol: "NVDA", name: "NVIDIA Corp", valueEur: 5000 },
+      { symbol: "AAPL", name: "Apple Inc", valueEur: 3000 },
+      { symbol: "ASML", name: "ASML Holding NV", valueEur: 2500 },
+      { symbol: "XOM", name: "Exxon Mobil", valueEur: 2000 },
+      { symbol: "VWCE.DE", name: "Vanguard FTSE All-World ETF", valueEur: 2500 },
+    ],
+  });
+
+  assert.equal(pf.holdingCount, 5);
+  // NVDA & AAPL are colocated in Silicon Valley -> clustered into one hub!
+  assert.ok(pf.holdingHubs.some((hub) => hub.members.length === 2));
+  assert.ok(pf.portfolioByNodeId["hsinchu-tsmc"].totalWeightPct > 50);
+  assert.ok(pf.holdings.find((h) => h.symbol === "VWCE.DE").isEtf);
+  // ASML ADR resolves to Veldhoven, NL -> Europe regional weight > 15%
+  assert.ok(
+    (pf.regionalWeights.find((r) => r.region === "Europe")?.pct || 0) >= 15,
+  );
+
+  const cmp = buildMultiAssetComparison([
+    buildStockGlobalProfile({ symbol: "NVDA", name: "NVIDIA" }),
+    buildStockGlobalProfile({ symbol: "XOM", name: "Exxon Mobil" }),
+    buildStockGlobalProfile({ symbol: "RHM.DE", name: "Rheinmetall" }),
+  ]);
+  assert.equal(cmp.symbols.length, 3);
+  assert.ok(cmp.sharedNodes.some((n) => n.isHedge));
+  assert.ok(SUBSEA_CABLES.length >= 4);
+});
+
+test("globe API enforces authentication and serves real-world Multi-INT overview, stock focus, and search", async () => {
+  const db = openStore(":memory:");
+  const fakeMarket = {
+    source: "fake",
+    async search(q) {
+      return {
+        results: [
+          { symbol: "NVDA", name: "NVIDIA Corp", exchange: "NMS", query: q },
+        ],
+      };
+    },
+    async quote(sym) {
+      return {
+        symbol: sym,
+        price: 185.5,
+        currency: "USD",
+        time: Math.floor(Date.now() / 1000),
+        exchange: "NMS",
+      };
+    },
+    history(sym, range) {
+      validateHistoryInput(sym, range);
+      return Promise.resolve({
+        symbol: sym,
+        points: [
+          { time: 1700000000, price: 140 },
+          { time: 1710000000, price: 185.5 },
+        ],
+      });
+    },
+  };
+  const fakeMacro = {
+    async snapshot() {
+      return {
+        fetchedAt: Date.now(),
+        provider: "FRED",
+        indicators: [
+          {
+            id: "DCOILBRENTEU",
+            label: "Brent crude",
+            unit: "USD / barrel",
+            latest: { value: 78.4, date: "2026-12-01" },
+            change: 1.25,
+            points: [{ value: 75.1 }, { value: 77.15 }, { value: 78.4 }],
+          },
+          {
+            id: "VIXCLS",
+            label: "VIX",
+            unit: "index",
+            latest: { value: 15.8, date: "2026-12-01" },
+            change: -0.4,
+            points: [{ value: 16.2 }, { value: 15.8 }],
+          },
+        ],
+      };
+    },
+  };
+
+  const app = await createApp({
+    db,
+    origin: "http://localhost:4173",
+    logger: false,
+    disableRateLimit: true,
+    marketService: fakeMarket,
+    platform: {
+      startWorker: false,
+      workerEnabled: false,
+      macro: fakeMacro,
+      enableLiveFeeds: false,
+    },
+  });
+
+  try {
+    const unauth = await app.inject({
+      method: "GET",
+      url: "/api/globe/overview",
+    });
+    assert.equal(unauth.statusCode, 401);
+
+    const reg = await app.inject({
+      method: "POST",
+      url: "/api/auth/register",
+      headers: {
+        origin: "http://localhost:4173",
+        "x-reentry-request": "1",
+        "content-type": "application/json",
+      },
+      payload: { username: "globeuser", password: "StrongPassword123!" },
+    });
+    assert.equal(reg.statusCode, 200);
+    const cookie = reg.headers["set-cookie"];
+
+    const overviewRes = await app.inject({
+      method: "GET",
+      url: "/api/globe/overview",
+      headers: { cookie },
+    });
+    assert.equal(overviewRes.statusCode, 200);
+    const overview = overviewRes.json();
+    assert.equal(overview.nodes.length, GLOBE_NODES.length);
+    assert.equal(overview.corridors.length, GLOBE_CORRIDORS.length);
+    assert.equal(overview.macro.brent.value, 78.4);
+    assert.equal(overview.feeds.fred, "live");
+    assert.equal(overview.scenarios, undefined);
+
+    const stockRes = await app.inject({
+      method: "GET",
+      url: "/api/globe/stock/NVDA",
+      headers: { cookie },
+    });
+    assert.equal(stockRes.statusCode, 200);
+    const stock = stockRes.json();
+    assert.equal(stock.symbol, "NVDA");
+    assert.equal(stock.quote.price, 185.5);
+
+    const searchRes = await app.inject({
+      method: "GET",
+      url: "/api/globe/search?q=hormuz",
+      headers: { cookie },
+    });
+    assert.equal(searchRes.statusCode, 200);
+    const found = searchRes.json();
+    assert.ok(found.nodes.some((n) => n.id === "hormuz"));
+  } finally {
+    await app.close();
+  }
+});

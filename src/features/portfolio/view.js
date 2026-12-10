@@ -36,6 +36,7 @@ function positionDetails(holding, quotes) {
       <p class="position-quote-note"><span data-position-source>${esc(reading.source)}</span> · <span data-position-detail>${esc(reading.detail)}</span></p>
       <div class="position-quote-actions">
         <button class="link" data-refresh-quotes>Refresh quotes ${icon("refresh")}</button>
+        <a class="link" href="${esc(workspaceURL("globe", { symbol: holding.symbol }))}">Global map ${icon("globe")}</a>
         <a class="link" data-manual-price href="${esc(workspaceURL("portfolio", { asset: holding.id, view: "plan", price: "manual" }))}">Enter sale price ${icon("arrowRight")}</a>
       </div>
     </div>

@@ -827,6 +827,14 @@ export function startWorkspace(boot) {
             ...shared,
             initialPage,
           });
+      } else if (model.page === "globe") {
+        const initialPage = read("/api/globe/overview");
+        const { mountGlobe } = await loadRoute("globe");
+        if (live())
+          secondary = mountGlobe($("#globe-workspace"), {
+            ...shared,
+            initialPage,
+          });
       } else if (model.page === "politics") {
         const initialPage = duringImport(
           request(disclosureQuery(model.politics), "GET", undefined, {

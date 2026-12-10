@@ -1,0 +1,1411 @@
+// 100X AAA WebGL Three.js Global Intelligence Observatory Engine:
+// - Analytical ray-sphere solar-eclipse atmosphere shader (zero banding, zero muddy fog)
+// - 4K procedural obsidian Earth + ocean specular mask + orbital micro night-lights
+// - Razor-sharp 50m Natural Earth 3D vector coastlines & country borders
+// - Analytical GLSL SDF precision optical beacons (flush orbital optics, zero spikes into space)
+// - Smoothly bent, globe-hugging geodesic corridors & elevated upper-atmosphere stock arcs
+
+import * as THREE from "three";
+import { feature as topoFeature, mesh as topoMesh } from "topojson-client";
+
+const DEG2RAD = Math.PI / 180;
+const GLOBE_RADIUS = 1;
+
+const ORBITAL_CITIES = [
+  [51.51, -0.13], [48.86, 2.35], [52.37, 4.9], [50.11, 8.68], [52.52, 13.4],
+  [45.46, 9.19], [40.42, -3.7], [47.37, 8.54], [59.33, 18.07], [52.23, 21.01],
+  [55.76, 37.62], [50.45, 30.52], [41.01, 28.98], [30.04, 31.24], [32.08, 34.78],
+  [24.71, 46.68], [25.2, 55.27], [25.29, 51.53], [35.69, 51.39], [19.08, 72.88],
+  [28.61, 77.21], [12.97, 77.59], [22.57, 88.36], [1.35, 103.82], [13.76, 100.5],
+  [22.32, 114.17], [22.54, 114.06], [31.23, 121.47], [39.9, 116.4], [25.03, 121.56],
+  [37.57, 126.98], [35.68, 139.65], [34.69, 135.5], [-6.21, 106.85], [-33.87, 151.21],
+  [-37.81, 144.96], [40.71, -74.01], [38.9, -77.04], [42.36, -71.06], [41.88, -87.63],
+  [29.76, -95.37], [32.78, -96.8], [37.77, -122.42], [34.05, -118.24], [47.61, -122.33],
+  [43.65, -79.38], [19.43, -99.13], [-23.55, -46.63], [-22.91, -43.17], [-34.6, -58.38],
+  [-33.45, -70.66], [6.52, 3.38], [-26.2, 28.05], [-33.92, 18.42], [33.57, -7.59],
+];
+
+export function latLonToVec3(lat, lon, radius = GLOBE_RADIUS) {
+  const phi = (lon + 180) * DEG2RAD;
+  const theta = (90 - lat) * DEG2RAD;
+  return new THREE.Vector3(
+    -radius * Math.cos(phi) * Math.sin(theta),
+    radius * Math.cos(theta),
+    radius * Math.sin(phi) * Math.sin(theta),
+  );
+}
+
+export function colorForIntType(intType, severity = "normal") {
+  if (intType === "ORIGIN") return 0xffffff;
+  if (intType === "PORTFOLIO") return 0x4de8b4;
+  if (severity === "critical") return 0xff493b;
+  switch (intType) {
+    case "CYBINT":
+      return 0x5ce1ff;
+    case "TECHINT":
+      return 0x74d4ff;
+    case "GEOINT":
+    case "MASINT":
+      return 0xff7b42;
+    case "HUMINT":
+      return 0x4de8b4;
+    case "FININT":
+      return 0xf3cf74;
+    case "SOCMINT":
+      return 0xc696ff;
+    case "OSINT":
+    default:
+      return 0xf5a352;
+  }
+}
+
+function buildEarthTextures(countriesGeo) {
+  const width = 4096;
+  const height = 2048;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+
+  const maskCanvas = document.createElement("canvas");
+  maskCanvas.width = 1024;
+  maskCanvas.height = 512;
+  const mctx = maskCanvas.getContext("2d");
+  mctx.fillStyle = "#ffffff";
+  mctx.fillRect(0, 0, 1024, 512);
+
+  // Satin deep-space obsidian ocean
+  const oceanGrad = ctx.createLinearGradient(0, 0, 0, height);
+  oceanGrad.addColorStop(0, "#04060b");
+  oceanGrad.addColorStop(0.5, "#060a12");
+  oceanGrad.addColorStop(1, "#04060b");
+  ctx.fillStyle = oceanGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Whisper-quiet precision graticule
+  ctx.strokeStyle = "rgba(164, 186, 224, 0.025)";
+  ctx.lineWidth = 1;
+  for (let lon = -180; lon <= 180; lon += 15) {
+    const x = ((lon + 180) / 360) * width;
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x, height);
+    ctx.stroke();
+  }
+  for (let lat = -60; lat <= 60; lat += 20) {
+    const y = ((90 - lat) / 180) * height;
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(width, y);
+    ctx.stroke();
+  }
+
+  const drawRing = (targetCtx, ring, w, h) => {
+    for (let i = 0; i < ring.length; i++) {
+      const [lon, lat] = ring[i];
+      const x = ((lon + 180) / 360) * w;
+      const y = ((90 - lat) / 180) * h;
+      if (i === 0) targetCtx.moveTo(x, y);
+      else targetCtx.lineTo(x, y);
+    }
+    targetCtx.closePath();
+  };
+
+  if (countriesGeo?.features) {
+    ctx.save();
+    ctx.fillStyle = "#131824";
+    ctx.shadowColor = "rgba(105, 138, 198, 0.24)";
+    ctx.shadowBlur = 12;
+    ctx.strokeStyle = "rgba(164, 184, 222, 0.26)";
+    ctx.lineWidth = 1.25;
+    ctx.lineJoin = "round";
+
+    mctx.fillStyle = "#000000";
+
+    for (const feat of countriesGeo.features) {
+      const geom = feat.geometry;
+      if (!geom) continue;
+      ctx.beginPath();
+      mctx.beginPath();
+      if (geom.type === "Polygon") {
+        for (const ring of geom.coordinates) {
+          drawRing(ctx, ring, width, height);
+          drawRing(mctx, ring, 1024, 512);
+        }
+      } else if (geom.type === "MultiPolygon") {
+        for (const poly of geom.coordinates) {
+          for (const ring of poly) {
+            drawRing(ctx, ring, width, height);
+            drawRing(mctx, ring, 1024, 512);
+          }
+        }
+      }
+      ctx.fill();
+      ctx.stroke();
+      mctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // Delicate ISS-style warm micro night-lights on world metros
+  let seed = 4242;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (const [lat, lon] of ORBITAL_CITIES) {
+    const cx = ((lon + 180) / 360) * width;
+    const cy = ((90 - lat) / 180) * height;
+    const halo = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, 16);
+    halo.addColorStop(0, "rgba(255, 206, 140, 0.24)");
+    halo.addColorStop(0.55, "rgba(242, 152, 82, 0.06)");
+    halo.addColorStop(1, "rgba(0, 0, 0, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 16, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (let k = 0; k < 12; k++) {
+      const angle = rand() * Math.PI * 2;
+      const dist = Math.pow(rand(), 1.65) * 12;
+      const px = cx + Math.cos(angle) * dist;
+      const py = cy + Math.sin(angle) * dist * 0.7;
+      const alpha = 0.14 + rand() * 0.26;
+      ctx.fillStyle = `rgba(255, 218, 166, ${alpha.toFixed(2)})`;
+      ctx.fillRect(px, py, 1.4, 1.4);
+    }
+  }
+
+  const colorMap = new THREE.CanvasTexture(canvas);
+  colorMap.colorSpace = THREE.SRGBColorSpace;
+  colorMap.anisotropy = 8;
+  colorMap.needsUpdate = true;
+
+  const oceanMask = new THREE.CanvasTexture(maskCanvas);
+  oceanMask.needsUpdate = true;
+
+  return { colorMap, oceanMask };
+}
+
+function buildVectorBorders(topology) {
+  const meshGeo = topoMesh(topology, topology.objects.countries);
+  const positions = [];
+  const pushLine = (coords) => {
+    for (let i = 0; i < coords.length - 1; i++) {
+      const [lon1, lat1] = coords[i];
+      const [lon2, lat2] = coords[i + 1];
+      if (Math.abs(lon1 - lon2) > 120) continue;
+      const a = latLonToVec3(lat1, lon1, GLOBE_RADIUS * 1.0014);
+      const b = latLonToVec3(lat2, lon2, GLOBE_RADIUS * 1.0014);
+      positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
+    }
+  };
+  if (meshGeo.type === "MultiLineString") {
+    for (const line of meshGeo.coordinates) pushLine(line);
+  } else if (meshGeo.type === "LineString") {
+    pushLine(meshGeo.coordinates);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute(
+    "position",
+    new THREE.Float32BufferAttribute(positions, 3),
+  );
+  const material = new THREE.LineBasicMaterial({
+    color: 0x7488b0,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+  });
+  return new THREE.LineSegments(geometry, material);
+}
+
+function buildStarfield() {
+  const count = 2600;
+  const positions = new Float32Array(count * 3);
+  const colors = new Float32Array(count * 3);
+  const sizes = new Float32Array(count);
+  const phases = new Float32Array(count);
+
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  for (let i = 0; i < count; i++) {
+    const r = 14 + rand() * 30;
+    const u = rand() * 2 - 1;
+    const t = rand() * Math.PI * 2;
+    const sq = Math.sqrt(1 - u * u);
+    positions[i * 3] = r * sq * Math.cos(t);
+    positions[i * 3 + 1] = r * u;
+    positions[i * 3 + 2] = r * sq * Math.sin(t);
+
+    const tint = rand();
+    if (tint < 0.16) {
+      colors[i * 3] = 1.0;
+      colors[i * 3 + 1] = 0.86;
+      colors[i * 3 + 2] = 0.7;
+    } else if (tint < 0.38) {
+      colors[i * 3] = 0.76;
+      colors[i * 3 + 1] = 0.88;
+      colors[i * 3 + 2] = 1.0;
+    } else {
+      colors[i * 3] = 0.93;
+      colors[i * 3 + 1] = 0.95;
+      colors[i * 3 + 2] = 0.99;
+    }
+    sizes[i] = 0.55 + Math.pow(rand(), 2.8) * 2.4;
+    phases[i] = rand() * Math.PI * 2;
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  geometry.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+  geometry.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uPixelRatio: { value: Math.min(window.devicePixelRatio || 1, 2) },
+    },
+    vertexShader: `
+      attribute float aSize;
+      attribute float aPhase;
+      varying vec3 vColor;
+      varying float vAlpha;
+      uniform float uTime;
+      uniform float uPixelRatio;
+      void main() {
+        vColor = color;
+        vAlpha = 0.3 + 0.42 * sin(uTime * 0.7 + aPhase);
+        vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+        gl_PointSize = aSize * uPixelRatio * (18.0 / -mvPosition.z);
+        gl_Position = projectionMatrix * mvPosition;
+      }
+    `,
+    fragmentShader: `
+      varying vec3 vColor;
+      varying float vAlpha;
+      void main() {
+        float d = length(gl_PointCoord - vec2(0.5));
+        if (d > 0.5) discard;
+        float glow = exp(-d * d * 20.0);
+        gl_FragColor = vec4(vColor, glow * vAlpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    vertexColors: true,
+    blending: THREE.AdditiveBlending,
+  });
+
+  return new THREE.Points(geometry, material);
+}
+
+// Physically coherent obsidian Earth shader in eclipse umbra:
+// ZERO awkward Arctic specular cutouts; all eclipse luminance arrives via
+// velvet-smooth inner atmospheric grazing refraction matched 1:1 to the ACES corona.
+function createEarthMaterial(colorMap) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: colorMap },
+      uSunDir: { value: new THREE.Vector3(0.42, 0.80, -0.42).normalize() },
+      uCoolFillDir: { value: new THREE.Vector3(-0.72, -0.42, 0.55).normalize() },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDirWorld;
+      void main() {
+        vUv = uv;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vNormalWorld = normalize(mat3(modelMatrix) * normal);
+        vViewDirWorld = normalize(cameraPosition - worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      uniform vec3 uSunDir;
+      uniform vec3 uCoolFillDir;
+      varying vec2 vUv;
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDirWorld;
+
+      vec3 acesFilm(vec3 x) {
+        return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+      }
+
+      void main() {
+        vec3 base = texture2D(uMap, vUv).rgb;
+        vec3 N = normalize(vNormalWorld);
+        vec3 V = normalize(vViewDirWorld);
+        vec3 S = normalize(uSunDir);
+
+        float ndotv = clamp(dot(N, V), 0.0, 1.0);
+
+        // Smooth sculpted umbra volume across the front hemisphere
+        float volume = 0.74 + 0.34 * pow(ndotv, 0.68);
+        vec3 col = base * volume;
+
+        // Subtle cool stratospheric earthshine on shadowed western/southern limb
+        float coolAlign = clamp(dot(N, normalize(uCoolFillDir)) * 0.5 + 0.5, 0.0, 1.0);
+        float coolRim = pow(1.0 - ndotv, 4.4) * (0.35 + 0.65 * coolAlign);
+        col += vec3(0.10, 0.21, 0.42) * coolRim * 0.58;
+
+        // Solar eclipse limb alignment (strictly hugging the outer curved horizon)
+        float sunAlign = clamp(dot(N, S) * 0.5 + 0.5, 0.0, 1.0);
+        float solarArc = pow(smoothstep(0.28, 0.99, sunAlign), 1.9);
+        float crest = pow(smoothstep(0.68, 1.0, sunAlign), 2.6);
+
+        // Razor-tight inner atmospheric grazing refraction (zero broad glare blobs!)
+        float grazingScatter = pow(1.0 - ndotv, 5.8);
+        float razorRefraction = pow(1.0 - ndotv, 15.0);
+
+        vec3 deepUmber = vec3(0.24, 0.05, 0.04);
+        vec3 vermilion = vec3(0.95, 0.28, 0.12);
+        vec3 champagne = vec3(1.0, 0.74, 0.42);
+        vec3 diamond = vec3(1.0, 0.98, 0.93);
+
+        vec3 limbCol = mix(deepUmber, vermilion, smoothstep(0.06, 0.48, solarArc));
+        limbCol = mix(limbCol, champagne, smoothstep(0.42, 0.82, solarArc));
+        limbCol = mix(limbCol, diamond, crest);
+
+        vec3 hdr = col;
+        hdr += limbCol * grazingScatter * (0.18 + 0.92 * solarArc);
+        hdr += mix(champagne, diamond, crest) * razorRefraction * (0.28 + 1.85 * solarArc);
+
+        vec3 toneMapped = mix(hdr, acesFilm(hdr * 1.12), smoothstep(0.25, 1.2, max(hdr.r, max(hdr.g, hdr.b))));
+        gl_FragColor = vec4(toneMapped, 1.0);
+      }
+    `,
+  });
+}
+
+// World-Leading Analytical Ray-Sphere ACES Solar-Eclipse Corona Shader:
+// - Exact closest-approach ray altitude h = max(0, b - 1.0)
+// - Subtle animated harmonic corona plasma filaments along the diamond-ring crest
+// - ACES filmic HDR compression for silky photographic pearl-white -> amber -> crimson falloff
+// - Zero banding, zero muddy inner disk, seamless horizon merge
+function createAnalyticalCoronaMaterial() {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(0.42, 0.80, -0.42).normalize() },
+      uCoolFillDir: { value: new THREE.Vector3(-0.72, -0.42, 0.55).normalize() },
+      uTime: { value: 0 },
+    },
+    vertexShader: `
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vWorldPos = worldPos.xyz;
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      uniform vec3 uCoolFillDir;
+      uniform float uTime;
+      varying vec3 vWorldPos;
+
+      vec3 acesFilm(vec3 x) {
+        return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+      }
+
+      void main() {
+        vec3 ro = cameraPosition;
+        vec3 rd = normalize(vWorldPos - ro);
+
+        float tClosest = dot(-ro, rd);
+        vec3 closest = ro + rd * tClosest;
+        float b = length(closest);
+
+        // Smooth sub-pixel clip at solid Earth silhouette (r = 1.0)
+        float limbMask = smoothstep(0.994, 1.001, b);
+        if (limbMask <= 0.001) discard;
+
+        float h = max(0.0, b - 1.0);
+        vec3 limbDir = normalize(closest);
+
+        vec3 S = normalize(uSunDir);
+        float sunAlign = clamp(dot(limbDir, S) * 0.5 + 0.5, 0.0, 1.0);
+        float solarArc = pow(smoothstep(0.24, 0.995, sunAlign), 1.85);
+        float diamondCrest = pow(smoothstep(0.68, 1.0, sunAlign), 3.1);
+
+        // Subtle organic solar-corona streamer modulation along the eclipse crest
+        float azimuth = atan(limbDir.y, limbDir.x) + limbDir.z * 1.4;
+        float filament =
+          0.92 +
+          0.05 * sin(azimuth * 9.0 + uTime * 0.18) +
+          0.03 * cos(azimuth * 17.0 - uTime * 0.11);
+
+        float coolAlign = clamp(dot(limbDir, normalize(uCoolFillDir)) * 0.5 + 0.5, 0.0, 1.0);
+
+        float chromosphere = exp(-h * 84.0);
+        float innerMie = exp(-h * 25.0);
+        float midCorona = exp(-h * 10.5) * filament;
+        float farVeil = exp(-h * 5.2) * diamondCrest * filament;
+
+        vec3 sapphire = vec3(0.14, 0.34, 0.68);
+        vec3 crimson = vec3(0.86, 0.19, 0.08);
+        vec3 amber = vec3(1.0, 0.62, 0.26);
+        vec3 pearl = vec3(1.0, 0.97, 0.91);
+
+        vec3 warm = mix(crimson, amber, smoothstep(0.15, 0.72, solarArc));
+        warm = mix(warm, pearl, diamondCrest);
+
+        vec3 hdr = vec3(0.0);
+        hdr += sapphire * (chromosphere * 0.58 + innerMie * 0.22) * (1.0 - solarArc * 0.88) * (0.35 + 0.65 * coolAlign);
+        hdr += mix(amber, pearl, smoothstep(0.35, 0.95, solarArc)) * chromosphere * (0.24 + 2.35 * solarArc);
+        hdr += warm * innerMie * (0.08 + 1.05 * solarArc);
+        hdr += mix(crimson, amber, diamondCrest) * midCorona * (0.02 + 0.42 * solarArc);
+        hdr += mix(amber, pearl, 0.45) * farVeil * 0.42;
+
+        float outerFeather = smoothstep(0.35, 0.15, h) * limbMask;
+        vec3 mapped = acesFilm(hdr * outerFeather);
+        float alpha = clamp(max(mapped.r, max(mapped.g, mapped.b)) * 1.15, 0.0, 1.0);
+        gl_FragColor = vec4(mapped, alpha);
+      }
+    `,
+    side: THREE.BackSide,
+    blending: THREE.AdditiveBlending,
+    transparent: true,
+    depthWrite: false,
+  });
+}
+
+// Analytical GLSL optical precision beacon (flush on globe surface, silky HDR bloom + crisp reticle)
+function createBeaconMaterial({ color, pulsing = false, isOrigin = false }) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(color) },
+      uTime: { value: 0 },
+      uPhase: { value: Math.random() * 6.28 },
+      uHighlight: { value: 0 },
+      uPulsing: { value: pulsing ? 1.0 : 0.0 },
+      uOrigin: { value: isOrigin ? 1.0 : 0.0 },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uTime;
+      uniform float uPhase;
+      uniform float uHighlight;
+      uniform float uPulsing;
+      uniform float uOrigin;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+
+        // 1. Razor-crisp incandescent core
+        float coreR = mix(0.13, 0.18, uHighlight + uOrigin * 0.45);
+        float core = 1.0 - smoothstep(coreR * 0.42, coreR, r);
+        float hotCenter = exp(-r * r * 110.0);
+
+        // 2. Smooth optical Gaussian bloom halo
+        float bloom = exp(-r * r * mix(12.0, 7.2, uHighlight)) * mix(0.54, 0.90, uHighlight);
+
+        // 3. Ultra-crisp precision reticle ring
+        float ringR = mix(0.30, 0.40, uHighlight);
+        float ring = exp(-pow((r - ringR) / 0.024, 2.0)) * mix(0.42, 0.96, uHighlight + uOrigin * 0.42);
+
+        // 4. Slow expanding radar ripple on critical live alerts, HQ, or active hover
+        float wave = 0.0;
+        if (uPulsing > 0.5 || uHighlight > 0.12) {
+          float t = fract(uTime * 0.40 + uPhase);
+          float wR = 0.24 + t * 0.72;
+          float wRing = exp(-pow((r - wR) / 0.022, 2.0));
+          wave = wRing * pow(1.0 - t, 1.9) * mix(0.60, 0.95, uHighlight);
+        }
+
+        vec3 col = uColor * (bloom + ring + wave) + mix(uColor, vec3(1.0), 0.80) * (core + hotCenter * 0.92);
+        float alpha = clamp(core + bloom * 0.82 + ring * 0.85 + wave * 0.78, 0.0, 1.0);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.AdditiveBlending,
+  });
+}
+
+// True spherical SLERP between two unit vectors (never cuts through Earth or shoots out)
+function slerpUnit(a, b, t) {
+  const dot = THREE.MathUtils.clamp(a.dot(b), -1, 1);
+  const omega = Math.acos(dot);
+  if (omega < 0.0005) return a.clone().lerp(b, t).normalize();
+  const sinO = Math.sin(omega);
+  const wa = Math.sin((1 - t) * omega) / sinO;
+  const wb = Math.sin(t * omega) / sinO;
+  return new THREE.Vector3()
+    .addScaledVector(a, wa)
+    .addScaledVector(b, wb)
+    .normalize();
+}
+
+// Ocean-hugging multi-waypoint corridor (tight spherical surface curve, r = 1.0035)
+function interpolateWaypoints(waypoints) {
+  const pts = [];
+  const progress = [];
+  if (!waypoints || waypoints.length < 2) return { pts, progress };
+
+  const totalSegs = waypoints.length - 1;
+  for (let s = 0; s < totalSegs; s++) {
+    const a = latLonToVec3(waypoints[s][0], waypoints[s][1], 1).normalize();
+    const b = latLonToVec3(waypoints[s + 1][0], waypoints[s + 1][1], 1).normalize();
+    const angle = Math.acos(THREE.MathUtils.clamp(a.dot(b), -1, 1));
+    const steps = Math.max(8, Math.round(22 * Math.max(0.45, angle * 3.0)));
+    for (let i = 0; i < (s === totalSegs - 1 ? steps + 1 : steps); i++) {
+      const t = i / steps;
+      const v = slerpUnit(a, b, t);
+      const globalT = (s + t) / totalSegs;
+      // Tightly hugs Earth's curved ocean surface with zero space projection
+      v.multiplyScalar(GLOBE_RADIUS + 0.0035);
+      pts.push(v);
+      progress.push(globalT);
+    }
+  }
+  return { pts, progress };
+}
+
+// Smoothly bent great-circle arc hugging Earth's curvature (gentle upper-atmosphere lift <= 0.052)
+function buildArcPoints(fromLat, fromLon, toLat, toLon, maxLift = 0.052, steps = 96) {
+  const a = latLonToVec3(fromLat, fromLon, 1).normalize();
+  const b = latLonToVec3(toLat, toLon, 1).normalize();
+  const angle = Math.acos(THREE.MathUtils.clamp(a.dot(b), -1, 1));
+  const lift = Math.min(maxLift, Math.max(0.014, angle * 0.028));
+  const pts = [];
+  const progress = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const v = slerpUnit(a, b, t);
+    const arch = Math.pow(Math.sin(t * Math.PI), 0.9);
+    const r = GLOBE_RADIUS + 0.004 + arch * lift;
+    pts.push(v.multiplyScalar(r));
+    progress.push(t);
+  }
+  return { pts, progress };
+}
+
+function createAnimatedLine(pts, progress, { color, opacity = 0.72, speed = 0.22, pulseColor = 0xffffff }) {
+  const positions = new Float32Array(pts.length * 3);
+  const aProgress = new Float32Array(pts.length);
+  for (let i = 0; i < pts.length; i++) {
+    positions[i * 3] = pts[i].x;
+    positions[i * 3 + 1] = pts[i].y;
+    positions[i * 3 + 2] = pts[i].z;
+    aProgress[i] = progress[i];
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("aProgress", new THREE.BufferAttribute(aProgress, 1));
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uColor: { value: new THREE.Color(color) },
+      uPulseColor: { value: new THREE.Color(pulseColor) },
+      uOpacity: { value: opacity },
+      uSpeed: { value: speed },
+      uPhase: { value: Math.random() },
+    },
+    vertexShader: `
+      attribute float aProgress;
+      varying float vProgress;
+      void main() {
+        vProgress = aProgress;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform vec3 uColor;
+      uniform vec3 uPulseColor;
+      uniform float uOpacity;
+      uniform float uSpeed;
+      uniform float uPhase;
+      varying float vProgress;
+      void main() {
+        float wave = fract(vProgress * 1.8 - uTime * uSpeed + uPhase);
+        float head = smoothstep(0.86, 1.0, wave);
+        float tail = smoothstep(0.42, 0.96, wave) * 0.34;
+        float edgeFade = smoothstep(0.0, 0.05, vProgress) * smoothstep(1.0, 0.95, vProgress);
+        vec3 col = mix(uColor, uPulseColor, head * 0.92 + tail);
+        float alpha = uOpacity * edgeFade * (0.50 + 0.50 * head + tail * 0.45);
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  return new THREE.Line(geometry, material);
+}
+
+// Graceful 2D fallback if WebGL is unavailable
+function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
+  const canvas = document.createElement("canvas");
+  canvas.className = "globe-canvas";
+  container.append(canvas);
+  const ctx = canvas.getContext("2d");
+  let markers = [];
+  let lonCenter = 32;
+  let latCenter = 21;
+  let zoom = 1;
+  let raf = 0;
+
+  function resize() {
+    const rect = container.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function project(lat, lon, w, h) {
+    const R = Math.min(w, h) * 0.37 * zoom;
+    const cx = w / 2;
+    const cy = h / 2;
+    const la = lat * DEG2RAD;
+    const lo = (lon - lonCenter) * DEG2RAD;
+    const la0 = latCenter * DEG2RAD;
+    const cosC = Math.sin(la0) * Math.sin(la) + Math.cos(la0) * Math.cos(la) * Math.cos(lo);
+    const x = cx + R * Math.cos(la) * Math.sin(lo);
+    const y = cy - R * (Math.cos(la0) * Math.sin(la) - Math.sin(la0) * Math.cos(la) * Math.cos(lo));
+    return { x, y, visible: cosC > 0.04 };
+  }
+
+  function draw() {
+    const rect = container.getBoundingClientRect();
+    const w = rect.width;
+    const h = rect.height;
+    ctx.fillStyle = "#040508";
+    ctx.fillRect(0, 0, w, h);
+    const R = Math.min(w, h) * 0.37 * zoom;
+    const cx = w / 2;
+    const cy = h / 2;
+
+    const halo = ctx.createRadialGradient(cx + R * 0.12, cy - R * 0.25, R * 0.88, cx, cy, R * 1.2);
+    halo.addColorStop(0, "rgba(255, 224, 178, 0.36)");
+    halo.addColorStop(0.5, "rgba(232, 82, 42, 0.16)");
+    halo.addColorStop(1, "rgba(4, 5, 8, 0)");
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(cx, cy, R * 1.24, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = "#0b0e16";
+    ctx.beginPath();
+    ctx.arc(cx, cy, R, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(255, 168, 102, 0.55)";
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    for (const m of markers) {
+      const p = project(m.lat, m.lon, w, h);
+      if (!p.visible) continue;
+      const hex = "#" + colorForIntType(m.intType, m.severity).toString(16).padStart(6, "0");
+      ctx.fillStyle = hex;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    onFrame?.({ labels: [], hoveredPos: null });
+    raf = requestAnimationFrame(draw);
+  }
+
+  resize();
+  const ro = new ResizeObserver(resize);
+  ro.observe(container);
+  raf = requestAnimationFrame(draw);
+
+  canvas.addEventListener("click", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    let best = null;
+    let bestDist = 18;
+    for (const m of markers) {
+      const p = project(m.lat, m.lon, rect.width, rect.height);
+      if (!p.visible) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = m;
+      }
+    }
+    if (best) onSelect?.(best);
+  });
+
+  canvas.addEventListener("pointermove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const y = e.clientY - rect.top;
+    let best = null;
+    let bestDist = 18;
+    for (const m of markers) {
+      const p = project(m.lat, m.lon, rect.width, rect.height);
+      if (!p.visible) continue;
+      const d = Math.hypot(p.x - x, p.y - y);
+      if (d < bestDist) {
+        bestDist = d;
+        best = { ...m, screenX: p.x, screenY: p.y };
+      }
+    }
+    onHover?.(best);
+  });
+
+  return {
+    isFallback: true,
+    setData({ markers: m = [] }) {
+      markers = m;
+    },
+    setPreviewArcs() {},
+    flyTo(lat, lon) {
+      latCenter = lat;
+      lonCenter = lon;
+    },
+    zoomBy(delta) {
+      zoom = Math.max(0.7, Math.min(2.2, zoom + delta));
+    },
+    resetView() {
+      latCenter = 21;
+      lonCenter = 32;
+      zoom = 1;
+    },
+    setAutoOrbit() {},
+    setExternalHover() {},
+    destroy() {
+      cancelAnimationFrame(raf);
+      ro.disconnect();
+      canvas.remove();
+    },
+  };
+}
+
+export function createGlobeEngine(
+  container,
+  { topology, onHover, onSelect, onFrame } = {},
+) {
+  const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: "high-performance",
+    });
+  } catch {
+    return createFallbackEngine(container, { onHover, onSelect, onFrame });
+  }
+
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(dpr);
+  renderer.setClearColor(0x040508, 1);
+  renderer.domElement.className = "globe-canvas";
+  container.append(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+
+  const camState = {
+    lat: 22 * DEG2RAD,
+    lon: 34 * DEG2RAD,
+    distance: 3.28,
+    velLat: 0,
+    velLon: 0,
+    targetLat: 22 * DEG2RAD,
+    targetLon: 34 * DEG2RAD,
+    targetDistance: 3.28,
+    flying: false,
+    autoOrbit: !reducedMotion,
+  };
+
+  const countriesGeo = topology
+    ? topoFeature(topology, topology.objects.countries)
+    : null;
+
+  const stars = buildStarfield();
+  scene.add(stars);
+
+  const { colorMap, oceanMask } = buildEarthTextures(countriesGeo);
+  const earthGeometry = new THREE.SphereGeometry(GLOBE_RADIUS, 128, 84);
+  const earthMaterial = createEarthMaterial(colorMap);
+  scene.add(new THREE.Mesh(earthGeometry, earthMaterial));
+
+  let borderLines = null;
+  if (topology) {
+    borderLines = buildVectorBorders(topology);
+    scene.add(borderLines);
+  }
+
+  // Analytical ray-sphere solar-eclipse corona bounding shell (r = 1.36)
+  const coronaGeo = new THREE.SphereGeometry(GLOBE_RADIUS * 1.36, 96, 64);
+  const coronaMat = createAnalyticalCoronaMaterial();
+  scene.add(new THREE.Mesh(coronaGeo, coronaMat));
+
+  // Dynamic data layers (all flush/surface-hugging, zero protruding sticks!)
+  const corridorsGroup = new THREE.Group();
+  const subseaGroup = new THREE.Group();
+  const stockArcsGroup = new THREE.Group();
+  const previewArcsGroup = new THREE.Group();
+  const markersGroup = new THREE.Group();
+  scene.add(corridorsGroup);
+  scene.add(subseaGroup);
+  scene.add(stockArcsGroup);
+  scene.add(previewArcsGroup);
+  scene.add(markersGroup);
+
+  const animatedLines = [];
+  const previewAnimatedLines = [];
+  const beaconEntries = new Map();
+  const hitTargets = [];
+  let markerDataList = [];
+  let hoveredId = null;
+  let externalHoverId = null;
+  let selectedId = null;
+
+  const beaconPlaneGeo = new THREE.PlaneGeometry(1, 1);
+  const hitGeo = new THREE.SphereGeometry(0.036, 12, 12);
+  const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+
+  function applyCamera() {
+    camState.lat = THREE.MathUtils.clamp(camState.lat, -1.25, 1.25);
+    camera.position.copy(
+      latLonToVec3(camState.lat / DEG2RAD, camState.lon / DEG2RAD, camState.distance),
+    );
+    camera.lookAt(0, 0, 0);
+
+    // Position solar eclipse crown elegantly at upper-right limb relative to view
+    const up = new THREE.Vector3(0, 1, 0);
+    const viewDir = camera.position.clone().normalize();
+    const right = new THREE.Vector3().crossVectors(up, viewDir).normalize();
+    const trueUp = new THREE.Vector3().crossVectors(viewDir, right).normalize();
+
+    const sunDir = trueUp
+      .clone()
+      .multiplyScalar(0.80)
+      .addScaledVector(right, 0.46)
+      .addScaledVector(viewDir, -0.38)
+      .normalize();
+
+    const coolDir = right
+      .clone()
+      .multiplyScalar(-0.76)
+      .addScaledVector(trueUp, -0.46)
+      .addScaledVector(viewDir, 0.45)
+      .normalize();
+
+    earthMaterial.uniforms.uSunDir.value.copy(sunDir);
+    earthMaterial.uniforms.uCoolFillDir.value.copy(coolDir);
+    coronaMat.uniforms.uSunDir.value.copy(sunDir);
+    coronaMat.uniforms.uCoolFillDir.value.copy(coolDir);
+  }
+
+  function clearGroup(group) {
+    while (group.children.length > 0) {
+      const child = group.children.pop();
+      if (
+        child.geometry &&
+        child.geometry !== beaconPlaneGeo &&
+        child.geometry !== hitGeo
+      ) {
+        child.geometry.dispose();
+      }
+      if (child.material && child.material !== hitMat) {
+        child.material.dispose();
+      }
+    }
+  }
+
+  function setPreviewArcs(arcs = []) {
+    clearGroup(previewArcsGroup);
+    previewAnimatedLines.length = 0;
+    for (const arc of arcs) {
+      const { pts, progress } = buildArcPoints(
+        arc.fromLat,
+        arc.fromLon,
+        arc.toLat,
+        arc.toLon,
+        0.048,
+        72,
+      );
+      let color = 0x4de8b4;
+      if (arc.direction === "headwind" || arc.stressed) color = 0xff6b52;
+      else if (arc.direction === "mixed") color = 0xf5b864;
+      const line = createAnimatedLine(pts, progress, {
+        color,
+        pulseColor: 0xffffff,
+        opacity: 0.78,
+        speed: 0.36,
+      });
+      previewArcsGroup.add(line);
+      previewAnimatedLines.push(line.material);
+    }
+  }
+
+  function setData({
+    markers = [],
+    corridors = [],
+    subseaCables = [],
+    stockArcs = [],
+    selectedMarkerId = null,
+    dimCorridors = false,
+  }) {
+    selectedId = selectedMarkerId;
+    markerDataList = markers;
+
+    clearGroup(corridorsGroup);
+    clearGroup(subseaGroup);
+    clearGroup(stockArcsGroup);
+    clearGroup(markersGroup);
+    animatedLines.length = 0;
+    beaconEntries.clear();
+    hitTargets.length = 0;
+
+    // 1. Tightly ocean-hugging trade & energy corridors
+    for (const c of corridors) {
+      const ptsData = interpolateWaypoints(c.waypoints);
+      if (ptsData.pts.length < 2) continue;
+      const touchesSelection =
+        selectedId &&
+        (c.from === selectedId ||
+          c.to === selectedId ||
+          c.chokepoints?.includes(selectedId));
+      const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
+        color: touchesSelection ? 0xffb366 : 0xcf8444,
+        pulseColor: touchesSelection ? 0xffffff : 0xffe4bc,
+        opacity: dimCorridors ? 0.1 : touchesSelection ? 0.88 : 0.34,
+        speed: touchesSelection ? 0.32 : 0.14,
+      });
+      corridorsGroup.add(line);
+      animatedLines.push(line.material);
+    }
+
+    // 1b. Real-world subsea fiber-optic cable corridors (TECHINT infrastructure)
+    for (const cable of subseaCables) {
+      const ptsData = interpolateWaypoints(cable.waypoints);
+      if (ptsData.pts.length < 2) continue;
+      const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
+        color: 0x56d8ff,
+        pulseColor: 0xe8fcff,
+        opacity: dimCorridors ? 0.44 : 0.72,
+        speed: 0.42,
+      });
+      subseaGroup.add(line);
+      animatedLines.push(line.material);
+    }
+
+    // 2. Smoothly curved upper-atmosphere Stock Exposure / Compare Arcs
+    for (const arc of stockArcs) {
+      const { pts, progress } = buildArcPoints(
+        arc.fromLat,
+        arc.fromLon,
+        arc.toLat,
+        arc.toLon,
+        0.052,
+        96,
+      );
+      let color = arc.colorHex || colorForIntType(arc.intType, arc.stressed ? "critical" : "normal");
+      if (!arc.colorHex) {
+        if (arc.direction === "tailwind") color = 0x4de8b4;
+        else if (arc.stressed) color = 0xff493b;
+      }
+      const line = createAnimatedLine(pts, progress, {
+        color,
+        pulseColor: 0xffffff,
+        opacity: 0.9,
+        speed: 0.3,
+      });
+      stockArcsGroup.add(line);
+      animatedLines.push(line.material);
+    }
+
+    // 3. Flush Precision GLSL Optical Beacons (weighted for Portfolio holdings!)
+    for (const m of markers) {
+      const hexColor = m.colorHex || colorForIntType(m.intType, m.severity);
+      const isOrigin = m.intType === "ORIGIN";
+      const isPortfolio = m.intType === "PORTFOLIO";
+      const isSelected = m.id === selectedId;
+      const isHighSev =
+        m.severity === "critical" || m.highlighted || isOrigin || isPortfolio;
+
+      const weightBoost = isPortfolio
+        ? THREE.MathUtils.clamp((m.weightPct || 10) / 100, 0, 0.5) * 0.045
+        : 0;
+
+      const baseSize = isOrigin
+        ? 0.088
+        : isPortfolio
+          ? 0.068 + weightBoost
+          : isSelected
+            ? 0.078
+            : m.severity === "critical"
+              ? 0.068
+              : m.liveEvent
+                ? 0.052
+                : 0.056;
+
+      const pos = latLonToVec3(m.lat, m.lon, GLOBE_RADIUS * 1.005);
+      const normal = pos.clone().normalize();
+      const quat = new THREE.Quaternion().setFromUnitVectors(
+        new THREE.Vector3(0, 0, 1),
+        normal,
+      );
+
+      const mat = createBeaconMaterial({
+        color: hexColor,
+        pulsing: isHighSev || isSelected,
+        isOrigin,
+      });
+      const mesh = new THREE.Mesh(beaconPlaneGeo, mat);
+      mesh.position.copy(pos);
+      mesh.quaternion.copy(quat);
+      mesh.scale.setScalar(baseSize);
+      markersGroup.add(mesh);
+
+      beaconEntries.set(m.id, {
+        marker: m,
+        mesh,
+        material: mat,
+        position: pos,
+        baseSize,
+        highlight: isSelected ? 1 : 0,
+      });
+
+      const hit = new THREE.Mesh(hitGeo, hitMat);
+      hit.position.copy(pos);
+      hit.userData = { marker: m };
+      markersGroup.add(hit);
+      hitTargets.push(hit);
+    }
+  }
+
+  function flyTo(lat, lon, distance = 2.52) {
+    camState.targetLat = THREE.MathUtils.clamp(lat * DEG2RAD, -1.2, 1.2);
+    const target = lon * DEG2RAD;
+    const diff = ((target - camState.lon + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+    camState.targetLon = camState.lon + diff;
+    camState.targetDistance = THREE.MathUtils.clamp(distance, 1.5, 3.7);
+    camState.flying = true;
+    camState.velLat = 0;
+    camState.velLon = 0;
+  }
+
+  function zoomBy(delta) {
+    camState.flying = false;
+    camState.targetDistance = THREE.MathUtils.clamp(
+      camState.distance + delta,
+      1.5,
+      3.7,
+    );
+  }
+
+  function resetView() {
+    flyTo(22, 34, 3.28);
+  }
+
+  function setAutoOrbit(enabled) {
+    camState.autoOrbit = !!enabled && !reducedMotion;
+  }
+
+  function setExternalHover(id) {
+    externalHoverId = id || null;
+  }
+
+  const raycaster = new THREE.Raycaster();
+  const pointerNdc = new THREE.Vector2();
+  let dragging = false;
+  let movedDist = 0;
+  let lastX = 0;
+  let lastY = 0;
+
+  function projectToScreen(vec3, rect) {
+    const camDir = camera.position.clone().normalize();
+    const facing = vec3.clone().normalize().dot(camDir);
+    if (facing < 0.14) return null;
+    const p = vec3.clone().project(camera);
+    return {
+      screenX: ((p.x + 1) / 2) * rect.width,
+      screenY: ((-p.y + 1) / 2) * rect.height,
+      facing,
+    };
+  }
+
+  function pickAt(clientX, clientY) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(pointerNdc, camera);
+    const hits = raycaster.intersectObjects(hitTargets, false);
+    for (const h of hits) {
+      const proj = projectToScreen(h.object.position, rect);
+      if (proj) {
+        return {
+          ...h.object.userData.marker,
+          screenX: proj.screenX,
+          screenY: proj.screenY,
+        };
+      }
+    }
+    return null;
+  }
+
+  function onPointerDown(e) {
+    if (e.button !== 0) return;
+    dragging = true;
+    movedDist = 0;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    camState.flying = false;
+    camState.velLat = 0;
+    camState.velLon = 0;
+    renderer.domElement.setPointerCapture?.(e.pointerId);
+  }
+
+  function onPointerMove(e) {
+    if (dragging) {
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      movedDist += Math.hypot(dx, dy);
+      lastX = e.clientX;
+      lastY = e.clientY;
+      const sens = 0.004 * (camState.distance / 2.8);
+      camState.lon -= dx * sens;
+      camState.lat += dy * sens;
+      camState.velLon = -dx * sens * 0.45;
+      camState.velLat = dy * sens * 0.45;
+      camState.targetLon = camState.lon;
+      camState.targetLat = camState.lat;
+      if (hoveredId) {
+        hoveredId = null;
+        onHover?.(null, { immediate: true });
+      }
+      return;
+    }
+
+    const hit = pickAt(e.clientX, e.clientY);
+    renderer.domElement.style.cursor = hit ? "pointer" : "grab";
+    const nextId = hit?.id || null;
+    if (nextId !== hoveredId) {
+      hoveredId = nextId;
+      onHover?.(hit, { immediate: false });
+    }
+  }
+
+  function onPointerUp(e) {
+    if (!dragging) return;
+    dragging = false;
+    renderer.domElement.releasePointerCapture?.(e.pointerId);
+    if (movedDist < 6) {
+      const hit = pickAt(e.clientX, e.clientY);
+      if (hit) onSelect?.(hit);
+    }
+  }
+
+  function onPointerLeave() {
+    dragging = false;
+    if (hoveredId) {
+      hoveredId = null;
+      onHover?.(null, { immediate: false });
+    }
+  }
+
+  function onWheel(e) {
+    e.preventDefault();
+    camState.flying = false;
+    const step = Math.sign(e.deltaY) * 0.16;
+    camState.targetDistance = THREE.MathUtils.clamp(
+      camState.targetDistance + step,
+      1.5,
+      3.7,
+    );
+  }
+
+  renderer.domElement.addEventListener("pointerdown", onPointerDown);
+  renderer.domElement.addEventListener("pointermove", onPointerMove);
+  renderer.domElement.addEventListener("pointerup", onPointerUp);
+  renderer.domElement.addEventListener("pointerleave", onPointerLeave);
+  renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
+
+  function resize() {
+    const rect = container.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h, false);
+  }
+
+  resize();
+  const resizeObserver = new ResizeObserver(resize);
+  resizeObserver.observe(container);
+
+  let rafId = 0;
+  let hidden = document.hidden;
+  const clock = new THREE.Clock();
+
+  function onVisibility() {
+    hidden = document.hidden;
+    if (!hidden) clock.getDelta();
+  }
+  document.addEventListener("visibilitychange", onVisibility);
+
+  function tick() {
+    rafId = requestAnimationFrame(tick);
+    if (hidden) return;
+
+    const dt = Math.min(clock.getDelta(), 0.05);
+    const elapsed = clock.elapsedTime;
+    const activeHoverId = hoveredId || externalHoverId;
+
+    if (camState.flying) {
+      const ease = 1 - Math.exp(-5.6 * dt);
+      camState.lat += (camState.targetLat - camState.lat) * ease;
+      camState.lon += (camState.targetLon - camState.lon) * ease;
+      camState.distance += (camState.targetDistance - camState.distance) * ease;
+      if (
+        Math.abs(camState.targetLat - camState.lat) < 0.0008 &&
+        Math.abs(camState.targetLon - camState.lon) < 0.0008 &&
+        Math.abs(camState.targetDistance - camState.distance) < 0.0018
+      ) {
+        camState.flying = false;
+      }
+    } else {
+      if (!dragging) {
+        camState.lon += camState.velLon;
+        camState.lat += camState.velLat;
+        camState.velLon *= Math.pow(0.92, dt * 60);
+        camState.velLat *= Math.pow(0.92, dt * 60);
+        if (camState.autoOrbit && !activeHoverId) {
+          camState.lon += dt * 0.036;
+        }
+      }
+      camState.distance +=
+        (camState.targetDistance - camState.distance) * (1 - Math.exp(-9 * dt));
+    }
+
+    applyCamera();
+
+    stars.material.uniforms.uTime.value = elapsed;
+    if (!reducedMotion) {
+      coronaMat.uniforms.uTime.value = elapsed;
+      for (let i = 0; i < animatedLines.length; i++) {
+        animatedLines[i].uniforms.uTime.value = elapsed;
+      }
+      for (let i = 0; i < previewAnimatedLines.length; i++) {
+        previewAnimatedLines[i].uniforms.uTime.value = elapsed;
+      }
+    }
+
+    const zoomComp = THREE.MathUtils.clamp(camState.distance / 3.0, 0.58, 1.15);
+    for (const [id, entry] of beaconEntries) {
+      if (!reducedMotion) entry.material.uniforms.uTime.value = elapsed;
+      const targetH = id === activeHoverId || id === selectedId ? 1 : 0;
+      entry.highlight += (targetH - entry.highlight) * (1 - Math.exp(-12 * dt));
+      entry.material.uniforms.uHighlight.value = entry.highlight;
+      const scale = entry.baseSize * zoomComp * (1 + entry.highlight * 0.44);
+      entry.mesh.scale.setScalar(scale);
+    }
+
+    renderer.render(scene, camera);
+
+    if (onFrame) {
+      const rect = renderer.domElement.getBoundingClientRect();
+      const labels = [];
+      for (const m of markerDataList) {
+        if (!m.pinLabel && m.id !== selectedId && m.id !== activeHoverId) continue;
+        const entry = beaconEntries.get(m.id);
+        if (!entry) continue;
+        const proj = projectToScreen(entry.position, rect);
+        if (!proj || proj.facing < 0.24) continue;
+        labels.push({
+          id: m.id,
+          shortName: m.shortName || m.name,
+          intType: m.intType,
+          severity: m.severity,
+          screenX: proj.screenX,
+          screenY: proj.screenY,
+          isHovered: m.id === activeHoverId,
+          isSelected: m.id === selectedId,
+        });
+      }
+
+      let hoveredPos = null;
+      if (activeHoverId && beaconEntries.has(activeHoverId)) {
+        const entry = beaconEntries.get(activeHoverId);
+        const proj = projectToScreen(entry.position, rect);
+        if (proj) {
+          hoveredPos = {
+            id: activeHoverId,
+            screenX: proj.screenX,
+            screenY: proj.screenY,
+          };
+        }
+      }
+
+      onFrame({ labels, hoveredPos });
+    }
+  }
+
+  applyCamera();
+  rafId = requestAnimationFrame(tick);
+
+  return {
+    isFallback: false,
+    countriesGeo,
+    setData,
+    setPreviewArcs,
+    flyTo,
+    zoomBy,
+    resetView,
+    setAutoOrbit,
+    setExternalHover,
+    destroy() {
+      cancelAnimationFrame(rafId);
+      document.removeEventListener("visibilitychange", onVisibility);
+      resizeObserver.disconnect();
+      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      renderer.domElement.removeEventListener("pointermove", onPointerMove);
+      renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener("pointerleave", onPointerLeave);
+      renderer.domElement.removeEventListener("wheel", onWheel);
+      clearGroup(corridorsGroup);
+      clearGroup(subseaGroup);
+      clearGroup(stockArcsGroup);
+      clearGroup(previewArcsGroup);
+      clearGroup(markersGroup);
+      earthGeometry.dispose();
+      earthMaterial.dispose();
+      colorMap.dispose();
+      oceanMask.dispose();
+      coronaGeo.dispose();
+      coronaMat.dispose();
+      borderLines?.geometry.dispose();
+      borderLines?.material.dispose();
+      stars.geometry.dispose();
+      stars.material.dispose();
+      beaconPlaneGeo.dispose();
+      hitGeo.dispose();
+      hitMat.dispose();
+      renderer.dispose();
+      renderer.domElement.remove();
+    },
+  };
+}

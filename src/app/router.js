@@ -2,6 +2,7 @@ export const navigation = Object.freeze([
   { id: "portfolio", label: "Portfolio", icon: "portfolio" },
   { id: "explore", label: "Research", icon: "research" },
   { id: "markets", label: "Markets", icon: "markets" },
+  { id: "globe", label: "Globe", icon: "globe" },
   { id: "politics", label: "Capitol", icon: "capitol" },
   { id: "journal", label: "Journal", icon: "journal" },
 ]);

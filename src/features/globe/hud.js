@@ -1,0 +1,1167 @@
+// World-leading Multi-INT & Portfolio Constellation HUD renderers:
+// - Optical-aperture hover cards with animated sparklines, cross-asset market proxies,
+//   multi-wire corroboration, and live "Your Portfolio Exposure" indicators
+// - Portfolio Constellation HUD (weighted regional concentration & shared chokepoint risks)
+// - Multi-Asset Compare HUD (shared exposures & natural headwind/tailwind hedges)
+// - In-depth Multi-INT Glass Dossier modals (OSINT, FININT, GEOINT, MASINT, CYBINT, TECHINT, HUMINT)
+
+import { esc } from "../../shared/format.js";
+import { icon } from "../../shared/ui.js";
+import { renderMiniMapSVG } from "./minimap.js";
+
+export function renderSparklineSVG(
+  values = [],
+  { accent = "#f5a352", height = 46, width = 232, animate = false } = {},
+) {
+  const pts = values.filter((v) => Number.isFinite(Number(v))).map(Number);
+  if (pts.length < 2) return "";
+  const min = Math.min(...pts);
+  const max = Math.max(...pts);
+  const span = Math.max(0.0001, max - min);
+  const padX = 3;
+  const padY = 5;
+  const coords = pts.map((v, i) => {
+    const x = padX + (i / (pts.length - 1)) * (width - padX * 2);
+    const y = padY + (1 - (v - min) / span) * (height - padY * 2);
+    return [x, y];
+  });
+  const line = coords
+    .map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`)
+    .join("");
+  const area = `${line} L${coords.at(-1)[0].toFixed(1)},${height} L${coords[0][0].toFixed(1)},${height} Z`;
+  const [lx, ly] = coords.at(-1);
+  const gradId =
+    "sp-" + Math.abs(Math.round(min * 37 + max * 19 + pts.length * 11 + width));
+
+  return `<svg class="globe-spark-svg ${animate ? "is-animated" : ""}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
+    <defs>
+      <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${esc(accent)}" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="${esc(accent)}" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    <path class="globe-spark-area" d="${area}" fill="url(#${gradId})"/>
+    <path class="globe-spark-line" d="${line}" fill="none" stroke="${esc(accent)}" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" pathLength="100"/>
+    <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4" fill="${esc(accent)}" opacity="0.3"/>
+    <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="2" fill="${esc(accent)}"/>
+  </svg>`;
+}
+
+export function intMeta(intType, severity = "normal") {
+  if (intType === "ORIGIN")
+    return { label: "HQ / LISTING", cls: "is-origin", color: "#ffffff" };
+  if (intType === "PORTFOLIO")
+    return { label: "PORTFOLIO", cls: "is-humint", color: "#4de8b4" };
+  if (severity === "critical")
+    return {
+      label: `${intType || "ALERT"} · CRITICAL`,
+      cls: "is-critical",
+      color: "#ff493b",
+    };
+  switch (intType) {
+    case "CYBINT":
+      return { label: "CYBINT", cls: "is-cybint", color: "#5ce1ff" };
+    case "TECHINT":
+      return { label: "TECHINT", cls: "is-cybint", color: "#74d4ff" };
+    case "GEOINT":
+    case "MASINT":
+      return { label: "GEOINT", cls: "is-geoint", color: "#ff7b42" };
+    case "HUMINT":
+      return { label: "HUMINT", cls: "is-humint", color: "#4de8b4" };
+    case "FININT":
+      return { label: "FININT", cls: "is-finint", color: "#f3cf74" };
+    case "SOCMINT":
+      return { label: "SOCMINT", cls: "is-socmint", color: "#c696ff" };
+    case "OSINT":
+    default:
+      return { label: "OSINT", cls: "is-osint", color: "#f5a352" };
+  }
+}
+
+function formatPrice(quote) {
+  if (!quote) return "—";
+  const useOrig = Number.isFinite(quote.originalPrice) && quote.originalCurrency;
+  const price = useOrig ? quote.originalPrice : quote.price;
+  if (!Number.isFinite(price)) return "—";
+  const cur = useOrig ? quote.originalCurrency : quote.currency || "USD";
+  const sym =
+    cur === "EUR" ? "€" : cur === "GBP" ? "£" : cur === "USD" ? "$" : `${cur} `;
+  return `${sym}${Number(price).toLocaleString("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`;
+}
+
+function formatProxyVal(p) {
+  if (!p || !Number.isFinite(p.value)) return "—";
+  if (p.unit === "%") return `${p.value.toFixed(2)}%`;
+  if (p.unit === "FX") return p.value.toFixed(3);
+  if (p.unit === "idx") return p.value.toFixed(1);
+  const sym = p.unit === "EUR" ? "€" : "$";
+  return `${sym}${p.value >= 1000 ? Math.round(p.value).toLocaleString("en-US") : p.value.toFixed(1)}`;
+}
+
+export function formatRelativeTime(ts) {
+  if (!ts || !Number.isFinite(ts)) return "";
+  const diffM = Math.max(0, Math.round((Date.now() - ts) / 60_000));
+  if (diffM < 60) return `${Math.max(1, diffM)}m ago`;
+  const diffH = Math.round(diffM / 60);
+  if (diffH < 24) return `${diffH}h ago`;
+  const days = Math.round(diffH / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+function formatCoords(lat, lon) {
+  const ns = lat >= 0 ? "N" : "S";
+  const ew = lon >= 0 ? "E" : "W";
+  return `${Math.abs(lat).toFixed(2)}°${ns} ${Math.abs(lon).toFixed(2)}°${ew}`;
+}
+
+// ── Left Borderless Signal HUD ───────────────────────────────────────────────
+
+export function renderLeftHUD({
+  overview,
+  viewMode = "global",
+  stockProfile,
+  compareProfiles = [],
+  comparison = null,
+  loadingStock,
+  activeIntFilter = "ALL",
+  timeWindow = "ALL",
+}) {
+  if (loadingStock) {
+    return `<div class="globe-hud-left">
+      <div class="globe-hud-kicker">CORRELATING MULTI-INT SIGNALS</div>
+      <div class="globe-hud-big">${esc(loadingStock)}</div>
+      <p class="globe-hud-sub">Linking live quote, 1Y history, SEC EDGAR, CISA CYBINT, USGS/NASA GEOINT, 10 live wires & Journal coverage...</p>
+    </div>`;
+  }
+
+  // 1. Multi-Asset Compare Mode (2-3 pinned stocks)
+  if (compareProfiles.length >= 2 && comparison) {
+    const compareColors = ["#4de8b4", "#5ce1ff", "#f5a352"];
+    return `<div class="globe-hud-left">
+      <div class="globe-hud-kicker">MULTI-ASSET EXPOSURE COMPARE</div>
+      <div class="globe-compare-pills">
+        ${compareProfiles
+          .map(
+            (p, i) => `<span class="globe-compare-badge" style="--cmp:${compareColors[i % 3]}">
+              <i></i><strong>${esc(p.symbol)}</strong>
+              <button type="button" data-remove-compare="${esc(p.symbol)}" aria-label="Remove ${esc(p.symbol)}">${icon("close")}</button>
+            </span>`,
+          )
+          .join("")}
+      </div>
+      <div class="globe-hud-section-title">Shared Global Exposures & Hedges</div>
+      <div class="globe-signal-list">
+        ${
+          comparison.sharedNodes.length
+            ? comparison.sharedNodes
+                .slice(0, 6)
+                .map(
+                  (n) => `<button type="button" class="globe-signal-row" data-focus-marker="${esc(n.nodeId)}" data-hover-marker="${esc(n.nodeId)}">
+                    <span class="globe-sig-dot" style="background:${n.isHedge ? "#4de8b4" : "#f5a352"}"></span>
+                    <span class="globe-sig-body">
+                      <strong>${esc(n.shortName || n.name)}</strong>
+                      <span>${n.assets.map((a) => `${a.symbol} (${a.direction})`).join(" · ")}</span>
+                    </span>
+                    <span class="globe-dir-tag ${n.isHedge ? "is-tailwind" : "is-mixed"}">${n.isHedge ? "HEDGE" : "SHARED"}</span>
+                  </button>`,
+                )
+                .join("")
+            : `<p class="globe-hud-sub">Selected assets have low geographic overlap — naturally diversified global footprints.</p>`
+        }
+      </div>
+    </div>`;
+  }
+
+  // 2. Single-Asset Deep Focus Mode
+  if (stockProfile) {
+    const histPrices = (stockProfile.history || []).map((p) => p.price);
+    const firstP = histPrices[0];
+    const lastP = histPrices.at(-1);
+    const pct =
+      Number.isFinite(firstP) && Number.isFinite(lastP) && firstP > 0
+        ? ((lastP - firstP) / firstP) * 100
+        : null;
+    const accent = pct !== null && pct >= 0 ? "#4de8b4" : "#ff6b4a";
+    const own = stockProfile.ownership?.status;
+    const ownBadge =
+      own === "portfolio"
+        ? `<span class="globe-int-pill is-humint">IN PORTFOLIO</span>`
+        : own === "watchlist"
+          ? `<span class="globe-int-pill is-cybint">WATCHLIST</span>`
+          : `<span class="globe-int-pill is-finint">EXTERNAL</span>`;
+
+    return `<div class="globe-hud-left">
+      <div class="globe-hud-kicker-row">
+        <span class="globe-hud-kicker">FININT · ${esc(stockProfile.symbol)}</span>
+        ${ownBadge}
+      </div>
+      <div class="globe-hud-metric-row">
+        <span class="globe-hud-big">${esc(formatPrice(stockProfile.quote))}</span>
+        ${
+          pct !== null
+            ? `<span class="globe-hud-delta ${pct >= 0 ? "is-pos" : "is-neg"}">${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% 1Y</span>`
+            : ""
+        }
+      </div>
+      <div class="globe-hud-meta-line">
+        <span>${esc(stockProfile.origin.label)}</span>
+        <span>${stockProfile.liveSignalCount} live signals</span>
+      </div>
+      ${
+        histPrices.length >= 2
+          ? `<div class="globe-spark-wrap">
+              ${renderSparklineSVG(histPrices, { accent, animate: true })}
+              <div class="globe-spark-axis"><span>1Y Market Path</span><span>Now</span></div>
+            </div>`
+          : ""
+      }
+      <div class="globe-hud-section-title">Active Global Exposure Nodes</div>
+      <div class="globe-signal-list">
+        ${stockProfile.exposures
+          .slice(0, 6)
+          .map((e) => {
+            const im = intMeta(e.intType, e.status);
+            const count =
+              e.headlines.length +
+              e.journalRefs.length +
+              e.disclosures.length +
+              e.cyberRefs.length +
+              e.geointRefs.length;
+            return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(e.id)}" data-hover-marker="${esc(e.id)}">
+              <span class="globe-sig-dot" style="background:${im.color}"></span>
+              <span class="globe-sig-body">
+                <strong>${esc(e.shortName || e.name)}</strong>
+                <span>${esc(e.channel)}</span>
+              </span>
+              <span class="globe-dir-tag is-${esc(e.direction)}">${count > 0 ? `${count} live` : esc(e.direction)}</span>
+            </button>`;
+          })
+          .join("")}
+      </div>
+    </div>`;
+  }
+
+  // 3. Portfolio Constellation Mode (multi-asset weighted exposure across all holdings)
+  const pf = overview?.portfolio;
+  if (viewMode === "portfolio" && pf?.holdingCount > 0) {
+    const regColors = ["#4de8b4", "#5ce1ff", "#f5a352", "#c696ff"];
+    return `<div class="globe-hud-left">
+      <div class="globe-hud-kicker">PORTFOLIO GLOBAL CONSTELLATION</div>
+      <div class="globe-hud-metric-row">
+        <span class="globe-hud-big">${pf.holdingCount}</span>
+        <span class="globe-hud-unit">assets mapped</span>
+      </div>
+      <div class="globe-hud-meta-line">
+        <span>${pf.holdingHubs.length} global hubs · ${pf.sharedExposures.length} shared nodes</span>
+      </div>
+      ${
+        pf.regionalWeights.length
+          ? `<div class="globe-region-bar" aria-label="Geographic concentration">
+              ${pf.regionalWeights
+                .map(
+                  (r, i) =>
+                    `<i style="width:${r.pct}%;background:${regColors[i % 4]}" title="${esc(r.region)} ${r.pct}%"></i>`,
+                )
+                .join("")}
+            </div>
+            <div class="globe-region-legend">
+              ${pf.regionalWeights
+                .slice(0, 3)
+                .map(
+                  (r, i) =>
+                    `<span><i style="background:${regColors[i % 4]}"></i>${esc(r.region)} <strong>${r.pct}%</strong></span>`,
+                )
+                .join("")}
+            </div>`
+          : ""
+      }
+      <div class="globe-hud-section-title">Top Shared Portfolio Risks (Hover to Preview)</div>
+      <div class="globe-signal-list">
+        ${pf.sharedExposures
+          .slice(0, 5)
+          .map((exp) => {
+            const im = intMeta(exp.intType, "normal");
+            const syms = exp.holdings
+              .slice(0, 3)
+              .map((h) => h.symbol)
+              .join(", ");
+            return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(exp.nodeId)}" data-hover-marker="${esc(exp.nodeId)}">
+              <span class="globe-sig-dot" style="background:${im.color}"></span>
+              <span class="globe-sig-body">
+                <strong>${esc(exp.shortName || exp.name)}</strong>
+                <span>${esc(syms)}${exp.holdings.length > 3 ? ` +${exp.holdings.length - 3}` : ""}</span>
+              </span>
+              <span class="globe-dir-tag is-mixed">${exp.totalWeightPct}%</span>
+            </button>`;
+          })
+          .join("")}
+      </div>
+    </div>`;
+  }
+
+  // 4. Global Real-Time Observatory HUD (FININT Benchmarks + Multi-INT Live Stream)
+  const macro = overview?.macro || {};
+  const bench = overview?.benchmarks || {};
+  const sw = overview?.spaceWeather;
+  const brentVal = bench.brentFutures?.value ?? macro.brent?.value ?? null;
+  const brentPoints =
+    (macro.brent?.points?.length >= 2 ? macro.brent.points : null) ||
+    bench.brentSeries ||
+    [];
+  const vixVal = bench.vixLive?.value ?? macro.vix?.value ?? null;
+  const us10yVal = macro.us10y?.value ?? bench.us10yLive?.value ?? null;
+  const fedVal = macro.fedFunds?.value ?? null;
+  const ecbVal = macro.ecbRate?.value ?? null;
+  const goldVal = bench.gold?.value ?? null;
+  const eurusdVal = bench.eurusd?.value ?? null;
+
+  const cutoff =
+    timeWindow === "24H"
+      ? Date.now() - 24 * 3_600_000
+      : timeWindow === "7D"
+        ? Date.now() - 7 * 86_400_000
+        : 0;
+
+  const matchFilter = (sig) => {
+    if (cutoff && sig.publishedAt && sig.publishedAt < cutoff) return false;
+    if (activeIntFilter === "ALL") return true;
+    if (activeIntFilter === "CYBINT")
+      return sig.intType === "CYBINT" || sig.intType === "TECHINT";
+    if (activeIntFilter === "GEOINT")
+      return sig.intType === "GEOINT" || sig.intType === "MASINT";
+    if (activeIntFilter === "OSINT")
+      return sig.intType === "OSINT" || sig.intType === "SOCMINT";
+    return sig.intType === activeIntFilter;
+  };
+  const breaking = (overview?.breakingSignals || [])
+    .filter(matchFilter)
+    .slice(0, 5);
+
+  return `<div class="globe-hud-left">
+    <div class="globe-hud-kicker">FININT · GLOBAL BENCHMARK PULSE</div>
+    <div class="globe-hud-metric-row">
+      <span class="globe-hud-big">${brentVal !== null ? `$${Number(brentVal).toFixed(2)}` : "Live"}</span>
+      <span class="globe-hud-unit">Brent / bbl</span>
+      ${
+        macro.brent?.change !== null && Number.isFinite(macro.brent?.change)
+          ? `<span class="globe-hud-delta ${macro.brent.change >= 0 ? "is-neg" : "is-pos"}">${macro.brent.change >= 0 ? "+" : ""}${macro.brent.change.toFixed(2)}</span>`
+          : ""
+      }
+    </div>
+    ${
+      brentPoints.length >= 2
+        ? `<div class="globe-spark-wrap">
+            ${renderSparklineSVG(brentPoints, { accent: "#f5a352", height: 40, animate: true })}
+            <div class="globe-spark-axis"><span>${macro.brent?.points?.length >= 2 ? "FRED Brent Crude" : "Brent Futures · 3M"}</span><span>${esc(macro.brent?.date || "Live")}</span></div>
+          </div>`
+        : ""
+    }
+    <div class="globe-macro-bar">
+      ${vixVal !== null ? `<div><span>VIX</span><strong>${Number(vixVal).toFixed(1)}</strong></div>` : ""}
+      ${us10yVal !== null ? `<div><span>US 10Y</span><strong>${Number(us10yVal).toFixed(2)}%</strong></div>` : ""}
+      ${fedVal !== null ? `<div><span>Fed</span><strong>${Number(fedVal).toFixed(2)}%</strong></div>` : ""}
+      ${ecbVal !== null ? `<div><span>ECB</span><strong>${Number(ecbVal).toFixed(2)}%</strong></div>` : ""}
+      ${goldVal !== null ? `<div><span>Gold</span><strong>$${Math.round(goldVal).toLocaleString("en-US")}</strong></div>` : ""}
+      ${eurusdVal !== null && fedVal === null ? `<div><span>EUR/USD</span><strong>${Number(eurusdVal).toFixed(3)}</strong></div>` : ""}
+      ${sw?.kp != null ? `<div><span>NOAA Kp</span><strong>${sw.kp.toFixed(1)} ${esc(sw.scale)}</strong></div>` : ""}
+    </div>
+    ${
+      breaking.length
+        ? `<div class="globe-hud-section-title">Live Multi-INT Signal Feed${timeWindow !== "ALL" ? ` · ${timeWindow}` : ""}</div>
+           <div class="globe-signal-list">
+             ${breaking
+               .map((sig) => {
+                 const im = intMeta(sig.intType, sig.severity);
+                 return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(sig.id)}" data-hover-marker="${esc(sig.id)}">
+                   <span class="globe-sig-dot" style="background:${im.color}"></span>
+                   <span class="globe-sig-body">
+                     <strong>${esc(sig.name)}</strong>
+                     <span>${esc(sig.subType || sig.provenance)}${sig.publishedAt ? ` · ${formatRelativeTime(sig.publishedAt)}` : ""}</span>
+                   </span>
+                 </button>`;
+               })
+               .join("")}
+           </div>`
+        : ""
+    }
+  </div>`;
+}
+
+// ── Optical-Aperture Interactive Hover Card ──────────────────────────────────
+
+export function computeHoverPlacement(
+  x,
+  y,
+  width,
+  height,
+  measuredHeight = 310,
+) {
+  const cardW = 352;
+  const cardH = Math.max(210, Math.min(measuredHeight || 310, height - 156));
+  const goLeft = x > width * 0.54;
+  const goUp = y > height * 0.54;
+  const kneeX = x + (goLeft ? -38 : 38);
+  const kneeY = y + (goUp ? -30 : -22);
+  const cardX = Math.max(
+    18,
+    Math.min(width - cardW - 18, goLeft ? kneeX - cardW - 14 : kneeX + 14),
+  );
+  const cardY = Math.max(
+    84,
+    Math.min(height - cardH - 76, kneeY - 24),
+  );
+  const anchorX = goLeft ? cardX + cardW : cardX;
+  const anchorY = Math.min(cardY + cardH - 22, cardY + 26);
+  return { cardX, cardY, kneeX, kneeY, anchorX, anchorY, goLeft };
+}
+
+export function renderHoverCardContent(marker) {
+  const im = intMeta(marker.intType, marker.severity);
+  const d = marker.data || {};
+  const recency = formatRelativeTime(marker.publishedAt || d.publishedAt);
+  const wireCount = Array.isArray(d.wireSources) ? d.wireSources.length : 0;
+
+  // Special rich layout for Portfolio Constellation Hub Cluster (1 or N colocated holdings!)
+  if (marker.type === "portfolio-hub") {
+    const members = d.members || [];
+    return `<div class="globe-hover-card-inner" style="--card-accent:${im.color}">
+      <div class="globe-hover-rim" aria-hidden="true"></div>
+      <div class="globe-hover-glint" aria-hidden="true"></div>
+      <div class="globe-hover-top globe-stagger" style="--stagger:0">
+        <div class="globe-hover-tag-wrap">
+          <span class="globe-hover-led" aria-hidden="true"></span>
+          <span class="globe-int-pill is-humint">PORTFOLIO HUB</span>
+          <span class="globe-corrob-pill">${d.totalWeightPct}% WEIGHT</span>
+        </div>
+        <span class="globe-hover-time">${esc(formatCoords(marker.lat, marker.lon))}</span>
+      </div>
+      <div class="globe-hover-header globe-stagger" style="--stagger:1">
+        <div class="globe-hover-title">${esc(members.length === 1 ? `${members[0].symbol} · ${members[0].name}` : `${members.length} Portfolio Holdings`)}</div>
+        <div class="globe-hover-sub">${esc(d.label || "Portfolio Location")}</div>
+      </div>
+      <div class="globe-pf-hub-list globe-stagger" style="--stagger:2">
+        ${members
+          .slice(0, 6)
+          .map(
+            (m) => `<button type="button" class="globe-pf-hub-row" data-select-stock="${esc(m.symbol)}" data-preview-stock="${esc(m.symbol)}">
+              <strong>${esc(m.symbol)}</strong>
+              <span>${esc(m.name)}</span>
+              <em>${m.weightPct}%</em>
+            </button>`,
+          )
+          .join("")}
+      </div>
+      <div class="globe-hover-foot globe-stagger" style="--stagger:3">
+        <span class="globe-hover-coord-foot">Click any holding to map global links</span>
+        <button type="button" class="globe-hover-open" data-select-stock="${esc(members[0]?.symbol || "")}">Focus ${esc(members[0]?.symbol || "")} ${icon("arrowRight")}</button>
+      </div>
+    </div>`;
+  }
+
+  // Structured key-value telemetry cells
+  const cells = [];
+  if (marker.type === "seismic") {
+    cells.push({ k: "Magnitude", v: `M${d.magnitude}` });
+    cells.push({ k: "Depth", v: d.depthKm != null ? `${d.depthKm} km` : "—" });
+    cells.push({
+      k: d.nearestNode ? "Proximity" : "Tsunami",
+      v: d.nearestNode ? `${d.nearestNode.km} km` : d.tsunami ? "Alert" : "None",
+    });
+  } else if (marker.type === "cyber") {
+    cells.push({ k: "CVE ID", v: d.cveId || "KEV" });
+    cells.push({ k: "Vendor", v: (d.vendor || "Global").slice(0, 14) });
+    cells.push({ k: "Ransomware", v: d.ransomware ? "Active" : "Tracked" });
+  } else if (marker.type === "earth") {
+    cells.push({ k: "Class", v: (d.category || "Earth").slice(0, 14) });
+    cells.push({
+      k: "Nearest Hub",
+      v: d.nearestNode ? `${d.nearestNode.km} km` : "Remote",
+    });
+    cells.push({ k: "Source", v: "NASA" });
+  } else if (marker.type === "journal") {
+    cells.push({ k: "Author", v: d.author || "RNT" });
+    cells.push({ k: "Coverage", v: (d.place || "Global").slice(0, 14) });
+    cells.push({ k: "Edition", v: `Rev ${d.revision || 1}` });
+  } else if (marker.type === "node") {
+    if (d.liveHeadlines?.length)
+      cells.push({ k: "OSINT Live", v: `${d.liveHeadlines.length} reports` });
+    if (d.macroMetrics?.[0]?.value != null) {
+      const mm = d.macroMetrics[0];
+      cells.push({ k: mm.label.slice(0, 13), v: Number(mm.value).toFixed(2) });
+    } else if (d.globalSharePct) {
+      cells.push({ k: "Global Share", v: `${d.globalSharePct}%` });
+    }
+    if (d.nearbyGeoint?.length)
+      cells.push({ k: "GEOINT", v: `${d.nearbyGeoint.length} alerts` });
+    else if (d.capitolFilings?.length)
+      cells.push({ k: "Capitol", v: `${d.capitolFilings.length} filings` });
+    else if (d.region)
+      cells.push({ k: "Region", v: d.region.slice(0, 14) });
+  } else if (marker.type === "osint" || marker.type === "socmint" || marker.type === "central-bank") {
+    cells.push({ k: "Source", v: (d.provenance || marker.intType).slice(0, 14) });
+    if (d.points) cells.push({ k: "Velocity", v: `${d.points} pts` });
+    cells.push({ k: "Status", v: recency || "Live" });
+  }
+
+  const stocks = [];
+  if (d.symbol) stocks.push(d.symbol);
+  if (Array.isArray(d.symbols)) stocks.push(...d.symbols);
+  if (Array.isArray(d.exposedStocks)) {
+    stocks.push(...d.exposedStocks.map((s) => s.symbol));
+  }
+  const uniqueStocks = [...new Set(stocks.filter(Boolean))].slice(0, 4);
+
+  const dispatches = [];
+  if (Array.isArray(d.liveHeadlines) && d.liveHeadlines.length) {
+    for (const h of d.liveHeadlines.slice(0, 2)) {
+      dispatches.push({
+        title: h.title,
+        url: h.url,
+        meta: `${h.publisher || "OSINT"}${h.publishedAt ? ` · ${formatRelativeTime(h.publishedAt)}` : ""}`,
+      });
+    }
+  } else if (d.headline || d.excerpt || d.summary) {
+    dispatches.push({
+      title: d.headline || d.excerpt || d.summary,
+      url: d.url || null,
+      meta: `${d.provenance || marker.intType}${recency ? ` · ${recency}` : ""}`,
+    });
+  }
+
+  const macroSpark = d.macroMetrics?.find((mm) => mm.points?.length >= 4) || null;
+  const pfExp = d.portfolioExposure || null;
+  const proxies = Array.isArray(d.proxyQuotes) ? d.proxyQuotes.slice(0, 3) : [];
+
+  return `<div class="globe-hover-card-inner" style="--card-accent:${im.color}">
+    <div class="globe-hover-rim" aria-hidden="true"></div>
+    <div class="globe-hover-glint" aria-hidden="true"></div>
+
+    <div class="globe-hover-top globe-stagger" style="--stagger:0">
+      <div class="globe-hover-tag-wrap">
+        <span class="globe-hover-led" aria-hidden="true"></span>
+        <span class="globe-int-pill ${im.cls}">${esc(im.label)}</span>
+        ${wireCount >= 2 ? `<span class="globe-corrob-pill">${wireCount} WIRES</span>` : ""}
+      </div>
+      <span class="globe-hover-time">${esc(recency || formatCoords(marker.lat, marker.lon))}</span>
+    </div>
+
+    <div class="globe-hover-header globe-stagger" style="--stagger:1">
+      <div class="globe-hover-title">${esc(marker.name)}</div>
+      ${marker.subtitle ? `<div class="globe-hover-sub">${esc(marker.subtitle)}</div>` : ""}
+      ${marker.stockChannel ? `<div class="globe-hover-stock-link">${esc(marker.stockChannel)}</div>` : ""}
+    </div>
+
+    ${
+      pfExp
+        ? `<div class="globe-hover-pf-bar globe-stagger" style="--stagger:1">
+            <span>YOUR PORTFOLIO · <strong>${pfExp.totalWeightPct}% exposed</strong></span>
+            <em>${esc(pfExp.holdings.slice(0, 3).map((h) => h.symbol).join(", "))}</em>
+          </div>`
+        : ""
+    }
+
+    ${
+      cells.length
+        ? `<div class="globe-hover-grid globe-stagger" style="--stagger:2">${cells
+            .slice(0, 3)
+            .map(
+              (c) =>
+                `<div class="globe-hover-cell"><span>${esc(c.k)}</span><strong>${esc(c.v)}</strong></div>`,
+            )
+            .join("")}</div>`
+        : ""
+    }
+
+    ${
+      proxies.length
+        ? `<div class="globe-hover-proxies globe-stagger" style="--stagger:2">
+            ${proxies
+              .map(
+                (p) =>
+                  `<button type="button" class="globe-proxy-pill" data-select-stock="${esc(p.symbol)}"><span>${esc(p.label)}</span><strong>${esc(formatProxyVal(p))}</strong></button>`,
+              )
+              .join("")}
+          </div>`
+        : ""
+    }
+
+    ${
+      macroSpark
+        ? `<div class="globe-hover-spark globe-stagger" style="--stagger:2">
+            <div class="globe-hover-spark-head"><span>${esc(macroSpark.label)}</span><strong>${Number(macroSpark.value).toFixed(2)} ${esc(macroSpark.unit)}</strong></div>
+            ${renderSparklineSVG(macroSpark.points, { accent: im.color, height: 28, width: 318, animate: true })}
+          </div>`
+        : ""
+    }
+
+    ${
+      dispatches.length
+        ? `<div class="globe-hover-digest globe-stagger" style="--stagger:3">${dispatches
+            .map((item) =>
+              item.url
+                ? `<a class="globe-hover-quote is-link" href="${esc(item.url)}" target="_blank" rel="noopener noreferrer">
+                    <p>${esc(item.title.slice(0, 118))}${item.title.length > 118 ? "..." : ""}</p>
+                    <span>${esc(item.meta)}</span>
+                  </a>`
+                : `<div class="globe-hover-quote">
+                    <p>${esc(item.title.slice(0, 118))}${item.title.length > 118 ? "..." : ""}</p>
+                    <span>${esc(item.meta)}</span>
+                  </div>`,
+            )
+            .join("")}</div>`
+        : ""
+    }
+
+    <div class="globe-hover-foot globe-stagger" style="--stagger:4">
+      <div class="globe-hover-stocks">
+        ${
+          uniqueStocks.length
+            ? uniqueStocks
+                .map(
+                  (sym) =>
+                    `<button type="button" class="globe-hover-stock-chip" data-select-stock="${esc(sym)}" data-preview-stock="${esc(sym)}">${esc(sym)}</button>`,
+                )
+                .join("")
+            : `<span class="globe-hover-coord-foot">${esc(d.provenance || d.region || "Multi-INT Signal")}</span>`
+        }
+      </div>
+      <button type="button" class="globe-hover-open" data-open-hovered>Full Dossier ${icon("arrowRight")}</button>
+    </div>
+  </div>`;
+}
+
+// ── In-Depth Multi-INT Frosted-Glass Dossier Modal ───────────────────────────
+
+export function renderDetailModal({
+  selection,
+  countriesGeo,
+  corridors = [],
+  stockProfile,
+  trackedStocks = [],
+}) {
+  if (!selection) return "";
+  const d = selection.data || {};
+  const im = intMeta(
+    selection.intType || d.intType,
+    selection.severity || d.severity,
+  );
+  const lat = selection.lat ?? d.lat ?? 20;
+  const lon = selection.lon ?? d.lon ?? 12;
+
+  const touchingCorridors =
+    selection.type === "node"
+      ? corridors.filter(
+          (c) =>
+            c.chokepoints?.includes(d.id) || c.from === d.id || c.to === d.id,
+        )
+      : [];
+
+  const mapSvg = renderMiniMapSVG({
+    countriesGeo,
+    centerLat: lat,
+    centerLon: lon,
+    spanLat: selection.type === "corridor" ? 28 : 18,
+    spanLon: selection.type === "corridor" ? 44 : 30,
+    waypoints:
+      selection.type === "corridor"
+        ? d.waypoints
+        : touchingCorridors[0]?.waypoints || null,
+    markers: [{ lat, lon, color: im.color }],
+    accent: im.color,
+  });
+
+  const stockExposure =
+    stockProfile?.exposures?.find(
+      (e) => e.id === selection.id || e.nodeId === selection.id,
+    ) || null;
+  const pfExp = d.portfolioExposure || null;
+
+  const kpis = [];
+  if (selection.type === "seismic") {
+    kpis.push({ val: `M${d.magnitude}`, label: "Magnitude" });
+    kpis.push({
+      val: d.depthKm != null ? `${d.depthKm} km` : "—",
+      label: "Focal Depth",
+    });
+    kpis.push({ val: d.tsunami ? "Alert" : "None", label: "Tsunami" });
+  } else if (selection.type === "cyber") {
+    kpis.push({ val: d.vendor || "Vendor", label: "Target" });
+    kpis.push({
+      val: d.ransomware ? "Known" : "Tracked",
+      label: "Ransomware",
+    });
+    kpis.push({ val: d.dueDate || "—", label: "CISA Due" });
+  } else if (selection.type === "earth") {
+    kpis.push({ val: d.category || "Event", label: "NASA Class" });
+    kpis.push({
+      val: d.nearestNode ? `${d.nearestNode.km} km` : "Remote",
+      label: d.nearestNode ? d.nearestNode.name : "Proximity",
+    });
+    kpis.push({
+      val: formatRelativeTime(d.publishedAt) || "Active",
+      label: "Observed",
+    });
+  } else if (selection.type === "corridor") {
+    kpis.push({
+      val: `${d.lengthKm.toLocaleString("en-US")} km`,
+      label: "Corridor",
+    });
+    kpis.push({ val: `${d.transitDays}d`, label: "Transit" });
+    kpis.push({ val: `${d.chokepoints?.length || 0}`, label: "Chokepoints" });
+  } else if (selection.type === "node") {
+    if (d.globalSharePct)
+      kpis.push({ val: `${d.globalSharePct}%`, label: "Global Share" });
+    if (d.liveHeadlines?.length)
+      kpis.push({ val: `${d.liveHeadlines.length}`, label: "OSINT Live" });
+    if (d.macroMetrics?.length && d.macroMetrics[0].value != null) {
+      const mm = d.macroMetrics[0];
+      kpis.push({ val: Number(mm.value).toFixed(2), label: mm.label });
+    } else if (d.nearbyGeoint?.length) {
+      kpis.push({ val: `${d.nearbyGeoint.length}`, label: "GEOINT Near" });
+    } else if (touchingCorridors.length) {
+      kpis.push({ val: `${touchingCorridors.length}`, label: "Corridors" });
+    }
+  }
+
+  const sectorDefaults = {
+    hormuz: ["XOM", "CVX", "LMT"],
+    suez: ["AMZN", "TSLA", "XOM"],
+    "bab-el-mandeb": ["XOM", "LMT", "AMZN"],
+    "ukraine-black-sea": ["RHM.DE", "LMT", "XOM"],
+    "taiwan-strait": ["NVDA", "TSM", "AAPL", "ASML"],
+    "hsinchu-tsmc": ["TSM", "NVDA", "ASML", "AAPL"],
+    "us-tariff-corridor": ["NVDA", "AAPL", "TSLA", "LMT"],
+    "eu-sanctions-brussels": ["SAP.DE", "ASML", "RHM.DE", "MSFT"],
+  };
+  const stockChips = [
+    ...(d.symbol ? [d.symbol] : []),
+    ...(d.symbols || []),
+    ...(d.exposedStocks || []).map((s) => s.symbol),
+    ...trackedStocks
+      .filter((t) => t.exposedNodeIds?.includes(d.id))
+      .map((t) => t.symbol),
+    ...(selection.type === "node" ? sectorDefaults[d.id] || [] : []),
+  ];
+  const uniqueChips = [...new Set(stockChips.filter(Boolean))].slice(0, 6);
+
+  const headlines = [
+    ...(stockExposure?.headlines || []),
+    ...(d.liveHeadlines || []),
+  ].slice(0, 6);
+  const journalRefs = [
+    ...(stockExposure?.journalRefs || []),
+    ...(d.journalRefs || []),
+  ].slice(0, 4);
+  const capitolRefs = [
+    ...(stockExposure?.disclosures || []),
+    ...(d.capitolFilings || []),
+  ].slice(0, 5);
+  const cyberRefs = [
+    ...(stockExposure?.cyberRefs || []),
+    ...(d.relatedCyber || []),
+  ].slice(0, 4);
+  const geointRefs = [
+    ...(stockExposure?.geointRefs || []),
+    ...(d.nearbyGeoint || []),
+  ].slice(0, 4);
+  const secFilings = stockProfile?.secFilings?.slice(0, 4) || [];
+
+  return `<aside class="globe-modal" role="dialog" style="--card-accent:${im.color}" aria-label="${esc(selection.name || d.name || "Intelligence Dossier")}">
+    <div class="globe-hover-rim" aria-hidden="true"></div>
+    <div class="globe-modal-map">
+      ${mapSvg}
+      <button type="button" class="globe-modal-close" data-close-modal aria-label="Close dossier">${icon("close")}</button>
+      <div class="globe-modal-map-badges">
+        <span class="globe-int-pill ${im.cls}">${esc(im.label)}</span>
+        <span class="globe-coord-pill">${esc(formatCoords(lat, lon))}</span>
+      </div>
+    </div>
+    <div class="globe-modal-body">
+      <div class="globe-modal-head">
+        <h2>${esc(selection.name || d.name || d.title)}</h2>
+      </div>
+      <p class="globe-modal-sub">${esc(d.subType || d.connection || d.place || d.region || d.provenance || "")}</p>
+
+      ${
+        pfExp
+          ? `<div class="globe-pf-callout">
+              <div class="globe-pf-callout-top">
+                <span>Your Portfolio Exposure</span>
+                <strong>${pfExp.totalWeightPct}% of portfolio</strong>
+              </div>
+              <div class="globe-stock-chips">
+                ${pfExp.holdings
+                  .slice(0, 5)
+                  .map(
+                    (h) =>
+                      `<button type="button" class="globe-stock-chip is-pf" data-select-stock="${esc(h.symbol)}">${esc(h.symbol)} · ${h.weightPct}%</button>`,
+                  )
+                  .join("")}
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        stockExposure
+          ? `<div class="globe-stock-callout">
+              <div class="globe-stock-callout-top">
+                <span>${esc(stockProfile.symbol)} · <strong>${stockExposure.weight}% exposure</strong></span>
+                <span class="globe-dir-tag is-${esc(stockExposure.direction)}">${esc(stockExposure.direction)}</span>
+                <span class="globe-prov-tag">${esc(stockExposure.provenanceLabel)}</span>
+              </div>
+              <p>${esc(stockExposure.channel)}</p>
+            </div>`
+          : ""
+      }
+
+      ${
+        kpis.length
+          ? `<div class="globe-kpi-3">${kpis
+              .slice(0, 3)
+              .map(
+                (k) =>
+                  `<div><strong>${esc(k.val)}</strong><span>${esc(k.label)}</span></div>`,
+              )
+              .join("")}</div>`
+          : ""
+      }
+
+      ${
+        d.proxyQuotes?.length
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">FININT · Live Cross-Asset Market Proxies</div>
+              <div class="globe-hover-proxies">
+                ${d.proxyQuotes
+                  .slice(0, 4)
+                  .map(
+                    (p) => `<button type="button" class="globe-proxy-pill" data-select-stock="${esc(p.symbol)}">
+                      <span>${esc(p.label)}</span>
+                      <strong>${esc(formatProxyVal(p))}</strong>
+                    </button>`,
+                  )
+                  .join("")}
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        d.summary || d.excerpt || d.headline
+          ? `<p class="globe-modal-copy">${esc(d.summary || d.excerpt || d.headline)}</p>`
+          : ""
+      }
+
+      ${
+        d.macroMetrics?.length
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">FININT · Live FRED Indicators</div>
+              <div class="globe-macro-strip">${d.macroMetrics
+                .slice(0, 4)
+                .map(
+                  (mm) => `<div class="globe-macro-pill">
+                    <span>${esc(mm.label)}</span>
+                    <strong>${mm.value != null ? `${Number(mm.value).toFixed(2)} ${esc(mm.unit)}` : "—"}</strong>
+                  </div>`,
+                )
+                .join("")}</div>
+            </div>`
+          : ""
+      }
+
+      ${
+        geointRefs.length
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">GEOINT / MASINT · Physical Sensor Alerts</div>
+              <div class="globe-evidence-list">${geointRefs
+                .map((g) =>
+                  g.url
+                    ? `<a class="globe-evidence-item" href="${esc(g.url)}" target="_blank" rel="noopener noreferrer">
+                        <strong>${esc(g.headline || g.name)}</strong>
+                        <span>${esc(g.provenance)}${g.km ? ` · ${g.km} km` : ""} ${formatRelativeTime(g.publishedAt)}</span>
+                      </a>`
+                    : `<div class="globe-evidence-item"><strong>${esc(g.headline || g.name)}</strong><span>${esc(g.provenance)}</span></div>`,
+                )
+                .join("")}</div>
+            </div>`
+          : ""
+      }
+
+      ${
+        cyberRefs.length
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">CYBINT · US CISA Known Exploited CVEs</div>
+              <div class="globe-evidence-list">${cyberRefs
+                .map(
+                  (c) => `<a class="globe-evidence-item" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">
+                    <strong>${esc(c.cveId)} · ${esc(c.vendor)} ${esc(c.product || "")}</strong>
+                    <span>${esc(c.headline.slice(0, 88))} · Added ${esc(c.dateAdded || "")}</span>
+                  </a>`,
+                )
+                .join("")}</div>
+            </div>`
+          : ""
+      }
+
+      ${
+        headlines.length
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">OSINT · Live Dispatches & Central Banks</div>
+              <div class="globe-evidence-list">${headlines
+                .map((h) =>
+                  h.url
+                    ? `<a class="globe-evidence-item" href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">
+                        <strong>${esc(h.title)}</strong>
+                        <span>${esc(h.publisher || h.connector || "OSINT")} ${formatRelativeTime(h.publishedAt || h.published_at)}</span>
+                      </a>`
+                    : `<div class="globe-evidence-item"><strong>${esc(h.title)}</strong><span>${esc(h.publisher || "OSINT")}</span></div>`,
+                )
+                .join("")}</div>
+            </div>`
+          : ""
+      }
+
+      ${
+        secFilings.length
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">FININT · SEC EDGAR Filings (${esc(stockProfile.symbol)})</div>
+              <div class="globe-evidence-list">${secFilings
+                .map((f) =>
+                  f.url
+                    ? `<a class="globe-evidence-item" href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">
+                        <strong>${esc(f.title)}</strong>
+                        <span>SEC EDGAR · ${formatRelativeTime(f.published_at)}</span>
+                      </a>`
+                    : `<div class="globe-evidence-item"><strong>${esc(f.title)}</strong><span>SEC EDGAR</span></div>`,
+                )
+                .join("")}</div>
+            </div>`
+          : ""
+      }
+
+      ${
+        journalRefs.length
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">HUMINT · Reentry Journal</div>
+              <div class="globe-evidence-list">${journalRefs
+                .map(
+                  (j) => `<a class="globe-evidence-item" href="#/journal?article=${encodeURIComponent(j.slug)}">
+                    <strong>${esc(j.title)}</strong>
+                    <span>Verified Edition · ${esc(j.author || "RNT")}</span>
+                  </a>`,
+                )
+                .join("")}</div>
+            </div>`
+          : ""
+      }
+
+      ${
+        capitolRefs.length
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">FININT · US Capitol Disclosures</div>
+              <div class="globe-evidence-list">${capitolRefs
+                .map(
+                  (f) => `<div class="globe-evidence-item">
+                    <strong>${esc(f.member || "Lawmaker")}${f.symbol ? ` · ${esc(f.symbol)}` : ""}</strong>
+                    <span>${esc(f.side || "")} ${esc(f.amount || "")} ${esc(f.date || "")}</span>
+                  </div>`,
+                )
+                .join("")}</div>
+            </div>`
+          : ""
+      }
+
+      ${
+        uniqueChips.length
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">Linked Stocks (Focus or Compare)</div>
+              <div class="globe-stock-chips">${uniqueChips
+                .map(
+                  (sym) =>
+                    `<button type="button" class="globe-stock-chip" data-select-stock="${esc(sym)}" data-preview-stock="${esc(sym)}">${esc(sym)}</button>`,
+                )
+                .join("")}</div>
+            </div>`
+          : ""
+      }
+
+      <div class="globe-modal-actions">
+        ${
+          selection.type === "journal" && d.slug
+            ? `<a class="globe-cta-btn is-light" href="#/journal?article=${encodeURIComponent(d.slug)}">Open Journal Edition</a>`
+            : d.url
+              ? `<a class="globe-cta-btn is-light" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open Primary Source (${esc(d.provenance || "External")})</a>`
+              : ""
+        }
+        ${
+          stockProfile
+            ? `<a class="globe-cta-secondary" href="#/explore?symbol=${encodeURIComponent(stockProfile.symbol)}">Open ${esc(stockProfile.symbol)} in Research</a>`
+            : ""
+        }
+      </div>
+    </div>
+  </aside>`;
+}
+
+// ── Unified Search Dropdown (Portfolio + Any Global Asset + Nodes + Corridors) ──
+
+export function renderSearchDropdown({
+  open,
+  query,
+  results,
+  trackedStocks = [],
+  portfolioHoldings = [],
+}) {
+  if (!open) return "";
+  const stocks = results?.stocks || [];
+  const nodes = results?.nodes || [];
+  const corridors = results?.corridors || [];
+
+  const featuredStocks = [
+    ...portfolioHoldings.slice(0, 5).map((h) => ({
+      symbol: h.symbol,
+      title: h.symbol,
+      subtitle: `${h.name} · ${h.weightPct}% of portfolio`,
+      inPortfolio: true,
+    })),
+    ...trackedStocks
+      .filter((t) => !portfolioHoldings.some((p) => p.symbol === t.symbol))
+      .slice(0, 3)
+      .map((s) => ({
+        symbol: s.symbol,
+        title: s.symbol,
+        subtitle: `${s.name} · Tracked`,
+        tracked: true,
+      })),
+    ...["NVDA", "AAPL", "XOM", "RHM.DE", "TSM", "MSFT", "ASML"]
+      .filter(
+        (sym) =>
+          !portfolioHoldings.some((p) => p.symbol === sym) &&
+          !trackedStocks.some((t) => t.symbol === sym),
+      )
+      .slice(0, 4)
+      .map((sym) => ({
+        symbol: sym,
+        title: sym,
+        subtitle: "Search any global ticker",
+        tracked: false,
+      })),
+  ];
+
+  const trimmed = query.trim();
+  const upperTicker = trimmed.toUpperCase();
+  const isDirectTicker = /^[A-Z0-9][A-Z0-9.^=-]{0,11}$/.test(upperTicker);
+  const rawStockList = trimmed ? stocks : featuredStocks;
+  const stockList =
+    trimmed &&
+    isDirectTicker &&
+    !rawStockList.some((s) => s.symbol?.toUpperCase() === upperTicker)
+      ? [
+          ...rawStockList,
+          {
+            symbol: upperTicker,
+            title: upperTicker,
+            subtitle: `Inspect ${upperTicker} globally (live Yahoo + Multi-INT)`,
+            tracked: false,
+          },
+        ]
+      : rawStockList;
+
+  return `<div class="globe-search-dropdown" role="listbox" aria-label="Search results">
+    <div class="globe-search-list">
+      ${
+        stockList.length
+          ? `<div class="globe-search-group-label">Assets · Portfolio & Global Market Search</div>
+             ${stockList
+               .slice(0, 7)
+               .map((s) => {
+                 const isPf =
+                   s.inPortfolio ||
+                   portfolioHoldings.some((p) => p.symbol === s.symbol);
+                 return `<div class="globe-search-row-wrap">
+                   <button type="button" class="globe-search-row" data-select-stock="${esc(s.symbol)}">
+                     <div><strong>${esc(s.title)}</strong><span>${esc(s.subtitle)}</span></div>
+                     <span class="globe-int-pill ${isPf ? "is-humint" : s.tracked ? "is-cybint" : "is-finint"}">${isPf ? "PORTFOLIO" : s.tracked ? "TRACKED" : "GLOBAL"}</span>
+                   </button>
+                   <button type="button" class="globe-search-cmp" data-add-compare="${esc(s.symbol)}" title="Pin ${esc(s.symbol)} to Compare">${icon("plus")}</button>
+                 </div>`;
+               })
+               .join("")}`
+          : ""
+      }
+      ${
+        nodes.length
+          ? `<div class="globe-search-group-label">Global Flashpoints, Chokepoints & Hubs</div>
+             ${nodes
+               .slice(0, 6)
+               .map((n) => {
+                 const im = intMeta(n.intType || "OSINT", n.status);
+                 return `<button type="button" class="globe-search-row" data-focus-marker="${esc(n.id)}">
+                   <div><strong>${esc(n.title)}</strong><span>${esc(n.subtitle)}</span></div>
+                   <span class="globe-int-pill ${im.cls}">${esc(im.label)}</span>
+                 </button>`;
+               })
+               .join("")}`
+          : ""
+      }
+      ${
+        corridors.length
+          ? `<div class="globe-search-group-label">Maritime, Energy & Subsea Corridors</div>
+             ${corridors
+               .slice(0, 4)
+               .map(
+                 (c) => `<button type="button" class="globe-search-row" data-focus-corridor="${esc(c.id)}">
+                   <div><strong>${esc(c.title)}</strong><span>${esc(c.subtitle)}</span></div>
+                   <span class="globe-int-pill is-osint">CORRIDOR</span>
+                 </button>`,
+               )
+               .join("")}`
+          : ""
+      }
+      ${
+        !stockList.length && !nodes.length && !corridors.length
+          ? `<div class="globe-search-empty">No matching stocks, signals, or regions.</div>`
+          : ""
+      }
+    </div>
+  </div>`;
+}
+
+// ── Whisper-Quiet Bottom-Right Provenance Ledger ─────────────────────────────
+
+export function renderFeedLedger({
+  feeds = {},
+  totalSignals = 0,
+  wireCount = 0,
+  refreshedAt = null,
+  refreshing = false,
+}) {
+  const entries = [
+    ["FRED", feeds.fred],
+    ["CB", feeds.centralBanks],
+    ["USGS", feeds.usgs],
+    ["NASA", feeds.nasa],
+    ["NOAA", feeds.spaceWeather],
+    ["CISA", feeds.cisa],
+    ["OSINT", feeds.osint],
+  ];
+  const updated = refreshedAt ? formatRelativeTime(refreshedAt) : "Live";
+  return `<div class="globe-feed-ledger" aria-label="Live intelligence feed status">
+    <div class="globe-ledger-top">
+      <span class="globe-ledger-count"><strong>${totalSignals}</strong> live signals${wireCount ? ` · ${wireCount} wires` : ""} · ${esc(updated)}</span>
+      <button type="button" class="globe-ledger-refresh ${refreshing ? "is-spinning" : ""}" data-refresh-feeds title="Refresh all intelligence feeds" aria-label="Refresh all intelligence feeds">${icon("refresh")}</button>
+    </div>
+    <div class="globe-ledger-dots">
+      ${entries
+        .map(
+          ([label, st]) =>
+            `<span class="globe-ledger-item ${st === "live" ? "is-live" : st === "ready" || st === "warming" ? "is-ready" : "is-off"}" title="${esc(label)}: ${esc(st || "offline")}"><i></i>${esc(label)}</span>`,
+        )
+        .join("")}
+    </div>
+  </div>`;
+}

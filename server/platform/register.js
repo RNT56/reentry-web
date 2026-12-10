@@ -22,6 +22,8 @@ import { registerJournalRoutes } from "../journal/routes.js";
 import { registerIndexNow } from "../journal/indexnow.js";
 import { createPortfolioSources } from "../intelligence/portfolio-sources.js";
 import { registerAssetContextRoutes } from "../intelligence/asset-context.js";
+import { createGlobeService } from "../globe/service.js";
+import { registerGlobeRoutes } from "../globe/routes.js";
 export function registerPlatform(app, db, market, options = {}) {
   migratePlatform(db);
   registerWatchlistRoutes(app, db);
@@ -97,6 +99,18 @@ export function registerPlatform(app, db, market, options = {}) {
   registerSourceMonitorRoutes(app, services);
   registerIntelligenceRoutes(app, services);
   registerAssetContextRoutes(app, services);
+  const globe =
+    options.globe ||
+    createGlobeService({
+      db,
+      market,
+      macro,
+      politics,
+      connectors,
+      enableLiveFeeds:
+        options.enableLiveFeeds ?? options.enableLiveGdelt ?? true,
+    });
+  registerGlobeRoutes(app, globe);
   const notifyPublicChange = registerIndexNow(app, {
     origin: options.origin,
     enabled: options.indexNowEnabled === true,
@@ -110,9 +124,11 @@ export function registerPlatform(app, db, market, options = {}) {
       engine.start();
       portfolioSources.start();
       politics.start?.();
+      globe.start?.();
     }
   });
   app.addHook("onClose", async () => {
+    globe.stop?.();
     await politicalReturns.stop();
     await politics.stop?.();
     await portfolioSources.stop();

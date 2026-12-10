@@ -9,6 +9,10 @@ export const iconPaths = {
   capitol: '<path d="m3 9 9-6 9 6H3Zm2 11h14M7 11v6m5-6v6m5-6v6"/>',
   journal:
     '<path d="M4 4h13a2 2 0 0 1 2 2v14H6a2 2 0 0 1-2-2V4Zm0 13h15M8 8h7m-7 4h5"/>',
+  globe:
+    '<circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8M12 3a13.5 13.5 0 0 0 0 18M12 3a13.5 13.5 0 0 1 0 18"/>',
+  compass:
+    '<circle cx="12" cy="12" r="9"/><path d="m16.2 7.8-2.1 6.3-6.3 2.1 2.1-6.3 6.3-2.1Z"/>',
   minus: '<path d="M5 12h14"/>',
   arrowRight: '<path d="M4 12h16m-6-6 6 6-6 6"/>',
   arrowLeft: '<path d="M20 12H4m6-6-6 6 6 6"/>',

@@ -1,0 +1,846 @@
+import { createRequestCache } from "../market/cache.js";
+import { portfolioRepository } from "../portfolio/repository.js";
+import { resolvedArticleGeography } from "../journal/geography.js";
+import { publishedAssetFilter } from "../journal/assets.js";
+import { createIntelFeeds } from "./intel-feeds.js";
+import {
+  GLOBE_CORRIDORS,
+  GLOBE_NODES,
+  HOTSPOT_MARKET_PROXIES,
+  SUBSEA_CABLES,
+} from "../../src/domain/globe-catalog.js";
+import { basis, qty } from "../../src/domain/portfolio.js";
+import {
+  coordinatesForGeography,
+  inferListingLocation,
+} from "../../src/domain/globe-geography.js";
+import {
+  buildPortfolioGlobalConstellation,
+  buildStockGlobalProfile,
+} from "../../src/domain/globe-simulation.js";
+
+const parseJSON = (value, fallback) => {
+  try {
+    return JSON.parse(value) ?? fallback;
+  } catch {
+    return fallback;
+  }
+};
+
+const cleanExcerpt = (value, max = 200) =>
+  String(value || "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+    .replace(/[#*_`>|]/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, max);
+
+const BENCHMARK_SYMBOLS = [
+  { symbol: "BZ=F", key: "brentFutures", label: "Brent Futures", unit: "USD" },
+  { symbol: "GC=F", key: "gold", label: "Gold", unit: "USD" },
+  { symbol: "^VIX", key: "vixLive", label: "VIX Spot", unit: "idx" },
+  { symbol: "^TNX", key: "us10yLive", label: "US 10Y Yield", unit: "%" },
+  { symbol: "EURUSD=X", key: "eurusd", label: "EUR/USD", unit: "FX" },
+  { symbol: "SOXX", key: "semis", label: "Semis ETF", unit: "USD" },
+  { symbol: "ITA", key: "defense", label: "Defense ETF", unit: "USD" },
+  { symbol: "XLE", key: "energyEtf", label: "Energy ETF", unit: "USD" },
+  { symbol: "TSM", key: "tsm", label: "TSMC", unit: "USD" },
+  { symbol: "NVDA", key: "nvda", label: "NVIDIA", unit: "USD" },
+  { symbol: "LMT", key: "lmt", label: "Lockheed", unit: "USD" },
+  { symbol: "RHM.DE", key: "rhm", label: "Rheinmetall", unit: "EUR" },
+];
+
+export function createGlobeService({
+  db,
+  market,
+  macro,
+  politics,
+  connectors,
+  fetcher = fetch,
+  enableLiveFeeds = true,
+} = {}) {
+  const intelFeeds = createIntelFeeds({ fetcher, enabled: enableLiveFeeds });
+  const stockCache = createRequestCache({ ttl: 3 * 60 * 1000, limit: 60 });
+  const benchCache = createRequestCache({ ttl: 4 * 60 * 1000, limit: 4 });
+  const portfolioRepo = portfolioRepository(db);
+
+  // Stale-while-revalidate macro cache so FRED never blocks or stalls overview
+  let lastMacroSnapshot = null;
+  let lastMacroAt = 0;
+  let macroInFlight = null;
+  let macroTimer = null;
+
+  function refreshMacroInBackground() {
+    if (!macro?.snapshot) return Promise.resolve(null);
+    if (macroInFlight) return macroInFlight;
+    macroInFlight = Promise.resolve()
+      .then(() => macro.snapshot())
+      .then((snap) => {
+        if (snap && (snap.indicators?.length || snap.series?.length)) {
+          lastMacroSnapshot = snap;
+          lastMacroAt = Date.now();
+        }
+        return lastMacroSnapshot;
+      })
+      .catch(() => lastMacroSnapshot)
+      .finally(() => {
+        macroInFlight = null;
+      });
+    return macroInFlight;
+  }
+
+  async function readMacroWarm({ force = false } = {}) {
+    if (!macro?.snapshot) return null;
+    const stale = Date.now() - lastMacroAt > 10 * 60 * 1000;
+    if (lastMacroSnapshot && !force) {
+      if (stale) refreshMacroInBackground().catch(() => {});
+      return lastMacroSnapshot;
+    }
+    const p = refreshMacroInBackground();
+    // Wait up to 9s on cold start; if FRED takes longer, return fast & keep warming in background
+    return Promise.race([
+      p,
+      new Promise((resolve) => setTimeout(() => resolve(lastMacroSnapshot), 9000)),
+    ]);
+  }
+
+  function readPublishedJournalPins() {
+    try {
+      const rows = db
+        .prepare(
+          `SELECT a.id AS article_id, a.slug, r.id AS revision_id, r.symbol, r.title, r.body, r.author, r.published_at, r.revision
+           FROM articles a
+           JOIN article_revisions r ON r.article_id = a.id AND r.revision = a.published_revision
+           ORDER BY r.published_at DESC
+           LIMIT 40`,
+        )
+        .all();
+
+      const assetStmt = db.prepare(
+        "SELECT symbol, metadata FROM article_revision_assets WHERE revision_id = ? ORDER BY position",
+      );
+
+      return rows.map((row) => {
+        const geography = resolvedArticleGeography(
+          db,
+          row.revision_id,
+          { title: row.title, body: row.body, symbol: row.symbol },
+          true,
+        );
+        const coords = coordinatesForGeography(geography);
+        const linked = assetStmt.all(row.revision_id).map((a) => a.symbol);
+        const symbols = [...new Set([row.symbol, ...linked].filter(Boolean))];
+        return {
+          id: row.revision_id,
+          intType: "HUMINT",
+          slug: row.slug,
+          title: row.title,
+          excerpt: cleanExcerpt(row.body, 190),
+          author: row.author,
+          publishedAt: row.published_at,
+          revision: row.revision,
+          symbols,
+          geography,
+          lat: coords?.lat ?? 20,
+          lon: coords?.lon ?? 12,
+          place: coords?.name || "Global",
+        };
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  function readUserAssets(userId) {
+    const holdings = [];
+    const seen = new Set();
+    try {
+      const p = portfolioRepo.get(userId);
+      for (const h of p?.state?.holdings || []) {
+        const sym = String(h.symbol || "").trim().toUpperCase();
+        if (!sym || seen.has(sym)) continue;
+        seen.add(sym);
+        const shares = Array.isArray(h.lots) ? qty(h) : 0;
+        const costBasis = Array.isArray(h.lots) ? basis(h) : 0;
+        holdings.push({
+          symbol: sym,
+          name: h.name || sym,
+          exchange: h.exchange || "",
+          currency: h.currency || "EUR",
+          qty: shares,
+          basisEur: costBasis,
+          demo: !!h.demo,
+          source: "portfolio",
+        });
+      }
+    } catch {
+      // Ignore if user has no portfolio row yet.
+    }
+
+    const watchlist = [];
+    try {
+      const rows = db
+        .prepare("SELECT name, symbols FROM watchlists WHERE user_id = ?")
+        .all(userId);
+      for (const row of rows) {
+        for (const item of parseJSON(row.symbols, [])) {
+          const sym = String(
+            typeof item === "string" ? item : item?.symbol || "",
+          )
+            .trim()
+            .toUpperCase();
+          if (!sym || seen.has(sym)) continue;
+          seen.add(sym);
+          watchlist.push({
+            symbol: sym,
+            name: (typeof item === "object" && item?.name) || sym,
+            exchange: (typeof item === "object" && item?.exchange) || "",
+            source: `watchlist:${row.name}`,
+          });
+        }
+      }
+    } catch {
+      // Optional.
+    }
+
+    const research = [];
+    try {
+      const rows = db
+        .prepare(
+          "SELECT symbol, name, metadata FROM research_assets WHERE user_id = ? LIMIT 30",
+        )
+        .all(userId);
+      for (const row of rows) {
+        const sym = String(row.symbol || "").trim().toUpperCase();
+        if (!sym || seen.has(sym)) continue;
+        seen.add(sym);
+        const meta = parseJSON(row.metadata, {});
+        research.push({
+          symbol: sym,
+          name: row.name || sym,
+          exchange: meta.exchange || "",
+          source: "research",
+        });
+      }
+    } catch {
+      // Optional.
+    }
+
+    return { holdings, watchlist, research };
+  }
+
+  function readCapitolRecent() {
+    try {
+      const row = db
+        .prepare("SELECT payload FROM political_feed ORDER BY fetched_at DESC LIMIT 1")
+        .get();
+      if (!row?.payload) return [];
+      const parsed = parseJSON(row.payload, {});
+      const list = Array.isArray(parsed.disclosures)
+        ? parsed.disclosures
+        : Array.isArray(parsed.items)
+          ? parsed.items
+          : [];
+      return list.slice(0, 10).map((d) => ({
+        member: d.member || d.representative || d.name || "US Lawmaker",
+        chamber: d.chamber || "",
+        symbol: d.ticker || d.symbol || "",
+        side: d.side || d.type || "",
+        amount: d.amount || d.range || "",
+        date: d.date || d.filedAt || d.transactionDate || "",
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  function readStockSources(userId, symbol) {
+    try {
+      return db
+        .prepare(
+          `SELECT id, kind, title, url, content, published_at, fetched_at, connector
+           FROM research_sources
+           WHERE user_id = ? AND symbol = ?
+           ORDER BY COALESCE(published_at, fetched_at) DESC
+           LIMIT 24`,
+        )
+        .all(userId, symbol);
+    } catch {
+      return [];
+    }
+  }
+
+  function readStockJournal(symbol) {
+    try {
+      const rows = db
+        .prepare(
+          `SELECT a.slug, r.id, r.title, r.body, r.author, r.published_at, r.revision, r.symbol
+           FROM articles a
+           JOIN article_revisions r ON r.article_id = a.id AND r.revision = a.published_revision
+           WHERE ${publishedAssetFilter}
+           ORDER BY r.published_at DESC
+           LIMIT 10`,
+        )
+        .all(symbol, symbol);
+      return rows.map((row) => ({
+        id: row.id,
+        slug: row.slug,
+        title: row.title,
+        excerpt: cleanExcerpt(row.body, 210),
+        author: row.author,
+        publishedAt: row.published_at,
+        revision: row.revision,
+        geography: resolvedArticleGeography(
+          db,
+          row.id,
+          { title: row.title, body: row.body, symbol: row.symbol },
+          true,
+        ),
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  function readStockScenarios(userId, symbol) {
+    try {
+      const rows = db
+        .prepare(
+          `SELECT id, title, branches, updated_at
+           FROM scenario_sets
+           WHERE user_id = ? AND symbol = ?
+           ORDER BY updated_at DESC
+           LIMIT 8`,
+        )
+        .all(userId, symbol);
+      return rows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        branches: parseJSON(row.branches, []).map((b) => ({
+          label: b.label || b.condition || "Branch",
+          condition: b.condition || "",
+          low: b.low ?? b.min ?? null,
+          high: b.high ?? b.max ?? null,
+          currency: b.currency || "",
+        })),
+        updatedAt: row.updated_at,
+      }));
+    } catch {
+      return [];
+    }
+  }
+
+  async function fetchLiveBenchmarks() {
+    if (!enableLiveFeeds || !market?.quote) return {};
+    return benchCache("benchmarks", async () => {
+      const [quotesSettled, brentHist] = await Promise.all([
+        Promise.allSettled(
+          BENCHMARK_SYMBOLS.map((b) =>
+            Promise.race([
+              Promise.resolve().then(() => market.quote(b.symbol)),
+              new Promise((resolve) => setTimeout(() => resolve(null), 3500)),
+            ]),
+          ),
+        ),
+        market.history
+          ? Promise.race([
+              Promise.resolve()
+                .then(() => market.history("BZ=F", "3mo"))
+                .catch(() => null),
+              new Promise((resolve) => setTimeout(() => resolve(null), 3500)),
+            ])
+          : Promise.resolve(null),
+      ]);
+
+      const out = {};
+      for (let i = 0; i < BENCHMARK_SYMBOLS.length; i++) {
+        const b = BENCHMARK_SYMBOLS[i];
+        const r = quotesSettled[i];
+        if (r.status === "fulfilled" && r.value) {
+          const val = Number.isFinite(r.value.originalPrice)
+            ? r.value.originalPrice
+            : r.value.price;
+          if (Number.isFinite(val)) {
+            out[b.key] = {
+              symbol: b.symbol,
+              label: b.label,
+              value: val,
+              unit: r.value.originalCurrency || b.unit,
+              time: r.value.time || null,
+            };
+          }
+        }
+      }
+      if (brentHist?.points?.length >= 2) {
+        out.brentSeries = brentHist.points.slice(-36).map((p) => p.price);
+      }
+      return out;
+    }).catch(() => ({}));
+  }
+
+  async function overview(userId, { force = false } = {}) {
+    const [macroRes, intel, benchmarks] = await Promise.all([
+      readMacroWarm({ force }),
+      intelFeeds.collectAll({ force }),
+      fetchLiveBenchmarks(),
+    ]);
+
+    const macroList = macroRes?.indicators || macroRes?.series || [];
+    const macroById = {};
+    for (const series of macroList) {
+      if (!series?.id) continue;
+      macroById[series.id] = {
+        id: series.id,
+        label: series.label,
+        value: series.latest?.value ?? null,
+        date: series.latest?.date ?? null,
+        unit: series.unit,
+        change: series.change ?? series.delta ?? null,
+        stale: series.status === "stale" || !!series.stale,
+        source: series.source,
+        points: Array.isArray(series.points)
+          ? series.points.slice(-24).map((p) => p.value)
+          : [],
+      };
+    }
+
+    const journalPins = readPublishedJournalPins();
+    const capitolRecent = readCapitolRecent();
+    const userAssets = readUserAssets(userId);
+
+    // Price up to 12 portfolio holdings in parallel for real EUR weight calculation
+    const pricedHoldings = await Promise.all(
+      userAssets.holdings.slice(0, 20).map(async (h, idx) => {
+        let quote = null;
+        if (enableLiveFeeds && market?.quote && idx < 12) {
+          try {
+            quote = await Promise.race([
+              Promise.resolve().then(() => market.quote(h.symbol)),
+              new Promise((resolve) => setTimeout(() => resolve(null), 2200)),
+            ]);
+          } catch {
+            quote = null;
+          }
+        }
+        const valueEur =
+          quote && Number.isFinite(quote.price) && h.qty > 0
+            ? quote.price * h.qty
+            : h.basisEur;
+        return { ...h, quote, valueEur };
+      }),
+    );
+
+    const portfolioConstellation = buildPortfolioGlobalConstellation({
+      holdings: pricedHoldings,
+      journalPins,
+      cyberAlerts: intel.cyberEvents,
+      geointAlerts: [...intel.seismicEvents, ...intel.earthEvents],
+      osintByNode: intel.headlinesByNode,
+    });
+
+    const allTracked = [
+      ...userAssets.holdings,
+      ...userAssets.watchlist,
+      ...userAssets.research,
+    ].slice(0, 24);
+
+    // Map live benchmark symbols for hotspot cross-asset market proxy strips
+    const benchBySymbol = new Map();
+    for (const b of Object.values(benchmarks)) {
+      if (b && b.symbol && Number.isFinite(b.value)) {
+        benchBySymbol.set(b.symbol, b);
+      }
+    }
+
+    const trackedStocks = allTracked.map((asset) => {
+      const pfMatch = portfolioConstellation.holdings.find(
+        (h) => h.symbol === asset.symbol,
+      );
+      if (pfMatch) {
+        return {
+          symbol: pfMatch.symbol,
+          name: pfMatch.name,
+          exchange: pfMatch.exchange,
+          source: "portfolio",
+          weightPct: pfMatch.weightPct,
+          sector: pfMatch.sector,
+          origin: pfMatch.origin,
+          liveSignalCount: pfMatch.liveSignalCount,
+          exposedNodeIds: pfMatch.exposedNodeIds,
+          topChannel: pfMatch.topChannel,
+        };
+      }
+      const profile = buildStockGlobalProfile({
+        symbol: asset.symbol,
+        name: asset.name,
+        exchange: asset.exchange,
+        journalArticles: journalPins.filter((j) =>
+          j.symbols.includes(asset.symbol),
+        ),
+        cyberAlerts: intel.cyberEvents,
+        geointAlerts: [...intel.seismicEvents, ...intel.earthEvents],
+        osintByNode: intel.headlinesByNode,
+      });
+      return {
+        symbol: asset.symbol,
+        name: asset.name,
+        exchange: asset.exchange,
+        source: asset.source,
+        weightPct: null,
+        sector: profile.sector,
+        origin: profile.origin,
+        liveSignalCount: profile.liveSignalCount,
+        exposedNodeIds: profile.exposures.map((e) => e.nodeId).filter(Boolean),
+        topChannel: profile.exposures[0]?.channel || "",
+      };
+    });
+
+    const nodes = GLOBE_NODES.map((node) => {
+      const macroMetrics = (node.macroIds || [])
+        .map((id) => macroById[id])
+        .filter(Boolean);
+      const relatedJournal = journalPins.filter((j) => {
+        const countries = j.geography?.countries || [];
+        return (
+          countries.some((c) => {
+            const loc = inferListingLocation(`X.${c}`);
+            return (
+              Math.abs(loc.lat - node.lat) < 7 &&
+              Math.abs(loc.lon - node.lon) < 9
+            );
+          }) ||
+          node.keywords?.some((kw) =>
+            `${j.title} ${j.excerpt}`.toLowerCase().includes(kw),
+          )
+        );
+      });
+      const relatedTracked = trackedStocks.filter((s) =>
+        s.exposedNodeIds.includes(node.id),
+      );
+      const liveHeadlines = intel.headlinesByNode[node.id] || [];
+      const wireSources = intel.wireSourcesByNode?.[node.id] || [];
+      const nearbyGeoint = [...intel.seismicEvents, ...intel.earthEvents].filter(
+        (g) => g.nearestNode?.id === node.id,
+      );
+      const relatedCyber =
+        node.id === "silicon-valley" || node.id === "us-tariff-corridor"
+          ? intel.cyberEvents.slice(0, 6)
+          : [];
+      const proxyQuotes = (HOTSPOT_MARKET_PROXIES[node.id] || [])
+        .map((sym) => benchBySymbol.get(sym))
+        .filter(Boolean);
+      const portfolioExposure =
+        portfolioConstellation.portfolioByNodeId[node.id] || null;
+      const intType =
+        node.kind === "policy"
+          ? "FININT"
+          : node.kind === "flashpoint"
+            ? "OSINT"
+            : node.kind === "hub" &&
+                ["hsinchu-tsmc", "seoul-memory", "silicon-valley", "tokyo-precision"].includes(
+                  node.id,
+                )
+              ? "TECHINT"
+              : "GEOINT";
+
+      return {
+        ...node,
+        intType,
+        macroMetrics,
+        proxyQuotes,
+        portfolioExposure,
+        liveHeadlines,
+        wireSources,
+        journalRefs: relatedJournal.slice(0, 5),
+        exposedStocks: relatedTracked.slice(0, 8),
+        nearbyGeoint: nearbyGeoint.slice(0, 4),
+        relatedCyber,
+        capitolFilings:
+          node.id === "us-tariff-corridor" ? capitolRecent.slice(0, 6) : [],
+      };
+    });
+
+    const breakingSignals = [
+      ...(intel.centralBankEvents || []).slice(0, 4),
+      ...(intel.osintEvents || []).slice(0, 10),
+      ...(intel.cyberEvents || []).slice(0, 8),
+      ...(intel.seismicEvents || []).slice(0, 6),
+      ...(intel.earthEvents || []).slice(0, 6),
+      ...(intel.socmintEvents || []).slice(0, 4),
+    ]
+      .sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0))
+      .slice(0, 34);
+
+    return {
+      generatedAt: Date.now(),
+      refreshedAt: intel.checkedAt || Date.now(),
+      wireCount: intel.wireCount || 0,
+      nodes,
+      corridors: GLOBE_CORRIDORS,
+      subseaCables: SUBSEA_CABLES,
+      portfolio: portfolioConstellation,
+      spaceWeather: intel.spaceWeather,
+      centralBankEvents: intel.centralBankEvents || [],
+      macro: {
+        brent: macroById.DCOILBRENTEU || null,
+        vix: macroById.VIXCLS || null,
+        fedFunds: macroById.FEDFUNDS || null,
+        ecbRate: macroById.ECBDFR || null,
+        us10y: macroById.DGS10 || null,
+        us2y: macroById.DGS2 || null,
+        yieldSpread: macroById.T10Y2Y || null,
+        usCpi: macroById.CPIAUCSL || null,
+        euCpi: macroById.CP0000EZ19M086NEST || null,
+        ukCpi: macroById.FPCPITOTLZGGBR || null,
+        jpCpi: macroById.FPCPITOTLZGJPN || null,
+        hySpread: macroById.BAMLH0A0HYM2 || null,
+        dollar: macroById.DTWEXBGS || null,
+      },
+      benchmarks,
+      feeds: {
+        fred: Object.keys(macroById).length > 0 ? "live" : "warming",
+        usgs: intel.status.usgs,
+        nasa: intel.status.nasa,
+        cisa: intel.status.cisa,
+        osint: intel.status.osint,
+        centralBanks: intel.status.centralBanks,
+        spaceWeather: intel.status.spaceWeather,
+        journal: journalPins.length > 0 ? "live" : "ready",
+        capitol: capitolRecent.length > 0 ? "live" : "ready",
+      },
+      seismicEvents: intel.seismicEvents,
+      earthEvents: intel.earthEvents,
+      cyberEvents: intel.cyberEvents,
+      cisaCatalogCount: intel.cisaCatalogCount,
+      osintEvents: intel.osintEvents,
+      socmintEvents: intel.socmintEvents,
+      latestDispatches: intel.latestDispatches,
+      breakingSignals,
+      journalPins,
+      trackedStocks,
+    };
+  }
+
+  async function stockFocus(userId, rawSymbol, rawName = "") {
+    const sym = String(rawSymbol || "")
+      .trim()
+      .toUpperCase();
+    if (!/^[A-Z0-9.^=:_/-]{1,40}$/.test(sym)) {
+      throw Object.assign(Error("Invalid symbol."), { statusCode: 400 });
+    }
+
+    const userAssets = readUserAssets(userId);
+    const knownAsset = [
+      ...userAssets.holdings,
+      ...userAssets.watchlist,
+      ...userAssets.research,
+    ].find((a) => a.symbol === sym);
+
+    const cacheKey = `stock:${userId}:${sym}`;
+    const [liveData, intel] = await Promise.all([
+      stockCache(cacheKey, async () => {
+        const storedSources = readStockSources(userId, sym);
+        const [quoteRes, historyRes, politicsRes] = await Promise.allSettled([
+          market?.quote
+            ? Promise.resolve().then(() => market.quote(sym))
+            : Promise.resolve(null),
+          market?.history
+            ? Promise.resolve().then(() => market.history(sym, "1y"))
+            : Promise.resolve(null),
+          politics?.evidence
+            ? Promise.resolve().then(() =>
+                politics.evidence({
+                  symbol: sym,
+                  name: rawName || knownAsset?.name || sym,
+                }),
+              )
+            : Promise.resolve([]),
+        ]);
+
+        const quote = quoteRes.status === "fulfilled" ? quoteRes.value : null;
+        const history =
+          historyRes.status === "fulfilled"
+            ? historyRes.value?.points || []
+            : [];
+        const politicalDisclosures =
+          politicsRes.status === "fulfilled" && Array.isArray(politicsRes.value)
+            ? politicsRes.value
+            : [];
+
+        let sources = storedSources;
+        if (sources.length < 4 && connectors?.collect) {
+          try {
+            const collected = await Promise.race([
+              connectors.collect({
+                symbol: sym,
+                name: rawName || knownAsset?.name || quote?.name || sym,
+              }),
+              new Promise((resolve) => setTimeout(() => resolve(null), 4200)),
+            ]);
+            if (collected?.sources?.length) {
+              const seenTitles = new Set(sources.map((s) => s.title));
+              for (const item of collected.sources) {
+                if (!seenTitles.has(item.title)) {
+                  sources = [...sources, item];
+                  seenTitles.add(item.title);
+                }
+              }
+            }
+          } catch {
+            // Graceful degradation.
+          }
+        }
+
+        return { quote, history, sources, politicalDisclosures };
+      }),
+      intelFeeds.collectAll(),
+    ]);
+
+    const journalArticles = readStockJournal(sym);
+    const scenarios = readStockScenarios(userId, sym);
+    const inPortfolio = userAssets.holdings.find((h) => h.symbol === sym) || null;
+    const inWatchlist = userAssets.watchlist.some((w) => w.symbol === sym);
+    const secFilings = (liveData.sources || [])
+      .filter((s) => s.kind === "filing" || s.connector === "sec")
+      .slice(0, 6);
+
+    const profile = buildStockGlobalProfile({
+      symbol: sym,
+      name: rawName || knownAsset?.name || liveData.quote?.name || sym,
+      exchange: knownAsset?.exchange || liveData.quote?.exchange || "",
+      quote: liveData.quote,
+      history: liveData.history,
+      sources: liveData.sources,
+      journalArticles,
+      scenarios,
+      politicalDisclosures: liveData.politicalDisclosures,
+      cyberAlerts: intel.cyberEvents,
+      geointAlerts: [...intel.seismicEvents, ...intel.earthEvents],
+      osintByNode: intel.headlinesByNode,
+    });
+
+    return {
+      ...profile,
+      ownership: inPortfolio
+        ? { status: "portfolio", qty: inPortfolio.qty, basisEur: inPortfolio.basisEur }
+        : inWatchlist
+          ? { status: "watchlist" }
+          : { status: "external" },
+      secFilings,
+    };
+  }
+
+  async function search(userId, rawQuery = "") {
+    const q = String(rawQuery || "").trim();
+    const ql = q.toLowerCase();
+
+    const nodes = GLOBE_NODES.filter(
+      (n) =>
+        !ql ||
+        n.name.toLowerCase().includes(ql) ||
+        n.region.toLowerCase().includes(ql) ||
+        n.connection.toLowerCase().includes(ql) ||
+        n.keywords?.some((kw) => kw.includes(ql)),
+    )
+      .slice(0, 12)
+      .map((n) => ({
+        type: "node",
+        id: n.id,
+        title: n.name,
+        subtitle: n.connection,
+        kind: n.kind,
+        status: n.status,
+      }));
+
+    const corridors = GLOBE_CORRIDORS.filter(
+      (c) =>
+        !ql ||
+        c.name.toLowerCase().includes(ql) ||
+        c.code.toLowerCase().includes(ql),
+    )
+      .slice(0, 8)
+      .map((c) => ({
+        type: "corridor",
+        id: c.id,
+        title: c.name,
+        subtitle: `${c.code} · ${c.lengthKm.toLocaleString("en-US")} km`,
+      }));
+
+    const userAssets = readUserAssets(userId);
+    const localStocks = [
+      ...userAssets.holdings,
+      ...userAssets.watchlist,
+      ...userAssets.research,
+    ]
+      .filter(
+        (a) =>
+          !ql ||
+          a.symbol.toLowerCase().includes(ql) ||
+          a.name.toLowerCase().includes(ql),
+      )
+      .slice(0, 8)
+      .map((a) => ({
+        type: "stock",
+        symbol: a.symbol,
+        title: a.symbol,
+        subtitle: `${a.name}${a.exchange ? ` · ${a.exchange}` : ""}`,
+        tracked: true,
+      }));
+
+    let marketStocks = [];
+    if (q.length >= 2 && market?.search) {
+      try {
+        const found = await Promise.race([
+          Promise.resolve().then(() => market.search(q)),
+          new Promise((resolve) => setTimeout(() => resolve([]), 3500)),
+        ]);
+        const list = Array.isArray(found) ? found : found?.results || [];
+        const localSet = new Set(localStocks.map((s) => s.symbol));
+        marketStocks = list
+          .filter((item) => item?.symbol && !localSet.has(item.symbol))
+          .slice(0, 8)
+          .map((item) => ({
+            type: "stock",
+            symbol: item.symbol,
+            title: item.symbol,
+            subtitle: `${item.name || item.symbol}${item.exchange ? ` · ${item.exchange}` : ""}`,
+            exchange: item.exchange || "",
+            tracked: false,
+          }));
+      } catch {
+        marketStocks = [];
+      }
+    }
+
+    return {
+      query: q,
+      stocks: [...localStocks, ...marketStocks],
+      nodes,
+      corridors,
+    };
+  }
+
+  function start() {
+    if (!enableLiveFeeds) return;
+    intelFeeds.startBackgroundRefresh();
+    refreshMacroInBackground().catch(() => {});
+    if (!macroTimer) {
+      macroTimer = setInterval(() => {
+        refreshMacroInBackground().catch(() => {});
+      }, 10 * 60 * 1000);
+      macroTimer.unref?.();
+    }
+  }
+
+  function stop() {
+    intelFeeds.stop();
+    if (macroTimer) {
+      clearInterval(macroTimer);
+      macroTimer = null;
+    }
+  }
+
+  return { overview, stockFocus, search, start, stop };
+}

@@ -1,0 +1,1328 @@
+// World-Leading Multi-INT & Portfolio Constellation 3D Globe Controller:
+// - Displays all user portfolio holdings (weighted by EUR value, colocated hub clustering)
+// - Allows instant search & deep inspection of ANY global ticker + Multi-Asset Compare (2-3 stocks)
+// - Optical-aperture hover cards with dot-to-dot liquid glide, photon leader lines & transient arc preview
+// - 24H / 7D / ALL time filter + real subsea fiber-optic cable toggle + perpetual background refresh
+
+import { esc } from "../../shared/format.js";
+import { request } from "../../shared/http.js";
+import { icon } from "../../shared/ui.js";
+import { buildMultiAssetComparison } from "../../domain/globe-simulation.js";
+import { createGlobeEngine } from "./engine.js";
+import {
+  computeHoverPlacement,
+  intMeta,
+  renderDetailModal,
+  renderFeedLedger,
+  renderHoverCardContent,
+  renderLeftHUD,
+  renderSearchDropdown,
+} from "./hud.js";
+
+const DEFAULT_BELLWETHERS = ["NVDA", "AAPL", "XOM", "RHM.DE", "TSM"];
+const COMPARE_HEX = [0x4de8b4, 0x5ce1ff, 0xf5a352];
+const PINNED_LABEL_IDS = new Set([
+  "hormuz",
+  "suez",
+  "bab-el-mandeb",
+  "ukraine-black-sea",
+  "taiwan-strait",
+  "panama",
+  "malacca",
+  "us-tariff-corridor",
+]);
+
+const INT_FILTERS = [
+  ["ALL", "All"],
+  ["OSINT", "OSINT"],
+  ["FININT", "FININT"],
+  ["GEOINT", "GEOINT"],
+  ["CYBINT", "CYBINT"],
+  ["HUMINT", "HUMINT"],
+];
+
+let cachedAtlasPromise = null;
+function loadWorldAtlas() {
+  if (!cachedAtlasPromise) {
+    cachedAtlasPromise = fetch("/data/countries-50m.json", {
+      credentials: "same-origin",
+    })
+      .then((r) => {
+        if (!r.ok) throw Error("Could not load world atlas");
+        return r.json();
+      })
+      .catch((err) => {
+        cachedAtlasPromise = null;
+        throw err;
+      });
+  }
+  return cachedAtlasPromise;
+}
+
+export function mountGlobe(root, { initialPage, params, writeContext, ready } = {}) {
+  let destroyed = false;
+  let engine = null;
+  let overview = null;
+
+  let viewMode = "global"; // "global" | "portfolio"
+  let stockProfile = null;
+  let compareProfiles = [];
+  let loadingStock = null;
+  let stockToken = 0;
+
+  let activeIntFilter = "ALL";
+  let timeWindow = "ALL"; // "24H" | "7D" | "ALL"
+  let showSubsea = false;
+  let selection = null;
+  let autoOrbit = true;
+  let refreshingFeeds = false;
+  let autoRefreshTimer = null;
+
+  // Interactive pointer-safe hover card state with dot-to-dot liquid glide
+  let activeHoverMarker = null;
+  let hoverCardLocked = false;
+  let hoverLeaveTimer = null;
+
+  let searchOpen = false;
+  let searchQuery = "";
+  let searchResults = null;
+  let searchTimer = null;
+
+  root.innerHTML = `<div class="globe-shell">
+    <div class="globe-stage" id="globe-stage"></div>
+    <div class="globe-labels-layer" id="globe-labels" aria-hidden="true"></div>
+
+    <div class="globe-hover-layer" id="globe-hover-layer">
+      <svg class="globe-leader-svg" id="globe-leader-svg" aria-hidden="true">
+        <polyline id="globe-leader-line" fill="none" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" />
+        <circle id="globe-leader-ring" r="7.5" fill="none" stroke-width="1" />
+        <circle id="globe-leader-dot" r="3.4" />
+        <circle id="globe-leader-end" r="2.2" />
+      </svg>
+      <div class="globe-hover-card" id="globe-hover-card" aria-hidden="true"></div>
+    </div>
+
+    <div class="globe-top-left">
+      <div class="globe-brand-block" id="globe-brand">
+        <div class="globe-brand-title">Global Intelligence</div>
+        <div class="globe-brand-sub">Initializing Multi-INT feeds...</div>
+      </div>
+      <div class="globe-stock-rail" id="globe-stock-rail" aria-label="Portfolio & quick asset focus"></div>
+    </div>
+
+    <div class="globe-top-right">
+      <div class="globe-search-box" id="globe-search-box">
+        ${icon("research", "globe-search-icon")}
+        <input id="globe-search-input" type="text" role="searchbox" placeholder="Search any stock, event, or hub..." autocomplete="off" spellcheck="false" aria-label="Search any stock, event, or global hub" />
+        <kbd class="globe-kbd" aria-hidden="true">/</kbd>
+      </div>
+      <div class="globe-int-bar" id="globe-int-bar" role="tablist" aria-label="Intelligence discipline filter">
+        ${INT_FILTERS.map(
+          ([id, label]) =>
+            `<button type="button" role="tab" class="globe-int-tab ${id === "ALL" ? "is-active" : ""}" data-int-filter="${id}">${label}</button>`,
+        ).join("")}
+      </div>
+      <div id="globe-search-dropdown-slot"></div>
+    </div>
+
+    <div id="globe-left-slot"></div>
+    <div id="globe-modal-slot"></div>
+
+    <div class="globe-bottom-center" role="toolbar" aria-label="Globe camera, time window, and infrastructure controls">
+      <div class="globe-control-pill">
+        <button type="button" data-zoom="0.34" title="Zoom out" aria-label="Zoom out">${icon("minus")}</button>
+        <button type="button" data-zoom="-0.34" title="Zoom in" aria-label="Zoom in">${icon("plus")}</button>
+        <button type="button" data-reset-cam title="Reset view" aria-label="Reset view">${icon("refresh")}</button>
+        <button type="button" data-toggle-orbit class="is-active" title="Toggle auto-orbit" aria-label="Toggle auto-orbit">${icon("compass")}</button>
+      </div>
+      <div class="globe-layer-pill" role="group" aria-label="Recency & infrastructure layers">
+        <button type="button" data-time-window="24H">24H</button>
+        <button type="button" data-time-window="7D">7D</button>
+        <button type="button" data-time-window="ALL" class="is-active">All</button>
+        <span class="globe-pill-sep" aria-hidden="true"></span>
+        <button type="button" data-toggle-subsea>Subsea</button>
+      </div>
+    </div>
+
+    <div id="globe-bottom-right-slot"></div>
+  </div>`;
+
+  const stageEl = root.querySelector("#globe-stage");
+  const labelsEl = root.querySelector("#globe-labels");
+  const leaderSvg = root.querySelector("#globe-leader-svg");
+  const leaderLine = root.querySelector("#globe-leader-line");
+  const leaderRing = root.querySelector("#globe-leader-ring");
+  const leaderDot = root.querySelector("#globe-leader-dot");
+  const leaderEnd = root.querySelector("#globe-leader-end");
+  const hoverCardEl = root.querySelector("#globe-hover-card");
+  const brandEl = root.querySelector("#globe-brand");
+  const stockRailEl = root.querySelector("#globe-stock-rail");
+  const leftSlot = root.querySelector("#globe-left-slot");
+  const modalSlot = root.querySelector("#globe-modal-slot");
+  const bottomRightSlot = root.querySelector("#globe-bottom-right-slot");
+  const searchInput = root.querySelector("#globe-search-input");
+  const searchDropdownSlot = root.querySelector("#globe-search-dropdown-slot");
+
+  let markerById = new Map();
+
+  function passesTimeWindow(ts) {
+    if (timeWindow === "ALL" || !ts) return true;
+    const ms = timeWindow === "24H" ? 24 * 3_600_000 : 7 * 86_400_000;
+    return Date.now() - ts <= ms;
+  }
+
+  function matchesIntFilter(intType) {
+    if (activeIntFilter === "ALL") return true;
+    if (intType === "ORIGIN" || intType === "PORTFOLIO") return true;
+    if (activeIntFilter === "CYBINT")
+      return intType === "CYBINT" || intType === "TECHINT";
+    if (activeIntFilter === "GEOINT")
+      return intType === "GEOINT" || intType === "MASINT";
+    if (activeIntFilter === "OSINT")
+      return intType === "OSINT" || intType === "SOCMINT";
+    return intType === activeIntFilter;
+  }
+
+  function buildAllMarkers() {
+    const activeProfiles =
+      compareProfiles.length >= 2
+        ? compareProfiles
+        : stockProfile
+          ? [stockProfile]
+          : [];
+    const exposedIds = new Set(
+      activeProfiles.flatMap((p) =>
+        (p.exposures || []).map((e) => e.nodeId || e.id),
+      ),
+    );
+    const primaryExpById = new Map(
+      (stockProfile?.exposures || []).map((e) => [e.nodeId || e.id, e]),
+    );
+    const pf = overview?.portfolio;
+
+    const list = [];
+
+    // 1. Canonical strategic nodes
+    for (const n of overview?.nodes || []) {
+      const exp = primaryExpById.get(n.id);
+      const isExposed = exposedIds.has(n.id);
+      const isPfShared =
+        viewMode === "portfolio" && !!pf?.portfolioByNodeId?.[n.id];
+      if (activeProfiles.length && !isExposed && n.status !== "critical") continue;
+      const intType = exp?.intType || n.intType || "OSINT";
+      if (!matchesIntFilter(intType) && !isExposed && !isPfShared) continue;
+      list.push({
+        id: n.id,
+        type: "node",
+        intType,
+        severity:
+          n.status === "critical"
+            ? "critical"
+            : n.status === "elevated"
+              ? "elevated"
+              : "normal",
+        name: n.name,
+        shortName: n.shortName,
+        subtitle: n.connection,
+        lat: n.lat,
+        lon: n.lon,
+        highlighted: isExposed || isPfShared,
+        stockChannel: exp ? `${exp.direction.toUpperCase()} · ${exp.channel}` : "",
+        pinLabel:
+          isExposed ||
+          isPfShared ||
+          (!activeProfiles.length && PINNED_LABEL_IDS.has(n.id)),
+        data: n,
+      });
+    }
+
+    // 2. Portfolio Constellation Hub Beacons (ALWAYS visible in Global & Portfolio views!)
+    if (!activeProfiles.length && pf?.holdingHubs?.length) {
+      for (const hub of pf.holdingHubs) {
+        const first = hub.members[0];
+        list.push({
+          id: hub.id,
+          type: "portfolio-hub",
+          intType: "PORTFOLIO",
+          severity: "normal",
+          weightPct: hub.totalWeightPct,
+          name:
+            hub.members.length === 1
+              ? `${first.symbol} · ${first.name}`
+              : `${hub.members.length} Portfolio Holdings`,
+          shortName:
+            hub.members.length === 1
+              ? first.symbol
+              : `${first.symbol} +${hub.members.length - 1}`,
+          subtitle: `${hub.totalWeightPct}% of portfolio · ${hub.label}`,
+          lat: hub.lat,
+          lon: hub.lon,
+          pinLabel: true,
+          data: hub,
+        });
+      }
+    }
+
+    // 3. Live GEOINT (USGS Seismic + NASA EONET)
+    if (!activeProfiles.length || activeIntFilter === "GEOINT") {
+      for (const q of overview?.seismicEvents || []) {
+        if (!matchesIntFilter("GEOINT") || !passesTimeWindow(q.publishedAt)) continue;
+        list.push({
+          id: q.id,
+          type: "seismic",
+          intType: "GEOINT",
+          severity: q.severity,
+          name: q.name,
+          shortName: q.shortName,
+          subtitle: q.subType,
+          lat: q.lat,
+          lon: q.lon,
+          magnitude: q.magnitude,
+          publishedAt: q.publishedAt,
+          liveEvent: true,
+          pinLabel: q.magnitude >= 5.8,
+          data: q,
+        });
+      }
+      for (const e of overview?.earthEvents || []) {
+        if (!matchesIntFilter("GEOINT") || !passesTimeWindow(e.publishedAt)) continue;
+        list.push({
+          id: e.id,
+          type: "earth",
+          intType: "GEOINT",
+          severity: e.severity,
+          name: e.name,
+          shortName: e.shortName,
+          subtitle: e.subType,
+          lat: e.lat,
+          lon: e.lon,
+          publishedAt: e.publishedAt,
+          liveEvent: true,
+          pinLabel: false,
+          data: e,
+        });
+      }
+    }
+
+    // 4. Live CYBINT (US CISA KEV)
+    for (const c of overview?.cyberEvents || []) {
+      const relevant = activeProfiles.some((p) => p.symbol === c.symbol);
+      if (activeProfiles.length && !relevant) continue;
+      if ((!matchesIntFilter("CYBINT") && !relevant) || !passesTimeWindow(c.publishedAt))
+        continue;
+      list.push({
+        id: c.id,
+        type: "cyber",
+        intType: "CYBINT",
+        severity: c.severity,
+        name: c.name,
+        shortName: c.shortName,
+        subtitle: c.subType,
+        lat: c.lat,
+        lon: c.lon,
+        publishedAt: c.publishedAt,
+        liveEvent: true,
+        highlighted: relevant,
+        pinLabel: relevant,
+        data: c,
+      });
+    }
+
+    // 5. Live OSINT, Central Bank FININT & SOCMINT Dispatches
+    if (!activeProfiles.length) {
+      for (const cb of (overview?.centralBankEvents || []).slice(0, 6)) {
+        if (!matchesIntFilter("FININT") || !passesTimeWindow(cb.publishedAt)) continue;
+        list.push({
+          id: cb.id,
+          type: "central-bank",
+          intType: "FININT",
+          severity: cb.severity,
+          name: cb.name,
+          shortName: cb.shortName,
+          subtitle: cb.subType,
+          lat: cb.lat - 0.5,
+          lon: cb.lon + 0.5,
+          publishedAt: cb.publishedAt,
+          liveEvent: true,
+          pinLabel: false,
+          data: cb,
+        });
+      }
+      for (const o of (overview?.osintEvents || []).slice(0, 12)) {
+        if (!matchesIntFilter("OSINT") || !passesTimeWindow(o.publishedAt)) continue;
+        list.push({
+          id: o.id,
+          type: "osint",
+          intType: "OSINT",
+          severity: o.severity,
+          name: o.name,
+          shortName: o.shortName,
+          subtitle: o.subType,
+          lat: o.lat,
+          lon: o.lon,
+          publishedAt: o.publishedAt,
+          liveEvent: true,
+          pinLabel: false,
+          data: o,
+        });
+      }
+      for (const s of (overview?.socmintEvents || []).slice(0, 5)) {
+        if (!matchesIntFilter("OSINT") || !passesTimeWindow(s.publishedAt)) continue;
+        list.push({
+          id: s.id,
+          type: "socmint",
+          intType: "SOCMINT",
+          severity: s.severity,
+          name: s.name,
+          shortName: s.shortName,
+          subtitle: s.subType,
+          lat: s.lat - 0.65,
+          lon: s.lon + 0.75,
+          publishedAt: s.publishedAt,
+          liveEvent: true,
+          pinLabel: false,
+          data: s,
+        });
+      }
+    }
+
+    // 6. HUMINT (Published Reentry Journal Editions)
+    for (const j of overview?.journalPins || []) {
+      const linked = activeProfiles.some((p) => j.symbols?.includes(p.symbol));
+      if (activeProfiles.length && !linked) continue;
+      if (!matchesIntFilter("HUMINT") && !linked) continue;
+      list.push({
+        id: `journal:${j.id}`,
+        type: "journal",
+        intType: "HUMINT",
+        severity: "normal",
+        name: j.title,
+        shortName: "Journal",
+        subtitle: `Reentry Journal · ${j.place}`,
+        lat: j.lat + 0.7,
+        lon: j.lon + 0.7,
+        publishedAt: j.publishedAt,
+        highlighted: linked,
+        pinLabel: linked,
+        data: j,
+      });
+    }
+
+    // 7. Focused Stock / Compare HQ Origin Beacons
+    for (const [idx, p] of activeProfiles.entries()) {
+      if (!p.origin) continue;
+      list.push({
+        id: `stock-origin:${p.symbol}`,
+        type: "stock-origin",
+        intType: "ORIGIN",
+        severity: "normal",
+        colorHex: activeProfiles.length >= 2 ? COMPARE_HEX[idx % 3] : 0xffffff,
+        name: `${p.symbol} · ${p.name}`,
+        shortName: p.symbol,
+        subtitle: `Primary HQ / Listing · ${p.origin.label}`,
+        lat: p.origin.lat,
+        lon: p.origin.lon,
+        pinLabel: true,
+        data: p,
+      });
+    }
+
+    markerById = new Map(list.map((m) => [m.id, m]));
+    return list;
+  }
+
+  function buildActiveArcs() {
+    if (compareProfiles.length >= 2) {
+      return compareProfiles.flatMap((p, idx) =>
+        (p.arcs || []).map((a) => ({ ...a, colorHex: COMPARE_HEX[idx % 3] })),
+      );
+    }
+    if (stockProfile) return stockProfile.arcs || [];
+    return [];
+  }
+
+  function totalLiveSignalCount() {
+    if (!overview) return 0;
+    const countInWindow = (arr) =>
+      (arr || []).filter((item) => passesTimeWindow(item?.publishedAt)).length;
+    return (
+      countInWindow(overview.seismicEvents) +
+      countInWindow(overview.earthEvents) +
+      countInWindow(overview.cyberEvents) +
+      countInWindow(overview.osintEvents) +
+      countInWindow(overview.centralBankEvents) +
+      countInWindow(overview.socmintEvents) +
+      (overview.journalPins?.length || 0)
+    );
+  }
+
+  function renderBrandAndRail() {
+    const pf = overview?.portfolio;
+    const hasPortfolio = (pf?.holdingCount || 0) > 0;
+
+    if (compareProfiles.length >= 2) {
+      brandEl.innerHTML = `<div class="globe-brand-title">Asset Compare <span>${compareProfiles.map((p) => esc(p.symbol)).join(" vs ")}</span></div>
+        <div class="globe-brand-sub">Shared vulnerabilities & geopolitical hedges</div>
+        <div class="globe-brand-actions">
+          <button type="button" class="globe-mini-pill" data-clear-stock>${icon("close")} Exit Compare</button>
+        </div>`;
+    } else if (stockProfile) {
+      brandEl.innerHTML = `<div class="globe-brand-title">${esc(stockProfile.symbol)} <span>Global Intelligence</span></div>
+        <div class="globe-brand-sub">${esc(stockProfile.name)} · ${esc(stockProfile.origin.label)}</div>
+        <div class="globe-brand-actions">
+          <button type="button" class="globe-mini-pill" data-clear-stock>${icon("close")} Back</button>
+          <button type="button" class="globe-mini-pill" data-start-compare="${esc(stockProfile.symbol)}">${icon("plus")} Compare</button>
+          <a class="globe-mini-pill" href="#/explore?symbol=${encodeURIComponent(stockProfile.symbol)}">Research ${icon("arrowRight")}</a>
+        </div>`;
+    } else {
+      const liveCount = Object.values(overview?.feeds || {}).filter(
+        (v) => v === "live",
+      ).length;
+      brandEl.innerHTML = `<div class="globe-brand-title">Global Intelligence</div>
+        <div class="globe-brand-sub"><span class="globe-live-dot"></span>${totalLiveSignalCount()} live signals · ${liveCount} active INT feeds</div>
+        ${
+          hasPortfolio
+            ? `<div class="globe-mode-switch" role="tablist" aria-label="Observatory mode">
+                <button type="button" role="tab" class="${viewMode === "global" ? "is-active" : ""}" data-view-mode="global">Global</button>
+                <button type="button" role="tab" class="${viewMode === "portfolio" ? "is-active" : ""}" data-view-mode="portfolio">My Portfolio (${pf.holdingCount})</button>
+              </div>`
+            : ""
+        }`;
+    }
+
+    // Show user's actual portfolio holdings FIRST in the quick rail (with % weights!),
+    // padded with global bellwethers only if the user has <5 holdings
+    const pfChips = (pf?.holdings || []).slice(0, 6).map((h) => ({
+      symbol: h.symbol,
+      weightPct: h.weightPct,
+      inPortfolio: true,
+    }));
+    const chips = [
+      ...pfChips,
+      ...DEFAULT_BELLWETHERS.filter(
+        (sym) => !pfChips.some((c) => c.symbol === sym),
+      )
+        .slice(0, Math.max(0, 5 - pfChips.length))
+        .map((symbol) => ({ symbol, weightPct: null, inPortfolio: false })),
+    ];
+
+    stockRailEl.innerHTML = chips
+      .map(
+        (c) =>
+          `<button type="button" class="globe-rail-chip ${c.inPortfolio ? "is-pf" : ""} ${stockProfile?.symbol === c.symbol || compareProfiles.some((p) => p.symbol === c.symbol) ? "is-active" : ""}" data-select-stock="${esc(c.symbol)}" data-preview-stock="${esc(c.symbol)}">${esc(c.symbol)}${c.weightPct ? ` <em>${Math.round(c.weightPct)}%</em>` : ""}</button>`,
+      )
+      .join("");
+  }
+
+  // ── Optical-Aperture Hover Card with Dot-to-Dot Liquid Glide ──────────────
+
+  function positionHoverVisuals(screenX, screenY, marker, animateDraw = false) {
+    const rect = stageEl.getBoundingClientRect();
+    const measuredH = hoverCardEl.offsetHeight || 310;
+    const { cardX, cardY, kneeX, kneeY, anchorX, anchorY, goLeft } =
+      computeHoverPlacement(screenX, screenY, rect.width, rect.height, measuredH);
+    const im = intMeta(marker.intType, marker.severity);
+
+    hoverCardEl.style.transform = `translate3d(${cardX.toFixed(0)}px,${cardY.toFixed(0)}px,0)`;
+    hoverCardEl.dataset.side = goLeft ? "left" : "right";
+
+    leaderLine.setAttribute(
+      "points",
+      `${screenX.toFixed(1)},${screenY.toFixed(1)} ${kneeX.toFixed(1)},${kneeY.toFixed(1)} ${anchorX.toFixed(1)},${anchorY.toFixed(1)}`,
+    );
+    leaderLine.setAttribute("stroke", im.color);
+    const seg1 = Math.hypot(kneeX - screenX, kneeY - screenY);
+    const seg2 = Math.hypot(anchorX - kneeX, anchorY - kneeY);
+    leaderLine.style.setProperty("--line-len", `${Math.max(10, seg1 + seg2).toFixed(1)}`);
+
+    if (animateDraw) {
+      leaderSvg.classList.remove("is-visible");
+      void leaderSvg.getBoundingClientRect();
+      leaderSvg.classList.add("is-visible");
+    }
+
+    leaderRing.setAttribute("cx", screenX.toFixed(1));
+    leaderRing.setAttribute("cy", screenY.toFixed(1));
+    leaderRing.setAttribute("stroke", im.color);
+    leaderDot.setAttribute("cx", screenX.toFixed(1));
+    leaderDot.setAttribute("cy", screenY.toFixed(1));
+    leaderDot.setAttribute("fill", im.color);
+    leaderEnd.setAttribute("cx", anchorX.toFixed(1));
+    leaderEnd.setAttribute("cy", anchorY.toFixed(1));
+    leaderEnd.setAttribute("fill", im.color);
+  }
+
+  function previewHoldingArcs(symbol) {
+    const pfHolding = overview?.portfolio?.holdings?.find(
+      (h) => h.symbol === symbol,
+    );
+    if (pfHolding?.arcs?.length) {
+      engine?.setPreviewArcs(pfHolding.arcs);
+    }
+  }
+
+  function showHoverCard(marker) {
+    clearTimeout(hoverLeaveTimer);
+    if (!marker) return;
+    const wasVisible = hoverCardEl.classList.contains("is-visible");
+    const switched = activeHoverMarker?.id !== marker.id;
+
+    // If hovering a Portfolio Hub, transiently illuminate its holdings' exposure arcs!
+    if (marker.type === "portfolio-hub" && marker.data?.members?.length) {
+      const syms = new Set(marker.data.members.map((m) => m.symbol));
+      const arcs = (overview?.portfolio?.holdings || [])
+        .filter((h) => syms.has(h.symbol))
+        .flatMap((h) => h.arcs || [])
+        .slice(0, 12);
+      engine?.setPreviewArcs(arcs);
+    } else if (!stockProfile && compareProfiles.length < 2) {
+      engine?.setPreviewArcs([]);
+    }
+
+    if (switched) {
+      activeHoverMarker = marker;
+      // Enable smooth liquid glide when transitioning dot-to-dot while already open
+      hoverCardEl.classList.toggle("is-gliding", wasVisible);
+      if (!wasVisible) hoverCardEl.classList.remove("is-visible");
+      hoverCardEl.innerHTML = renderHoverCardContent(marker);
+    }
+    if (Number.isFinite(marker.screenX) && Number.isFinite(marker.screenY)) {
+      positionHoverVisuals(marker.screenX, marker.screenY, marker, switched);
+    }
+    requestAnimationFrame(() => {
+      if (destroyed || activeHoverMarker?.id !== marker.id) return;
+      hoverCardEl.classList.add("is-visible");
+      hoverCardEl.setAttribute("aria-hidden", "false");
+      leaderSvg.classList.add("is-visible");
+    });
+  }
+
+  function scheduleHideHover(immediate = false) {
+    clearTimeout(hoverLeaveTimer);
+    if (hoverCardLocked && !immediate) return;
+    const hideNow = () => {
+      hoverCardLocked = false;
+      hoverCardEl.classList.remove("is-visible", "is-gliding");
+      hoverCardEl.setAttribute("aria-hidden", "true");
+      leaderSvg.classList.remove("is-visible");
+      engine?.setExternalHover(null);
+      engine?.setPreviewArcs([]);
+      setTimeout(() => {
+        if (!hoverCardEl.classList.contains("is-visible")) {
+          activeHoverMarker = null;
+        }
+      }, 210);
+    };
+    if (immediate) hideNow();
+    else hoverLeaveTimer = setTimeout(hideNow, 230);
+  }
+
+  hoverCardEl.addEventListener("pointerenter", () => {
+    hoverCardLocked = true;
+    clearTimeout(hoverLeaveTimer);
+    if (activeHoverMarker) engine?.setExternalHover(activeHoverMarker.id);
+  });
+  hoverCardEl.addEventListener("pointerleave", () => {
+    hoverCardLocked = false;
+    scheduleHideHover(false);
+  });
+
+  function syncScene() {
+    const markers = buildAllMarkers();
+    const comparison =
+      compareProfiles.length >= 2
+        ? buildMultiAssetComparison(compareProfiles)
+        : null;
+
+    engine?.setData({
+      markers,
+      corridors: overview?.corridors || [],
+      subseaCables: showSubsea ? overview?.subseaCables || [] : [],
+      stockArcs: buildActiveArcs(),
+      selectedMarkerId: selection?.id || null,
+      dimCorridors: !!stockProfile || compareProfiles.length >= 2,
+    });
+
+    renderBrandAndRail();
+    leftSlot.innerHTML = renderLeftHUD({
+      overview,
+      viewMode,
+      stockProfile,
+      compareProfiles,
+      comparison,
+      loadingStock,
+      activeIntFilter,
+      timeWindow,
+    });
+    modalSlot.innerHTML = renderDetailModal({
+      selection,
+      countriesGeo: engine?.countriesGeo,
+      corridors: overview?.corridors || [],
+      stockProfile,
+      trackedStocks: overview?.trackedStocks || [],
+    });
+    bottomRightSlot.innerHTML = renderFeedLedger({
+      feeds: overview?.feeds,
+      totalSignals: totalLiveSignalCount(),
+      wireCount: overview?.wireCount || 0,
+      refreshedAt: overview?.refreshedAt || overview?.generatedAt,
+      refreshing: refreshingFeeds,
+    });
+    searchDropdownSlot.innerHTML = renderSearchDropdown({
+      open: searchOpen,
+      query: searchQuery,
+      results: searchResults,
+      trackedStocks: overview?.trackedStocks || [],
+      portfolioHoldings: overview?.portfolio?.holdings || [],
+    });
+  }
+
+  function handleFrame({ labels, hoveredPos }) {
+    if (activeHoverMarker && hoveredPos && hoveredPos.id === activeHoverMarker.id) {
+      positionHoverVisuals(hoveredPos.screenX, hoveredPos.screenY, activeHoverMarker);
+    } else if (activeHoverMarker && !hoveredPos && !hoverCardLocked) {
+      scheduleHideHover(true);
+    }
+
+    if (!labelsEl) return;
+    const rect = stageEl.getBoundingClientRect();
+    const sorted = [...labels].sort(
+      (a, b) =>
+        Number(b.isSelected || b.intType === "ORIGIN" || b.intType === "PORTFOLIO") -
+          Number(a.isSelected || a.intType === "ORIGIN" || a.intType === "PORTFOLIO") ||
+        Number(b.severity === "critical") - Number(a.severity === "critical"),
+    );
+    const placed = [];
+    for (const p of sorted) {
+      if (placed.length >= 10) break;
+      if (
+        p.screenX < 42 ||
+        p.screenX > rect.width - 120 ||
+        p.screenY < 54 ||
+        p.screenY > rect.height - 68 ||
+        (p.screenX < 360 && p.screenY < 145)
+      )
+        continue;
+      if (activeHoverMarker && p.id === activeHoverMarker.id) continue;
+      const collides = placed.some(
+        (q) =>
+          Math.abs(q.screenX - p.screenX) < 92 &&
+          Math.abs(q.screenY - p.screenY) < 22,
+      );
+      if (collides) continue;
+      placed.push(p);
+    }
+    labelsEl.innerHTML = placed
+      .map((p) => {
+        const cls =
+          p.intType === "ORIGIN"
+            ? "is-origin"
+            : p.intType === "PORTFOLIO"
+              ? "is-portfolio"
+              : p.severity === "critical"
+                ? "is-critical"
+                : "";
+        return `<span class="globe-pin-label ${cls} ${p.isSelected ? "is-selected" : ""}" style="transform:translate3d(${(p.screenX + 14).toFixed(0)}px,${(p.screenY - 7).toFixed(0)}px,0)">${esc(p.shortName)}</span>`;
+      })
+      .join("");
+  }
+
+  function openMarker(marker) {
+    if (!marker) return;
+    scheduleHideHover(true);
+    searchOpen = false;
+    autoOrbit = false;
+    engine?.setAutoOrbit(false);
+    updateOrbitBtn();
+
+    if (marker.type === "portfolio-hub") {
+      const first = marker.data?.members?.[0];
+      if (first?.symbol) selectStock(first.symbol);
+      return;
+    }
+
+    if (marker.type === "stock-origin") {
+      engine?.flyTo(marker.lat, marker.lon, 2.5);
+      return;
+    }
+
+    selection = {
+      id: marker.id,
+      type: marker.type,
+      intType: marker.intType,
+      severity: marker.severity,
+      name: marker.name,
+      lat: marker.lat,
+      lon: marker.lon,
+      data: marker.data,
+    };
+    engine?.flyTo(marker.lat, marker.lon, 2.42);
+    syncScene();
+  }
+
+  function focusMarkerById(id) {
+    const existing = markerById.get(id);
+    if (existing) {
+      openMarker(existing);
+      return;
+    }
+    const node = (overview?.nodes || []).find((n) => n.id === id);
+    if (node) {
+      activeIntFilter = "ALL";
+      updateIntTabs();
+      syncScene();
+      const m = markerById.get(id);
+      if (m) openMarker(m);
+      return;
+    }
+    const sig = (overview?.breakingSignals || []).find((s) => s.id === id);
+    if (sig) {
+      activeIntFilter = "ALL";
+      timeWindow = "ALL";
+      updateIntTabs();
+      updateTimeButtons();
+      syncScene();
+      const m = markerById.get(id);
+      if (m) openMarker(m);
+    }
+  }
+
+  function focusCorridorById(corridorId) {
+    const c = (overview?.corridors || []).find((item) => item.id === corridorId);
+    if (!c) return;
+    scheduleHideHover(true);
+    searchOpen = false;
+    const mid = c.waypoints[Math.floor(c.waypoints.length / 2)];
+    selection = {
+      id: c.id,
+      type: "corridor",
+      intType: "GEOINT",
+      severity: "normal",
+      name: c.name,
+      lat: mid[0],
+      lon: mid[1],
+      data: c,
+    };
+    autoOrbit = false;
+    engine?.setAutoOrbit(false);
+    updateOrbitBtn();
+    engine?.flyTo(mid[0], mid[1], 2.58);
+    syncScene();
+  }
+
+  async function fetchStockProfile(symbol, name = "") {
+    const clean = String(symbol || "")
+      .trim()
+      .toUpperCase();
+    const qs = new URLSearchParams();
+    if (name) qs.set("name", name);
+    return request(
+      `/api/globe/stock/${encodeURIComponent(clean)}${qs.size ? "?" + qs : ""}`,
+    );
+  }
+
+  async function selectStock(symbol, name = "") {
+    const clean = String(symbol || "")
+      .trim()
+      .toUpperCase();
+    if (!clean) return;
+    const token = ++stockToken;
+    loadingStock = clean;
+    compareProfiles = [];
+    searchOpen = false;
+    searchQuery = "";
+    searchInput.value = "";
+    searchDropdownSlot.innerHTML = "";
+    hoverCardLocked = false;
+    selection = null;
+    scheduleHideHover(true);
+    syncScene();
+    writeContext?.("globe", { symbol: clean }, { replace: true });
+    try {
+      const profile = await fetchStockProfile(clean, name);
+      if (destroyed || token !== stockToken) return;
+      loadingStock = null;
+      stockProfile = profile;
+      autoOrbit = false;
+      engine?.setAutoOrbit(false);
+      updateOrbitBtn();
+      engine?.flyTo(profile.origin.lat, profile.origin.lon, 2.75);
+      syncScene();
+    } catch {
+      if (destroyed || token !== stockToken) return;
+      loadingStock = null;
+      syncScene();
+    }
+  }
+
+  async function addToCompare(symbol) {
+    const clean = String(symbol || "")
+      .trim()
+      .toUpperCase();
+    if (!clean) return;
+    const base =
+      compareProfiles.length > 0
+        ? compareProfiles
+        : stockProfile
+          ? [stockProfile]
+          : [];
+    if (base.some((p) => p.symbol === clean)) return;
+    if (base.length >= 3) return;
+    searchOpen = false;
+    searchQuery = "";
+    searchInput.value = "";
+    searchDropdownSlot.innerHTML = "";
+    hoverCardLocked = false;
+    scheduleHideHover(true);
+    try {
+      const profile = await fetchStockProfile(clean);
+      if (destroyed) return;
+      compareProfiles = [...base, profile];
+      if (compareProfiles.length === 1) {
+        stockProfile = profile;
+        searchInput.focus();
+        searchOpen = true;
+        runSearch("");
+      } else {
+        stockProfile = null;
+        engine?.resetView();
+      }
+      syncScene();
+    } catch {
+      // Ignore transient error.
+    }
+  }
+
+  function removeFromCompare(symbol) {
+    compareProfiles = compareProfiles.filter((p) => p.symbol !== symbol);
+    if (compareProfiles.length === 1) {
+      stockProfile = compareProfiles[0];
+      compareProfiles = [];
+    }
+    syncScene();
+  }
+
+  function clearStock() {
+    stockToken++;
+    loadingStock = null;
+    stockProfile = null;
+    compareProfiles = [];
+    selection = null;
+    searchOpen = false;
+    searchQuery = "";
+    searchInput.value = "";
+    searchDropdownSlot.innerHTML = "";
+    scheduleHideHover(true);
+    writeContext?.("globe", {}, { replace: true });
+    engine?.resetView();
+    syncScene();
+  }
+
+  function updateOrbitBtn() {
+    const btn = root.querySelector("[data-toggle-orbit]");
+    if (btn) btn.classList.toggle("is-active", autoOrbit);
+  }
+
+  function updateIntTabs() {
+    root.querySelectorAll("[data-int-filter]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.intFilter === activeIntFilter);
+    });
+  }
+
+  function updateTimeButtons() {
+    root.querySelectorAll("[data-time-window]").forEach((btn) => {
+      btn.classList.toggle("is-active", btn.dataset.timeWindow === timeWindow);
+    });
+  }
+
+  function localSearchSnapshot(q) {
+    const ql = String(q || "")
+      .trim()
+      .toLowerCase();
+    const nodes = (overview?.nodes || [])
+      .filter(
+        (n) =>
+          !ql ||
+          n.name.toLowerCase().includes(ql) ||
+          n.region.toLowerCase().includes(ql) ||
+          n.connection.toLowerCase().includes(ql) ||
+          n.keywords?.some((kw) => kw.includes(ql)),
+      )
+      .slice(0, 10)
+      .map((n) => ({
+        type: "node",
+        id: n.id,
+        title: n.name,
+        subtitle: n.connection,
+        intType: n.intType,
+        status: n.status,
+      }));
+    const corridors = (overview?.corridors || [])
+      .filter(
+        (c) =>
+          !ql ||
+          c.name.toLowerCase().includes(ql) ||
+          c.code.toLowerCase().includes(ql),
+      )
+      .slice(0, 6)
+      .map((c) => ({
+        type: "corridor",
+        id: c.id,
+        title: c.name,
+        subtitle: `${c.code} · ${c.lengthKm.toLocaleString("en-US")} km`,
+      }));
+    const pfHoldings = overview?.portfolio?.holdings || [];
+    const knownStocks = [
+      ...pfHoldings.map((h) => ({
+        type: "stock",
+        symbol: h.symbol,
+        title: h.symbol,
+        subtitle: `${h.name} · ${h.weightPct}% of portfolio`,
+        inPortfolio: true,
+      })),
+      ...(overview?.trackedStocks || [])
+        .filter((s) => !pfHoldings.some((p) => p.symbol === s.symbol))
+        .map((s) => ({
+          type: "stock",
+          symbol: s.symbol,
+          title: s.symbol,
+          subtitle: `${s.name} · Tracked`,
+          tracked: true,
+        })),
+      ...DEFAULT_BELLWETHERS.filter(
+        (sym) =>
+          !pfHoldings.some((p) => p.symbol === sym) &&
+          !(overview?.trackedStocks || []).some((t) => t.symbol === sym),
+      ).map((sym) => ({
+        type: "stock",
+        symbol: sym,
+        title: sym,
+        subtitle: "Global Stock",
+        tracked: false,
+      })),
+    ].filter(
+      (s) =>
+        !ql ||
+        s.symbol.toLowerCase().includes(ql) ||
+        s.subtitle.toLowerCase().includes(ql),
+    );
+    return { query: q, stocks: knownStocks, nodes, corridors };
+  }
+
+  async function runSearch(q) {
+    searchResults = localSearchSnapshot(q);
+    searchDropdownSlot.innerHTML = renderSearchDropdown({
+      open: searchOpen,
+      query: searchQuery,
+      results: searchResults,
+      trackedStocks: overview?.trackedStocks || [],
+      portfolioHoldings: overview?.portfolio?.holdings || [],
+    });
+    try {
+      const data = await request(
+        "/api/globe/search?" + new URLSearchParams({ q }),
+      );
+      if (destroyed || !searchOpen || q !== searchQuery) return;
+      const seenSyms = new Set((data.stocks || []).map((s) => s.symbol));
+      searchResults = {
+        ...searchResults,
+        ...data,
+        stocks: [
+          ...(data.stocks || []),
+          ...searchResults.stocks.filter((s) => !seenSyms.has(s.symbol)),
+        ],
+      };
+      searchDropdownSlot.innerHTML = renderSearchDropdown({
+        open: searchOpen,
+        query: searchQuery,
+        results: searchResults,
+        trackedStocks: overview?.trackedStocks || [],
+        portfolioHoldings: overview?.portfolio?.holdings || [],
+      });
+    } catch {
+      // Retain instant local results.
+    }
+  }
+
+  function closeDossierSmooth() {
+    const modalEl = modalSlot.querySelector(".globe-modal");
+    if (!modalEl) {
+      selection = null;
+      syncScene();
+      return;
+    }
+    modalEl.classList.add("is-closing");
+    setTimeout(() => {
+      if (destroyed) return;
+      selection = null;
+      syncScene();
+    }, 170);
+  }
+
+  async function refreshOverview({ force = false } = {}) {
+    if (destroyed || refreshingFeeds) return;
+    refreshingFeeds = true;
+    bottomRightSlot.innerHTML = renderFeedLedger({
+      feeds: overview?.feeds,
+      totalSignals: totalLiveSignalCount(),
+      wireCount: overview?.wireCount || 0,
+      refreshedAt: overview?.refreshedAt || overview?.generatedAt,
+      refreshing: true,
+    });
+    try {
+      const next = await request(
+        `/api/globe/overview${force ? "?refresh=1" : ""}`,
+      );
+      if (destroyed) return;
+      overview = next;
+    } catch {
+      // Keep last known good state.
+    } finally {
+      refreshingFeeds = false;
+      if (!destroyed) syncScene();
+    }
+  }
+
+  function onRootClick(e) {
+    if (e.target.closest("[data-refresh-feeds]")) {
+      refreshOverview({ force: true });
+      return;
+    }
+    if (e.target.closest("[data-close-modal]")) {
+      closeDossierSmooth();
+      return;
+    }
+    if (e.target.closest("[data-clear-stock]")) {
+      clearStock();
+      return;
+    }
+    if (e.target.closest("[data-open-hovered]") && activeHoverMarker) {
+      openMarker(activeHoverMarker);
+      return;
+    }
+    const modeBtn = e.target.closest("[data-view-mode]");
+    if (modeBtn) {
+      viewMode = modeBtn.dataset.viewMode;
+      syncScene();
+      return;
+    }
+    const startCmp = e.target.closest("[data-start-compare]");
+    if (startCmp) {
+      searchOpen = true;
+      searchInput.focus();
+      runSearch("");
+      return;
+    }
+    const addCmp = e.target.closest("[data-add-compare]");
+    if (addCmp) {
+      addToCompare(addCmp.dataset.addCompare);
+      return;
+    }
+    const remCmp = e.target.closest("[data-remove-compare]");
+    if (remCmp) {
+      removeFromCompare(remCmp.dataset.removeCompare);
+      return;
+    }
+    const stockBtn = e.target.closest("[data-select-stock]");
+    if (stockBtn) {
+      selectStock(stockBtn.dataset.selectStock);
+      return;
+    }
+    const markerBtn = e.target.closest("[data-focus-marker]");
+    if (markerBtn) {
+      focusMarkerById(markerBtn.dataset.focusMarker);
+      return;
+    }
+    const corridorBtn = e.target.closest("[data-focus-corridor]");
+    if (corridorBtn) {
+      focusCorridorById(corridorBtn.dataset.focusCorridor);
+      return;
+    }
+    const intBtn = e.target.closest("[data-int-filter]");
+    if (intBtn) {
+      activeIntFilter = intBtn.dataset.intFilter;
+      updateIntTabs();
+      syncScene();
+      return;
+    }
+    const timeBtn = e.target.closest("[data-time-window]");
+    if (timeBtn) {
+      timeWindow = timeBtn.dataset.timeWindow;
+      updateTimeButtons();
+      syncScene();
+      return;
+    }
+    const subseaBtn = e.target.closest("[data-toggle-subsea]");
+    if (subseaBtn) {
+      showSubsea = !showSubsea;
+      subseaBtn.classList.toggle("is-active", showSubsea);
+      syncScene();
+      return;
+    }
+    const zoomBtn = e.target.closest("[data-zoom]");
+    if (zoomBtn) {
+      engine?.zoomBy(Number(zoomBtn.dataset.zoom));
+      return;
+    }
+    if (e.target.closest("[data-reset-cam]")) {
+      engine?.resetView();
+      return;
+    }
+    if (e.target.closest("[data-toggle-orbit]")) {
+      autoOrbit = !autoOrbit;
+      engine?.setAutoOrbit(autoOrbit);
+      updateOrbitBtn();
+      return;
+    }
+    if (searchOpen && !e.target.closest(".globe-top-right")) {
+      searchOpen = false;
+      searchDropdownSlot.innerHTML = "";
+    }
+  }
+
+  function onRootPointerOver(e) {
+    const row = e.target.closest("[data-hover-marker]");
+    if (row) engine?.setExternalHover(row.dataset.hoverMarker);
+    const prev = e.target.closest("[data-preview-stock]");
+    if (prev && !stockProfile && compareProfiles.length < 2) {
+      previewHoldingArcs(prev.dataset.previewStock);
+    }
+  }
+
+  function onRootPointerOut(e) {
+    const row = e.target.closest("[data-hover-marker]");
+    if (row && !hoverCardLocked) engine?.setExternalHover(null);
+    const prev = e.target.closest("[data-preview-stock]");
+    if (prev && !hoverCardLocked) engine?.setPreviewArcs([]);
+  }
+
+  function onKeyDown(e) {
+    if (
+      e.key === "/" &&
+      document.activeElement !== searchInput &&
+      !e.metaKey &&
+      !e.ctrlKey
+    ) {
+      const tag = document.activeElement?.tagName;
+      if (tag !== "INPUT" && tag !== "TEXTAREA") {
+        e.preventDefault();
+        searchInput.focus();
+      }
+    } else if (e.key === "Escape") {
+      if (searchOpen) {
+        searchOpen = false;
+        searchInput.blur();
+        searchDropdownSlot.innerHTML = "";
+      } else if (selection) {
+        closeDossierSmooth();
+      } else if (activeHoverMarker) {
+        hoverCardLocked = false;
+        scheduleHideHover(true);
+      } else if (stockProfile || compareProfiles.length) {
+        clearStock();
+      }
+    }
+  }
+
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      searchOpen = false;
+      searchInput.blur();
+      searchDropdownSlot.innerHTML = "";
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const firstStock = searchResults?.stocks?.[0];
+      const firstNode = searchResults?.nodes?.[0];
+      const firstCorridor = searchResults?.corridors?.[0];
+      const q = searchInput.value.trim().toUpperCase();
+      searchOpen = false;
+      searchDropdownSlot.innerHTML = "";
+      searchInput.blur();
+      if (firstStock?.symbol) {
+        selectStock(firstStock.symbol, firstStock.subtitle || "");
+      } else if (firstNode?.id) {
+        focusMarkerById(firstNode.id);
+      } else if (firstCorridor?.id) {
+        focusCorridorById(firstCorridor.id);
+      } else if (/^[A-Z0-9][A-Z0-9.^=-]{0,11}$/.test(q)) {
+        selectStock(q);
+      }
+    }
+  });
+  searchInput.addEventListener("focus", () => {
+    searchOpen = true;
+    runSearch(searchQuery);
+  });
+  searchInput.addEventListener("input", () => {
+    searchQuery = searchInput.value;
+    searchOpen = true;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => runSearch(searchQuery), 150);
+  });
+
+  root.addEventListener("click", onRootClick);
+  root.addEventListener("pointerover", onRootPointerOver);
+  root.addEventListener("pointerout", onRootPointerOut);
+  window.addEventListener("keydown", onKeyDown);
+
+  Promise.all([
+    initialPage || request("/api/globe/overview"),
+    loadWorldAtlas(),
+  ])
+    .then(([data, topology]) => {
+      if (destroyed) return;
+      overview = data;
+      // Default to Portfolio Constellation view automatically when the user has holdings
+      if ((data.portfolio?.holdingCount || 0) > 0 && !params?.get("symbol") && !params?.get("node")) {
+        viewMode = "portfolio";
+      }
+
+      engine = createGlobeEngine(stageEl, {
+        topology,
+        onHover: (marker, { immediate } = {}) => {
+          if (marker) showHoverCard(marker);
+          else scheduleHideHover(immediate);
+        },
+        onSelect: openMarker,
+        onFrame: handleFrame,
+      });
+
+      syncScene();
+      ready?.();
+
+      autoRefreshTimer = setInterval(() => {
+        if (!document.hidden && !destroyed) refreshOverview({ force: false });
+      }, 90_000);
+
+      const initialSymbol = params?.get("symbol");
+      const initialNode = params?.get("node");
+      if (initialSymbol) {
+        selectStock(initialSymbol);
+      } else if (initialNode) {
+        focusMarkerById(initialNode);
+      }
+    })
+    .catch((err) => {
+      if (destroyed) return;
+      stageEl.innerHTML = `<div class="globe-error">
+        <h2>Couldn’t initialize Global Intelligence</h2>
+        <p>${esc(err.message || "Unable to load globe assets.")}</p>
+      </div>`;
+      ready?.();
+    });
+
+  return {
+    destroy() {
+      destroyed = true;
+      clearTimeout(searchTimer);
+      clearTimeout(hoverLeaveTimer);
+      clearInterval(autoRefreshTimer);
+      root.removeEventListener("click", onRootClick);
+      root.removeEventListener("pointerover", onRootPointerOver);
+      root.removeEventListener("pointerout", onRootPointerOut);
+      window.removeEventListener("keydown", onKeyDown);
+      engine?.destroy();
+    },
+  };
+}

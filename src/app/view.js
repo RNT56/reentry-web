@@ -36,6 +36,8 @@ function content(model, services) {
     return `<section class="intelligence-page" id="intelligence">${opening(page)}</section>`;
   if (page === "markets")
     return `<section id="macro-workspace" class="macro-workspace">${opening(page)}</section>`;
+  if (page === "globe")
+    return `<section id="globe-workspace" class="globe-workspace">${opening(page)}</section>`;
   if (page === "politics")
     return `<section id="capitol-workspace" class="capitol-workspace">${opening(page)}</section>`;
   if (page === "journal")

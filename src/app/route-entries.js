@@ -2,6 +2,7 @@
 export const routeEntries = {
   explore: "../features/intelligence/workspace.js",
   markets: "../features/macro/workspace.js",
+  globe: "../features/globe/workspace.js",
   politics: "../features/politics/workspace.js",
   journal: "../features/journal/workspace.js",
   studio: "../features/intelligence/studio.js",

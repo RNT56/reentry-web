@@ -141,6 +141,19 @@ await Promise.all(
       .toFile(`dist/public/journal-tide-${width}.webp`),
   ),
 );
+await mkdir("dist/public/data", { recursive: true });
+const atlasPath = "dist/public/data/countries-50m.json";
+await copyFile("node_modules/world-atlas/countries-50m.json", atlasPath);
+const atlasBody = await readFile(atlasPath);
+await Promise.all([
+  writeFile(
+    atlasPath + ".br",
+    brotliCompressSync(atlasBody, {
+      params: { [constants.BROTLI_PARAM_QUALITY]: 9 },
+    }),
+  ),
+  writeFile(atlasPath + ".gz", gzipSync(atlasBody, { level: 9 })),
+]);
 await mkdir("dist/public/fonts", { recursive: true });
 await copyFile(
   "node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2",
