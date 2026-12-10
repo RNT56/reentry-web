@@ -1133,6 +1133,10 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
     setData({ markers: m = [] }) {
       markers = m;
     },
+    updateVesselsLive() {
+      return { matchedCount: 0, movedCount: 0, totalCount: 0, rebuilt: false };
+    },
+    setVesselTrack() {},
     setPreviewArcs() {},
     flyTo(lat, lon) {
       latCenter = lat;
@@ -1180,7 +1184,7 @@ export function createGlobeEngine(
   container.append(renderer.domElement);
 
   const scene = new THREE.Scene();
-  const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(38, 1, 0.04, 100);
 
   const camState = {
     lat: 22 * DEG2RAD,
@@ -1267,6 +1271,50 @@ export function createGlobeEngine(
   hoverReticleMesh.visible = false;
   scene.add(hoverReticleMesh);
   const hoveredColorMap = new Map();
+  let liveFleetState = null;
+
+  function advanceVesselSpherical(lat, lon, hdgDeg, sogKnots, dtSec) {
+    if (!Number.isFinite(sogKnots) || sogKnots < 0.5 || !Number.isFinite(hdgDeg) || dtSec <= 0) {
+      return { lat, lon };
+    }
+    const km = sogKnots * 1.852 * (dtSec / 3600);
+    const ang = km / 6371.0088;
+    const lat1 = lat * DEG2RAD;
+    const lon1 = lon * DEG2RAD;
+    const brng = hdgDeg * DEG2RAD;
+    const sinLat1 = Math.sin(lat1);
+    const cosLat1 = Math.cos(lat1);
+    const sinAng = Math.sin(ang);
+    const cosAng = Math.cos(ang);
+    const lat2 = Math.asin(
+      THREE.MathUtils.clamp(sinLat1 * cosAng + cosLat1 * sinAng * Math.cos(brng), -1, 1),
+    );
+    const lon2 =
+      lon1 +
+      Math.atan2(
+        Math.sin(brng) * sinAng * cosLat1,
+        cosAng - sinLat1 * Math.sin(lat2),
+      );
+    let nextLon = lon2 / DEG2RAD;
+    if (nextLon > 180) nextLon -= 360;
+    if (nextLon < -180) nextLon += 360;
+    return {
+      lat: THREE.MathUtils.clamp(lat2 / DEG2RAD, -84, 84),
+      lon: nextLon,
+    };
+  }
+
+  function vesselTangentDir(lat, lon, hdgDeg, R, outPos = null) {
+    const pos = outPos || latLonToVec3(lat, lon, R);
+    const north = latLonToVec3(Math.min(89.5, lat + 0.25), lon, R).sub(pos).normalize();
+    const east = latLonToVec3(lat, lon + 0.25, R).sub(pos).normalize();
+    const hdgRad = (hdgDeg * Math.PI) / 180;
+    const dirVec = north
+      .multiplyScalar(Math.cos(hdgRad))
+      .addScaledVector(east, Math.sin(hdgRad))
+      .normalize();
+    return { pos, dirVec };
+  }
 
   function applyCamera() {
     camState.lat = THREE.MathUtils.clamp(camState.lat, -1.25, 1.25);
@@ -1320,25 +1368,21 @@ export function createGlobeEngine(
     }
   }
 
-  function createVesselVectorLines(vessels = [], { opacity = 0.72 } = {}) {
-    const moving = vessels.filter((v) => Number(v.sog) >= 1.5);
-    if (!moving.length) return null;
+  function createVesselVectorLines(vessels = [], { opacity = 0.78 } = {}) {
+    if (!vessels.length) return null;
+    const count = vessels.length;
     const R = GLOBE_RADIUS + 0.0066;
-    const positions = [];
-    const colors = [];
+    const positions = new Float32Array(count * 6);
+    const colors = new Float32Array(count * 6);
+    const progress = new Float32Array(count * 2);
+    const speeds = new Float32Array(count * 2);
+    const phases = new Float32Array(count * 2);
     const tmpCol = new THREE.Color();
-    const fadeCol = new THREE.Color();
 
-    for (const v of moving) {
-      const pos = latLonToVec3(v.lat, v.lon, R);
-      const north = latLonToVec3(Math.min(89.5, v.lat + 0.25), v.lon, R).sub(pos).normalize();
-      const east = latLonToVec3(v.lat, v.lon + 0.25, R).sub(pos).normalize();
-      const hdgRad = ((Number.isFinite(v.heading) ? v.heading : v.cog || 0) * Math.PI) / 180;
-      const dirVec = north
-        .multiplyScalar(Math.cos(hdgRad))
-        .addScaledVector(east, Math.sin(hdgRad))
-        .normalize();
-
+    for (let i = 0; i < count; i++) {
+      const v = vessels[i];
+      const hdg = Number.isFinite(v.heading) ? v.heading : Number.isFinite(v.cog) ? v.cog : 0;
+      const { pos, dirVec } = vesselTangentDir(v.lat, v.lon, hdg, R);
       const hex =
         v.vesselClass === "lng"
           ? 0xff62c8
@@ -1348,23 +1392,93 @@ export function createGlobeEngine(
               ? 0x38e4ff
               : 0xffd66b;
       tmpCol.setHex(hex);
-      fadeCol.copy(tmpCol).multiplyScalar(0.18);
 
-      // Speed-proportional forward course vector (longer = faster ship!)
-      const spd = Math.min(24, Math.max(1.5, Number(v.sog) || 0));
-      const fwdLen = 0.0045 + spd * 0.00105;
-      const bowTip = pos.clone().addScaledVector(dirVec, fwdLen).normalize().multiplyScalar(R);
-      positions.push(pos.x, pos.y, pos.z, bowTip.x, bowTip.y, bowTip.z);
-      colors.push(tmpCol.r, tmpCol.g, tmpCol.b, fadeCol.r, fadeCol.g, fadeCol.b);
+      const rawSog = Number(v.sog) || 0;
+      const moving = rawSog >= 1.2;
+      const spd = moving ? Math.min(26, rawSog) : 0;
+      const fwdLen = moving ? 0.0048 + spd * 0.00112 : 0;
+      const bowTip = moving
+        ? pos.clone().addScaledVector(dirVec, fwdLen).normalize().multiplyScalar(R)
+        : pos;
+
+      positions[i * 6] = pos.x;
+      positions[i * 6 + 1] = pos.y;
+      positions[i * 6 + 2] = pos.z;
+      positions[i * 6 + 3] = bowTip.x;
+      positions[i * 6 + 4] = bowTip.y;
+      positions[i * 6 + 5] = bowTip.z;
+
+      colors[i * 6] = tmpCol.r;
+      colors[i * 6 + 1] = tmpCol.g;
+      colors[i * 6 + 2] = tmpCol.b;
+      colors[i * 6 + 3] = tmpCol.r;
+      colors[i * 6 + 4] = tmpCol.g;
+      colors[i * 6 + 5] = tmpCol.b;
+
+      progress[i * 2] = 0.0;
+      progress[i * 2 + 1] = 1.0;
+      speeds[i * 2] = spd;
+      speeds[i * 2 + 1] = spd;
+      const ph = ((i * 0.6180339) % 1) * 6.28318;
+      phases[i * 2] = ph;
+      phases[i * 2 + 1] = ph;
     }
 
     const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
-    const material = new THREE.LineBasicMaterial({
-      vertexColors: true,
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute("aProgress", new THREE.BufferAttribute(progress, 1));
+    geometry.setAttribute("aSpeed", new THREE.BufferAttribute(speeds, 1));
+    geometry.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: opacity },
+      },
+      vertexShader: `
+        attribute vec3 aColor;
+        attribute float aProgress;
+        attribute float aSpeed;
+        attribute float aPhase;
+        varying vec3 vColor;
+        varying float vProgress;
+        varying float vSpeed;
+        varying float vPhase;
+        varying float vHorizon;
+        void main() {
+          vColor = aColor;
+          vProgress = aProgress;
+          vSpeed = aSpeed;
+          vPhase = aPhase;
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vec3 N = normalize(worldPos.xyz);
+          vec3 V = normalize(cameraPosition - worldPos.xyz);
+          vHorizon = smoothstep(-0.02, 0.20, dot(N, V));
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: `
+        uniform float uTime;
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vProgress;
+        varying float vSpeed;
+        varying float vPhase;
+        varying float vHorizon;
+        void main() {
+          if (vHorizon <= 0.01 || vSpeed < 1.1) discard;
+          // Speed-proportional luminous forward velocity packet along true ship heading
+          float rate = 0.26 + clamp(vSpeed, 1.0, 26.0) * 0.034;
+          float wave = fract(vProgress * 1.05 - uTime * rate + vPhase);
+          float pulse = smoothstep(0.74, 1.0, wave);
+          float taper = (1.0 - vProgress * 0.84) * smoothstep(0.0, 0.06, vProgress);
+          vec3 col = mix(vColor, vec3(1.0), pulse * 0.72);
+          float alpha = uOpacity * vHorizon * (taper * 0.56 + pulse * (1.0 - vProgress * 0.45) * 0.78);
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.96));
+        }
+      `,
       transparent: true,
-      opacity,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
@@ -1693,6 +1807,7 @@ export function createGlobeEngine(
     interactivePipelines.length = 0;
     hoveredPosMap.clear();
     hoveredColorMap.clear();
+    liveFleetState = null;
 
     // 1. Tightly ocean-hugging trade & energy corridors
     for (const c of corridors) {
@@ -1860,7 +1975,7 @@ export function createGlobeEngine(
       }
     }
 
-    // 1b-vi. Real-Time Global Live AIS Commercial Vessels — ocean-mask verified (ZERO vessels on land!) + 3D speed/heading vectors!
+    // 1b-vi. Real-Time Global Live AIS Commercial Vessels — ocean-mask verified + live kinematics & animated velocity vectors!
     if (vessels.length) {
       const oceanVessels = [];
       for (const v of vessels) {
@@ -1882,12 +1997,17 @@ export function createGlobeEngine(
         animatedLines.push(fleetCloud.material);
       }
       const vecLines = createVesselVectorLines(oceanVessels, {
-        opacity: dimCorridors ? 0.35 : 0.72,
+        opacity: dimCorridors ? 0.42 : 0.84,
       });
       if (vecLines) {
         vesselsGroup.add(vecLines);
+        animatedLines.push(vecLines.material);
       }
-      for (const v of oceanVessels) {
+      const nowMs = Date.now();
+      const fleetEntries = [];
+      const fleetById = new Map();
+      for (let i = 0; i < oceanVessels.length; i++) {
+        const v = oceanVessels[i];
         const pos = latLonToVec3(v.lat, v.lon, GLOBE_RADIUS + 0.0068);
         const classLabel =
           v.vesselClass === "lng"
@@ -1897,7 +2017,7 @@ export function createGlobeEngine(
               : v.vesselClass === "container"
                 ? "Container Ship"
                 : "Cargo / Bulk Carrier";
-        interactivePoints.push({
+        const pt = {
           id: v.id,
           type: "vessel",
           intType:
@@ -1916,7 +2036,30 @@ export function createGlobeEngine(
           pos,
           norm: pos.clone().normalize(),
           priority: v.vesselClass === "lng" || v.vesselClass === "tanker" ? 0 : 1,
-        });
+        };
+        interactivePoints.push(pt);
+        const entry = {
+          idx: i,
+          id: v.id,
+          data: v,
+          baseLat: v.lat,
+          baseLon: v.lon,
+          curLat: v.lat,
+          curLon: v.lon,
+          startLat: v.lat,
+          startLon: v.lon,
+          targetLat: v.lat,
+          targetLon: v.lon,
+          glideStartMs: 0,
+          glideDurationMs: 0,
+          fixTimeMs: nowMs,
+          sog: Number(v.sog) || 0,
+          heading: Number.isFinite(v.heading) ? v.heading : Number.isFinite(v.cog) ? v.cog : null,
+          interactivePt: pt,
+          lastOceanCheckMs: nowMs,
+        };
+        fleetEntries.push(entry);
+        fleetById.set(v.id, entry);
         if (v.id === selectedId) {
           hoveredPosMap.set(v.id, pos);
           hoveredColorMap.set(
@@ -1928,6 +2071,16 @@ export function createGlobeEngine(
                 : 0x38e4ff,
           );
         }
+      }
+      if (fleetCloud && vecLines && fleetEntries.length) {
+        liveFleetState = {
+          entries: fleetEntries,
+          byId: fleetById,
+          fleetCloud,
+          vecLines,
+          lastKinematicsMs: nowMs,
+          glidingUntilMs: 0,
+        };
       }
     }
 
@@ -2121,12 +2274,207 @@ export function createGlobeEngine(
     }
   }
 
+  function syncLiveVesselEntry(entry, fleetPosAttr, fleetDirAttr, fleetSpdAttr, vecPosAttr, vecSpdAttr) {
+    const R = GLOBE_RADIUS + 0.0068;
+    const vecR = GLOBE_RADIUS + 0.0066;
+    const hdg = Number.isFinite(entry.heading) ? entry.heading : 0;
+    const { pos, dirVec } = vesselTangentDir(entry.curLat, entry.curLon, hdg, R);
+    const i = entry.idx;
+
+    fleetPosAttr.setXYZ(i, pos.x, pos.y, pos.z);
+    fleetDirAttr.setXYZ(i, dirVec.x, dirVec.y, dirVec.z);
+    fleetSpdAttr.setX(i, entry.sog);
+
+    const vecBase = pos.clone().normalize().multiplyScalar(vecR);
+    const moving = entry.sog >= 1.2;
+    const spd = moving ? Math.min(26, entry.sog) : 0;
+    const fwdLen = moving ? 0.0048 + spd * 0.00112 : 0;
+    const bowTip = moving
+      ? vecBase.clone().addScaledVector(dirVec, fwdLen).normalize().multiplyScalar(vecR)
+      : vecBase;
+
+    vecPosAttr.setXYZ(i * 2, vecBase.x, vecBase.y, vecBase.z);
+    vecPosAttr.setXYZ(i * 2 + 1, bowTip.x, bowTip.y, bowTip.z);
+    vecSpdAttr.setX(i * 2, spd);
+    vecSpdAttr.setX(i * 2 + 1, spd);
+
+    const pt = entry.interactivePt;
+    pt.lat = Number(entry.curLat.toFixed(4));
+    pt.lon = Number(entry.curLon.toFixed(4));
+    pt.pos.copy(pos);
+    pt.norm.copy(pos).normalize();
+    if (pt.data) {
+      pt.data = { ...pt.data, lat: pt.lat, lon: pt.lon };
+    }
+    if (entry.id === hoveredId || entry.id === externalHoverId || entry.id === selectedId) {
+      hoveredPosMap.set(entry.id, pt.pos);
+    }
+  }
+
+  function stepLiveFleetKinematics(nowMs) {
+    if (!liveFleetState || reducedMotion) return;
+    const isGliding = nowMs < liveFleetState.glidingUntilMs;
+    const intervalMs = isGliding ? 50 : 250;
+    if (nowMs - liveFleetState.lastKinematicsMs < intervalMs) return;
+    liveFleetState.lastKinematicsMs = nowMs;
+
+    const { entries, fleetCloud, vecLines } = liveFleetState;
+    const fleetPosAttr = fleetCloud.geometry.getAttribute("position");
+    const fleetDirAttr = fleetCloud.geometry.getAttribute("aDir");
+    const fleetSpdAttr = fleetCloud.geometry.getAttribute("aSpeed");
+    const vecPosAttr = vecLines.geometry.getAttribute("position");
+    const vecSpdAttr = vecLines.geometry.getAttribute("aSpeed");
+    let dirty = false;
+
+    for (let i = 0; i < entries.length; i++) {
+      const e = entries[i];
+      let nextLat = e.curLat;
+      let nextLon = e.curLon;
+
+      if (e.glideDurationMs > 0 && nowMs < e.glideStartMs + e.glideDurationMs) {
+        const t = THREE.MathUtils.clamp((nowMs - e.glideStartMs) / e.glideDurationMs, 0, 1);
+        const ease = 1 - Math.pow(1 - t, 3);
+        let dLon = e.targetLon - e.startLon;
+        if (dLon > 180) dLon -= 360;
+        if (dLon < -180) dLon += 360;
+        nextLat = e.startLat + (e.targetLat - e.startLat) * ease;
+        nextLon = e.startLon + dLon * ease;
+        if (nextLon > 180) nextLon -= 360;
+        if (nextLon < -180) nextLon += 360;
+      } else {
+        if (e.glideDurationMs > 0) {
+          e.glideDurationMs = 0;
+          e.baseLat = e.targetLat;
+          e.baseLon = e.targetLon;
+          e.curLat = e.targetLat;
+          e.curLon = e.targetLon;
+          e.fixTimeMs = nowMs;
+        }
+        // True 1x WGS-84 spherical dead-reckoning between live AIS fixes (capped at 12 min without fresh AIS)
+        if (e.sog >= 0.5 && Number.isFinite(e.heading)) {
+          const elapsedSec = Math.min(720, (nowMs - e.fixTimeMs) / 1000);
+          if (elapsedSec > 0.2) {
+            const dr = advanceVesselSpherical(e.baseLat, e.baseLon, e.heading, e.sog, elapsedSec);
+            // Guard against drifting onto coastlines
+            if (nowMs - e.lastOceanCheckMs >= 1500) {
+              e.lastOceanCheckMs = nowMs;
+              const safe = resolveOceanPosition(dr.lat, dr.lon);
+              if (safe && !safe.snapped) {
+                nextLat = dr.lat;
+                nextLon = dr.lon;
+              }
+            } else {
+              nextLat = dr.lat;
+              nextLon = dr.lon;
+            }
+          }
+        }
+      }
+
+      if (Math.abs(nextLat - e.curLat) > 1e-7 || Math.abs(nextLon - e.curLon) > 1e-7) {
+        e.curLat = nextLat;
+        e.curLon = nextLon;
+        syncLiveVesselEntry(e, fleetPosAttr, fleetDirAttr, fleetSpdAttr, vecPosAttr, vecSpdAttr);
+        dirty = true;
+      }
+    }
+
+    if (dirty) {
+      fleetPosAttr.needsUpdate = true;
+      fleetDirAttr.needsUpdate = true;
+      fleetSpdAttr.needsUpdate = true;
+      vecPosAttr.needsUpdate = true;
+      vecSpdAttr.needsUpdate = true;
+    }
+  }
+
+  function updateVesselsLive(freshVessels = []) {
+    if (!liveFleetState || !Array.isArray(freshVessels) || !freshVessels.length) {
+      return { matchedCount: 0, movedCount: 0, totalCount: freshVessels.length, rebuilt: true };
+    }
+    const nowMs = Date.now();
+    const { byId, fleetCloud, vecLines } = liveFleetState;
+    const fleetPosAttr = fleetCloud.geometry.getAttribute("position");
+    const fleetDirAttr = fleetCloud.geometry.getAttribute("aDir");
+    const fleetSpdAttr = fleetCloud.geometry.getAttribute("aSpeed");
+    const vecPosAttr = vecLines.geometry.getAttribute("position");
+    const vecSpdAttr = vecLines.geometry.getAttribute("aSpeed");
+
+    let matchedCount = 0;
+    let movedCount = 0;
+    let attrDirty = false;
+    const GLIDE_MS = 2600;
+
+    for (const v of freshVessels) {
+      if (!v || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) continue;
+      const entry = byId.get(v.id);
+      if (!entry) continue;
+      const resolved = resolveOceanPosition(v.lat, v.lon);
+      if (!resolved) continue;
+      matchedCount += 1;
+
+      const tLat = resolved.lat;
+      const tLon = resolved.lon;
+      const dLat = Math.abs(tLat - entry.curLat);
+      const dLon = Math.abs(tLon - entry.curLon);
+      const nextSog = Number(v.sog) || 0;
+      const nextHdg = Number.isFinite(v.heading) ? v.heading : Number.isFinite(v.cog) ? v.cog : entry.heading;
+
+      entry.data = { ...v, lat: tLat, lon: tLon };
+      entry.interactivePt.data = entry.data;
+      const classLabel =
+        v.vesselClass === "lng"
+          ? "LNG / Gas Carrier"
+          : v.vesselClass === "tanker"
+            ? "Crude / Fuel Tanker"
+            : v.vesselClass === "container"
+              ? "Container Ship"
+              : "Cargo / Bulk Carrier";
+      entry.interactivePt.subtitle = `${classLabel}${v.flag ? ` (${v.flag})` : ""}${v.sog ? ` · ${v.sog} kt` : ""}${v.destination ? ` -> ${v.destination}` : ""}`;
+
+      const kinematicsChanged =
+        Math.abs(nextSog - entry.sog) >= 0.1 || nextHdg !== entry.heading;
+      entry.sog = nextSog;
+      entry.heading = nextHdg;
+
+      if (dLat > 0.00008 || dLon > 0.00008) {
+        movedCount += 1;
+        entry.startLat = entry.curLat;
+        entry.startLon = entry.curLon;
+        entry.targetLat = tLat;
+        entry.targetLon = tLon;
+        entry.glideStartMs = nowMs;
+        entry.glideDurationMs = GLIDE_MS;
+        liveFleetState.glidingUntilMs = Math.max(liveFleetState.glidingUntilMs, nowMs + GLIDE_MS + 100);
+      } else {
+        entry.baseLat = tLat;
+        entry.baseLon = tLon;
+        entry.fixTimeMs = nowMs;
+      }
+
+      if (kinematicsChanged) {
+        syncLiveVesselEntry(entry, fleetPosAttr, fleetDirAttr, fleetSpdAttr, vecPosAttr, vecSpdAttr);
+        attrDirty = true;
+      }
+    }
+
+    if (attrDirty) {
+      fleetPosAttr.needsUpdate = true;
+      fleetDirAttr.needsUpdate = true;
+      fleetSpdAttr.needsUpdate = true;
+      vecPosAttr.needsUpdate = true;
+      vecSpdAttr.needsUpdate = true;
+    }
+
+    return { matchedCount, movedCount, totalCount: freshVessels.length, rebuilt: false };
+  }
+
   function flyTo(lat, lon, distance = 2.52) {
     camState.targetLat = THREE.MathUtils.clamp(lat * DEG2RAD, -1.2, 1.2);
     const target = lon * DEG2RAD;
     const diff = ((target - camState.lon + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
     camState.targetLon = camState.lon + diff;
-    camState.targetDistance = THREE.MathUtils.clamp(distance, 1.5, 3.7);
+    camState.targetDistance = THREE.MathUtils.clamp(distance, 1.18, 3.7);
     camState.flying = true;
     camState.velLat = 0;
     camState.velLon = 0;
@@ -2136,7 +2484,7 @@ export function createGlobeEngine(
     camState.flying = false;
     camState.targetDistance = THREE.MathUtils.clamp(
       camState.distance + delta,
-      1.5,
+      1.18,
       3.7,
     );
   }
@@ -2370,10 +2718,10 @@ export function createGlobeEngine(
   function onWheel(e) {
     e.preventDefault();
     camState.flying = false;
-    const step = Math.sign(e.deltaY) * 0.16;
+    const step = Math.sign(e.deltaY) * 0.14;
     camState.targetDistance = THREE.MathUtils.clamp(
       camState.targetDistance + step,
-      1.5,
+      1.18,
       3.7,
     );
   }
@@ -2458,7 +2806,9 @@ export function createGlobeEngine(
       }
     }
 
-    const zoomComp = THREE.MathUtils.clamp(camState.distance / 3.0, 0.58, 1.15);
+    stepLiveFleetKinematics(Date.now());
+
+    const zoomComp = THREE.MathUtils.clamp(camState.distance / 3.0, 0.40, 1.15);
     for (const [id, entry] of beaconEntries) {
       if (!reducedMotion) entry.material.uniforms.uTime.value = elapsed;
       const targetH = id === activeHoverId || id === selectedId ? 1 : 0;
@@ -2541,6 +2891,7 @@ export function createGlobeEngine(
     isFallback: false,
     countriesGeo,
     setData,
+    updateVesselsLive,
     setPreviewArcs,
     setVesselTrack,
     flyTo,

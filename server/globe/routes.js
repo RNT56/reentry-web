@@ -51,4 +51,16 @@ export function registerGlobeRoutes(app, globe) {
   app.get("/api/globe/entity/:kind/:id", async (req) =>
     globe.entityDetail(req.params.kind, req.params.id),
   );
+
+  let lastPublicVesselsForceAt = 0;
+  app.get("/api/globe/vessels", async (req) => {
+    const userId = await optionalUserId(req);
+    let force = req.query?.refresh === "1";
+    if (force && !userId) {
+      const now = Date.now();
+      if (now - lastPublicVesselsForceAt < 45_000) force = false;
+      else lastPublicVesselsForceAt = now;
+    }
+    return globe.vessels({ force });
+  });
 }

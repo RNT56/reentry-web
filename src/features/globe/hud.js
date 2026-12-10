@@ -1029,7 +1029,7 @@ export function renderHoverCardContent(marker) {
               <div class="globe-spec-line"><strong>MMSI / IMO</strong><span>${esc(d.mmsi || "—")}${d.imo ? ` · IMO ${esc(d.imo)}` : ""}</span></div>
               ${d.length || d.beam ? `<div class="globe-spec-line"><strong>Hull Size</strong><span>${d.length || "?"}m x ${d.beam || "?"}m${d.callsign ? ` · ${esc(d.callsign)}` : ""}</span></div>` : ""}
               ${d.corridor ? `<div class="globe-spec-line"><strong>Sea / Lane</strong><span>${esc(d.corridor)}</span></div>` : ""}
-              ${d.navStatus ? `<div class="globe-spec-line"><strong>Status</strong><span>${esc(d.navStatus)}${d.eta ? ` · ETA ${esc(d.eta)}` : ""}</span></div>` : ""}
+              <div class="globe-spec-line"><strong>Kinematics</strong><span>${Number(d.sog) >= 0.5 ? "Underway · Live DR + 60s AIS" : esc(d.navStatus || "Anchored / Moored")}${d.eta ? ` · ETA ${esc(d.eta)}` : ""}</span></div>
             </div>
             ${
               nearby.length
@@ -1643,6 +1643,7 @@ export function renderDetailModal({
                   ${v.length || v.beam ? `<div class="globe-spec-line"><strong>Dimensions (L x B)</strong><span>${v.length || "?"}m x ${v.beam || "?"}m</span></div>` : ""}
                   ${v.navStatus ? `<div class="globe-spec-line"><strong>Nav Status</strong><span>${esc(v.navStatus)}</span></div>` : ""}
                   ${v.corridor ? `<div class="globe-spec-line"><strong>Maritime Corridor</strong><span>${esc(v.corridor)}</span></div>` : ""}
+                  <div class="globe-spec-line"><strong>Motion Feed</strong><span>${Number(v.sog) >= 0.5 ? "Real-time dead-reckoning + 60s AIS sync" : esc(v.navStatus || "Stationary / Anchored")}</span></div>
                   <div class="globe-spec-line"><strong>Track Status</strong><span>${entityLoading ? "Fetching multi-day GPS wake..." : entityDetail?.track?.length >= 2 ? `Live wake plotted (${entityDetail.track.length} pts · ${entityDetail.trackDistanceNm} nm)` : "Live AIS position lock"}</span></div>
                 </div>
                 ${
@@ -1665,7 +1666,8 @@ export function renderDetailModal({
               <div class="globe-hover-spec-bar is-dossier">
                 ${d.operator ? `<div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.operator)}</span></div>` : ""}
                 ${d.subCategory ? `<div class="globe-spec-line"><strong>Classification</strong><span>${esc(d.subCategory)}</span></div>` : ""}
-                ${d.process ? `<div class="globe-spec-line"><strong>Process / NCI</strong><span>${esc(d.process)}</span></div>` : ""}
+                ${d.process ? `<div class="globe-spec-line is-wrap"><strong>Process / NCI</strong><span>${esc(d.process)}</span></div>` : ""}
+                <div class="globe-spec-line"><strong>Data Source</strong><span>${esc(d.source || (d.flagship ? "Curated Flagship Profile" : "Wikidata Global Registry"))}</span></div>
               </div>
               ${
                 d.inputs?.length
@@ -2508,7 +2510,7 @@ function renderQuickJumpRail(items) {
   </div>`;
 }
 
-export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) {
+export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselLiveSync = null } = {}) {
   const strips = [];
 
   if (layers.refineries) {
@@ -2540,6 +2542,13 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
       ? `${vm.networkActiveVessels.toLocaleString("en-US")} active AIS`
       : "Live AIS";
 
+    const motionLabel =
+      vesselLiveSync?.polls > 0
+        ? vesselLiveSync.movedCount > 0
+          ? `Live AIS synced · ${vesselLiveSync.movedCount} moved`
+          : `Live AIS synced · ${vm.underwayCount || 0} underway`
+        : `Live DR + 60s AIS · ${vm.underwayCount || 0} underway`;
+
     strips.push(`<div class="globe-dock-strip is-vessels" data-dock-layer="vessels">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-vessels">LIVE VESSELS</span>
@@ -2547,11 +2556,14 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) 
         <span class="globe-dock-meta">${tankerTot} tankers/LNG · ${cargoTot} cargo · ${netTxt}${vm.eventsPerSec ? ` (${vm.eventsPerSec}/s)` : ""}</span>
         <button type="button" class="globe-dock-explore-btn is-vessels" data-open-directory="vessels">Explore all ${vessels.length.toLocaleString("en-US")} ${icon("arrowRight")}</button>
       </div>
-      <div class="globe-pipe-legend">
-        <span class="is-oil"><i></i>${vm.tankerCount || 0} Crude/Fuel Tankers</span>
-        <span class="is-lng"><i></i>${vm.lngCount || 0} LNG/Gas</span>
-        <span class="is-container"><i></i>${vm.containerCount || 0} Containers</span>
-        <span class="is-gas"><i></i>${vm.cargoCount || 0} Bulk/Cargo</span>
+      <div class="globe-vessels-subrow">
+        <div class="globe-pipe-legend">
+          <span class="is-oil"><i></i>${vm.tankerCount || 0} Tankers</span>
+          <span class="is-lng"><i></i>${vm.lngCount || 0} LNG</span>
+          <span class="is-container"><i></i>${vm.containerCount || 0} Containers</span>
+          <span class="is-gas"><i></i>${vm.cargoCount || 0} Bulk/Cargo</span>
+        </div>
+        <span class="globe-live-motion-pill" title="Underway vessels advance smoothly in real time via spherical dead-reckoning and reconcile against live Open Waters & Digitraffic AIS fixes every 60s"><i></i>${esc(motionLabel)}</span>
       </div>
       ${renderQuickJumpRail(buildVesselQuickRail(overview))}
     </div>`);

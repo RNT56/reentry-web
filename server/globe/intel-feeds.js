@@ -2460,7 +2460,7 @@ export function createIntelFeeds({
     name: "vessels",
     initial: cachedSnapshots.vessels,
     onSave: saveSnap,
-    ttlMs: 3 * 60 * 1000,
+    ttlMs: 60 * 1000,
     fallback: {
       status: enabled ? "offline" : "disabled",
       checkedAt: 0,
@@ -3147,5 +3147,26 @@ export function createIntelFeeds({
     }
   }
 
-  return { collectAll, startBackgroundRefresh, stop };
+  async function readVessels({ force = false } = {}) {
+    const res = await vesselsSlot.read({ force });
+    return {
+      status: res.status || "offline",
+      checkedAt: res.checkedAt || Date.now(),
+      vessels: res.vessels || [],
+      vesselsMeta: res.meta || {
+        trackedCount: 0,
+        tankerCount: 0,
+        lngCount: 0,
+        containerCount: 0,
+        cargoCount: 0,
+        underwayCount: 0,
+        networkActiveVessels: 0,
+        eventsPerSec: 0,
+        activeStations: 0,
+        corridorsCovered: 0,
+      },
+    };
+  }
+
+  return { collectAll, readVessels, startBackgroundRefresh, stop };
 }

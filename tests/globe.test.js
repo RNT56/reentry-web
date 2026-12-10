@@ -380,6 +380,13 @@ test("globe API serves public global intel without account and isolates portfoli
     const okEntity = await app.inject({ method: "GET", url: "/api/globe/entity/cable/2africa" });
     assert.equal(okEntity.statusCode, 200);
     assert.equal(okEntity.json().kind, "cable");
+
+    // Dedicated lightweight live AIS vessels endpoint works without account
+    const vesselsRes = await app.inject({ method: "GET", url: "/api/globe/vessels" });
+    assert.equal(vesselsRes.statusCode, 200);
+    const vesselsPayload = vesselsRes.json();
+    assert.ok(Array.isArray(vesselsPayload.vessels));
+    assert.ok(vesselsPayload.vesselsMeta && typeof vesselsPayload.vesselsMeta === "object");
     assert.equal(overview.fabMinerals.length, FAB_MINERAL_HUBS.length);
     assert.equal(overview.cloudRegions.length, CLOUD_AI_REGIONS.length);
     assert.ok(overview.cloudRegions.length >= 42);

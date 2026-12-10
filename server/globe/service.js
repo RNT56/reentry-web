@@ -1587,5 +1587,9 @@ export function createGlobeService({
     }
   }
 
-  return { overview, stockFocus, search, history, entityDetail, start, stop };
+  async function vessels({ force = false } = {}) {
+    return intelFeeds.readVessels({ force });
+  }
+
+  return { overview, stockFocus, search, history, entityDetail, vessels, start, stop };
 }

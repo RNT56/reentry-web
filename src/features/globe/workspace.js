@@ -113,6 +113,9 @@ export function mountGlobe(
   let autoOrbit = true;
   let refreshingFeeds = false;
   let autoRefreshTimer = null;
+  let vesselPollTimer = null;
+  let vesselPollBusy = false;
+  let vesselLiveSync = { lastSyncAt: 0, movedCount: 0, polls: 0 };
 
   // Interactive pointer-safe hover card state with dot-to-dot liquid glide
   let activeHoverMarker = null;
@@ -1202,7 +1205,7 @@ export function mountGlobe(
     }
     layerDockSlot.innerHTML =
       !timelineOpen && !stockFocused && !activeDirectory
-        ? renderLayerTelemetryDock({ layers, overview })
+        ? renderLayerTelemetryDock({ layers, overview, vesselLiveSync })
         : "";
     if (activeDirectory && !timelineOpen && !stockFocused) {
       const frameKey = `${activeDirectory}|${dirSubTab}|${dirSort}`;
@@ -1406,7 +1409,7 @@ export function mountGlobe(
             lon: data.lon,
             data: { ...selection.data, ...data },
           };
-          engine?.flyTo(data.lat, data.lon, 2.24);
+          engine?.flyTo(data.lat, data.lon, 1.72);
         }
         const accentHex =
           data?.vesselClass === "lng"
@@ -1459,8 +1462,10 @@ export function mountGlobe(
       lon: marker.lon,
       data: marker.data,
     };
+    entityDetail = null;
+    entityLoading = false;
     if (marker.type !== "vessel") engine?.setVesselTrack?.([]);
-    engine?.flyTo(marker.lat, marker.lon, marker.type === "vessel" ? 2.28 : 2.42);
+    engine?.flyTo(marker.lat, marker.lon, marker.type === "vessel" ? 1.72 : 2.42);
     syncScene();
     hydrateEntityDetail(selection);
   }
@@ -1470,6 +1475,7 @@ export function mountGlobe(
     if (!clean) return;
     const known = (overview?.vessels || []).find((v) => v.mmsi === clean);
     layers.vessels = true;
+    syncVesselPoller();
     timelineOpen = false;
     updateTimeButtons();
     const vClass = known?.vesselClass || "cargo";
@@ -2189,6 +2195,9 @@ export function mountGlobe(
     const modalEl = modalSlot.querySelector(".globe-modal");
     if (!modalEl) {
       selection = null;
+      entityDetail = null;
+      entityLoading = false;
+      engine?.setVesselTrack?.([]);
       syncScene();
       return;
     }
@@ -2196,8 +2205,135 @@ export function mountGlobe(
     setTimeout(() => {
       if (destroyed) return;
       selection = null;
+      entityDetail = null;
+      entityLoading = false;
+      engine?.setVesselTrack?.([]);
       syncScene();
     }, 170);
+  }
+
+  async function pollLiveVessels() {
+    if (destroyed || document.hidden || !layers.vessels || vesselPollBusy || !overview) {
+      return;
+    }
+    vesselPollBusy = true;
+    try {
+      const data = await request("/api/globe/vessels");
+      if (destroyed || !Array.isArray(data?.vessels) || !data.vessels.length) return;
+      overview = {
+        ...overview,
+        vessels: data.vessels,
+        vesselsMeta: data.vesselsMeta || overview.vesselsMeta,
+      };
+      const res = engine?.updateVesselsLive?.(data.vessels);
+      vesselLiveSync = {
+        lastSyncAt: data.checkedAt || Date.now(),
+        movedCount: res?.movedCount || 0,
+        polls: vesselLiveSync.polls + 1,
+      };
+      if (res?.rebuilt) {
+        syncScene();
+        return;
+      }
+      // Update telemetry dock & active vessel dossier/wake seamlessly in place (zero flash!)
+      const stockFocused = activeStockProfiles().length > 0;
+      if (!timelineOpen && !stockFocused && !activeDirectory) {
+        layerDockSlot.innerHTML = renderLayerTelemetryDock({
+          layers,
+          overview,
+          vesselLiveSync,
+        });
+      }
+      if (activeDirectory === "vessels" && !timelineOpen && !stockFocused) {
+        const existingList = directorySlot.querySelector("#globe-dir-list");
+        if (existingList) {
+          const prevScroll = existingList.scrollTop;
+          existingList.innerHTML = renderInfrastructureDirectoryList({
+            layer: "vessels",
+            subTab: dirSubTab,
+            query: dirQuery,
+            sortBy: dirSort,
+            overview,
+            selectedId: selection?.id || null,
+          });
+          existingList.scrollTop = prevScroll;
+        }
+      }
+      if (selection?.type === "vessel") {
+        const fresh = data.vessels.find((v) => v.id === selection.id);
+        if (fresh) {
+          const prevLat = selection.lat;
+          const prevLon = selection.lon;
+          selection = {
+            ...selection,
+            lat: fresh.lat,
+            lon: fresh.lon,
+            data: { ...selection.data, ...fresh },
+          };
+          if (entityDetail?.kind === "vessel") {
+            const track = Array.isArray(entityDetail.track) ? [...entityDetail.track] : [];
+            const lastPt = track.at(-1);
+            if (
+              !lastPt ||
+              Math.abs(lastPt[0] - fresh.lat) > 0.0001 ||
+              Math.abs(lastPt[1] - fresh.lon) > 0.0001
+            ) {
+              if (!track.length && Number.isFinite(prevLat) && Number.isFinite(prevLon)) {
+                track.push([prevLat, prevLon]);
+              }
+              track.push([fresh.lat, fresh.lon]);
+              entityDetail = {
+                ...entityDetail,
+                ...fresh,
+                track: track.slice(-40),
+                trackPoints: track.length,
+              };
+              const accentHex =
+                fresh.vesselClass === "lng"
+                  ? 0xff62c8
+                  : fresh.vesselClass === "tanker"
+                    ? 0xff7d2e
+                    : 0x38e4ff;
+              engine?.setVesselTrack?.(entityDetail.track, accentHex);
+            }
+          }
+          modalSlot.innerHTML = renderDetailModal({
+            selection,
+            entityDetail,
+            entityLoading,
+            countriesGeo: engine?.countriesGeo,
+            corridors: overview?.corridors || [],
+            stockProfile,
+            trackedStocks: overview?.trackedStocks || [],
+            authenticated: isSignedIn(),
+          });
+        }
+      }
+    } catch {
+      // Keep dead-reckoning smoothly on last live AIS fix
+    } finally {
+      vesselPollBusy = false;
+    }
+  }
+
+  function syncVesselPoller() {
+    if (layers.vessels && !destroyed) {
+      if (!vesselLiveSync.lastSyncAt) {
+        vesselLiveSync = {
+          lastSyncAt: overview?.refreshedAt || Date.now(),
+          movedCount: 0,
+          polls: 0,
+        };
+      }
+      if (!vesselPollTimer) {
+        vesselPollTimer = setInterval(() => {
+          pollLiveVessels();
+        }, 45_000);
+      }
+    } else if (vesselPollTimer) {
+      clearInterval(vesselPollTimer);
+      vesselPollTimer = null;
+    }
   }
 
   async function refreshOverview({ force = false } = {}) {
@@ -2410,6 +2546,9 @@ export function mountGlobe(
         if (!layers[key] && key === "vessels") {
           engine?.setVesselTrack?.([]);
         }
+        if (key === "vessels") {
+          syncVesselPoller();
+        }
         if (!layers[key] && activeDirectory === key) {
           activeDirectory = null;
         }
@@ -2612,6 +2751,7 @@ export function mountGlobe(
       clearTimeout(hoverLeaveTimer);
       clearTimeout(glideTimer);
       clearInterval(autoRefreshTimer);
+      clearInterval(vesselPollTimer);
       labelNodes.clear();
       root.removeEventListener("click", onRootClick);
       root.removeEventListener("pointerover", onRootPointerOver);
