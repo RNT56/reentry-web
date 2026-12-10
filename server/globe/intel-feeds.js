@@ -186,24 +186,39 @@ const OSINT_RSS_WIRES = [
 ];
 
 const AIS_GLOBAL_ZONES = [
-  { id: "malacca", name: "Malacca / Singapore", region: "China / Indo-Pacific", bbox: "0.5,102.0,2.5,105.0", cap: 110 },
-  { id: "taiwan-hk", name: "Taiwan / HK / Shenzhen", region: "China / Indo-Pacific", bbox: "21.4,112.8,25.5,122.0", cap: 110 },
-  { id: "japan-korea", name: "Japan / Korea Strait", region: "China / Indo-Pacific", bbox: "33.5,127.8,36.2,141.0", cap: 95 },
-  { id: "dover-ns", name: "Dover / North Sea", region: "Europe", bbox: "50.5,-1.5,53.5,5.0", cap: 105 },
-  { id: "gibraltar", name: "Strait of Gibraltar", region: "Europe / Med", bbox: "35.2,-6.5,36.8,-4.0", cap: 75 },
-  { id: "piraeus", name: "Piraeus / Aegean", region: "Europe / BRI", bbox: "36.2,22.2,39.5,26.8", cap: 75 },
-  { id: "central-med", name: "Central Med / Malta", region: "Europe / Med", bbox: "35.0,13.0,38.8,17.0", cap: 70 },
-  { id: "bosporus", name: "Bosporus / Black Sea", region: "Russia / Black Sea", bbox: "40.2,27.5,42.0,30.0", cap: 80 },
-  { id: "baltic-kiel", name: "Baltic / Danish Straits", region: "Russia / Baltic", bbox: "53.8,9.5,56.5,13.5", cap: 75 },
-  { id: "norway-arctic", name: "Norwegian Sea / Arctic", region: "Russia / Arctic", bbox: "66.5,10.0,71.2,24.0", cap: 70 },
-  { id: "norway-south", name: "North Sea / Norway", region: "Europe", bbox: "58.0,4.0,63.0,11.5", cap: 65 },
-  { id: "persian-gulf", name: "Persian Gulf / Hormuz", region: "Middle East", bbox: "24.5,50.0,27.5,57.5", cap: 80 },
-  { id: "cape-good-hope", name: "Cape of Good Hope", region: "Africa / Cape", bbox: "-35.0,17.5,-33.0,20.5", cap: 65 },
-  { id: "panama", name: "Panama Canal", region: "Americas", bbox: "8.0,-80.5,10.0,-78.5", cap: 75 },
-  { id: "us-gulf", name: "US Gulf / Houston LNG", region: "Americas", bbox: "27.5,-96.0,30.0,-89.0", cap: 90 },
-  { id: "us-west", name: "US West / LA-Long Beach", region: "Americas", bbox: "32.4,-121.0,35.2,-117.0", cap: 70 },
-  { id: "brazil-santos", name: "Brazil / Santos", region: "Americas", bbox: "-24.5,-47.0,-22.5,-43.0", cap: 70 },
-  { id: "australia-east", name: "Australia East", region: "Oceania", bbox: "-35.0,150.0,-32.5,152.8", cap: 55 },
+  // Wide 10x10 deg (~100 sq deg max) regional ocean & open-sea shipping grids (zero-key Open Waters AIS)
+  { id: "north-sea", name: "North Sea / English Channel", region: "Europe", bbox: "51,-2,61,8", cap: 110 },
+  { id: "biscay-atl", name: "North Atlantic / Bay of Biscay", region: "Europe / Atlantic", bbox: "42,-12,52,-2", cap: 80 },
+  { id: "canaries-atl", name: "Canary Islands / East Atlantic", region: "Europe / Atlantic", bbox: "24,-20,34,-10", cap: 75 },
+  { id: "azores-atl", name: "Azores / Mid-Atlantic", region: "Atlantic", bbox: "33,-33,43,-23", cap: 40 },
+  { id: "west-med", name: "Western Med / Gibraltar", region: "Europe / Med", bbox: "35,-6,44,5", cap: 100 },
+  { id: "central-med", name: "Central Med / Adriatic", region: "Europe / Med", bbox: "32,12,41,23", cap: 85 },
+  { id: "aegean-black", name: "Aegean / Bosporus / Black Sea", region: "Russia / Black Sea", bbox: "36,23,45,34", cap: 95 },
+  { id: "east-med", name: "Eastern Med / Cyprus / Levant", region: "Europe / Med", bbox: "31,25,38,36", cap: 70 },
+  { id: "suez-redsea", name: "Suez / North Red Sea", region: "Middle East", bbox: "24,31,33,39", cap: 65 },
+  { id: "baltic-full", name: "Baltic Sea / Danish Straits", region: "Russia / Baltic", bbox: "54,10,63,21", cap: 100 },
+  { id: "norway-sea", name: "Norwegian Sea / North Cape", region: "Russia / Arctic", bbox: "61,2,71,12", cap: 75 },
+  { id: "barents-arctic", name: "Barents Sea / Arctic Route", region: "Russia / Arctic", bbox: "68,12,75,26", cap: 65 },
+  { id: "persian-gulf", name: "Persian Gulf / Gulf of Oman", region: "Middle East", bbox: "20,50,29,61", cap: 75 },
+  { id: "arabian-india", name: "Arabian Sea / West India", region: "Indo-Pacific", bbox: "10,66,20,76", cap: 60 },
+  { id: "malacca-java", name: "Malacca / Singapore / Java Sea", region: "China / Indo-Pacific", bbox: "-4,98,6,108", cap: 115 },
+  { id: "scs-luzon", name: "South China Sea / Luzon Strait", region: "China / Indo-Pacific", bbox: "12,118,22,128", cap: 80 },
+  { id: "taiwan-ecs", name: "Taiwan / HK / East China Sea", region: "China / Indo-Pacific", bbox: "20,114,30,124", cap: 110 },
+  { id: "yellow-korea", name: "Yellow Sea / Korea Strait", region: "China / Indo-Pacific", bbox: "30,122,40,132", cap: 90 },
+  { id: "japan-pac", name: "Japan Pacific / Tokyo / Osaka", region: "China / Indo-Pacific", bbox: "31,132,41,142", cap: 95 },
+  { id: "us-east", name: "US East Coast / Atlantic", region: "Americas", bbox: "32,-80,42,-70", cap: 75 },
+  { id: "florida-se", name: "Florida Strait / Bahamas", region: "Americas", bbox: "22,-84,32,-74", cap: 70 },
+  { id: "us-gulf", name: "US Gulf / Houston LNG", region: "Americas", bbox: "20,-96,30,-86", cap: 85 },
+  { id: "carib-panama", name: "Caribbean / Panama Canal", region: "Americas", bbox: "8,-82,18,-72", cap: 80 },
+  { id: "us-west", name: "US West Coast / California", region: "Americas", bbox: "30,-126,40,-116", cap: 75 },
+  { id: "bc-alaska", name: "North Pacific / BC / Seattle", region: "Americas", bbox: "45,-132,55,-122", cap: 70 },
+  { id: "brazil-atl", name: "Brazil / South Atlantic", region: "Americas", bbox: "-28,-48,-18,-38", cap: 85 },
+  { id: "argentina-atl", name: "Rio de la Plata / Argentina", region: "Americas", bbox: "-40,-62,-30,-52", cap: 60 },
+  { id: "chile-pac", name: "Chile / Southeast Pacific", region: "Americas", bbox: "-36,-78,-26,-68", cap: 35 },
+  { id: "cape-africa", name: "Cape of Good Hope / South Africa", region: "Africa / Cape", bbox: "-37,15,-27,25", cap: 75 },
+  { id: "aus-east", name: "Tasman Sea / East Australia", region: "Oceania", bbox: "-38,148,-28,158", cap: 60 },
+  { id: "aus-pilbara", name: "Pilbara / Northwest Australia", region: "Oceania", bbox: "-25,112,-15,122", cap: 55 },
+  { id: "new-zealand", name: "New Zealand / South Pacific", region: "Oceania", bbox: "-44,168,-34,178", cap: 45 },
 ];
 
 const AIS_LNG_NAME_RE = /\b(lng|lpg|gas|methane|golar|q-max|q-flex|ammonia|cng|energy\s+spirit|flex\s+|bw\s+\w*gas|clean\s+energy|yamal|christophe|boris\s+vilkitsky)\b/i;
@@ -2468,28 +2483,54 @@ export function createIntelFeeds({
       let corridorsCovered = 0;
 
       const scoreVessel = (v) =>
-        (v.vesselClass === "lng" ? 80 : v.vesselClass === "tanker" ? 55 : v.vesselClass === "container" ? 45 : 25) +
-        (v.sog >= 2 ? 40 : v.sog >= 0.5 ? 18 : 0) +
+        (v.sog >= 2 ? 95 : v.sog >= 0.5 ? 36 : 0) +
+        (v.vesselClass === "lng" ? 75 : v.vesselClass === "tanker" ? 52 : v.vesselClass === "container" ? 44 : 24) +
         (v.draught >= 11 ? 30 : v.draught >= 8 ? 14 : 0) +
-        (v.length >= 200 ? 24 : v.length >= 120 ? 10 : 0) +
+        (v.length >= 200 ? 22 : v.length >= 120 ? 10 : 0) +
         (v.destination ? 10 : 0) +
         (v.imo ? 8 : 0);
 
-      // 1. Open Waters Network Stats + 18 Global Maritime Corridors (in polite batches of 6)
+      // Spatially thin dense harbor anchorages so open-sea lanes stay richly populated & hoverable
+      const spatiallySelect = (list, cap, cellDeg = 0.36, maxPerCell = 2) => {
+        const sorted = [...list].sort((a, b) => scoreVessel(b) - scoreVessel(a));
+        const cellCounts = new Map();
+        const picked = [];
+        const overflow = [];
+        for (const v of sorted) {
+          const ck = `${Math.floor(v.lat / cellDeg)},${Math.floor(v.lon / cellDeg)}`;
+          const n = cellCounts.get(ck) || 0;
+          if (n < maxPerCell) {
+            cellCounts.set(ck, n + 1);
+            picked.push(v);
+            if (picked.length >= cap) break;
+          } else {
+            overflow.push(v);
+          }
+        }
+        if (picked.length < cap) {
+          for (const v of overflow) {
+            picked.push(v);
+            if (picked.length >= cap) break;
+          }
+        }
+        return picked;
+      };
+
+      // 1. Open Waters Network Stats + 32 Wide 10x10 Global Ocean Grids (in polite batches of 8)
       const statsPromise = fetchBoundedJSON(
         "https://ais.openwaters.io/v1/stats",
         100_000,
         4500,
       ).catch(() => null);
 
-      for (let i = 0; i < AIS_GLOBAL_ZONES.length; i += 6) {
-        const batch = AIS_GLOBAL_ZONES.slice(i, i + 6);
+      for (let i = 0; i < AIS_GLOBAL_ZONES.length; i += 8) {
+        const batch = AIS_GLOBAL_ZONES.slice(i, i + 8);
         const settled = await Promise.allSettled(
           batch.map((z) =>
             fetchBoundedJSON(
-              `https://ais.openwaters.io/v1/vessels?bbox=${z.bbox}&max_age=90m`,
-              3_200_000,
-              6000,
+              `https://ais.openwaters.io/v1/vessels?bbox=${z.bbox}&max_age=120m`,
+              7_000_000,
+              6500,
             ),
           ),
         );
@@ -2551,8 +2592,7 @@ export function createIntelFeeds({
           }
           if (zoneList.length > 0) {
             corridorsCovered += 1;
-            zoneList.sort((a, b) => scoreVessel(b) - scoreVessel(a));
-            for (const v of zoneList.slice(0, z.cap)) {
+            for (const v of spatiallySelect(zoneList, z.cap, 0.36, 2)) {
               if (!byMmsi.has(v.mmsi)) byMmsi.set(v.mmsi, v);
             }
           }
@@ -2635,8 +2675,7 @@ export function createIntelFeeds({
         }
         if (dtList.length > 0) {
           corridorsCovered += 1;
-          dtList.sort((a, b) => scoreVessel(b) - scoreVessel(a));
-          for (const v of dtList.slice(0, 120)) {
+          for (const v of spatiallySelect(dtList, 100, 0.25, 2)) {
             byMmsi.set(v.mmsi, v);
           }
         }
@@ -2645,9 +2684,7 @@ export function createIntelFeeds({
       }
 
       const owStats = await statsPromise;
-      const freshList = [...byMmsi.values()]
-        .sort((a, b) => scoreVessel(b) - scoreVessel(a))
-        .slice(0, 1250);
+      const freshList = spatiallySelect([...byMmsi.values()], 1850, 0.24, 3);
 
       if (freshList.length > 0) {
         lastGoodVessels = freshList;

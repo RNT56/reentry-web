@@ -1192,6 +1192,17 @@ export function createGlobeEngine(
   const beaconPlaneGeo = new THREE.PlaneGeometry(1, 1);
   const hitGeo = new THREE.SphereGeometry(0.036, 12, 12);
   const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+  const hoverReticleMat = createBeaconMaterial({
+    color: 0x38e4ff,
+    pulsing: true,
+    isOrigin: false,
+    style: 2,
+  });
+  hoverReticleMat.uniforms.uHighlight.value = 1.0;
+  const hoverReticleMesh = new THREE.Mesh(beaconPlaneGeo, hoverReticleMat);
+  hoverReticleMesh.visible = false;
+  scene.add(hoverReticleMesh);
+  const hoveredColorMap = new Map();
 
   function applyCamera() {
     camState.lat = THREE.MathUtils.clamp(camState.lat, -1.25, 1.25);
@@ -1325,15 +1336,14 @@ export function createGlobeEngine(
         varying float vPulse;
 
         void main() {
-          float drift = clamp(aSpeed, 0.0, 24.0) * 0.000014 * mod(uTime, 180.0);
-          vec3 livePos = normalize(position + aDir * drift) * uRadius;
+          vec3 livePos = position;
           vec3 worldNormal = normalize((modelMatrix * vec4(livePos, 0.0)).xyz);
           vec3 worldPos = (modelMatrix * vec4(livePos, 1.0)).xyz;
           vec3 viewDir = normalize(cameraPosition - worldPos);
           vFacing = dot(worldNormal, viewDir);
           vColor = aColor;
           vMoving = step(0.5, aSpeed);
-          vPulse = 0.8 + 0.2 * sin(uTime * 2.4 + aPhase);
+          vPulse = 0.84 + 0.16 * sin(uTime * 2.8 + aPhase);
 
           vec4 clip0 = projectionMatrix * modelViewMatrix * vec4(livePos, 1.0);
           vec4 clip1 = projectionMatrix * modelViewMatrix * vec4(livePos + aDir * 0.015, 1.0);
@@ -1343,7 +1353,7 @@ export function createGlobeEngine(
           vAngle = atan(dScreen.y, dScreen.x);
 
           vec4 mv = modelViewMatrix * vec4(livePos, 1.0);
-          gl_PointSize = aSize * uPixelRatio * clamp(2.85 / max(1.15, -mv.z), 0.72, 2.05);
+          gl_PointSize = aSize * uPixelRatio * clamp(3.1 / max(1.05, -mv.z), 0.78, 2.35);
           gl_Position = clip0;
         }
       `,
@@ -1470,6 +1480,7 @@ export function createGlobeEngine(
     interactivePoints.length = 0;
     interactivePipelines.length = 0;
     hoveredPosMap.clear();
+    hoveredColorMap.clear();
 
     // 1. Tightly ocean-hugging trade & energy corridors
     for (const c of corridors) {
@@ -1678,6 +1689,17 @@ export function createGlobeEngine(
           norm: pos.clone().normalize(),
           priority: v.vesselClass === "lng" || v.vesselClass === "tanker" ? 0 : 1,
         });
+        if (v.id === selectedId) {
+          hoveredPosMap.set(v.id, pos);
+          hoveredColorMap.set(
+            v.id,
+            v.vesselClass === "lng"
+              ? 0xff62c8
+              : v.vesselClass === "tanker"
+                ? 0xff7d2e
+                : 0x38e4ff,
+          );
+        }
       }
     }
 
@@ -1910,14 +1932,15 @@ export function createGlobeEngine(
       }
     }
 
-    // Priority 2: Fast screen-space pick over exhaustive GPU point constellations (1,930 landings, 1,130 DCs, 634 IXPs, 117 GIE sites)
+    // Priority 2: Fast screen-space pick over exhaustive GPU point constellations (vessels, landings, DCs, IXPs, GIE sites)
     const camDir = camera.position.clone().normalize();
     const tmp = new THREE.Vector3();
     if (interactivePoints.length) {
       let best = null;
       let bestScore = Infinity;
-      const maxR = 15.0;
+      const maxR = 20.0;
       const maxRSq = maxR * maxR;
+      const laneMatches = [];
       for (let i = 0; i < interactivePoints.length; i++) {
         const pt = interactivePoints[i];
         if (pt.norm.dot(camDir) < 0.08) continue;
@@ -1928,7 +1951,12 @@ export function createGlobeEngine(
         const dy = sy - py;
         const dSq = dx * dx + dy * dy;
         if (dSq <= maxRSq) {
-          const score = dSq + (pt.priority || 1) * 4;
+          if (pt.type === "vessel") {
+            laneMatches.push({ pt, dSq, sx, sy });
+          }
+          // Sticky hysteresis keeps the currently hovered vessel locked until cursor clearly moves to a neighbor
+          const stickyBonus = pt.id === hoveredId && dSq <= 256 ? -32 : 0;
+          const score = dSq + (pt.priority || 1) * 4 + stickyBonus;
           if (score < bestScore) {
             bestScore = score;
             best = { ...pt, screenX: sx, screenY: sy };
@@ -1936,7 +1964,15 @@ export function createGlobeEngine(
         }
       }
       if (best) {
+        if (best.type === "vessel" && laneMatches.length > 1) {
+          laneMatches.sort((a, b) => a.dSq - b.dSq);
+          best.nearbyVessels = laneMatches
+            .filter((m) => m.pt.id !== best.id)
+            .slice(0, 5)
+            .map((m) => m.pt.data);
+        }
         hoveredPosMap.set(best.id, best.pos);
+        hoveredColorMap.set(best.id, colorForIntType(best.intType, best.severity));
         return best;
       }
     }
@@ -2161,6 +2197,27 @@ export function createGlobeEngine(
       entry.mesh.scale.setScalar(scale);
     }
 
+    // Optical 3D lock-on reticle for hovered/selected point-cloud targets (vessels, DCs, IXPs, landings)
+    const reticleId =
+      (activeHoverId && !beaconEntries.has(activeHoverId) && hoveredPosMap.has(activeHoverId)
+        ? activeHoverId
+        : null) ||
+      (selectedId && !beaconEntries.has(selectedId) && hoveredPosMap.has(selectedId)
+        ? selectedId
+        : null);
+    if (reticleId) {
+      const rPos = hoveredPosMap.get(reticleId);
+      const rNormal = rPos.clone().normalize();
+      hoverReticleMesh.position.copy(rPos).multiplyScalar(1.0012);
+      hoverReticleMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), rNormal);
+      hoverReticleMesh.scale.setScalar(0.068 * zoomComp);
+      hoverReticleMat.uniforms.uColor.value.setHex(hoveredColorMap.get(reticleId) || 0x38e4ff);
+      if (!reducedMotion) hoverReticleMat.uniforms.uTime.value = elapsed;
+      hoverReticleMesh.visible = true;
+    } else {
+      hoverReticleMesh.visible = false;
+    }
+
     renderer.render(scene, camera);
 
     if (onFrame) {
@@ -2249,6 +2306,7 @@ export function createGlobeEngine(
       stars.geometry.dispose();
       stars.material.dispose();
       beaconPlaneGeo.dispose();
+      hoverReticleMat.dispose();
       hitGeo.dispose();
       hitMat.dispose();
       renderer.dispose();

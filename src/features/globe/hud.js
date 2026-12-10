@@ -945,6 +945,7 @@ export function renderHoverCardContent(marker) {
       <div class="globe-hover-tag-wrap">
         <span class="globe-hover-led" aria-hidden="true"></span>
         <span class="globe-int-pill ${im.cls}">${esc(im.label)}</span>
+        ${marker.type === "vessel" && d.flag ? `<span class="globe-corrob-pill">${esc(d.flag)}</span>` : ""}
         ${wireCount >= 2 ? `<span class="globe-corrob-pill">${wireCount} WIRES</span>` : ""}
       </div>
       <span class="globe-hover-time">${esc(recency || formatCoords(marker.lat, marker.lon))}</span>
@@ -974,6 +975,51 @@ export function renderHoverCardContent(marker) {
                 `<div class="globe-hover-cell"><span>${esc(c.k)}</span><strong>${esc(c.v)}</strong></div>`,
             )
             .join("")}</div>`
+        : ""
+    }
+
+    ${
+      marker.type === "vessel"
+        ? (() => {
+            const dPct = Number.isFinite(d.draught)
+              ? Math.max(8, Math.min(100, Math.round((d.draught / 16.5) * 100)))
+              : 0;
+            const nearby = Array.isArray(marker.nearbyVessels) ? marker.nearbyVessels : [];
+            return `${
+              dPct > 0
+                ? `<div class="globe-hover-storage-bar globe-stagger" style="--stagger:2">
+                    <div class="globe-hover-storage-head">
+                      <span>DRAUGHT · CARGO LOAD</span>
+                      <strong>${d.draught} m${d.loadState ? ` · ${esc(d.loadState)}` : ""}</strong>
+                    </div>
+                    <div class="globe-storage-track"><div class="globe-storage-fill ${d.vesselClass === "lng" ? "is-lng" : ""}" style="width:${dPct}%"></div></div>
+                  </div>`
+                : ""
+            }
+            <div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
+              <div class="globe-spec-line"><strong>MMSI / IMO</strong><span>${esc(d.mmsi || "—")}${d.imo ? ` · IMO ${esc(d.imo)}` : ""}</span></div>
+              ${d.length || d.beam ? `<div class="globe-spec-line"><strong>Hull Size</strong><span>${d.length || "?"}m x ${d.beam || "?"}m${d.callsign ? ` · ${esc(d.callsign)}` : ""}</span></div>` : ""}
+              ${d.corridor ? `<div class="globe-spec-line"><strong>Sea / Lane</strong><span>${esc(d.corridor)}</span></div>` : ""}
+              ${d.navStatus ? `<div class="globe-spec-line"><strong>Status</strong><span>${esc(d.navStatus)}${d.eta ? ` · ETA ${esc(d.eta)}` : ""}</span></div>` : ""}
+            </div>
+            ${
+              nearby.length
+                ? `<div class="globe-hover-nearby-vessels globe-stagger" style="--stagger:3">
+                    <div class="globe-hover-nearby-head">NEARBY IN SAME LANE (${nearby.length}) · CLICK TO TRACE</div>
+                    ${nearby
+                      .slice(0, 4)
+                      .map(
+                        (nv) => `<button type="button" class="globe-nearby-vessel-row" data-open-vessel="${esc(nv.mmsi)}" data-vessel-name="${esc(nv.name)}">
+                          <strong>${esc(nv.name)}</strong>
+                          <span>${esc(nv.vesselClass === "lng" ? "LNG" : nv.vesselClass === "tanker" ? "TANKER" : "CARGO")}${nv.flag ? ` · ${esc(nv.flag)}` : ""}</span>
+                          <em>${nv.sog ? `${nv.sog}kt` : "0kt"}${nv.draught ? ` · ${nv.draught}m` : ""}</em>
+                        </button>`,
+                      )
+                      .join("")}
+                  </div>`
+                : ""
+            }`;
+          })()
         : ""
     }
 
@@ -1095,7 +1141,7 @@ export function renderHoverCardContent(marker) {
             : `<span class="globe-hover-coord-foot">${esc(d.provenance || d.region || "Multi-INT Signal")}</span>`
         }
       </div>
-      <button type="button" class="globe-hover-open" data-open-hovered>Full Dossier ${icon("arrowRight")}</button>
+      <button type="button" class="globe-hover-open" data-open-hovered>${marker.type === "vessel" ? "Trace Wake" : "Full Dossier"} ${icon("arrowRight")}</button>
     </div>
   </div>`;
 }
