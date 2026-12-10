@@ -63,6 +63,10 @@ export function intMeta(intType, severity = "normal") {
       return { label: "CYBINT", cls: "is-cybint", color: "#5ce1ff" };
     case "TECHINT":
       return { label: "TECHINT", cls: "is-cybint", color: "#74d4ff" };
+    case "SUBSEA":
+      return { label: "SUBSEA CLS", cls: "is-subsea", color: "#38e4ff" };
+    case "AI":
+      return { label: "GW AI CAMPUS", cls: "is-ai", color: "#a882ff" };
     case "CLOUD":
       return { label: "CLOUD / AI", cls: "is-cybint", color: "#42d8ff" };
     case "FABS":
@@ -647,17 +651,45 @@ export function renderHoverCardContent(marker) {
     cells.push({ k: "Form", v: "SEC 8-K" });
     cells.push({ k: "Issuer", v: d.symbol || "US Filing" });
     cells.push({ k: "Filed", v: recency || "Live" });
+  } else if (marker.type === "subsea-landing") {
+    cells.push({
+      k: "Cables",
+      v: d.cablesCount ? `${d.cablesCount}+ systems` : "Intercontinental",
+    });
+    cells.push({ k: "Region", v: (d.region || "Global").slice(0, 14) });
+    cells.push({ k: "Station", v: "Subsea CLS" });
   } else if (marker.type === "infra-energy") {
+    const roleLabel =
+      d.role === "export"
+        ? "LNG Export"
+        : d.role === "import"
+          ? "LNG Import"
+          : d.role === "nuclear"
+            ? "AI Nuclear"
+            : "Oil / Refinery";
+    cells.push({ k: "Role", v: roleLabel });
     cells.push({ k: "Capacity", v: (d.capacity || "Strategic").slice(0, 14) });
     cells.push({ k: "Region", v: (d.region || "Global").slice(0, 14) });
-    cells.push({ k: "Layer", v: "Energy/LNG" });
   } else if (marker.type === "infra-fab") {
     cells.push({ k: "Region", v: (d.region || "Global").slice(0, 14) });
     cells.push({ k: "Type", v: "Fab / Metal" });
     cells.push({ k: "Tickers", v: `${(d.symbols || []).length} linked` });
   } else if (marker.type === "infra-cloud") {
-    cells.push({ k: "Region", v: (d.code || "Cloud").slice(0, 14) });
-    cells.push({ k: "Health", v: d.status === "critical" ? "OUTAGE" : d.status === "elevated" ? "ADVISORY" : "Nominal" });
+    const powerTxt = Number.isFinite(d.powerGw)
+      ? d.powerGw >= 1
+        ? `${d.powerGw.toFixed(1)} GW`
+        : `${Math.round(d.powerGw * 1000)} MW`
+      : d.code || "Cloud";
+    cells.push({ k: "Power", v: powerTxt });
+    cells.push({
+      k: "Health",
+      v:
+        d.status === "critical"
+          ? "OUTAGE"
+          : d.status === "elevated"
+            ? "ADVISORY"
+            : "Nominal",
+    });
     cells.push({ k: "Incidents", v: `${(d.incidents || []).length} live` });
   } else if (marker.type === "catalyst") {
     cells.push({ k: "Countdown", v: d.daysAway === 0 ? "TODAY" : `In ${d.daysAway}d` });
@@ -704,6 +736,14 @@ export function renderHoverCardContent(marker) {
   const macroSpark = d.macroMetrics?.find((mm) => mm.points?.length >= 4) || null;
   const pfExp = d.portfolioExposure || null;
   const proxies = Array.isArray(d.proxyQuotes) ? d.proxyQuotes.slice(0, 3) : [];
+  const hasEuStorage =
+    marker.type === "infra-energy" && Number.isFinite(d.storageFillPct);
+  const storagePct = hasEuStorage
+    ? Math.max(0, Math.min(100, Number(d.storageFillPct)))
+    : 0;
+  const hasCloudSpecs =
+    marker.type === "infra-cloud" &&
+    (d.gpuSpec || d.ixp || (d.providers && d.providers.length));
 
   return `<div class="globe-hover-card-inner" style="--card-accent:${im.color}">
     <div class="globe-hover-rim" aria-hidden="true"></div>
@@ -742,6 +782,28 @@ export function renderHoverCardContent(marker) {
                 `<div class="globe-hover-cell"><span>${esc(c.k)}</span><strong>${esc(c.v)}</strong></div>`,
             )
             .join("")}</div>`
+        : ""
+    }
+
+    ${
+      hasEuStorage
+        ? `<div class="globe-hover-storage-bar globe-stagger" style="--stagger:2">
+            <div class="globe-hover-storage-head">
+              <span>GIE AGSI+ · ${esc(d.countryCode || "EU")} GAS STORAGE</span>
+              <strong>${storagePct.toFixed(1)}%${d.storageTwh != null ? ` · ${Number(d.storageTwh).toFixed(1)} TWh` : ""}${Number.isFinite(d.storageTrendPct) ? ` (${d.storageTrendPct >= 0 ? "+" : ""}${d.storageTrendPct.toFixed(2)}%/d)` : ""}</strong>
+            </div>
+            <div class="globe-storage-track"><div class="globe-storage-fill" style="width:${storagePct.toFixed(1)}%"></div></div>
+          </div>`
+        : ""
+    }
+
+    ${
+      hasCloudSpecs
+        ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
+            ${d.providers?.length ? `<div class="globe-spec-providers">${d.providers.slice(0, 5).map((p) => `<span>${esc(p)}</span>`).join("")}</div>` : ""}
+            ${d.gpuSpec ? `<div class="globe-spec-line"><strong>Fabric</strong><span>${esc(d.gpuSpec)}</span></div>` : ""}
+            ${d.ixp ? `<div class="globe-spec-line"><strong>Grid / IXP</strong><span>${esc(d.ixp)}</span></div>` : ""}
+          </div>`
         : ""
     }
 
@@ -892,10 +954,27 @@ export function renderDetailModal({
       label: d.nearestNode ? d.nearestNode.name : "Proximity",
     });
     kpis.push({ val: "USGS/GVP", label: "Source" });
-  } else if (selection.type === "infra-cloud") {
-    kpis.push({ val: d.code || "Cloud", label: "Region" });
+  } else if (selection.type === "subsea-landing") {
     kpis.push({
-      val: d.status === "critical" ? "OUTAGE" : d.status === "elevated" ? "ADVISORY" : "Nominal",
+      val: d.cablesCount ? `${d.cablesCount}+` : "CLS",
+      label: "Subsea Cables",
+    });
+    kpis.push({ val: d.region || "Global", label: "Region" });
+    kpis.push({ val: "TeleGeography", label: "Optical Mesh" });
+  } else if (selection.type === "infra-cloud") {
+    const powerTxt = Number.isFinite(d.powerGw)
+      ? d.powerGw >= 1
+        ? `${d.powerGw.toFixed(1)} GW`
+        : `${Math.round(d.powerGw * 1000)} MW`
+      : d.code || "Cloud";
+    kpis.push({ val: powerTxt, label: "Power Capacity" });
+    kpis.push({
+      val:
+        d.status === "critical"
+          ? "OUTAGE"
+          : d.status === "elevated"
+            ? "ADVISORY"
+            : "Nominal",
       label: "Live Health",
     });
     kpis.push({ val: `${(d.incidents || []).length}`, label: "Incidents" });
@@ -908,8 +987,25 @@ export function renderDetailModal({
     });
   } else if (selection.type === "infra-energy") {
     kpis.push({ val: d.capacity || "Strategic", label: "Capacity" });
-    kpis.push({ val: d.region || "Global", label: "Region" });
-    kpis.push({ val: "Energy/LNG", label: "Layer" });
+    kpis.push({
+      val: Number.isFinite(d.storageFillPct)
+        ? `${Number(d.storageFillPct).toFixed(1)}%`
+        : d.region || "Global",
+      label: Number.isFinite(d.storageFillPct)
+        ? `${d.countryCode || "EU"} Gas Storage`
+        : "Region",
+    });
+    kpis.push({
+      val:
+        d.role === "export"
+          ? "LNG Export"
+          : d.role === "import"
+            ? "LNG Import"
+            : d.role === "nuclear"
+              ? "AI Nuclear"
+              : "Oil / Refining",
+      label: "Role",
+    });
   } else if (selection.type === "node") {
     if (d.globalSharePct)
       kpis.push({ val: `${d.globalSharePct}%`, label: "Global Share" });
@@ -1026,6 +1122,36 @@ export function renderDetailModal({
                   `<div><strong>${esc(k.val)}</strong><span>${esc(k.label)}</span></div>`,
               )
               .join("")}</div>`
+          : ""
+      }
+
+      ${
+        selection.type === "infra-energy" && Number.isFinite(d.storageFillPct)
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">GIE AGSI+ · Live Underground Gas Storage (${esc(d.countryCode || "EU")})</div>
+              <div class="globe-hover-storage-bar is-dossier">
+                <div class="globe-hover-storage-head">
+                  <span>Fill Level</span>
+                  <strong>${Number(d.storageFillPct).toFixed(1)}%${d.storageTwh != null ? ` · ${Number(d.storageTwh).toFixed(1)} TWh` : ""}${Number.isFinite(d.storageTrendPct) ? ` · ${d.storageTrendPct >= 0 ? "+" : ""}${d.storageTrendPct.toFixed(2)}%/d` : ""}</strong>
+                </div>
+                <div class="globe-storage-track"><div class="globe-storage-fill" style="width:${Math.max(0, Math.min(100, Number(d.storageFillPct))).toFixed(1)}%"></div></div>
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "infra-cloud" &&
+        (d.providers?.length || d.gpuSpec || d.ixp)
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">TECHINT · Hyperscale & AI Campus Architecture</div>
+              <div class="globe-hover-spec-bar is-dossier">
+                ${d.providers?.length ? `<div class="globe-spec-providers">${d.providers.map((p) => `<span>${esc(p)}</span>`).join("")}</div>` : ""}
+                ${d.code ? `<div class="globe-spec-line"><strong>Region Code</strong><span>${esc(d.code)}</span></div>` : ""}
+                ${d.gpuSpec ? `<div class="globe-spec-line"><strong>Compute Fabric</strong><span>${esc(d.gpuSpec)}</span></div>` : ""}
+                ${d.ixp ? `<div class="globe-spec-line"><strong>Grid / Peering</strong><span>${esc(d.ixp)}</span></div>` : ""}
+              </div>
+            </div>`
           : ""
       }
 
@@ -1367,6 +1493,8 @@ export function renderFeedLedger({
     ["NOAA", feeds.spaceWeather],
     ["CISA", feeds.cisa],
     ["CLD", feeds.infraCyber],
+    ["TG", feeds.subsea],
+    ["GIE", feeds.euGas],
     ["SEC", feeds.sec8k],
     ["OSINT", feeds.osint],
   ];
@@ -1432,4 +1560,162 @@ export function renderTimelineScrubber({
     </div>
     <input type="range" class="globe-timeline-range" id="globe-timeline-range" min="10" max="100" value="${scrubPct}" aria-label="Scrub historical Multi-INT timeline" />
   </div>`;
+}
+
+// ── Novel Holographic Flagship Layer Telemetry Docks ─────────────────────────
+// Surfaces live primary-source telemetry for Subsea Fiber, Energy/LNG/Pipelines,
+// and Cloud & Gigawatt AI Superclusters right above the bottom command bar.
+
+const PROVIDER_MATRIX_SPEC = [
+  ["aws", "AWS"],
+  ["gcp", "GCP"],
+  ["azure", "AZURE"],
+  ["cloudflare", "CF"],
+  ["github", "GH"],
+  ["openai", "OPENAI"],
+  ["anthropic", "CLAUDE"],
+  ["vercel", "VERCEL"],
+];
+
+const CLOUD_QUICK_HUBS = [
+  ["cloud-us-east-1", "Ashburn 4.5GW"],
+  ["ai-amazon-rainier", "Rainier 2.2GW"],
+  ["ai-meta-prometheus", "Meta LA 2.0GW"],
+  ["ai-stargate-abilene", "Stargate 1.2GW"],
+  ["cloud-ap-southeast-1", "SG/Johor 1.8GW"],
+  ["ai-abudhabi-stargate", "UAE AI 1.0GW"],
+];
+
+const ENERGY_QUICK_HUBS = [
+  ["lng-ras-laffan", "Ras Laffan"],
+  ["lng-sabine-pass", "Sabine Pass"],
+  ["lng-rotterdam-gate", "TTF Gate"],
+  ["ref-ras-tanura", "Abqaiq Core"],
+  ["oil-permian-midland", "Permian"],
+  ["nuc-susquehanna-tmi", "US Nuclear AI"],
+];
+
+const SUBSEA_QUICK_HUBS = [
+  ["land-suez-zafarana", "Suez Fiber"],
+  ["land-marseille", "Marseille"],
+  ["land-singapore-tuas", "Singapore"],
+  ["land-taiwan-toucheng", "Taiwan"],
+  ["land-virginia-beach", "VA Beach"],
+  ["land-bude", "Bude UK"],
+];
+
+export function renderLayerTelemetryDock({ layers = {}, overview = null } = {}) {
+  const strips = [];
+
+  if (layers.cloud) {
+    const regions = overview?.cloudRegions || [];
+    const totalGw = regions.reduce((sum, r) => sum + (Number(r.powerGw) || 0), 0);
+    const aiCount = regions.filter((r) => r.isAiSupercluster).length;
+    const health = overview?.providerHealth || {};
+    strips.push(`<div class="globe-dock-strip is-cloud" data-dock-layer="cloud">
+      <div class="globe-dock-strip-head">
+        <span class="globe-dock-badge is-ai">CLOUD & AI</span>
+        <strong class="globe-dock-stat">${totalGw.toFixed(1)} GW</strong>
+        <span class="globe-dock-meta">${regions.length} regions · ${aiCount} GW campuses</span>
+      </div>
+      <div class="globe-provider-matrix" role="list" aria-label="Live Cloud and AI provider status">
+        ${PROVIDER_MATRIX_SPEC.map(([key, label]) => {
+          const st = health[key] || "unknown";
+          const cls =
+            st === "incident"
+              ? "is-incident"
+              : st === "degraded"
+                ? "is-degraded"
+                : st === "operational"
+                  ? "is-ok"
+                  : "is-unknown";
+          return `<span class="globe-provider-led ${cls}" role="listitem" title="${esc(label)}: ${esc(st)}"><i></i>${esc(label)}</span>`;
+        }).join("")}
+      </div>
+      <div class="globe-dock-jumps">
+        ${CLOUD_QUICK_HUBS.map(
+          ([id, label]) =>
+            `<button type="button" class="globe-dock-jump" data-focus-marker="${esc(id)}">${esc(label)}</button>`,
+        ).join("")}
+      </div>
+    </div>`);
+  }
+
+  if (layers.energy) {
+    const euStorage = overview?.euGas?.euStorage || null;
+    const euLng = overview?.euGas?.euLng || null;
+    const pipes = overview?.pipelines || [];
+    const oilCount = pipes.filter((p) => p.commodity === "oil").length;
+    const gasCount = pipes.filter((p) => p.commodity === "gas").length;
+    const fillPct = Number.isFinite(euStorage?.fullPct)
+      ? Math.max(0, Math.min(100, euStorage.fullPct))
+      : null;
+
+    strips.push(`<div class="globe-dock-strip is-energy" data-dock-layer="energy">
+      <div class="globe-dock-strip-head">
+        <span class="globe-dock-badge is-energy">ENERGY & LNG</span>
+        <span class="globe-pipe-legend">
+          <span class="is-oil"><i></i>${oilCount} Oil</span>
+          <span class="is-gas"><i></i>${gasCount} Gas</span>
+        </span>
+      </div>
+      <div class="globe-gas-telemetry">
+        ${
+          fillPct !== null
+            ? `<div class="globe-gas-meter" title="Official Gas Infrastructure Europe AGSI+ EU underground storage fill">
+                <div class="globe-gas-meter-top">
+                  <span>EU GAS STORAGE</span>
+                  <strong>${fillPct.toFixed(1)}%</strong>
+                  <em>${euStorage.gasInStorageTwh} TWh${Number.isFinite(euStorage.trendPct) ? ` · ${euStorage.trendPct >= 0 ? "+" : ""}${euStorage.trendPct}%/d` : ""}</em>
+                </div>
+                <div class="globe-gas-track"><div class="globe-gas-fill" style="width:${fillPct.toFixed(1)}%"></div></div>
+              </div>`
+            : `<span class="globe-dock-meta">${(overview?.energyTerminals || []).length} LNG, Oil & Nuclear Hubs</span>`
+        }
+        ${
+          Number.isFinite(euLng?.sendOutGwh)
+            ? `<div class="globe-lng-pill" title="Official Gas Infrastructure Europe ALSI EU LNG daily send-out">
+                <span>EU LNG SEND-OUT</span>
+                <strong>${euLng.sendOutGwh.toLocaleString("en-US")} GWh/d</strong>
+              </div>`
+            : ""
+        }
+      </div>
+      <div class="globe-dock-jumps">
+        ${ENERGY_QUICK_HUBS.map(
+          ([id, label]) =>
+            `<button type="button" class="globe-dock-jump" data-focus-marker="${esc(id)}">${esc(label)}</button>`,
+        ).join("")}
+      </div>
+    </div>`);
+  }
+
+  if (layers.subsea) {
+    const meta = overview?.subseaMeta || {};
+    const rendered = meta.renderedCount || (overview?.subseaCables || []).length;
+    const catalog = meta.totalCatalogCount || rendered;
+    const landings = meta.landingsCount || (overview?.subseaLandings || []).length;
+    const iodaCount = (overview?.iodaOutages || []).length;
+
+    strips.push(`<div class="globe-dock-strip is-subsea" data-dock-layer="subsea">
+      <div class="globe-dock-strip-head">
+        <span class="globe-dock-badge is-subsea">SUBSEA FIBER</span>
+        <strong class="globe-dock-stat">${rendered}</strong>
+        <span class="globe-dock-meta">/ ${catalog} TeleGeography cables · ${landings} CLS</span>
+      </div>
+      <div class="globe-subsea-status ${iodaCount > 0 ? "is-alert" : "is-ok"}">
+        <i></i>
+        <span>${iodaCount > 0 ? `${iodaCount} live IODA BGP outage${iodaCount === 1 ? "" : "s"}` : "Global IODA BGP telemetry nominal"}</span>
+      </div>
+      <div class="globe-dock-jumps">
+        ${SUBSEA_QUICK_HUBS.map(
+          ([id, label]) =>
+            `<button type="button" class="globe-dock-jump" data-focus-marker="${esc(id)}">${esc(label)}</button>`,
+        ).join("")}
+      </div>
+    </div>`);
+  }
+
+  if (!strips.length) return "";
+  return `<div class="globe-layer-dock" role="region" aria-label="Live physical infrastructure telemetry">${strips.join("")}</div>`;
 }

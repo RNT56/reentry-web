@@ -42,9 +42,13 @@ export function colorForIntType(intType, severity = "normal") {
   switch (intType) {
     case "CYBINT":
       return 0x5ce1ff;
+    case "SUBSEA":
+      return 0x38e4ff;
     case "TECHINT":
     case "CLOUD":
       return 0x42d8ff;
+    case "AI":
+      return 0xa882ff;
     case "FABS":
       return 0xc696ff;
     case "ENERGY":
@@ -546,9 +550,10 @@ function createAnalyticalCoronaMaterial() {
   });
 }
 
-// Aerospace GLSL Optical Precision Beacon (horizon-angle fade prevents sliver morphing;
-// counter-rotating precision reticle notches animate smoothly on hover/selection)
-function createBeaconMaterial({ color, pulsing = false, isOrigin = false }) {
+// Aerospace GLSL Optical Precision Beacon with 4 distinct geometric signatures:
+// uStyle 0 = Circular Aerospace Reticle, 1 = Hexagonal AI Supercluster Dome,
+// 2 = Diamond Subsea Landing Prism, 3 = Dual-Ring Thermal Energy Hub
+function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style = 0 }) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(color) },
@@ -557,6 +562,7 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false }) {
       uHighlight: { value: 0 },
       uPulsing: { value: pulsing ? 1.0 : 0.0 },
       uOrigin: { value: isOrigin ? 1.0 : 0.0 },
+      uStyle: { value: style },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -577,8 +583,21 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false }) {
       uniform float uHighlight;
       uniform float uPulsing;
       uniform float uOrigin;
+      uniform float uStyle;
       varying vec2 vUv;
       varying float vHorizonFade;
+
+      // Exact regular hexagon distance field for GW AI Superclusters
+      float sdHex(vec2 p) {
+        p = abs(p);
+        return max(dot(p, normalize(vec2(1.0, 1.7320508))), p.x);
+      }
+
+      // Exact diamond distance field for Subsea Cable Landing Stations
+      float sdDiamond(vec2 p) {
+        p = abs(p);
+        return (p.x + p.y) * 0.70710678;
+      }
 
       void main() {
         if (vHorizonFade <= 0.005) discard;
@@ -587,35 +606,59 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false }) {
         if (r > 1.0) discard;
         float ang = atan(p.y, p.x);
 
+        // Select geometric metric based on infrastructure signature
+        float shapeD = r;
+        if (uStyle > 0.5 && uStyle < 1.5) {
+          shapeD = sdHex(p);
+        } else if (uStyle >= 1.5 && uStyle < 2.5) {
+          shapeD = sdDiamond(p);
+        }
+
         // 1. Razor-crisp incandescent core
-        float coreR = mix(0.13, 0.18, uHighlight + uOrigin * 0.45);
-        float core = 1.0 - smoothstep(coreR * 0.40, coreR, r);
+        float coreR = mix(0.13, 0.19, uHighlight + uOrigin * 0.45);
+        float core = 1.0 - smoothstep(coreR * 0.38, coreR, shapeD);
         float hotCenter = exp(-r * r * 115.0);
 
         // 2. Smooth optical Gaussian bloom halo
-        float bloom = exp(-r * r * mix(11.5, 6.8, uHighlight)) * mix(0.56, 0.94, uHighlight);
+        float bloom = exp(-r * r * mix(11.0, 6.2, uHighlight)) * mix(0.58, 0.96, uHighlight);
 
-        // 3. Precision optical reticle ring + subtle rotating quadrant ticks on highlight
-        float ringR = mix(0.30, 0.40, uHighlight);
-        float ring = exp(-pow((r - ringR) / 0.024, 2.0)) * mix(0.45, 0.98, uHighlight + uOrigin * 0.42);
+        // 3. Precision signature ring (Hexagonal AI / Diamond Subsea / Dual-Ring Thermal / Circular)
+        float ringR = mix(0.30, 0.42, uHighlight);
+        float ring = exp(-pow((shapeD - ringR) / 0.025, 2.0)) * mix(0.50, 0.98, uHighlight + uOrigin * 0.42);
+        float extraRing = 0.0;
+        if (uStyle > 0.5 && uStyle < 1.5) {
+          // Hexagonal AI Supercluster dual counter-rotating neural energy segments
+          float neural = smoothstep(0.25, 0.78, cos(ang * 6.0 - uTime * 1.1 + uPhase));
+          extraRing = exp(-pow((shapeD - 0.54) / 0.022, 2.0)) * (0.42 + 0.58 * neural);
+        } else if (uStyle >= 2.5) {
+          // Thermal Energy concentric pressure ring
+          extraRing = exp(-pow((r - 0.48) / 0.020, 2.0)) * 0.52;
+        }
+
         float ticks = 0.0;
         if (uHighlight > 0.05) {
           float arcSeg = smoothstep(0.35, 0.72, cos(ang * 4.0 + uTime * 1.4));
-          float outerR = exp(-pow((r - 0.62) / 0.022, 2.0));
-          ticks = outerR * arcSeg * uHighlight * 0.85;
+          float outerR = exp(-pow((r - 0.64) / 0.022, 2.0));
+          ticks = outerR * arcSeg * uHighlight * 0.88;
         }
 
-        // 4. Slow expanding radar ripple on critical live alerts, HQ, or active hover
+        // 4. Slow expanding radar ripple on critical live alerts, AI superclusters, HQ, or hover
         float wave = 0.0;
         if (uPulsing > 0.5 || uHighlight > 0.12) {
           float t = fract(uTime * 0.40 + uPhase);
           float wR = 0.24 + t * 0.72;
-          float wRing = exp(-pow((r - wR) / 0.022, 2.0));
-          wave = wRing * pow(1.0 - t, 1.9) * mix(0.62, 0.96, uHighlight);
+          float wRing = exp(-pow((shapeD - wR) / 0.023, 2.0));
+          wave = wRing * pow(1.0 - t, 1.9) * mix(0.60, 0.95, uHighlight);
         }
 
-        vec3 col = uColor * (bloom + ring + ticks + wave) + mix(uColor, vec3(1.0), 0.82) * (core + hotCenter * 0.94);
-        float alpha = clamp(core + bloom * 0.84 + ring * 0.88 + ticks * 0.85 + wave * 0.78, 0.0, 1.0) * vHorizonFade;
+        vec3 accentCol = uColor;
+        if (uStyle > 0.5 && uStyle < 1.5) {
+          // Subtle electric cyan-to-violet neural shimmer for GW AI Superclusters
+          accentCol = mix(uColor, vec3(0.34, 0.88, 1.0), 0.35 + 0.25 * sin(uTime * 1.6 + uPhase));
+        }
+
+        vec3 col = accentCol * (bloom + ring + extraRing + ticks + wave) + mix(accentCol, vec3(1.0), 0.82) * (core + hotCenter * 0.94);
+        float alpha = clamp(core + bloom * 0.84 + ring * 0.88 + extraRing * 0.82 + ticks * 0.85 + wave * 0.78, 0.0, 1.0) * vHorizonFade;
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -738,6 +781,112 @@ function createAnimatedLine(pts, progress, { color, opacity = 0.72, speed = 0.22
   });
 
   return new THREE.Line(geometry, material);
+}
+
+// Single-draw-call GPU Batched Bi-Directional Photon-Packet Subsea Fiber Mesh (renders 140+ real cables @ 60fps!)
+function createBatchedSubseaMesh(cables = [], opacity = 0.76) {
+  const posList = [];
+  const progList = [];
+  const phaseList = [];
+  const flagshipList = [];
+
+  for (let cIdx = 0; cIdx < cables.length; cIdx++) {
+    const cable = cables[cIdx];
+    const phase = ((cIdx * 0.6180339) % 1) * 6.28318;
+    const isFlagship = cable.flagship ? 1.0 : 0.0;
+    const segments = Array.isArray(cable.segments)
+      ? cable.segments
+      : Array.isArray(cable.waypoints)
+        ? [cable.waypoints]
+        : [];
+    for (const seg of segments) {
+      if (!Array.isArray(seg) || seg.length < 2) continue;
+      // Subdivide long ocean spans cleanly along great circle so every cable hugs Earth smoothly
+      const pts = [];
+      for (let i = 0; i < seg.length - 1; i++) {
+        const a = latLonToVec3(seg[i][0], seg[i][1], 1).normalize();
+        const b = latLonToVec3(seg[i + 1][0], seg[i + 1][1], 1).normalize();
+        const angle = Math.acos(THREE.MathUtils.clamp(a.dot(b), -1, 1));
+        const sub = Math.max(2, Math.min(10, Math.round(angle * 16)));
+        for (let s = 0; s < sub; s++) {
+          pts.push(slerpUnit(a, b, s / sub).multiplyScalar(GLOBE_RADIUS + 0.0032));
+        }
+      }
+      pts.push(latLonToVec3(seg.at(-1)[0], seg.at(-1)[1], GLOBE_RADIUS + 0.0032));
+
+      const total = Math.max(1, pts.length - 1);
+      for (let i = 0; i < pts.length - 1; i++) {
+        const p0 = pts[i];
+        const p1 = pts[i + 1];
+        posList.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
+        progList.push(i / total, (i + 1) / total);
+        phaseList.push(phase, phase);
+        flagshipList.push(isFlagship, isFlagship);
+      }
+    }
+  }
+
+  if (!posList.length) return null;
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(posList, 3));
+  geometry.setAttribute("aProgress", new THREE.Float32BufferAttribute(progList, 1));
+  geometry.setAttribute("aPhase", new THREE.Float32BufferAttribute(phaseList, 1));
+  geometry.setAttribute("aFlagship", new THREE.Float32BufferAttribute(flagshipList, 1));
+
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+      uOpacity: { value: opacity },
+    },
+    vertexShader: `
+      attribute float aProgress;
+      attribute float aPhase;
+      attribute float aFlagship;
+      varying float vProgress;
+      varying float vPhase;
+      varying float vFlagship;
+      varying float vHorizon;
+      void main() {
+        vProgress = aProgress;
+        vPhase = aPhase;
+        vFlagship = aFlagship;
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vec3 N = normalize(worldPos.xyz);
+        vec3 V = normalize(cameraPosition - worldPos.xyz);
+        vHorizon = smoothstep(-0.04, 0.24, dot(N, V));
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform float uTime;
+      uniform float uOpacity;
+      varying float vProgress;
+      varying float vPhase;
+      varying float vFlagship;
+      varying float vHorizon;
+      void main() {
+        if (vHorizon <= 0.01) discard;
+        // Bi-directional high-speed laser photon packets streaming along each submarine fiber
+        float fwd = fract(vProgress * 2.4 - uTime * (0.34 + vFlagship * 0.16) + vPhase);
+        float rev = fract(vProgress * 1.9 + uTime * 0.26 + vPhase * 1.7);
+        float pFwd = smoothstep(0.90, 1.0, fwd);
+        float pRev = smoothstep(0.93, 1.0, rev) * 0.72;
+        float tail = smoothstep(0.55, 0.96, fwd) * 0.28;
+        float pulse = clamp(pFwd + pRev + tail, 0.0, 1.0);
+
+        vec3 baseCol = mix(vec3(0.16, 0.72, 0.96), vec3(0.30, 0.94, 1.0), vFlagship);
+        vec3 col = mix(baseCol, vec3(0.96, 1.0, 1.0), pulse * 0.92);
+        float baseAlpha = mix(0.36, 0.70, vFlagship);
+        float alpha = uOpacity * vHorizon * (baseAlpha + pulse * 0.74);
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  return new THREE.LineSegments(geometry, material);
 }
 
 // Graceful 2D fallback if WebGL is unavailable
@@ -1093,29 +1242,28 @@ export function createGlobeEngine(
       animatedLines.push(line.material);
     }
 
-    // 1b. Real-world subsea fiber-optic cable corridors (TECHINT infrastructure)
-    for (const cable of subseaCables) {
-      const ptsData = interpolateWaypoints(cable.waypoints);
-      if (ptsData.pts.length < 2) continue;
-      const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
-        color: 0x56d8ff,
-        pulseColor: 0xe8fcff,
-        opacity: dimCorridors ? 0.44 : 0.72,
-        speed: 0.42,
-      });
-      subseaGroup.add(line);
-      animatedLines.push(line.material);
+    // 1b. Batched GPU Photon-Packet Subsea Fiber Mesh (140+ real TeleGeography cables in 1 draw call!)
+    if (subseaCables.length) {
+      const subseaMesh = createBatchedSubseaMesh(
+        subseaCables,
+        dimCorridors ? 0.52 : 0.86,
+      );
+      if (subseaMesh) {
+        subseaGroup.add(subseaMesh);
+        animatedLines.push(subseaMesh.material);
+      }
     }
 
-    // 1c. Strategic Energy & LNG Pipelines (warm amber-gold surface curves)
+    // 1c. Dual-Channel Strategic Energy Pipelines (Oil = Molten Copper, Gas = Luminous Solar Gold)
     for (const pipe of pipelines) {
       const ptsData = interpolateWaypoints(pipe.waypoints);
       if (ptsData.pts.length < 2) continue;
+      const isOil = pipe.commodity === "oil";
       const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
-        color: 0xffbe55,
-        pulseColor: 0xfff5d6,
-        opacity: dimCorridors ? 0.4 : 0.78,
-        speed: 0.28,
+        color: isOil ? 0xff7d2e : 0xffd66b,
+        pulseColor: isOil ? 0xffdfb8 : 0xffffff,
+        opacity: dimCorridors ? 0.44 : isOil ? 0.82 : 0.86,
+        speed: isOil ? 0.24 : 0.36,
       });
       pipelinesGroup.add(line);
       animatedLines.push(line.material);
@@ -1172,19 +1320,34 @@ export function createGlobeEngine(
 
       const weightBoost = isPortfolio
         ? THREE.MathUtils.clamp((m.weightPct || 10) / 100, 0, 0.5) * 0.045
-        : 0;
+        : m.powerGw
+          ? THREE.MathUtils.clamp(Math.sqrt(m.powerGw) * 0.022, 0.008, 0.052)
+          : 0;
+
+      const style =
+        m.intType === "AI"
+          ? 1
+          : m.intType === "SUBSEA"
+            ? 2
+            : m.intType === "ENERGY"
+              ? 3
+              : 0;
 
       const baseSize = isOrigin
         ? 0.088
         : isPortfolio
           ? 0.068 + weightBoost
-          : isSelected
-            ? 0.078
-            : m.severity === "critical"
-              ? 0.068
-              : m.liveEvent
-                ? 0.052
-                : 0.056;
+          : m.intType === "AI"
+            ? 0.064 + weightBoost
+            : m.intType === "CLOUD"
+              ? 0.050 + weightBoost * 0.7
+              : isSelected
+                ? 0.078
+                : m.severity === "critical"
+                  ? 0.068
+                  : m.liveEvent
+                    ? 0.052
+                    : 0.056;
 
       const pos = latLonToVec3(m.lat, m.lon, GLOBE_RADIUS * 1.005);
       const normal = pos.clone().normalize();
@@ -1195,8 +1358,9 @@ export function createGlobeEngine(
 
       const mat = createBeaconMaterial({
         color: hexColor,
-        pulsing: isHighSev || isSelected,
+        pulsing: isHighSev || isSelected || m.intType === "AI",
         isOrigin,
+        style,
       });
       const mesh = new THREE.Mesh(beaconPlaneGeo, mat);
       mesh.position.copy(pos);

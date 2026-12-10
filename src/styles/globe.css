@@ -2136,9 +2136,10 @@ a.globe-evidence-item:hover {
 .globe-ledger-dots {
   display: flex;
   align-items: center;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 7px;
+  max-width: 272px;
+  gap: 3px 6px;
 }
 
 .globe-ledger-item {
@@ -2218,8 +2219,532 @@ a.globe-evidence-item:hover {
 @media (prefers-reduced-motion: reduce) {
   .globe-modal,
   .globe-hover-card,
-  .globe-leader-svg {
+  .globe-leader-svg,
+  .globe-layer-dock,
+  .globe-dock-strip,
+  .globe-storage-fill,
+  .globe-gas-fill {
     animation: none;
     transition: none;
+  }
+}
+
+/* ── Flagship Physical Infrastructure: Subsea, Energy/LNG & Cloud/AI ──────── */
+
+.globe-int-pill.is-subsea {
+  background: rgba(56, 228, 255, 0.16);
+  border-color: rgba(56, 228, 255, 0.44);
+  color: #8cf2ff;
+}
+
+.globe-int-pill.is-ai {
+  background: rgba(168, 130, 255, 0.18);
+  border-color: rgba(168, 130, 255, 0.48);
+  color: #d6c2ff;
+}
+
+/* 1-Click Signature Flagship Layer Pills in Bottom Command Dock */
+.globe-layer-pill button.globe-dock-layer-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  color: rgba(214, 224, 240, 0.78);
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+    color 160ms ease,
+    box-shadow 220ms ease;
+}
+
+.globe-dock-layer-btn i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  transition: transform 180ms ease, box-shadow 200ms ease;
+}
+
+.globe-dock-layer-btn.is-subsea i {
+  background: #38e4ff;
+  box-shadow: 0 0 6px rgba(56, 228, 255, 0.65);
+}
+
+.globe-dock-layer-btn.is-energy i {
+  background: #ffbe55;
+  box-shadow: 0 0 6px rgba(255, 190, 85, 0.65);
+}
+
+.globe-dock-layer-btn.is-cloud i {
+  background: #a882ff;
+  box-shadow: 0 0 6px rgba(168, 130, 255, 0.72);
+}
+
+.globe-dock-layer-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.globe-dock-layer-btn.is-subsea.is-active {
+  background: linear-gradient(135deg, rgba(56, 228, 255, 0.22), rgba(22, 130, 170, 0.16));
+  border-color: rgba(56, 228, 255, 0.56);
+  color: #e4fbff;
+  box-shadow: 0 0 18px rgba(56, 228, 255, 0.24), inset 0 1px 0 rgba(160, 245, 255, 0.25);
+}
+
+.globe-dock-layer-btn.is-energy.is-active {
+  background: linear-gradient(135deg, rgba(255, 172, 64, 0.24), rgba(185, 96, 24, 0.16));
+  border-color: rgba(255, 190, 85, 0.58);
+  color: #fff3da;
+  box-shadow: 0 0 18px rgba(255, 178, 68, 0.24), inset 0 1px 0 rgba(255, 226, 160, 0.25);
+}
+
+.globe-dock-layer-btn.is-cloud.is-active {
+  background: linear-gradient(135deg, rgba(168, 130, 255, 0.26), rgba(76, 195, 255, 0.14));
+  border-color: rgba(168, 130, 255, 0.62);
+  color: #f3ecff;
+  box-shadow: 0 0 18px rgba(168, 130, 255, 0.28), inset 0 1px 0 rgba(215, 196, 255, 0.26);
+}
+
+.globe-dock-layer-btn.is-active i {
+  transform: scale(1.22);
+  box-shadow: 0 0 10px currentColor;
+}
+
+/* Holographic Flagship Layer Telemetry Dock */
+.globe-layer-dock {
+  position: absolute;
+  left: 50%;
+  bottom: 68px;
+  transform: translateX(-50%);
+  z-index: 15;
+  width: min(760px, calc(100% - 620px));
+  min-width: min(560px, calc(100% - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: auto;
+  animation: globeDockIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes globeDockIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, 10px, 0) scale(0.98);
+    filter: blur(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.globe-dock-strip {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  padding: 8px 13px;
+  border-radius: 13px;
+  background: linear-gradient(
+    160deg,
+    rgba(11, 15, 24, 0.92) 0%,
+    rgba(7, 10, 17, 0.94) 100%
+  );
+  backdrop-filter: blur(26px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    0 18px 46px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+  animation: globeStripPulseIn 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.globe-dock-strip::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 10%;
+  right: 10%;
+  height: 1px;
+  pointer-events: none;
+}
+
+.globe-dock-strip.is-subsea::before {
+  background: linear-gradient(90deg, transparent, rgba(56, 228, 255, 0.85), transparent);
+}
+
+.globe-dock-strip.is-energy::before {
+  background: linear-gradient(90deg, transparent, rgba(255, 190, 85, 0.9), transparent);
+}
+
+.globe-dock-strip.is-cloud::before {
+  background: linear-gradient(90deg, transparent, rgba(168, 130, 255, 0.92), rgba(66, 216, 255, 0.72), transparent);
+}
+
+@keyframes globeStripPulseIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.globe-dock-strip-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.globe-dock-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+}
+
+.globe-dock-badge.is-subsea {
+  background: rgba(56, 228, 255, 0.16);
+  border: 1px solid rgba(56, 228, 255, 0.45);
+  color: #88f1ff;
+}
+
+.globe-dock-badge.is-energy {
+  background: rgba(255, 190, 85, 0.16);
+  border: 1px solid rgba(255, 190, 85, 0.48);
+  color: #ffd98a;
+}
+
+.globe-dock-badge.is-ai {
+  background: rgba(168, 130, 255, 0.18);
+  border: 1px solid rgba(168, 130, 255, 0.5);
+  color: #dbc9ff;
+}
+
+.globe-dock-stat {
+  font-family: "Geist Mono", monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.globe-dock-meta {
+  font-size: 10.5px;
+  color: rgba(190, 202, 224, 0.68);
+}
+
+/* Cloud & AI 8-Provider Live Health Matrix */
+.globe-provider-matrix {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+}
+
+.globe-provider-led {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: rgba(214, 224, 240, 0.78);
+}
+
+.globe-provider-led i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.25);
+}
+
+.globe-provider-led.is-ok i {
+  background: #4de8b4;
+  box-shadow: 0 0 6px rgba(77, 232, 180, 0.85);
+}
+
+.globe-provider-led.is-degraded i {
+  background: #ffbe55;
+  box-shadow: 0 0 7px rgba(255, 190, 85, 0.9);
+}
+
+.globe-provider-led.is-incident i {
+  background: #ff493b;
+  box-shadow: 0 0 8px rgba(255, 73, 59, 0.95);
+}
+
+/* Energy Dual-Channel Oil/Gas Legend & Live GIE AGSI+ Gas Meter */
+.globe-pipe-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  color: rgba(206, 216, 234, 0.76);
+}
+
+.globe-pipe-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.globe-pipe-legend i {
+  width: 10px;
+  height: 2.5px;
+  border-radius: 999px;
+}
+
+.globe-pipe-legend .is-oil i {
+  background: #ff7d2e;
+  box-shadow: 0 0 6px rgba(255, 125, 46, 0.85);
+}
+
+.globe-pipe-legend .is-gas i {
+  background: #ffd66b;
+  box-shadow: 0 0 6px rgba(255, 214, 107, 0.85);
+}
+
+.globe-gas-telemetry {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1 1 230px;
+  min-width: 200px;
+}
+
+.globe-gas-meter {
+  flex: 1 1 160px;
+  min-width: 148px;
+}
+
+.globe-gas-meter-top {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 9.5px;
+  margin-bottom: 3px;
+}
+
+.globe-gas-meter-top span {
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: rgba(206, 216, 234, 0.68);
+}
+
+.globe-gas-meter-top strong {
+  font-family: "Geist Mono", monospace;
+  font-size: 11px;
+  color: #ffd98a;
+}
+
+.globe-gas-meter-top em {
+  margin-left: auto;
+  font-style: normal;
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  color: rgba(190, 202, 224, 0.66);
+}
+
+.globe-gas-track,
+.globe-storage-track {
+  position: relative;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.globe-gas-fill,
+.globe-storage-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff7d2e 0%, #ffbe55 55%, #ffe699 100%);
+  box-shadow: 0 0 10px rgba(255, 190, 85, 0.55);
+  transform-origin: left center;
+  animation: globeBarReveal 480ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes globeBarReveal {
+  from {
+    transform: scaleX(0.08);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleX(1);
+    opacity: 1;
+  }
+}
+
+.globe-lng-pill {
+  display: inline-flex;
+  flex-direction: column;
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: rgba(255, 190, 85, 0.1);
+  border: 1px solid rgba(255, 190, 85, 0.28);
+  flex-shrink: 0;
+}
+
+.globe-lng-pill span {
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  color: rgba(226, 214, 186, 0.72);
+}
+
+.globe-lng-pill strong {
+  font-family: "Geist Mono", monospace;
+  font-size: 10.5px;
+  color: #fff2d1;
+}
+
+/* Subsea BGP Live Indicator */
+.globe-subsea-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10px;
+  color: rgba(198, 228, 240, 0.8);
+}
+
+.globe-subsea-status i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4de8b4;
+  box-shadow: 0 0 7px rgba(77, 232, 180, 0.85);
+}
+
+.globe-subsea-status.is-alert i {
+  background: #ff7b42;
+  box-shadow: 0 0 8px rgba(255, 123, 66, 0.9);
+}
+
+/* 1-Click Quick-Focus Hub Jump Pills inside Telemetry Docks */
+.globe-dock-jumps {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.globe-dock-jump {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(218, 226, 242, 0.82);
+  font-size: 10px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.globe-dock-jump:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+/* Hover Card & Dossier Live Storage Meter + Cloud/AI Architecture Spec Bars */
+.globe-hover-storage-bar,
+.globe-hover-spec-bar {
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.globe-hover-storage-bar.is-dossier,
+.globe-hover-spec-bar.is-dossier {
+  margin-top: 0;
+}
+
+.globe-hover-storage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 5px;
+  font-size: 9.5px;
+}
+
+.globe-hover-storage-head span {
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  color: rgba(210, 218, 234, 0.72);
+}
+
+.globe-hover-storage-head strong {
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+  color: #ffd98a;
+}
+
+.globe-spec-providers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 5px;
+}
+
+.globe-spec-providers span {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: rgba(168, 130, 255, 0.16);
+  border: 1px solid rgba(168, 130, 255, 0.34);
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  color: #e2d4ff;
+}
+
+.globe-spec-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.globe-spec-line strong {
+  color: rgba(180, 194, 218, 0.68);
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.globe-spec-line span {
+  color: rgba(235, 240, 250, 0.9);
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 1120px) {
+  .globe-layer-dock {
+    width: calc(100% - 32px);
+    min-width: 0;
+  }
+}
+
+@media (max-width: 900px) {
+  .globe-layer-dock {
+    display: none;
   }
 }

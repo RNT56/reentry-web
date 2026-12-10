@@ -21,6 +21,7 @@ import {
   GLOBE_CORRIDORS,
   STRATEGIC_PIPELINES,
   SUBSEA_CABLES,
+  SUBSEA_LANDING_HUBS,
 } from "../src/domain/globe-catalog.js";
 import { createGlobeEventStore } from "../server/globe/event-store.js";
 import { validateHistoryInput } from "../src/domain/market-history.js";
@@ -252,10 +253,26 @@ test("globe API enforces authentication and serves real-world Multi-INT overview
     const overview = overviewRes.json();
     assert.equal(overview.nodes.length, GLOBE_NODES.length);
     assert.equal(overview.corridors.length, GLOBE_CORRIDORS.length);
+    assert.equal(overview.subseaLandings.length, SUBSEA_LANDING_HUBS.length);
+    assert.ok(overview.subseaLandings.length >= 18);
+    assert.ok(overview.subseaMeta && overview.subseaMeta.landingsCount >= 18);
     assert.equal(overview.energyTerminals.length, ENERGY_LNG_TERMINALS.length);
+    assert.ok(overview.energyTerminals.length >= 26);
     assert.equal(overview.pipelines.length, STRATEGIC_PIPELINES.length);
+    assert.ok(overview.pipelines.length >= 20);
+    assert.ok(overview.pipelines.some((p) => p.commodity === "oil"));
+    assert.ok(overview.pipelines.some((p) => p.commodity === "gas"));
     assert.equal(overview.fabMinerals.length, FAB_MINERAL_HUBS.length);
     assert.equal(overview.cloudRegions.length, CLOUD_AI_REGIONS.length);
+    assert.ok(overview.cloudRegions.length >= 34);
+    assert.ok(
+      overview.cloudRegions.filter((r) => r.isAiSupercluster && r.powerGw > 0)
+        .length >= 10,
+    );
+    assert.ok(overview.euGas && typeof overview.euGas === "object");
+    assert.ok(overview.providerHealth && typeof overview.providerHealth === "object");
+    assert.ok("subsea" in overview.feeds);
+    assert.ok("euGas" in overview.feeds);
     assert.ok(overview.macroCatalysts.length >= 6);
     assert.equal(overview.macro.brent.value, 78.4);
     assert.equal(overview.feeds.fred, "live");
@@ -307,6 +324,26 @@ test("globe API enforces authentication and serves real-world Multi-INT overview
     assert.equal(searchRes.statusCode, 200);
     const found = searchRes.json();
     assert.ok(found.nodes.some((n) => n.id === "hormuz"));
+
+    const subseaSearch = await app.inject({
+      method: "GET",
+      url: "/api/globe/search?q=marseille",
+      headers: { cookie },
+    });
+    assert.equal(subseaSearch.statusCode, 200);
+    assert.ok(
+      subseaSearch.json().nodes.some((n) => n.id === "land-marseille"),
+    );
+
+    const aiSearch = await app.inject({
+      method: "GET",
+      url: "/api/globe/search?q=stargate",
+      headers: { cookie },
+    });
+    assert.equal(aiSearch.statusCode, 200);
+    assert.ok(
+      aiSearch.json().nodes.some((n) => n.id === "ai-stargate-abilene"),
+    );
   } finally {
     await app.close();
   }

@@ -14,6 +14,7 @@ import {
   HOTSPOT_MARKET_PROXIES,
   STRATEGIC_PIPELINES,
   SUBSEA_CABLES,
+  SUBSEA_LANDING_HUBS,
 } from "../../src/domain/globe-catalog.js";
 import { basis, qty } from "../../src/domain/portfolio.js";
 import {
@@ -642,7 +643,7 @@ export function createGlobeService({
       .sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0))
       .slice(0, 48);
 
-    // Annotate Cloud & AI regions with any live cloud status incidents
+    // Annotate Cloud & AI regions with power specs, AI supercluster metadata & live cloud/AI incidents
     const cloudRegions = CLOUD_AI_REGIONS.map((reg) => {
       const incidents = (intel.cloudIncidents || []).filter(
         (inc) => inc.regionId === reg.id,
@@ -655,6 +656,11 @@ export function createGlobeService({
         shortName: reg.shortName,
         subType: reg.subType,
         region: reg.region,
+        powerGw: reg.powerGw || 0.4,
+        isAiSupercluster: !!reg.isAiSupercluster,
+        providers: reg.providers || [],
+        gpuSpec: reg.gpuSpec || "",
+        ixp: reg.ixp || "",
         lat: reg.lat,
         lon: reg.lon,
         symbols: reg.symbols,
@@ -663,6 +669,27 @@ export function createGlobeService({
         incidents: incidents.slice(0, 3),
       };
     });
+
+    // Annotate European LNG / Energy hubs with live GIE AGSI+ per-country gas storage fill %
+    const euCountries = intel.euGas?.euStorage?.countries || {};
+    const energyTerminals = ENERGY_LNG_TERMINALS.map((term) => {
+      const storage = term.countryCode ? euCountries[term.countryCode] || null : null;
+      return {
+        ...term,
+        storageFillPct: storage?.fullPct ?? null,
+        storageTwh: storage?.gasInStorageTwh ?? null,
+        storageTrendPct: storage?.trendPct ?? null,
+      };
+    });
+
+    const subseaCables =
+      intel.subseaLiveCables?.length > 0 ? intel.subseaLiveCables : SUBSEA_CABLES;
+    const subseaMeta = {
+      totalCatalogCount:
+        intel.subseaTotalCatalogCount || SUBSEA_CABLES.length,
+      renderedCount: subseaCables.length,
+      landingsCount: SUBSEA_LANDING_HUBS.length,
+    };
 
     const macroCatalysts = buildUpcomingMacroCatalysts(Date.now());
     const visit = eventStore.touchUserVisit(userId);
@@ -688,11 +715,15 @@ export function createGlobeService({
       archiveTotal: historyMeta.total,
       nodes,
       corridors: GLOBE_CORRIDORS,
-      subseaCables: SUBSEA_CABLES,
-      energyTerminals: ENERGY_LNG_TERMINALS,
+      subseaCables,
+      subseaLandings: SUBSEA_LANDING_HUBS,
+      subseaMeta,
+      energyTerminals,
+      euGas: intel.euGas || { euStorage: null, euLng: null },
       pipelines: STRATEGIC_PIPELINES,
       fabMinerals: FAB_MINERAL_HUBS,
       cloudRegions,
+      providerHealth: intel.providerHealth || {},
       macroCatalysts,
       portfolio: portfolioConstellation,
       spaceWeather: intel.spaceWeather,
@@ -734,6 +765,8 @@ export function createGlobeService({
         hazards: intel.status.hazards,
         infraCyber: intel.status.infraCyber,
         sec8k: intel.status.sec8k,
+        subsea: intel.status.subsea,
+        euGas: intel.status.euGas,
         journal: journalPins.length > 0 ? "live" : "ready",
         capitol: capitolRecent.length > 0 ? "live" : "ready",
       },
@@ -877,6 +910,15 @@ export function createGlobeService({
     const ql = q.toLowerCase();
 
     const infraNodes = [
+      ...SUBSEA_LANDING_HUBS.map((t) => ({
+        type: "node",
+        id: t.id,
+        title: t.name,
+        subtitle: t.subType,
+        intType: "SUBSEA",
+        status: "open",
+        hay: `${t.name} ${t.shortName} ${t.region} ${t.subType}`.toLowerCase(),
+      })),
       ...ENERGY_LNG_TERMINALS.map((t) => ({
         type: "node",
         id: t.id,

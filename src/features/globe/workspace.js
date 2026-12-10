@@ -15,6 +15,7 @@ import {
   renderDetailModal,
   renderFeedLedger,
   renderHoverCardContent,
+  renderLayerTelemetryDock,
   renderLeftHUD,
   renderSearchDropdown,
   renderTimelineScrubber,
@@ -142,14 +143,12 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     <div id="globe-left-slot"></div>
     <div id="globe-modal-slot"></div>
     <div id="globe-timeline-slot"></div>
+    <div id="globe-layer-dock-slot"></div>
 
     <div class="globe-bottom-center" role="toolbar" aria-label="Globe camera, time window, and infrastructure controls">
       <div class="globe-layers-popover" id="globe-layers-popover" hidden>
-        <div class="globe-layers-head">PHYSICAL & CATALYST LAYERS</div>
-        <button type="button" class="globe-layer-item" data-toggle-layer="subsea"><span class="globe-layer-dot" style="background:#56d8ff"></span><span>Subsea Fiber Cables</span><em>OFF</em></button>
-        <button type="button" class="globe-layer-item" data-toggle-layer="energy"><span class="globe-layer-dot" style="background:#ffbe55"></span><span>Energy, LNG & Pipelines</span><em>OFF</em></button>
+        <div class="globe-layers-head">ADDITIONAL OVERLAYS</div>
         <button type="button" class="globe-layer-item" data-toggle-layer="fabs"><span class="globe-layer-dot" style="background:#c696ff"></span><span>Fabs & Critical Minerals</span><em>OFF</em></button>
-        <button type="button" class="globe-layer-item" data-toggle-layer="cloud"><span class="globe-layer-dot" style="background:#42d8ff"></span><span>Cloud & AI Regions</span><em>OFF</em></button>
         <button type="button" class="globe-layer-item" data-toggle-layer="catalysts"><span class="globe-layer-dot" style="background:#ffe17d"></span><span>Macro Catalyst Calendar</span><em>OFF</em></button>
       </div>
       <div class="globe-control-pill">
@@ -158,13 +157,17 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         <button type="button" data-reset-cam title="Reset view" aria-label="Reset view">${icon("refresh")}</button>
         <button type="button" data-toggle-orbit class="is-active" title="Toggle auto-orbit" aria-label="Toggle auto-orbit">${icon("compass")}</button>
       </div>
-      <div class="globe-layer-pill" role="group" aria-label="Recency, timeline, and infrastructure layers">
+      <div class="globe-layer-pill" role="group" aria-label="Flagship infrastructure layers and timeline">
+        <button type="button" class="globe-dock-layer-btn is-subsea" data-toggle-layer="subsea" title="Toggle live TeleGeography 140/736 subsea fiber cables & landing stations"><i></i>Subsea</button>
+        <button type="button" class="globe-dock-layer-btn is-energy" data-toggle-layer="energy" title="Toggle 20 oil/gas pipelines, 26 LNG & nuclear hubs, and live EU gas storage"><i></i>Energy</button>
+        <button type="button" class="globe-dock-layer-btn is-cloud" data-toggle-layer="cloud" title="Toggle 34 cloud regions, gigawatt AI superclusters & 8-provider live status"><i></i>Cloud & AI</button>
+        <span class="globe-pill-sep" aria-hidden="true"></span>
+        <button type="button" data-toggle-layers-menu>More</button>
+        <span class="globe-pill-sep" aria-hidden="true"></span>
         <button type="button" data-time-window="24H">24H</button>
         <button type="button" data-time-window="7D">7D</button>
         <button type="button" data-time-window="ALL" class="is-active">All</button>
-        <span class="globe-pill-sep" aria-hidden="true"></span>
         <button type="button" data-toggle-timeline>Timeline</button>
-        <button type="button" data-toggle-layers-menu>Layers</button>
       </div>
     </div>
 
@@ -184,6 +187,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
   const leftSlot = root.querySelector("#globe-left-slot");
   const modalSlot = root.querySelector("#globe-modal-slot");
   const timelineSlot = root.querySelector("#globe-timeline-slot");
+  const layerDockSlot = root.querySelector("#globe-layer-dock-slot");
   const layersPopover = root.querySelector("#globe-layers-popover");
   const bottomRightSlot = root.querySelector("#globe-bottom-right-slot");
   const searchInput = root.querySelector("#globe-search-input");
@@ -666,6 +670,25 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       return false;
     };
 
+    if (layers.subsea) {
+      for (const hub of overview?.subseaLandings || []) {
+        if (!matchesSelectedStock(hub)) continue;
+        list.push({
+          id: hub.id,
+          type: "subsea-landing",
+          intType: "SUBSEA",
+          severity: "normal",
+          name: hub.name,
+          shortName: hub.shortName,
+          subtitle: hub.subType,
+          lat: hub.lat,
+          lon: hub.lon,
+          highlighted: true,
+          pinLabel: hub.cablesCount >= 14 || stockFocused,
+          data: hub,
+        });
+      }
+    }
     if (layers.energy) {
       for (const term of overview?.energyTerminals || []) {
         if (!matchesSelectedStock(term)) continue;
@@ -710,7 +733,8 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         list.push({
           id: reg.id,
           type: "infra-cloud",
-          intType: "CLOUD",
+          intType: reg.isAiSupercluster ? "AI" : "CLOUD",
+          powerGw: reg.powerGw || 0.4,
           severity: reg.status === "critical" ? "critical" : reg.status === "elevated" ? "elevated" : "normal",
           name: reg.name,
           shortName: reg.shortName,
@@ -718,7 +742,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
           lat: reg.lat,
           lon: reg.lon,
           highlighted: true,
-          pinLabel: true,
+          pinLabel: !!reg.isAiSupercluster || reg.powerGw >= 1.1 || stockFocused,
           data: reg,
         });
       }
@@ -847,12 +871,26 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
 
   // ── Optical-Aperture Hover Card with Dot-to-Dot Liquid Glide ──────────────
 
+  function activeFlagshipDockCount() {
+    if (timelineOpen || activeStockProfiles().length > 0) return 0;
+    return Number(layers.subsea) + Number(layers.energy) + Number(layers.cloud);
+  }
+
+  function bottomDockClearance() {
+    if (timelineOpen) return 168;
+    const n = activeFlagshipDockCount();
+    if (n === 1) return 148;
+    if (n === 2) return 204;
+    if (n >= 3) return 258;
+    return 78;
+  }
+
   function positionHoverVisuals(screenX, screenY, marker, animateDraw = false) {
     const rect = stageEl.getBoundingClientRect();
     const measuredH = hoverCardEl.offsetHeight || 310;
     const { cardX, cardY, kneeX, kneeY, anchorX, anchorY, goLeft } =
       computeHoverPlacement(screenX, screenY, rect.width, rect.height, measuredH, {
-        bottomClearance: timelineOpen ? 168 : 78,
+        bottomClearance: bottomDockClearance(),
         rightClearance: selection ? 384 : 18,
       });
     const im = intMeta(marker.intType, marker.severity);
@@ -1047,6 +1085,10 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         totalArchived,
       });
     }
+    layerDockSlot.innerHTML =
+      !timelineOpen && !stockFocused
+        ? renderLayerTelemetryDock({ layers, overview })
+        : "";
     leftSlot.innerHTML = renderLeftHUD({
       overview,
       viewMode,
@@ -1099,6 +1141,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
           Number(a.isSelected || a.intType === "ORIGIN" || a.intType === "PORTFOLIO") ||
         Number(b.severity === "critical") - Number(a.severity === "critical"),
     );
+    const bottomClamp = bottomDockClearance() + 6;
     const placed = [];
     for (const p of sorted) {
       if (placed.length >= 10) break;
@@ -1106,7 +1149,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         p.screenX < 42 ||
         p.screenX > rect.width - 120 ||
         p.screenY < 54 ||
-        p.screenY > rect.height - 68 ||
+        p.screenY > rect.height - bottomClamp ||
         (p.screenX < 360 && p.screenY < 145)
       )
         continue;
@@ -1197,9 +1240,18 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       openMarker(existing);
       return;
     }
-    // Auto-enable physical infrastructure or catalyst layers when focused from search
+    // Auto-enable physical infrastructure or catalyst layers when focused from search or telemetry dock
+    if ((overview?.subseaLandings || []).some((t) => t.id === id)) {
+      layers.subsea = true;
+      timelineOpen = false;
+      syncScene();
+      const m = markerById.get(id);
+      if (m) openMarker(m);
+      return;
+    }
     if ((overview?.energyTerminals || []).some((t) => t.id === id)) {
       layers.energy = true;
+      timelineOpen = false;
       syncScene();
       const m = markerById.get(id);
       if (m) openMarker(m);
@@ -1214,6 +1266,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     }
     if ((overview?.cloudRegions || []).some((t) => t.id === id)) {
       layers.cloud = true;
+      timelineOpen = false;
       syncScene();
       const m = markerById.get(id);
       if (m) openMarker(m);
@@ -1411,21 +1464,22 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
   }
 
   function updateLayerControls() {
-    const activeCount = Object.values(layers).filter(Boolean).length;
+    const extraCount = Number(layers.fabs) + Number(layers.catalysts);
     const layersBtn = root.querySelector("[data-toggle-layers-menu]");
     if (layersBtn) {
-      layersBtn.classList.toggle("is-active", layersMenuOpen || activeCount > 0);
-      layersBtn.textContent = activeCount > 0 ? `Layers (${activeCount})` : "Layers";
+      layersBtn.classList.toggle("is-active", layersMenuOpen || extraCount > 0);
+      layersBtn.textContent = extraCount > 0 ? `More (${extraCount})` : "More";
     }
+    root.querySelectorAll("[data-toggle-layer]").forEach((btn) => {
+      const key = btn.dataset.toggleLayer;
+      const on = !!layers[key];
+      btn.classList.toggle("is-active", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+      const em = btn.querySelector("em");
+      if (em) em.textContent = on ? "ON" : "OFF";
+    });
     if (layersPopover) {
       layersPopover.hidden = !layersMenuOpen;
-      layersPopover.querySelectorAll("[data-toggle-layer]").forEach((btn) => {
-        const key = btn.dataset.toggleLayer;
-        const on = !!layers[key];
-        btn.classList.toggle("is-active", on);
-        const em = btn.querySelector("em");
-        if (em) em.textContent = on ? "ON" : "OFF";
-      });
     }
   }
 
@@ -1446,6 +1500,14 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       .trim()
       .toLowerCase();
     const infraHits = [
+      ...(overview?.subseaLandings || []).map((t) => ({
+        id: t.id,
+        title: t.name,
+        subtitle: t.subType,
+        intType: "SUBSEA",
+        status: "open",
+        hay: `${t.name} ${t.shortName} ${t.region} ${t.subType} subsea cable landing ${(t.symbols || []).join(" ")}`.toLowerCase(),
+      })),
       ...(overview?.energyTerminals || []).map((t) => ({
         id: t.id,
         title: t.name,
@@ -1466,9 +1528,9 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         id: t.id,
         title: t.name,
         subtitle: `${t.code} · ${t.subType}`,
-        intType: "CLOUD",
+        intType: t.isAiSupercluster ? "AI" : "CLOUD",
         status: t.status || "open",
-        hay: `${t.name} ${t.code} ${t.region} ${t.subType}`.toLowerCase(),
+        hay: `${t.name} ${t.code} ${t.region} ${t.subType} ${t.gpuSpec || ""} ${(t.providers || []).join(" ")}`.toLowerCase(),
       })),
       ...(overview?.macroCatalysts || []).map((c) => ({
         id: c.id,
@@ -1752,6 +1814,13 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       const key = layerBtn.dataset.toggleLayer;
       if (key in layers) {
         layers[key] = !layers[key];
+        if (
+          layers[key] &&
+          (key === "subsea" || key === "energy" || key === "cloud")
+        ) {
+          timelineOpen = false;
+          updateTimeButtons();
+        }
         syncScene();
       }
       return;

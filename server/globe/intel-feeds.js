@@ -1192,7 +1192,7 @@ export function createIntelFeeds({
     },
   });
 
-  // ── Tier-1 CYBINT / TECHINT Infrastructure: CISA ICS-CERT + Cloud Status + IODA BGP ──
+  // ── Tier-1 CYBINT / TECHINT Infrastructure: CISA ICS-CERT + 8 Cloud/AI Status + IODA BGP ──
   const infraCyberSlot = createFeedSlot({
     name: "infraCyber",
     initial: cachedSnapshots.infraCyber,
@@ -1204,59 +1204,93 @@ export function createIntelFeeds({
       cloudIncidents: [],
       iodaOutages: [],
       icsEvents: [],
+      providerHealth: {},
     },
     async load() {
       const nowSec = Math.floor(Date.now() / 1000);
-      const [cfRes, gcpRes, ghRes, awsRes, icsRes, iodaRes] = await Promise.allSettled([
-        fetchBoundedJSON("https://www.cloudflarestatus.com/api/v2/incidents.json", 400_000, 4500),
-        fetchBoundedJSON("https://status.cloud.google.com/incidents.json", 600_000, 4500),
-        fetchBoundedJSON("https://www.githubstatus.com/api/v2/incidents.json", 400_000, 4500),
-        fetchBoundedText("https://status.aws.amazon.com/rss/all.rss", 400_000, 4500),
-        fetchBoundedText("https://www.cisa.gov/cybersecurity-advisories/ics-advisories.xml", 1_400_000, 5200),
-        fetchBoundedJSON(
-          `https://api.ioda.inetintel.cc.gatech.edu/v2/outages/alerts?entityType=country&from=${nowSec - 72 * 3600}&until=${nowSec}&limit=12`,
-          400_000,
-          5000,
-        ),
-      ]);
+      const [cfRes, gcpRes, ghRes, awsRes, azureRes, oaiRes, antRes, vercelRes, icsRes, iodaRes] =
+        await Promise.allSettled([
+          fetchBoundedJSON("https://www.cloudflarestatus.com/api/v2/incidents.json", 400_000, 4500),
+          fetchBoundedJSON("https://status.cloud.google.com/incidents.json", 600_000, 4500),
+          fetchBoundedJSON("https://www.githubstatus.com/api/v2/incidents.json", 400_000, 4500),
+          fetchBoundedText("https://status.aws.amazon.com/rss/all.rss", 400_000, 4500),
+          fetchBoundedText("https://azurestatuscdn.azureedge.net/en-us/status/feed/", 250_000, 4500),
+          fetchBoundedJSON("https://status.openai.com/api/v2/incidents.json", 400_000, 4500),
+          fetchBoundedJSON("https://status.anthropic.com/api/v2/incidents.json", 400_000, 4500),
+          fetchBoundedJSON("https://www.vercel-status.com/api/v2/incidents.json", 400_000, 4500),
+          fetchBoundedText("https://www.cisa.gov/cybersecurity-advisories/ics-advisories.xml", 1_400_000, 5200),
+          fetchBoundedJSON(
+            `https://api.ioda.inetintel.cc.gatech.edu/v2/outages/alerts?entityType=country&from=${nowSec - 72 * 3600}&until=${nowSec}&limit=12`,
+            400_000,
+            5000,
+          ),
+        ]);
 
       const cloudIncidents = [];
       const recentCutoff = Date.now() - 21 * 86_400_000;
+      const providerHealth = {
+        aws: awsRes.status === "fulfilled" ? "operational" : "unknown",
+        gcp: gcpRes.status === "fulfilled" ? "operational" : "unknown",
+        azure: azureRes.status === "fulfilled" ? "operational" : "unknown",
+        cloudflare: cfRes.status === "fulfilled" ? "operational" : "unknown",
+        github: ghRes.status === "fulfilled" ? "operational" : "unknown",
+        openai: oaiRes.status === "fulfilled" ? "operational" : "unknown",
+        anthropic: antRes.status === "fulfilled" ? "operational" : "unknown",
+        vercel: vercelRes.status === "fulfilled" ? "operational" : "unknown",
+      };
 
-      if (cfRes.status === "fulfilled" && Array.isArray(cfRes.value?.incidents)) {
-        for (const inc of cfRes.value.incidents.slice(0, 5)) {
+      const ingestStatuspage = (res, key, provider, symbol, defaultRegionIdx, defaultUrl) => {
+        if (res.status !== "fulfilled" || !Array.isArray(res.value?.incidents)) return;
+        for (const inc of res.value.incidents.slice(0, 4)) {
           const ts = Date.parse(inc.updated_at || inc.created_at) || Date.now();
-          if (ts < recentCutoff && inc.resolved_at) continue;
-          const reg = matchCloudRegion(`${inc.name} ${inc.incident_updates?.[0]?.body || ""}`);
           const active = !inc.resolved_at && inc.status !== "resolved";
+          if (active) providerHealth[key] = inc.impact === "major" || inc.impact === "critical" ? "incident" : "degraded";
+          if (!active && ts < recentCutoff) continue;
+          const reg =
+            matchCloudRegion(`${inc.name} ${inc.incident_updates?.[0]?.body || ""}`) ||
+            CLOUD_AI_REGIONS[defaultRegionIdx] ||
+            CLOUD_AI_REGIONS[0];
+          const chosenReg =
+            key === "openai"
+              ? CLOUD_AI_REGIONS.find((r) => r.id === "ai-stargate-abilene") || reg
+              : key === "anthropic"
+                ? CLOUD_AI_REGIONS.find((r) => r.id === "ai-amazon-rainier") || reg
+                : reg;
           cloudIncidents.push({
-            id: `cloud:cf:${inc.id}`,
+            id: `cloud:${key}:${inc.id}`,
             type: "cloud-incident",
             intType: "CYBINT",
-            provider: "Cloudflare",
-            symbol: "NET",
-            regionId: reg.id,
-            regionCode: reg.code,
-            subType: active ? "Cloudflare · ACTIVE Incident" : "Cloudflare · Recent Incident",
-            name: `Cloudflare · ${cleanText(inc.name, 95)}`,
-            shortName: `CF · ${reg.shortName}`,
+            provider,
+            symbol,
+            regionId: chosenReg.id,
+            regionCode: chosenReg.code,
+            subType: active ? `${provider} · ACTIVE Incident` : `${provider} · Recent Incident`,
+            name: `${provider} · ${cleanText(inc.name, 95)}`,
+            shortName: `${provider.slice(0, 8)} · ${chosenReg.code}`,
             headline: cleanText(inc.name, 140),
             summary: cleanText(inc.incident_updates?.[0]?.body || inc.name, 220),
-            lat: reg.lat,
-            lon: reg.lon,
+            lat: chosenReg.lat,
+            lon: chosenReg.lon,
             active,
             severity: active || inc.impact === "major" || inc.impact === "critical" ? "critical" : "elevated",
             publishedAt: ts,
-            url: safeLink(inc.shortlink || "https://www.cloudflarestatus.com/"),
-            provenance: "Cloudflare Status",
+            url: safeLink(inc.shortlink || defaultUrl),
+            provenance: `${provider} Status`,
           });
         }
-      }
+      };
+
+      ingestStatuspage(cfRes, "cloudflare", "Cloudflare", "NET", 0, "https://www.cloudflarestatus.com/");
+      ingestStatuspage(ghRes, "github", "GitHub", "MSFT", 0, "https://www.githubstatus.com/");
+      ingestStatuspage(oaiRes, "openai", "OpenAI", "MSFT", 1, "https://status.openai.com/");
+      ingestStatuspage(antRes, "anthropic", "Anthropic", "AMZN", 3, "https://status.claude.com/");
+      ingestStatuspage(vercelRes, "vercel", "Vercel", "AMZN", 0, "https://www.vercel-status.com/");
 
       if (gcpRes.status === "fulfilled" && Array.isArray(gcpRes.value)) {
         for (const inc of gcpRes.value.slice(0, 6)) {
           const ts = Date.parse(inc.modified || inc.begin) || Date.now();
           const active = !inc.end;
+          if (active) providerHealth.gcp = inc.severity === "high" ? "incident" : "degraded";
           if (!active && ts < Date.now() - 60 * 86_400_000) continue;
           const reg = matchCloudRegion(`${inc.external_desc || ""} ${inc.most_recent_update?.text || ""}`);
           cloudIncidents.push({
@@ -1269,7 +1303,7 @@ export function createIntelFeeds({
             regionCode: reg.code,
             subType: active ? "Google Cloud · ACTIVE Outage" : `GCP · ${reg.code}`,
             name: `GCP · ${cleanText(inc.external_desc || "Cloud Service Event", 95)}`,
-            shortName: `GCP · ${reg.shortName}`,
+            shortName: `GCP · ${reg.code}`,
             headline: cleanText(inc.external_desc || "Google Cloud regional incident", 140),
             summary: cleanText(inc.most_recent_update?.text || inc.external_desc, 220),
             lat: reg.lat + 0.3,
@@ -1283,40 +1317,12 @@ export function createIntelFeeds({
         }
       }
 
-      if (ghRes.status === "fulfilled" && Array.isArray(ghRes.value?.incidents)) {
-        for (const inc of ghRes.value.incidents.slice(0, 3)) {
-          const ts = Date.parse(inc.updated_at || inc.created_at) || Date.now();
-          const active = !inc.resolved_at && inc.status !== "resolved";
-          if (!active && ts < recentCutoff) continue;
-          const reg = CLOUD_AI_REGIONS[0];
-          cloudIncidents.push({
-            id: `cloud:gh:${inc.id}`,
-            type: "cloud-incident",
-            intType: "CYBINT",
-            provider: "GitHub / Microsoft",
-            symbol: "MSFT",
-            regionId: reg.id,
-            regionCode: reg.code,
-            subType: active ? "GitHub · ACTIVE Incident" : "GitHub · DevOps Incident",
-            name: `GitHub · ${cleanText(inc.name, 95)}`,
-            shortName: "GitHub",
-            headline: cleanText(inc.name, 140),
-            summary: cleanText(inc.incident_updates?.[0]?.body || inc.name, 220),
-            lat: reg.lat - 0.25,
-            lon: reg.lon + 0.25,
-            active,
-            severity: active || inc.impact === "major" ? "critical" : "elevated",
-            publishedAt: ts,
-            url: safeLink(inc.shortlink || "https://www.githubstatus.com/"),
-            provenance: "GitHub Status",
-          });
-        }
-      }
-
       if (awsRes.status === "fulfilled") {
         const parsed = parseRssItems(awsRes.value, "AWS Health", 2);
         for (const [idx, it] of parsed.slice(0, 3).entries()) {
           if (it.publishedAt && it.publishedAt < Date.now() - 45 * 86_400_000) continue;
+          const active = !/resolved|operating normally/i.test(it.title);
+          if (active) providerHealth.aws = "degraded";
           const reg = matchCloudRegion(`${it.title} ${it.summary}`);
           cloudIncidents.push({
             id: `cloud:aws:${idx}:${titleFingerprint(it.title).slice(0, 24)}`,
@@ -1328,16 +1334,46 @@ export function createIntelFeeds({
             regionCode: reg.code,
             subType: `AWS Health · ${reg.code}`,
             name: `AWS · ${cleanText(it.title, 95)}`,
-            shortName: `AWS · ${reg.shortName}`,
+            shortName: `AWS · ${reg.code}`,
             headline: it.title,
             summary: it.summary || it.title,
             lat: reg.lat + 0.2,
             lon: reg.lon + 0.2,
-            active: !/resolved|operating normally/i.test(it.title),
-            severity: /resolved/i.test(it.title) ? "normal" : "elevated",
+            active,
+            severity: active ? "elevated" : "normal",
             publishedAt: it.publishedAt || Date.now(),
             url: it.url || "https://health.aws.amazon.com/health/status",
             provenance: "AWS Health",
+          });
+        }
+      }
+
+      if (azureRes.status === "fulfilled") {
+        const parsed = parseRssItems(azureRes.value, "Microsoft Azure", 2);
+        for (const [idx, it] of parsed.slice(0, 3).entries()) {
+          const active = !/resolved|mitigated/i.test(it.title);
+          if (active) providerHealth.azure = "degraded";
+          const reg = matchCloudRegion(`${it.title} ${it.summary}`);
+          cloudIncidents.push({
+            id: `cloud:azure:${idx}:${titleFingerprint(it.title).slice(0, 24)}`,
+            type: "cloud-incident",
+            intType: "CYBINT",
+            provider: "Microsoft Azure",
+            symbol: "MSFT",
+            regionId: reg.id,
+            regionCode: reg.code,
+            subType: active ? `Azure · ACTIVE (${reg.code})` : `Azure · ${reg.code}`,
+            name: `Azure · ${cleanText(it.title, 95)}`,
+            shortName: `Azure · ${reg.code}`,
+            headline: it.title,
+            summary: it.summary || it.title,
+            lat: reg.lat - 0.2,
+            lon: reg.lon + 0.2,
+            active,
+            severity: active ? "critical" : "elevated",
+            publishedAt: it.publishedAt || Date.now(),
+            url: it.url || "https://azure.status.microsoft/",
+            provenance: "Microsoft Azure Status",
           });
         }
       }
@@ -1407,13 +1443,177 @@ export function createIntelFeeds({
       }
 
       const anyLive =
-        cloudIncidents.length > 0 || icsEvents.length > 0 || iodaRes.status === "fulfilled";
+        cloudIncidents.length > 0 ||
+        icsEvents.length > 0 ||
+        iodaRes.status === "fulfilled" ||
+        Object.values(providerHealth).some((s) => s !== "unknown");
       return {
         status: anyLive ? "live" : "offline",
         checkedAt: Date.now(),
-        cloudIncidents: cloudIncidents.slice(0, 10),
+        cloudIncidents: cloudIncidents.slice(0, 14),
         icsEvents,
         iodaOutages,
+        providerHealth,
+      };
+    },
+  });
+
+  // ── Live TeleGeography Submarine Cable Map (736 real global cables -> top 140 backbone) ──
+  const subseaSlot = createFeedSlot({
+    name: "subsea",
+    initial: cachedSnapshots.subsea,
+    onSave: saveSnap,
+    ttlMs: 24 * 60 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      totalCatalogCount: 0,
+      cables: [],
+    },
+    async load() {
+      const geo = await fetchBoundedJSON(
+        "https://www.submarinecablemap.com/api/v3/cable/cable-geo.json",
+        1_800_000,
+        6500,
+      );
+      const feats = Array.isArray(geo?.features) ? geo.features : [];
+      const FLAGSHIP_RE =
+        /\b(2africa|marea|grace hopper|dunant|amitie|equiano|firmina|curie|sea-me-we|peace|jupiter|faster|echo|bifrost|apricot|blue|raman|sjc|southern cross|flag|tat-|havfrue|ellalink|monet|brusa|topaz|indigo|aae-1|imewe|eassy|wacs)\b/i;
+
+      const simplifyLine = (coords, maxPts = 18) => {
+        if (!Array.isArray(coords) || coords.length < 2) return [];
+        const step = Math.max(1, Math.floor((coords.length - 1) / (maxPts - 1)));
+        const out = [];
+        for (let i = 0; i < coords.length; i += step) {
+          const [lon, lat] = coords[i];
+          if (Number.isFinite(lat) && Number.isFinite(lon)) {
+            out.push([Number(lat.toFixed(2)), Number(lon.toFixed(2))]);
+          }
+        }
+        const [lastLon, lastLat] = coords.at(-1);
+        if (Number.isFinite(lastLat) && Number.isFinite(lastLon)) {
+          const prev = out.at(-1);
+          if (!prev || prev[0] !== Number(lastLat.toFixed(2)) || prev[1] !== Number(lastLon.toFixed(2))) {
+            out.push([Number(lastLat.toFixed(2)), Number(lastLon.toFixed(2))]);
+          }
+        }
+        return out;
+      };
+
+      const scored = [];
+      for (const f of feats) {
+        const name = cleanText(f?.properties?.name || "", 80);
+        const id = cleanText(f?.properties?.id || "", 60);
+        const geom = f?.geometry;
+        if (!name || !geom || !Array.isArray(geom.coordinates)) continue;
+        const lines =
+          geom.type === "MultiLineString"
+            ? geom.coordinates
+            : geom.type === "LineString"
+              ? [geom.coordinates]
+              : [];
+        let approxSpan = 0;
+        const segments = [];
+        for (const line of lines) {
+          if (!Array.isArray(line) || line.length < 2) continue;
+          const simp = simplifyLine(line, 18);
+          if (simp.length < 2) continue;
+          for (let i = 1; i < simp.length; i++) {
+            const dLat = simp[i][0] - simp[i - 1][0];
+            let dLon = Math.abs(simp[i][1] - simp[i - 1][1]);
+            if (dLon > 180) dLon = 360 - dLon;
+            approxSpan += Math.hypot(dLat, dLon);
+          }
+          segments.push(simp);
+        }
+        if (!segments.length) continue;
+        const isFlagship = FLAGSHIP_RE.test(name);
+        if (!isFlagship && approxSpan < 14) continue;
+        scored.push({
+          id: `tg:${id || scored.length}`,
+          name,
+          flagship: isFlagship,
+          span: approxSpan,
+          segments: segments.slice(0, 6),
+        });
+      }
+
+      scored.sort(
+        (a, b) => Number(b.flagship) - Number(a.flagship) || b.span - a.span,
+      );
+      return {
+        status: scored.length > 0 ? "live" : "offline",
+        checkedAt: Date.now(),
+        totalCatalogCount: feats.length,
+        cables: scored.slice(0, 140),
+      };
+    },
+  });
+
+  // ── Live GIE AGSI+ European Underground Gas Storage & ALSI LNG Send-Out ──
+  const euGasSlot = createFeedSlot({
+    name: "euGas",
+    initial: cachedSnapshots.euGas,
+    onSave: saveSnap,
+    ttlMs: 30 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      euStorage: null,
+      euLng: null,
+    },
+    async load() {
+      const [agsiRes, alsiRes] = await Promise.allSettled([
+        fetchBoundedJSON("https://agsi.gie.eu/api", 400_000, 5000),
+        fetchBoundedJSON("https://alsi.gie.eu/api", 400_000, 5000),
+      ]);
+
+      let euStorage = null;
+      if (agsiRes.status === "fulfilled" && Array.isArray(agsiRes.value?.data)) {
+        const eu = agsiRes.value.data.find((d) => d.code === "EU" || d.name === "EU") || agsiRes.value.data[0];
+        if (eu) {
+          const countries = {};
+          for (const c of eu.children || []) {
+            const code = String(c.code || "").toUpperCase();
+            if (!code || code.length !== 2) continue;
+            const full = Number(c.full);
+            if (!Number.isFinite(full)) continue;
+            countries[code] = {
+              code,
+              name: cleanText(c.name, 40),
+              fullPct: Number(full.toFixed(1)),
+              gasInStorageTwh: Number(Number(c.gasInStorage || 0).toFixed(1)),
+              trendPct: Number(Number(c.trend || 0).toFixed(2)),
+            };
+          }
+          euStorage = {
+            gasDay: cleanText(agsiRes.value.gas_day || eu.gasDayStart || "", 20),
+            fullPct: Number(Number(eu.full || 0).toFixed(1)),
+            gasInStorageTwh: Number(Number(eu.gasInStorage || 0).toFixed(1)),
+            trendPct: Number(Number(eu.trend || 0).toFixed(2)),
+            countries,
+          };
+        }
+      }
+
+      let euLng = null;
+      if (alsiRes.status === "fulfilled" && Array.isArray(alsiRes.value?.data)) {
+        const eu = alsiRes.value.data.find((d) => d.code === "EU" || d.name === "EU") || alsiRes.value.data[0];
+        if (eu) {
+          const sendOut = Number(eu.sendOut);
+          euLng = {
+            gasDay: cleanText(alsiRes.value.gas_day || eu.gasDayStart || "", 20),
+            sendOutGwh: Number.isFinite(sendOut) ? Math.round(sendOut) : null,
+            countriesCount: Array.isArray(eu.children) ? eu.children.length : 0,
+          };
+        }
+      }
+
+      return {
+        status: euStorage || euLng ? "live" : "offline",
+        checkedAt: Date.now(),
+        euStorage,
+        euLng,
       };
     },
   });
@@ -1496,6 +1696,8 @@ export function createIntelFeeds({
           hazards: "disabled",
           infraCyber: "disabled",
           sec8k: "disabled",
+          subsea: "disabled",
+          euGas: "disabled",
         },
         wireCount: 0,
         seismicEvents: [],
@@ -1513,6 +1715,10 @@ export function createIntelFeeds({
         iodaOutages: [],
         icsEvents: [],
         sec8kEvents: [],
+        providerHealth: {},
+        subseaLiveCables: [],
+        subseaTotalCatalogCount: 0,
+        euGas: { euStorage: null, euLng: null },
         spaceWeather: { status: "disabled", kp: null, scale: "G0", series: [], alerts: [] },
         headlinesByNode: {},
         wireSourcesByNode: {},
@@ -1522,20 +1728,35 @@ export function createIntelFeeds({
     }
 
     const opts = { allowStale: !force, force };
-    const [usgs, nasa, cisa, osint, cb, sw, policy, marEnergy, hazards, infraCyber, sec8k] =
-      await Promise.all([
-        usgsSlot.read(opts),
-        nasaSlot.read(opts),
-        cisaSlot.read(opts),
-        osintSlot.read(opts),
-        centralBankSlot.read(opts),
-        spaceWeatherSlot.read(opts),
-        policySlot.read(opts),
-        maritimeEnergySlot.read(opts),
-        hazardsSlot.read(opts),
-        infraCyberSlot.read(opts),
-        sec8kSlot.read(opts),
-      ]);
+    const [
+      usgs,
+      nasa,
+      cisa,
+      osint,
+      cb,
+      sw,
+      policy,
+      marEnergy,
+      hazards,
+      infraCyber,
+      sec8k,
+      subsea,
+      euGas,
+    ] = await Promise.all([
+      usgsSlot.read(opts),
+      nasaSlot.read(opts),
+      cisaSlot.read(opts),
+      osintSlot.read(opts),
+      centralBankSlot.read(opts),
+      spaceWeatherSlot.read(opts),
+      policySlot.read(opts),
+      maritimeEnergySlot.read(opts),
+      hazardsSlot.read(opts),
+      infraCyberSlot.read(opts),
+      sec8kSlot.read(opts),
+      subseaSlot.read(opts),
+      euGasSlot.read(opts),
+    ]);
 
     const mergedHeadlinesByNode = { ...(osint.headlinesByNode || {}) };
     for (const extraMap of [cb.byNode, policy.byNode, marEnergy.byNode]) {
@@ -1576,6 +1797,8 @@ export function createIntelFeeds({
         hazards: hazards.status,
         infraCyber: infraCyber.status,
         sec8k: sec8k.status,
+        subsea: subsea.status,
+        euGas: euGas.status,
       },
       wireCount:
         (osint.wireCount || 0) +
@@ -1597,6 +1820,10 @@ export function createIntelFeeds({
       iodaOutages: infraCyber.iodaOutages || [],
       icsEvents: infraCyber.icsEvents || [],
       sec8kEvents: sec8k.items || [],
+      providerHealth: infraCyber.providerHealth || {},
+      subseaLiveCables: subsea.cables || [],
+      subseaTotalCatalogCount: subsea.totalCatalogCount || 0,
+      euGas: { euStorage: euGas.euStorage || null, euLng: euGas.euLng || null },
       spaceWeather: sw,
       headlinesByNode: mergedHeadlinesByNode,
       wireSourcesByNode: osint.wireSourcesByNode || {},
