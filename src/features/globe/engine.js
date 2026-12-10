@@ -217,10 +217,41 @@ function buildVectorBorders(topology) {
     "position",
     new THREE.Float32BufferAttribute(positions, 3),
   );
-  const material = new THREE.LineBasicMaterial({
-    color: 0x7488b0,
+  const material = new THREE.ShaderMaterial({
+    uniforms: {
+      uSunDir: { value: new THREE.Vector3(0.42, 0.80, -0.42).normalize() },
+    },
+    vertexShader: `
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDirWorld;
+      void main() {
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vNormalWorld = normalize(worldPos.xyz);
+        vViewDirWorld = normalize(cameraPosition - worldPos.xyz);
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uSunDir;
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDirWorld;
+      void main() {
+        vec3 N = normalize(vNormalWorld);
+        vec3 V = normalize(vViewDirWorld);
+        float ndotv = dot(N, V);
+        if (ndotv < 0.02) discard;
+
+        float limb = pow(1.0 - clamp(ndotv, 0.0, 1.0), 1.8);
+        float sunAlign = clamp(dot(N, normalize(uSunDir)) * 0.5 + 0.5, 0.0, 1.0);
+        float warmKiss = pow(smoothstep(0.48, 0.99, sunAlign), 2.2) * limb;
+
+        vec3 baseCol = mix(vec3(0.40, 0.50, 0.68), vec3(0.58, 0.70, 0.92), limb);
+        vec3 col = mix(baseCol, vec3(1.0, 0.78, 0.48), warmKiss * 0.72);
+        float alpha = mix(0.24, 0.52, limb) * smoothstep(0.02, 0.16, ndotv) + warmKiss * 0.24;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.78));
+      }
+    `,
     transparent: true,
-    opacity: 0.42,
     depthWrite: false,
   });
   return new THREE.LineSegments(geometry, material);
@@ -311,13 +342,17 @@ function buildStarfield() {
   return new THREE.Points(geometry, material);
 }
 
-// Physically coherent obsidian Earth shader in eclipse umbra:
-// ZERO awkward Arctic specular cutouts; all eclipse luminance arrives via
-// velvet-smooth inner atmospheric grazing refraction matched 1:1 to the ACES corona.
-function createEarthMaterial(colorMap) {
+// Cinema-Grade Velvet-Obsidian Earth Shader in Solar-Eclipse Umbra:
+// - Uses real land/ocean mask for crisp continent-vs-ocean material contrast (zero Arctic glare)
+// - Subtle animated orbital night-light scintillation on metropolitan clusters
+// - Razor-tight inner atmospheric grazing refraction matched 1:1 to the ACES corona
+// - Interleaved Gradient Noise (IGN) dithering eliminates all 8-bit gradient banding
+function createEarthMaterial(colorMap, oceanMask) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uMap: { value: colorMap },
+      uOceanMask: { value: oceanMask },
+      uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.42, 0.80, -0.42).normalize() },
       uCoolFillDir: { value: new THREE.Vector3(-0.72, -0.42, 0.55).normalize() },
     },
@@ -335,6 +370,8 @@ function createEarthMaterial(colorMap) {
     `,
     fragmentShader: `
       uniform sampler2D uMap;
+      uniform sampler2D uOceanMask;
+      uniform float uTime;
       uniform vec3 uSunDir;
       uniform vec3 uCoolFillDir;
       varying vec2 vUv;
@@ -345,57 +382,77 @@ function createEarthMaterial(colorMap) {
         return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
       }
 
+      float ign(vec2 p) {
+        return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+      }
+
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
       void main() {
         vec3 base = texture2D(uMap, vUv).rgb;
+        float isOcean = texture2D(uOceanMask, vUv).r;
+        float isLand = 1.0 - isOcean;
+
         vec3 N = normalize(vNormalWorld);
         vec3 V = normalize(vViewDirWorld);
         vec3 S = normalize(uSunDir);
 
         float ndotv = clamp(dot(N, V), 0.0, 1.0);
 
-        // Smooth sculpted umbra volume across the front hemisphere
-        float volume = 0.74 + 0.34 * pow(ndotv, 0.68);
-        vec3 col = base * volume;
+        // Sculpted deep-space umbra volume: velvety abyssal ocean vs slightly warmer tactile land
+        float volume = mix(0.84 + 0.30 * pow(ndotv, 0.62), 0.66 + 0.34 * pow(ndotv, 0.78), isOcean);
+        float microRelief = isLand * (hash21(floor(vUv * vec2(512.0, 256.0))) - 0.5) * 0.012;
+        vec3 col = base * volume + vec3(0.008, 0.011, 0.018) * isLand * pow(ndotv, 1.1) + microRelief;
 
-        // Subtle cool stratospheric earthshine on shadowed western/southern limb
+        // Subtle breathing urban night-light scintillation on warm city clusters
+        float cityMask = smoothstep(0.16, 0.42, base.r - base.b * 0.55) * isLand;
+        float twinkle = 0.92 + 0.14 * sin(uTime * 1.35 + vUv.x * 180.0 + vUv.y * 90.0);
+        col += vec3(1.0, 0.68, 0.34) * cityMask * 0.24 * twinkle;
+
+        // Cool stratospheric sapphire earthshine on anti-solar western/southern limb
         float coolAlign = clamp(dot(N, normalize(uCoolFillDir)) * 0.5 + 0.5, 0.0, 1.0);
-        float coolRim = pow(1.0 - ndotv, 4.4) * (0.35 + 0.65 * coolAlign);
-        col += vec3(0.10, 0.21, 0.42) * coolRim * 0.58;
+        float coolRim = pow(1.0 - ndotv, 4.2) * (0.36 + 0.64 * coolAlign);
+        col += vec3(0.11, 0.24, 0.48) * coolRim * mix(0.62, 0.48, isOcean);
 
         // Solar eclipse limb alignment (strictly hugging the outer curved horizon)
         float sunAlign = clamp(dot(N, S) * 0.5 + 0.5, 0.0, 1.0);
-        float solarArc = pow(smoothstep(0.28, 0.99, sunAlign), 1.9);
-        float crest = pow(smoothstep(0.68, 1.0, sunAlign), 2.6);
+        float solarArc = pow(smoothstep(0.26, 0.992, sunAlign), 1.85);
+        float crest = pow(smoothstep(0.66, 1.0, sunAlign), 2.5);
 
         // Razor-tight inner atmospheric grazing refraction (zero broad glare blobs!)
-        float grazingScatter = pow(1.0 - ndotv, 5.8);
-        float razorRefraction = pow(1.0 - ndotv, 15.0);
+        float grazingScatter = pow(1.0 - ndotv, 5.6);
+        float razorRefraction = pow(1.0 - ndotv, 15.5);
 
         vec3 deepUmber = vec3(0.24, 0.05, 0.04);
-        vec3 vermilion = vec3(0.95, 0.28, 0.12);
-        vec3 champagne = vec3(1.0, 0.74, 0.42);
-        vec3 diamond = vec3(1.0, 0.98, 0.93);
+        vec3 vermilion = vec3(0.96, 0.29, 0.11);
+        vec3 champagne = vec3(1.0, 0.76, 0.44);
+        vec3 diamond = vec3(1.0, 0.985, 0.94);
 
-        vec3 limbCol = mix(deepUmber, vermilion, smoothstep(0.06, 0.48, solarArc));
-        limbCol = mix(limbCol, champagne, smoothstep(0.42, 0.82, solarArc));
+        vec3 limbCol = mix(deepUmber, vermilion, smoothstep(0.06, 0.46, solarArc));
+        limbCol = mix(limbCol, champagne, smoothstep(0.40, 0.80, solarArc));
         limbCol = mix(limbCol, diamond, crest);
 
         vec3 hdr = col;
-        hdr += limbCol * grazingScatter * (0.18 + 0.92 * solarArc);
-        hdr += mix(champagne, diamond, crest) * razorRefraction * (0.28 + 1.85 * solarArc);
+        hdr += limbCol * grazingScatter * (0.16 + 0.96 * solarArc);
+        hdr += mix(champagne, diamond, crest) * razorRefraction * (0.28 + 2.05 * solarArc);
 
-        vec3 toneMapped = mix(hdr, acesFilm(hdr * 1.12), smoothstep(0.25, 1.2, max(hdr.r, max(hdr.g, hdr.b))));
-        gl_FragColor = vec4(toneMapped, 1.0);
+        vec3 toneMapped = mix(hdr, acesFilm(hdr * 1.14), smoothstep(0.22, 1.15, max(hdr.r, max(hdr.g, hdr.b))));
+        // Sub-pixel IGN dithering eliminates 8-bit gradient banding on dark OLED screens
+        toneMapped += (ign(gl_FragCoord.xy) - 0.5) / 255.0;
+        gl_FragColor = vec4(clamp(toneMapped, 0.0, 1.0), 1.0);
       }
     `,
   });
 }
 
-// World-Leading Analytical Ray-Sphere ACES Solar-Eclipse Corona Shader:
+// IMAX-Grade Analytical Ray-Sphere ACES Solar-Eclipse Corona Shader:
 // - Exact closest-approach ray altitude h = max(0, b - 1.0)
-// - Subtle animated harmonic corona plasma filaments along the diamond-ring crest
-// - ACES filmic HDR compression for silky photographic pearl-white -> amber -> crimson falloff
-// - Zero banding, zero muddy inner disk, seamless horizon merge
+// - Multi-octave animated coronal plasma filaments along the ~1:30 diamond-ring crest
+// - ACES filmic HDR tone-mapping + IGN dithering for zero concentric banding
 function createAnalyticalCoronaMaterial() {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -421,6 +478,10 @@ function createAnalyticalCoronaMaterial() {
         return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
       }
 
+      float ign(vec2 p) {
+        return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+      }
+
       void main() {
         vec3 ro = cameraPosition;
         vec3 rd = normalize(vWorldPos - ro);
@@ -439,41 +500,43 @@ function createAnalyticalCoronaMaterial() {
         vec3 S = normalize(uSunDir);
         float sunAlign = clamp(dot(limbDir, S) * 0.5 + 0.5, 0.0, 1.0);
         float solarArc = pow(smoothstep(0.24, 0.995, sunAlign), 1.85);
-        float diamondCrest = pow(smoothstep(0.68, 1.0, sunAlign), 3.1);
+        float diamondCrest = pow(smoothstep(0.68, 1.0, sunAlign), 3.0);
 
-        // Subtle organic solar-corona streamer modulation along the eclipse crest
+        // Multi-octave organic solar-corona streamer filaments breathing slowly
         float azimuth = atan(limbDir.y, limbDir.x) + limbDir.z * 1.4;
         float filament =
-          0.92 +
-          0.05 * sin(azimuth * 9.0 + uTime * 0.18) +
-          0.03 * cos(azimuth * 17.0 - uTime * 0.11);
+          0.91 +
+          0.055 * sin(azimuth * 8.0 + uTime * 0.16) +
+          0.032 * cos(azimuth * 15.0 - uTime * 0.11) +
+          0.018 * sin(azimuth * 27.0 + uTime * 0.08);
 
         float coolAlign = clamp(dot(limbDir, normalize(uCoolFillDir)) * 0.5 + 0.5, 0.0, 1.0);
 
-        float chromosphere = exp(-h * 84.0);
-        float innerMie = exp(-h * 25.0);
-        float midCorona = exp(-h * 10.5) * filament;
-        float farVeil = exp(-h * 5.2) * diamondCrest * filament;
+        float chromosphere = exp(-h * 88.0);
+        float innerMie = exp(-h * 24.5);
+        float midCorona = exp(-h * 10.2) * filament;
+        float farVeil = exp(-h * 4.8) * diamondCrest * filament;
 
-        vec3 sapphire = vec3(0.14, 0.34, 0.68);
-        vec3 crimson = vec3(0.86, 0.19, 0.08);
-        vec3 amber = vec3(1.0, 0.62, 0.26);
-        vec3 pearl = vec3(1.0, 0.97, 0.91);
+        vec3 sapphire = vec3(0.15, 0.36, 0.74);
+        vec3 crimson = vec3(0.88, 0.20, 0.08);
+        vec3 amber = vec3(1.0, 0.64, 0.28);
+        vec3 pearl = vec3(1.0, 0.98, 0.93);
 
-        vec3 warm = mix(crimson, amber, smoothstep(0.15, 0.72, solarArc));
+        vec3 warm = mix(crimson, amber, smoothstep(0.14, 0.70, solarArc));
         warm = mix(warm, pearl, diamondCrest);
 
         vec3 hdr = vec3(0.0);
-        hdr += sapphire * (chromosphere * 0.58 + innerMie * 0.22) * (1.0 - solarArc * 0.88) * (0.35 + 0.65 * coolAlign);
-        hdr += mix(amber, pearl, smoothstep(0.35, 0.95, solarArc)) * chromosphere * (0.24 + 2.35 * solarArc);
-        hdr += warm * innerMie * (0.08 + 1.05 * solarArc);
-        hdr += mix(crimson, amber, diamondCrest) * midCorona * (0.02 + 0.42 * solarArc);
-        hdr += mix(amber, pearl, 0.45) * farVeil * 0.42;
+        hdr += sapphire * (chromosphere * 0.62 + innerMie * 0.24) * (1.0 - solarArc * 0.88) * (0.35 + 0.65 * coolAlign);
+        hdr += mix(amber, pearl, smoothstep(0.32, 0.95, solarArc)) * chromosphere * (0.26 + 2.55 * solarArc);
+        hdr += warm * innerMie * (0.08 + 1.12 * solarArc);
+        hdr += mix(crimson, amber, diamondCrest) * midCorona * (0.02 + 0.45 * solarArc);
+        hdr += mix(amber, pearl, 0.48) * farVeil * 0.48;
 
-        float outerFeather = smoothstep(0.35, 0.15, h) * limbMask;
+        float outerFeather = smoothstep(0.355, 0.14, h) * limbMask;
         vec3 mapped = acesFilm(hdr * outerFeather);
-        float alpha = clamp(max(mapped.r, max(mapped.g, mapped.b)) * 1.15, 0.0, 1.0);
-        gl_FragColor = vec4(mapped, alpha);
+        mapped += (ign(gl_FragCoord.xy) - 0.5) / 255.0;
+        float alpha = clamp(max(mapped.r, max(mapped.g, mapped.b)) * 1.18, 0.0, 1.0);
+        gl_FragColor = vec4(clamp(mapped, 0.0, 1.0), alpha);
       }
     `,
     side: THREE.BackSide,
@@ -483,7 +546,8 @@ function createAnalyticalCoronaMaterial() {
   });
 }
 
-// Analytical GLSL optical precision beacon (flush on globe surface, silky HDR bloom + crisp reticle)
+// Aerospace GLSL Optical Precision Beacon (horizon-angle fade prevents sliver morphing;
+// counter-rotating precision reticle notches animate smoothly on hover/selection)
 function createBeaconMaterial({ color, pulsing = false, isOrigin = false }) {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -496,9 +560,14 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false }) {
     },
     vertexShader: `
       varying vec2 vUv;
+      varying float vHorizonFade;
       void main() {
         vUv = uv;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vec3 N = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
+        vec3 V = normalize(cameraPosition - worldPos.xyz);
+        vHorizonFade = smoothstep(0.06, 0.34, clamp(dot(N, V), 0.0, 1.0));
+        gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
     fragmentShader: `
@@ -509,23 +578,32 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false }) {
       uniform float uPulsing;
       uniform float uOrigin;
       varying vec2 vUv;
+      varying float vHorizonFade;
 
       void main() {
+        if (vHorizonFade <= 0.005) discard;
         vec2 p = vUv * 2.0 - 1.0;
         float r = length(p);
         if (r > 1.0) discard;
+        float ang = atan(p.y, p.x);
 
         // 1. Razor-crisp incandescent core
         float coreR = mix(0.13, 0.18, uHighlight + uOrigin * 0.45);
-        float core = 1.0 - smoothstep(coreR * 0.42, coreR, r);
-        float hotCenter = exp(-r * r * 110.0);
+        float core = 1.0 - smoothstep(coreR * 0.40, coreR, r);
+        float hotCenter = exp(-r * r * 115.0);
 
         // 2. Smooth optical Gaussian bloom halo
-        float bloom = exp(-r * r * mix(12.0, 7.2, uHighlight)) * mix(0.54, 0.90, uHighlight);
+        float bloom = exp(-r * r * mix(11.5, 6.8, uHighlight)) * mix(0.56, 0.94, uHighlight);
 
-        // 3. Ultra-crisp precision reticle ring
+        // 3. Precision optical reticle ring + subtle rotating quadrant ticks on highlight
         float ringR = mix(0.30, 0.40, uHighlight);
-        float ring = exp(-pow((r - ringR) / 0.024, 2.0)) * mix(0.42, 0.96, uHighlight + uOrigin * 0.42);
+        float ring = exp(-pow((r - ringR) / 0.024, 2.0)) * mix(0.45, 0.98, uHighlight + uOrigin * 0.42);
+        float ticks = 0.0;
+        if (uHighlight > 0.05) {
+          float arcSeg = smoothstep(0.35, 0.72, cos(ang * 4.0 + uTime * 1.4));
+          float outerR = exp(-pow((r - 0.62) / 0.022, 2.0));
+          ticks = outerR * arcSeg * uHighlight * 0.85;
+        }
 
         // 4. Slow expanding radar ripple on critical live alerts, HQ, or active hover
         float wave = 0.0;
@@ -533,11 +611,11 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false }) {
           float t = fract(uTime * 0.40 + uPhase);
           float wR = 0.24 + t * 0.72;
           float wRing = exp(-pow((r - wR) / 0.022, 2.0));
-          wave = wRing * pow(1.0 - t, 1.9) * mix(0.60, 0.95, uHighlight);
+          wave = wRing * pow(1.0 - t, 1.9) * mix(0.62, 0.96, uHighlight);
         }
 
-        vec3 col = uColor * (bloom + ring + wave) + mix(uColor, vec3(1.0), 0.80) * (core + hotCenter * 0.92);
-        float alpha = clamp(core + bloom * 0.82 + ring * 0.85 + wave * 0.78, 0.0, 1.0);
+        vec3 col = uColor * (bloom + ring + ticks + wave) + mix(uColor, vec3(1.0), 0.82) * (core + hotCenter * 0.94);
+        float alpha = clamp(core + bloom * 0.84 + ring * 0.88 + ticks * 0.85 + wave * 0.78, 0.0, 1.0) * vHorizonFade;
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -852,7 +930,7 @@ export function createGlobeEngine(
 
   const { colorMap, oceanMask } = buildEarthTextures(countriesGeo);
   const earthGeometry = new THREE.SphereGeometry(GLOBE_RADIUS, 128, 84);
-  const earthMaterial = createEarthMaterial(colorMap);
+  const earthMaterial = createEarthMaterial(colorMap, oceanMask);
   scene.add(new THREE.Mesh(earthGeometry, earthMaterial));
 
   let borderLines = null;
@@ -926,6 +1004,9 @@ export function createGlobeEngine(
     earthMaterial.uniforms.uCoolFillDir.value.copy(coolDir);
     coronaMat.uniforms.uSunDir.value.copy(sunDir);
     coronaMat.uniforms.uCoolFillDir.value.copy(coolDir);
+    if (borderLines?.material?.uniforms?.uSunDir) {
+      borderLines.material.uniforms.uSunDir.value.copy(sunDir);
+    }
   }
 
   function clearGroup(group) {
@@ -1349,6 +1430,7 @@ export function createGlobeEngine(
 
     stars.material.uniforms.uTime.value = elapsed;
     if (!reducedMotion) {
+      earthMaterial.uniforms.uTime.value = elapsed;
       coronaMat.uniforms.uTime.value = elapsed;
       for (let i = 0; i < animatedLines.length; i++) {
         animatedLines[i].uniforms.uTime.value = elapsed;
@@ -1432,6 +1514,8 @@ export function createGlobeEngine(
       renderer.domElement.removeEventListener("wheel", onWheel);
       clearGroup(corridorsGroup);
       clearGroup(subseaGroup);
+      clearGroup(pipelinesGroup);
+      clearGroup(stormsGroup);
       clearGroup(stockArcsGroup);
       clearGroup(previewArcsGroup);
       clearGroup(markersGroup);

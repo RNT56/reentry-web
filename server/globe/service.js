@@ -863,23 +863,75 @@ export function createGlobeService({
     const q = String(rawQuery || "").trim();
     const ql = q.toLowerCase();
 
-    const nodes = GLOBE_NODES.filter(
-      (n) =>
-        !ql ||
-        n.name.toLowerCase().includes(ql) ||
-        n.region.toLowerCase().includes(ql) ||
-        n.connection.toLowerCase().includes(ql) ||
-        n.keywords?.some((kw) => kw.includes(ql)),
-    )
-      .slice(0, 12)
-      .map((n) => ({
+    const infraNodes = [
+      ...ENERGY_LNG_TERMINALS.map((t) => ({
         type: "node",
-        id: n.id,
-        title: n.name,
-        subtitle: n.connection,
-        kind: n.kind,
-        status: n.status,
+        id: t.id,
+        title: t.name,
+        subtitle: t.subType,
+        intType: "ENERGY",
+        status: "open",
+        hay: `${t.name} ${t.shortName} ${t.region} ${t.subType}`.toLowerCase(),
+      })),
+      ...FAB_MINERAL_HUBS.map((t) => ({
+        type: "node",
+        id: t.id,
+        title: t.name,
+        subtitle: t.subType,
+        intType: "FABS",
+        status: "open",
+        hay: `${t.name} ${t.shortName} ${t.region} ${t.subType}`.toLowerCase(),
+      })),
+      ...CLOUD_AI_REGIONS.map((t) => ({
+        type: "node",
+        id: t.id,
+        title: t.name,
+        subtitle: `${t.code} · ${t.subType}`,
+        intType: "CLOUD",
+        status: "open",
+        hay: `${t.name} ${t.code} ${t.region} ${t.subType}`.toLowerCase(),
+      })),
+      ...buildUpcomingMacroCatalysts().map((c) => ({
+        type: "node",
+        id: c.id,
+        title: c.title,
+        subtitle: `${c.category} · ${c.city}`,
+        intType: "CATALYST",
+        status: c.daysAway <= 3 ? "elevated" : "open",
+        hay: `${c.title} ${c.shortName} ${c.city} ${c.category}`.toLowerCase(),
+      })),
+    ]
+      .filter((item) => ql && item.hay.includes(ql))
+      .slice(0, 6)
+      .map(({ type, id, title, subtitle, intType, status }) => ({
+        type,
+        id,
+        title,
+        subtitle,
+        intType,
+        status,
       }));
+
+    const nodes = [
+      ...GLOBE_NODES.filter(
+        (n) =>
+          !ql ||
+          n.name.toLowerCase().includes(ql) ||
+          n.region.toLowerCase().includes(ql) ||
+          n.connection.toLowerCase().includes(ql) ||
+          n.keywords?.some((kw) => kw.includes(ql)),
+      )
+        .slice(0, 8)
+        .map((n) => ({
+          type: "node",
+          id: n.id,
+          title: n.name,
+          subtitle: n.connection,
+          kind: n.kind,
+          status: n.status,
+        })),
+      ...infraNodes,
+    ].slice(0, 12);
 
     const corridors = GLOBE_CORRIDORS.filter(
       (c) =>

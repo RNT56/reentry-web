@@ -513,23 +513,28 @@ export function computeHoverPlacement(
   width,
   height,
   measuredHeight = 310,
+  { bottomClearance = 78, rightClearance = 18 } = {},
 ) {
   const cardW = 352;
-  const cardH = Math.max(210, Math.min(measuredHeight || 310, height - 156));
-  const goLeft = x > width * 0.54;
-  const goUp = y > height * 0.54;
+  const maxRight = Math.max(cardW + 36, width - rightClearance);
+  const cardH = Math.max(
+    200,
+    Math.min(measuredHeight || 310, height - 92 - bottomClearance),
+  );
+  const goLeft = x > (maxRight * 0.56) || x + 52 + cardW > maxRight;
+  const goUp = y > (height - bottomClearance) * 0.56;
   const kneeX = x + (goLeft ? -38 : 38);
   const kneeY = y + (goUp ? -30 : -22);
   const cardX = Math.max(
     18,
-    Math.min(width - cardW - 18, goLeft ? kneeX - cardW - 14 : kneeX + 14),
+    Math.min(maxRight - cardW, goLeft ? kneeX - cardW - 14 : kneeX + 14),
   );
   const cardY = Math.max(
-    84,
-    Math.min(height - cardH - 76, kneeY - 24),
+    86,
+    Math.min(height - cardH - bottomClearance, kneeY - 24),
   );
   const anchorX = goLeft ? cardX + cardW : cardX;
-  const anchorY = Math.min(cardY + cardH - 22, cardY + 26);
+  const anchorY = Math.max(cardY + 18, Math.min(cardY + cardH - 22, cardY + 26));
   return { cardX, cardY, kneeX, kneeY, anchorX, anchorY, goLeft };
 }
 

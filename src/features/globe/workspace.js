@@ -94,6 +94,8 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
   let activeHoverMarker = null;
   let hoverCardLocked = false;
   let hoverLeaveTimer = null;
+  let glideTimer = null;
+  const labelNodes = new Map();
 
   let searchOpen = false;
   let searchQuery = "";
@@ -743,7 +745,10 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     const rect = stageEl.getBoundingClientRect();
     const measuredH = hoverCardEl.offsetHeight || 310;
     const { cardX, cardY, kneeX, kneeY, anchorX, anchorY, goLeft } =
-      computeHoverPlacement(screenX, screenY, rect.width, rect.height, measuredH);
+      computeHoverPlacement(screenX, screenY, rect.width, rect.height, measuredH, {
+        bottomClearance: timelineOpen ? 168 : 78,
+        rightClearance: selection ? 384 : 18,
+      });
     const im = intMeta(marker.intType, marker.severity);
 
     hoverCardEl.style.transform = `translate3d(${cardX.toFixed(0)}px,${cardY.toFixed(0)}px,0)`;
@@ -804,9 +809,16 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
 
     if (switched) {
       activeHoverMarker = marker;
-      // Enable smooth liquid glide when transitioning dot-to-dot while already open
+      // Enable smooth liquid glide ONLY for the 190ms dot-to-dot transition, then lock 1:1 to 60fps
+      clearTimeout(glideTimer);
       hoverCardEl.classList.toggle("is-gliding", wasVisible);
-      if (!wasVisible) hoverCardEl.classList.remove("is-visible");
+      if (wasVisible) {
+        glideTimer = setTimeout(() => {
+          hoverCardEl.classList.remove("is-gliding");
+        }, 205);
+      } else {
+        hoverCardEl.classList.remove("is-visible");
+      }
       hoverCardEl.innerHTML = renderHoverCardContent(marker);
     }
     if (Number.isFinite(marker.screenX) && Number.isFinite(marker.screenY)) {
@@ -850,7 +862,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     scheduleHideHover(false);
   });
 
-  function syncScene() {
+  function syncScene({ preserveTimelineSlider = false } = {}) {
     const markers = buildAllMarkers();
     const comparison =
       compareProfiles.length >= 2
@@ -884,15 +896,25 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       timelineScrubPct >= 100
         ? "Live Now"
         : new Date(timelineCutoffMs()).toISOString().slice(0, 10);
-    timelineSlot.innerHTML = renderTimelineScrubber({
-      open: timelineOpen,
-      days: historyDays,
-      buckets: historyData?.buckets || [],
-      scrubPct: timelineScrubPct,
-      cutoffDateLabel,
-      matchedCount: markers.filter((m) => m.liveEvent).length,
-      totalArchived: historyData?.total || overview?.archiveTotal || 0,
-    });
+    const liveMatchedCount = markers.filter((m) => m.liveEvent).length;
+    const totalArchived = historyData?.total || overview?.archiveTotal || 0;
+    if (preserveTimelineSlider && timelineSlot.querySelector("#globe-timeline-range")) {
+      const titleStrong = timelineSlot.querySelector(".globe-timeline-title strong");
+      const metaEl = timelineSlot.querySelector(".globe-timeline-meta");
+      if (titleStrong) titleStrong.textContent = cutoffDateLabel;
+      if (metaEl)
+        metaEl.textContent = `${liveMatchedCount} signals shown · ${totalArchived} archived (${historyDays}D window)`;
+    } else {
+      timelineSlot.innerHTML = renderTimelineScrubber({
+        open: timelineOpen,
+        days: historyDays,
+        buckets: historyData?.buckets || [],
+        scrubPct: timelineScrubPct,
+        cutoffDateLabel,
+        matchedCount: liveMatchedCount,
+        totalArchived,
+      });
+    }
     leftSlot.innerHTML = renderLeftHUD({
       overview,
       viewMode,
@@ -961,25 +983,49 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       if (collides) continue;
       placed.push(p);
     }
-    labelsEl.innerHTML = placed
-      .map((p) => {
-        const cls =
-          p.intType === "ORIGIN"
-            ? "is-origin"
-            : p.intType === "PORTFOLIO"
-              ? "is-portfolio"
-              : p.severity === "critical"
-                ? "is-critical"
-                : "";
-        return `<span class="globe-pin-label ${cls} ${p.isSelected ? "is-selected" : ""}" style="transform:translate3d(${(p.screenX + 14).toFixed(0)}px,${(p.screenY - 7).toFixed(0)}px,0)">${esc(p.shortName)}</span>`;
-      })
-      .join("");
+    // Zero-trash keyed DOM label reconciler (eliminates 60fps innerHTML text morphing & GC)
+    const activeIds = new Set();
+    for (const p of placed) {
+      activeIds.add(p.id);
+      let el = labelNodes.get(p.id);
+      const cls =
+        p.intType === "ORIGIN"
+          ? "is-origin"
+          : p.intType === "PORTFOLIO"
+            ? "is-portfolio"
+            : p.severity === "critical"
+              ? "is-critical"
+              : "";
+      const fullClass = `globe-pin-label ${cls} ${p.isSelected ? "is-selected" : ""}`;
+      if (!el) {
+        el = document.createElement("span");
+        el.className = fullClass;
+        el.textContent = p.shortName;
+        labelsEl.append(el);
+        labelNodes.set(p.id, el);
+      } else {
+        if (el.className !== fullClass) el.className = fullClass;
+        if (el.textContent !== p.shortName) el.textContent = p.shortName;
+      }
+      el.style.transform = `translate3d(${(p.screenX + 14).toFixed(1)}px,${(p.screenY - 7).toFixed(1)}px,0)`;
+      el.style.opacity = "1";
+    }
+    for (const [id, el] of labelNodes) {
+      if (!activeIds.has(id)) {
+        el.remove();
+        labelNodes.delete(id);
+      }
+    }
   }
 
   function openMarker(marker) {
     if (!marker) return;
     scheduleHideHover(true);
     searchOpen = false;
+    searchQuery = "";
+    searchInput.value = "";
+    searchDropdownSlot.innerHTML = "";
+    searchInput.blur();
     autoOrbit = false;
     engine?.setAutoOrbit(false);
     updateOrbitBtn();
@@ -1013,6 +1059,35 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     const existing = markerById.get(id);
     if (existing) {
       openMarker(existing);
+      return;
+    }
+    // Auto-enable physical infrastructure or catalyst layers when focused from search
+    if ((overview?.energyTerminals || []).some((t) => t.id === id)) {
+      layers.energy = true;
+      syncScene();
+      const m = markerById.get(id);
+      if (m) openMarker(m);
+      return;
+    }
+    if ((overview?.fabMinerals || []).some((t) => t.id === id)) {
+      layers.fabs = true;
+      syncScene();
+      const m = markerById.get(id);
+      if (m) openMarker(m);
+      return;
+    }
+    if ((overview?.cloudRegions || []).some((t) => t.id === id)) {
+      layers.cloud = true;
+      syncScene();
+      const m = markerById.get(id);
+      if (m) openMarker(m);
+      return;
+    }
+    if ((overview?.macroCatalysts || []).some((t) => t.id === id)) {
+      layers.catalysts = true;
+      syncScene();
+      const m = markerById.get(id);
+      if (m) openMarker(m);
       return;
     }
     const node = (overview?.nodes || []).find((n) => n.id === id);
@@ -1234,24 +1309,72 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     const ql = String(q || "")
       .trim()
       .toLowerCase();
-    const nodes = (overview?.nodes || [])
-      .filter(
-        (n) =>
-          !ql ||
-          n.name.toLowerCase().includes(ql) ||
-          n.region.toLowerCase().includes(ql) ||
-          n.connection.toLowerCase().includes(ql) ||
-          n.keywords?.some((kw) => kw.includes(ql)),
-      )
-      .slice(0, 10)
-      .map((n) => ({
+    const infraHits = [
+      ...(overview?.energyTerminals || []).map((t) => ({
+        id: t.id,
+        title: t.name,
+        subtitle: t.subType,
+        intType: "ENERGY",
+        status: "open",
+        hay: `${t.name} ${t.shortName} ${t.region} ${t.subType} ${(t.symbols || []).join(" ")}`.toLowerCase(),
+      })),
+      ...(overview?.fabMinerals || []).map((t) => ({
+        id: t.id,
+        title: t.name,
+        subtitle: t.subType,
+        intType: "FABS",
+        status: "open",
+        hay: `${t.name} ${t.shortName} ${t.region} ${t.subType} ${(t.symbols || []).join(" ")}`.toLowerCase(),
+      })),
+      ...(overview?.cloudRegions || []).map((t) => ({
+        id: t.id,
+        title: t.name,
+        subtitle: `${t.code} · ${t.subType}`,
+        intType: "CLOUD",
+        status: t.status || "open",
+        hay: `${t.name} ${t.code} ${t.region} ${t.subType}`.toLowerCase(),
+      })),
+      ...(overview?.macroCatalysts || []).map((c) => ({
+        id: c.id,
+        title: c.title,
+        subtitle: `${c.category} · ${c.city} (in ${c.daysAway}d)`,
+        intType: "CATALYST",
+        status: c.daysAway <= 3 ? "elevated" : "open",
+        hay: `${c.title} ${c.shortName} ${c.city} ${c.category}`.toLowerCase(),
+      })),
+    ]
+      .filter((item) => ql && item.hay.includes(ql))
+      .slice(0, 6)
+      .map(({ id, title, subtitle, intType, status }) => ({
         type: "node",
-        id: n.id,
-        title: n.name,
-        subtitle: n.connection,
-        intType: n.intType,
-        status: n.status,
+        id,
+        title,
+        subtitle,
+        intType,
+        status,
       }));
+
+    const nodes = [
+      ...(overview?.nodes || [])
+        .filter(
+          (n) =>
+            !ql ||
+            n.name.toLowerCase().includes(ql) ||
+            n.region.toLowerCase().includes(ql) ||
+            n.connection.toLowerCase().includes(ql) ||
+            n.keywords?.some((kw) => kw.includes(ql)),
+        )
+        .slice(0, 8)
+        .map((n) => ({
+          type: "node",
+          id: n.id,
+          title: n.name,
+          subtitle: n.connection,
+          intType: n.intType,
+          status: n.status,
+        })),
+      ...infraHits,
+    ].slice(0, 10);
     const corridors = (overview?.corridors || [])
       .filter(
         (c) =>
@@ -1551,12 +1674,20 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         searchInput.focus();
       }
     } else if (e.key === "Escape") {
-      if (searchOpen) {
+      if (layersMenuOpen) {
+        layersMenuOpen = false;
+        updateLayerControls();
+      } else if (searchOpen) {
         searchOpen = false;
         searchInput.blur();
         searchDropdownSlot.innerHTML = "";
       } else if (selection) {
         closeDossierSmooth();
+      } else if (timelineOpen) {
+        timelineOpen = false;
+        timelineScrubPct = 100;
+        updateTimeButtons();
+        syncScene();
       } else if (activeHoverMarker) {
         hoverCardLocked = false;
         scheduleHideHover(true);
@@ -1606,7 +1737,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
   root.addEventListener("input", (e) => {
     if (e.target?.id === "globe-timeline-range") {
       timelineScrubPct = Number(e.target.value) || 100;
-      syncScene();
+      syncScene({ preserveTimelineSlider: true });
     }
   });
   root.addEventListener("click", onRootClick);
@@ -1665,7 +1796,9 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       destroyed = true;
       clearTimeout(searchTimer);
       clearTimeout(hoverLeaveTimer);
+      clearTimeout(glideTimer);
       clearInterval(autoRefreshTimer);
+      labelNodes.clear();
       root.removeEventListener("click", onRootClick);
       root.removeEventListener("pointerover", onRootPointerOver);
       root.removeEventListener("pointerout", onRootPointerOut);
