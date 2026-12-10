@@ -853,7 +853,7 @@ a.globe-hover-quote.is-link:hover {
   top: 20px;
   right: 24px;
   z-index: 22;
-  width: 344px;
+  width: 392px;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -915,20 +915,32 @@ a.globe-hover-quote.is-link:hover {
   display: flex;
   gap: 4px;
   justify-content: flex-end;
+  flex-wrap: nowrap;
 }
 
 .globe-int-tab {
-  padding: 4px 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 7px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(10, 13, 20, 0.72);
   backdrop-filter: blur(14px);
-  color: rgba(204, 214, 232, 0.7);
-  font-size: 10px;
+  color: rgba(204, 214, 232, 0.72);
+  font-size: 9.5px;
   font-weight: 600;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
   cursor: pointer;
   transition: all 140ms ease;
+}
+
+.globe-int-tab em {
+  font-style: normal;
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  opacity: 0.72;
 }
 
 .globe-int-tab:hover {
@@ -937,9 +949,39 @@ a.globe-hover-quote.is-link:hover {
 }
 
 .globe-int-tab.is-active {
-  background: rgba(255, 255, 255, 0.14);
-  border-color: rgba(255, 255, 255, 0.32);
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.36);
   color: #ffffff;
+}
+
+.globe-int-tab.is-osint.is-active {
+  background: rgba(245, 163, 82, 0.22);
+  border-color: rgba(245, 163, 82, 0.62);
+  color: #ffd3a0;
+}
+
+.globe-int-tab.is-finint.is-active {
+  background: rgba(243, 207, 116, 0.22);
+  border-color: rgba(243, 207, 116, 0.62);
+  color: #fce4a6;
+}
+
+.globe-int-tab.is-geoint.is-active {
+  background: rgba(255, 123, 66, 0.24);
+  border-color: rgba(255, 123, 66, 0.65);
+  color: #ffb894;
+}
+
+.globe-int-tab.is-cybint.is-active {
+  background: rgba(92, 225, 255, 0.22);
+  border-color: rgba(92, 225, 255, 0.62);
+  color: #a6efff;
+}
+
+.globe-int-tab.is-humint.is-active {
+  background: rgba(77, 232, 180, 0.22);
+  border-color: rgba(77, 232, 180, 0.62);
+  color: #9bf7d7;
 }
 
 .globe-search-dropdown {

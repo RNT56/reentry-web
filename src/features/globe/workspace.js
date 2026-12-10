@@ -33,12 +33,12 @@ const PINNED_LABEL_IDS = new Set([
 ]);
 
 const INT_FILTERS = [
-  ["ALL", "All"],
-  ["OSINT", "OSINT"],
-  ["FININT", "FININT"],
-  ["GEOINT", "GEOINT"],
-  ["CYBINT", "CYBINT"],
-  ["HUMINT", "HUMINT"],
+  ["ALL", "All", "is-all"],
+  ["OSINT", "OSINT", "is-osint"],
+  ["FININT", "FININT", "is-finint"],
+  ["GEOINT", "GEOINT", "is-geoint"],
+  ["CYBINT", "CYBINT", "is-cybint"],
+  ["HUMINT", "HUMINT", "is-humint"],
 ];
 
 let cachedAtlasPromise = null;
@@ -118,8 +118,8 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       </div>
       <div class="globe-int-bar" id="globe-int-bar" role="tablist" aria-label="Intelligence discipline filter">
         ${INT_FILTERS.map(
-          ([id, label]) =>
-            `<button type="button" role="tab" class="globe-int-tab ${id === "ALL" ? "is-active" : ""}" data-int-filter="${id}">${label}</button>`,
+          ([id, label, cls]) =>
+            `<button type="button" role="tab" class="globe-int-tab ${cls} ${id === "ALL" ? "is-active" : ""}" data-int-filter="${id}">${label}</button>`,
         ).join("")}
       </div>
       <div id="globe-search-dropdown-slot"></div>
@@ -171,16 +171,50 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     return Date.now() - ts <= ms;
   }
 
-  function matchesIntFilter(intType) {
-    if (activeIntFilter === "ALL") return true;
-    if (intType === "ORIGIN" || intType === "PORTFOLIO") return true;
-    if (activeIntFilter === "CYBINT")
+  function matchesIntFilter(intType, filter = activeIntFilter) {
+    if (filter === "ALL") return true;
+    if (intType === "ORIGIN") return true;
+    if (intType === "PORTFOLIO") return filter === "ALL";
+    if (filter === "CYBINT")
       return intType === "CYBINT" || intType === "TECHINT";
-    if (activeIntFilter === "GEOINT")
+    if (filter === "GEOINT")
       return intType === "GEOINT" || intType === "MASINT";
-    if (activeIntFilter === "OSINT")
+    if (filter === "OSINT")
       return intType === "OSINT" || intType === "SOCMINT";
-    return intType === activeIntFilter;
+    return intType === filter;
+  }
+
+  function nodeMatchesIntFilter(node, exp = null, filter = activeIntFilter) {
+    if (filter === "ALL") return true;
+    const primaryInt = exp?.intType || node.intType || "OSINT";
+    if (matchesIntFilter(primaryInt, filter)) return true;
+    if (filter === "OSINT") return (node.liveHeadlines?.length || 0) > 0;
+    if (filter === "FININT")
+      return (
+        (node.macroMetrics?.length || 0) > 0 ||
+        (node.capitolFilings?.length || 0) > 0
+      );
+    if (filter === "GEOINT") return (node.nearbyGeoint?.length || 0) > 0;
+    if (filter === "CYBINT") return (node.relatedCyber?.length || 0) > 0;
+    if (filter === "HUMINT") return (node.journalRefs?.length || 0) > 0;
+    return false;
+  }
+
+  function countSignalsForFilter(filter) {
+    if (!overview) return 0;
+    const count = (arr, type) =>
+      matchesIntFilter(type, filter)
+        ? (arr || []).filter((item) => passesTimeWindow(item?.publishedAt)).length
+        : 0;
+    return (
+      count(overview.seismicEvents, "GEOINT") +
+      count(overview.earthEvents, "GEOINT") +
+      count(overview.cyberEvents, "CYBINT") +
+      count(overview.osintEvents, "OSINT") +
+      count(overview.centralBankEvents, "FININT") +
+      count(overview.socmintEvents, "SOCMINT") +
+      (matchesIntFilter("HUMINT", filter) ? overview.journalPins?.length || 0 : 0)
+    );
   }
 
   function buildAllMarkers() {
@@ -199,18 +233,22 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
       (stockProfile?.exposures || []).map((e) => [e.nodeId || e.id, e]),
     );
     const pf = overview?.portfolio;
+    const filteredDiscipline = activeIntFilter !== "ALL";
 
     const list = [];
 
-    // 1. Canonical strategic nodes
+    // 1. Canonical strategic nodes (strictly filtered by active INT discipline!)
     for (const n of overview?.nodes || []) {
       const exp = primaryExpById.get(n.id);
       const isExposed = exposedIds.has(n.id);
       const isPfShared =
         viewMode === "portfolio" && !!pf?.portfolioByNodeId?.[n.id];
       if (activeProfiles.length && !isExposed && n.status !== "critical") continue;
-      const intType = exp?.intType || n.intType || "OSINT";
-      if (!matchesIntFilter(intType) && !isExposed && !isPfShared) continue;
+      if (!nodeMatchesIntFilter(n, exp)) continue;
+      const intType =
+        filteredDiscipline
+          ? activeIntFilter
+          : exp?.intType || n.intType || "OSINT";
       list.push({
         id: n.id,
         type: "node",
@@ -226,18 +264,19 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         subtitle: n.connection,
         lat: n.lat,
         lon: n.lon,
-        highlighted: isExposed || isPfShared,
+        highlighted: isExposed || isPfShared || filteredDiscipline,
         stockChannel: exp ? `${exp.direction.toUpperCase()} · ${exp.channel}` : "",
         pinLabel:
           isExposed ||
           isPfShared ||
+          filteredDiscipline ||
           (!activeProfiles.length && PINNED_LABEL_IDS.has(n.id)),
         data: n,
       });
     }
 
-    // 2. Portfolio Constellation Hub Beacons (ALWAYS visible in Global & Portfolio views!)
-    if (!activeProfiles.length && pf?.holdingHubs?.length) {
+    // 2. Portfolio Constellation Hub Beacons (shown in ALL view; hidden when isolating a pure INT discipline)
+    if (!activeProfiles.length && !filteredDiscipline && pf?.holdingHubs?.length) {
       for (const hub of pf.holdingHubs) {
         const first = hub.members[0];
         list.push({
@@ -265,7 +304,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
 
     // 3. Live GEOINT (USGS Seismic + NASA EONET)
     if (!activeProfiles.length || activeIntFilter === "GEOINT") {
-      for (const q of overview?.seismicEvents || []) {
+      for (const [idx, q] of (overview?.seismicEvents || []).entries()) {
         if (!matchesIntFilter("GEOINT") || !passesTimeWindow(q.publishedAt)) continue;
         list.push({
           id: q.id,
@@ -280,11 +319,11 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
           magnitude: q.magnitude,
           publishedAt: q.publishedAt,
           liveEvent: true,
-          pinLabel: q.magnitude >= 5.8,
+          pinLabel: q.magnitude >= 5.8 || (activeIntFilter === "GEOINT" && idx < 4),
           data: q,
         });
       }
-      for (const e of overview?.earthEvents || []) {
+      for (const [idx, e] of (overview?.earthEvents || []).entries()) {
         if (!matchesIntFilter("GEOINT") || !passesTimeWindow(e.publishedAt)) continue;
         list.push({
           id: e.id,
@@ -298,16 +337,16 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
           lon: e.lon,
           publishedAt: e.publishedAt,
           liveEvent: true,
-          pinLabel: false,
+          pinLabel: activeIntFilter === "GEOINT" && idx < 3,
           data: e,
         });
       }
     }
 
     // 4. Live CYBINT (US CISA KEV)
-    for (const c of overview?.cyberEvents || []) {
+    for (const [idx, c] of (overview?.cyberEvents || []).entries()) {
       const relevant = activeProfiles.some((p) => p.symbol === c.symbol);
-      if (activeProfiles.length && !relevant) continue;
+      if (activeProfiles.length && !relevant && activeIntFilter !== "CYBINT") continue;
       if ((!matchesIntFilter("CYBINT") && !relevant) || !passesTimeWindow(c.publishedAt))
         continue;
       list.push({
@@ -322,15 +361,15 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         lon: c.lon,
         publishedAt: c.publishedAt,
         liveEvent: true,
-        highlighted: relevant,
-        pinLabel: relevant,
+        highlighted: relevant || activeIntFilter === "CYBINT",
+        pinLabel: relevant || (activeIntFilter === "CYBINT" && idx < 6),
         data: c,
       });
     }
 
     // 5. Live OSINT, Central Bank FININT & SOCMINT Dispatches
     if (!activeProfiles.length) {
-      for (const cb of (overview?.centralBankEvents || []).slice(0, 6)) {
+      for (const [idx, cb] of (overview?.centralBankEvents || []).slice(0, 6).entries()) {
         if (!matchesIntFilter("FININT") || !passesTimeWindow(cb.publishedAt)) continue;
         list.push({
           id: cb.id,
@@ -344,11 +383,12 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
           lon: cb.lon + 0.5,
           publishedAt: cb.publishedAt,
           liveEvent: true,
-          pinLabel: false,
+          highlighted: activeIntFilter === "FININT",
+          pinLabel: activeIntFilter === "FININT" && idx < 4,
           data: cb,
         });
       }
-      for (const o of (overview?.osintEvents || []).slice(0, 12)) {
+      for (const [idx, o] of (overview?.osintEvents || []).slice(0, 12).entries()) {
         if (!matchesIntFilter("OSINT") || !passesTimeWindow(o.publishedAt)) continue;
         list.push({
           id: o.id,
@@ -362,11 +402,11 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
           lon: o.lon,
           publishedAt: o.publishedAt,
           liveEvent: true,
-          pinLabel: false,
+          pinLabel: activeIntFilter === "OSINT" && idx < 5,
           data: o,
         });
       }
-      for (const s of (overview?.socmintEvents || []).slice(0, 5)) {
+      for (const [idx, s] of (overview?.socmintEvents || []).slice(0, 5).entries()) {
         if (!matchesIntFilter("OSINT") || !passesTimeWindow(s.publishedAt)) continue;
         list.push({
           id: s.id,
@@ -380,7 +420,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
           lon: s.lon + 0.75,
           publishedAt: s.publishedAt,
           liveEvent: true,
-          pinLabel: false,
+          pinLabel: activeIntFilter === "OSINT" && idx < 2,
           data: s,
         });
       }
@@ -389,7 +429,7 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     // 6. HUMINT (Published Reentry Journal Editions)
     for (const j of overview?.journalPins || []) {
       const linked = activeProfiles.some((p) => j.symbols?.includes(p.symbol));
-      if (activeProfiles.length && !linked) continue;
+      if (activeProfiles.length && !linked && activeIntFilter !== "HUMINT") continue;
       if (!matchesIntFilter("HUMINT") && !linked) continue;
       list.push({
         id: `journal:${j.id}`,
@@ -402,8 +442,8 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         lat: j.lat + 0.7,
         lon: j.lon + 0.7,
         publishedAt: j.publishedAt,
-        highlighted: linked,
-        pinLabel: linked,
+        highlighted: linked || activeIntFilter === "HUMINT",
+        pinLabel: linked || activeIntFilter === "HUMINT",
         data: j,
       });
     }
@@ -434,26 +474,21 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
   function buildActiveArcs() {
     if (compareProfiles.length >= 2) {
       return compareProfiles.flatMap((p, idx) =>
-        (p.arcs || []).map((a) => ({ ...a, colorHex: COMPARE_HEX[idx % 3] })),
+        (p.arcs || [])
+          .filter((a) => matchesIntFilter(a.intType))
+          .map((a) => ({ ...a, colorHex: COMPARE_HEX[idx % 3] })),
       );
     }
-    if (stockProfile) return stockProfile.arcs || [];
+    if (stockProfile) {
+      return (stockProfile.arcs || []).filter((a) =>
+        matchesIntFilter(a.intType),
+      );
+    }
     return [];
   }
 
   function totalLiveSignalCount() {
-    if (!overview) return 0;
-    const countInWindow = (arr) =>
-      (arr || []).filter((item) => passesTimeWindow(item?.publishedAt)).length;
-    return (
-      countInWindow(overview.seismicEvents) +
-      countInWindow(overview.earthEvents) +
-      countInWindow(overview.cyberEvents) +
-      countInWindow(overview.osintEvents) +
-      countInWindow(overview.centralBankEvents) +
-      countInWindow(overview.socmintEvents) +
-      (overview.journalPins?.length || 0)
-    );
+    return countSignalsForFilter(activeIntFilter);
   }
 
   function renderBrandAndRail() {
@@ -634,15 +669,20 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
         ? buildMultiAssetComparison(compareProfiles)
         : null;
 
+    const showCorridors =
+      activeIntFilter === "ALL" || activeIntFilter === "GEOINT";
+    const showFiber = showSubsea || activeIntFilter === "CYBINT";
+
     engine?.setData({
       markers,
-      corridors: overview?.corridors || [],
-      subseaCables: showSubsea ? overview?.subseaCables || [] : [],
+      corridors: showCorridors ? overview?.corridors || [] : [],
+      subseaCables: showFiber ? overview?.subseaCables || [] : [],
       stockArcs: buildActiveArcs(),
       selectedMarkerId: selection?.id || null,
       dimCorridors: !!stockProfile || compareProfiles.length >= 2,
     });
 
+    updateIntTabs();
     renderBrandAndRail();
     leftSlot.innerHTML = renderLeftHUD({
       overview,
@@ -925,7 +965,17 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
 
   function updateIntTabs() {
     root.querySelectorAll("[data-int-filter]").forEach((btn) => {
-      btn.classList.toggle("is-active", btn.dataset.intFilter === activeIntFilter);
+      const id = btn.dataset.intFilter;
+      const active = id === activeIntFilter;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+      const meta = INT_FILTERS.find(([fId]) => fId === id);
+      const baseLabel = meta ? meta[1] : id;
+      const cnt = overview && id !== "ALL" ? countSignalsForFilter(id) : null;
+      btn.innerHTML =
+        cnt !== null && cnt > 0
+          ? `${esc(baseLabel)} <em>${cnt}</em>`
+          : esc(baseLabel);
     });
   }
 
@@ -1141,8 +1191,18 @@ export function mountGlobe(root, { initialPage, params, writeContext, ready } = 
     const intBtn = e.target.closest("[data-int-filter]");
     if (intBtn) {
       activeIntFilter = intBtn.dataset.intFilter;
-      updateIntTabs();
+      scheduleHideHover(true);
       syncScene();
+      if (activeIntFilter !== "ALL") {
+        // Gently orient toward the lead signal of this discipline so the change is unmistakable
+        const lead =
+          [...markerById.values()].find((m) => m.liveEvent) ||
+          [...markerById.values()].find((m) => m.type === "journal") ||
+          [...markerById.values()].find((m) => m.type === "node");
+        if (lead && Number.isFinite(lead.lat) && Number.isFinite(lead.lon)) {
+          engine?.flyTo(lead.lat, lead.lon, 2.85);
+        }
+      }
       return;
     }
     const timeBtn = e.target.closest("[data-time-window]");

@@ -118,6 +118,17 @@ function formatCoords(lat, lon) {
   return `${Math.abs(lat).toFixed(2)}°${ns} ${Math.abs(lon).toFixed(2)}°${ew}`;
 }
 
+function matchesDiscipline(intType, activeIntFilter = "ALL") {
+  if (activeIntFilter === "ALL") return true;
+  if (activeIntFilter === "CYBINT")
+    return intType === "CYBINT" || intType === "TECHINT";
+  if (activeIntFilter === "GEOINT")
+    return intType === "GEOINT" || intType === "MASINT";
+  if (activeIntFilter === "OSINT")
+    return intType === "OSINT" || intType === "SOCMINT";
+  return intType === activeIntFilter;
+}
+
 // ── Left Borderless Signal HUD ───────────────────────────────────────────────
 
 export function renderLeftHUD({
@@ -153,11 +164,21 @@ export function renderLeftHUD({
           )
           .join("")}
       </div>
-      <div class="globe-hud-section-title">Shared Global Exposures & Hedges</div>
+      <div class="globe-hud-section-title">Shared Global Exposures & Hedges${activeIntFilter !== "ALL" ? ` · ${esc(activeIntFilter)}` : ""}</div>
       <div class="globe-signal-list">
-        ${
-          comparison.sharedNodes.length
-            ? comparison.sharedNodes
+        ${(() => {
+          const filteredShared = comparison.sharedNodes.filter((n) =>
+            activeIntFilter === "ALL"
+              ? true
+              : n.assets.some((a) =>
+                  matchesDiscipline(
+                    (a.channel || "").split("·")[0].trim(),
+                    activeIntFilter,
+                  ),
+                ),
+          );
+          return filteredShared.length
+            ? filteredShared
                 .slice(0, 6)
                 .map(
                   (n) => `<button type="button" class="globe-signal-row" data-focus-marker="${esc(n.nodeId)}" data-hover-marker="${esc(n.nodeId)}">
@@ -170,8 +191,8 @@ export function renderLeftHUD({
                   </button>`,
                 )
                 .join("")
-            : `<p class="globe-hud-sub">Selected assets have low geographic overlap — naturally diversified global footprints.</p>`
-        }
+            : `<p class="globe-hud-sub">No shared ${activeIntFilter !== "ALL" ? esc(activeIntFilter) + " " : ""}exposure nodes across these assets.</p>`;
+        })()}
       </div>
     </div>`;
   }
@@ -219,28 +240,36 @@ export function renderLeftHUD({
             </div>`
           : ""
       }
-      <div class="globe-hud-section-title">Active Global Exposure Nodes</div>
+      <div class="globe-hud-section-title">Active ${activeIntFilter !== "ALL" ? `${esc(activeIntFilter)} ` : "Global "}Exposure Nodes</div>
       <div class="globe-signal-list">
-        ${stockProfile.exposures
-          .slice(0, 6)
-          .map((e) => {
-            const im = intMeta(e.intType, e.status);
-            const count =
-              e.headlines.length +
-              e.journalRefs.length +
-              e.disclosures.length +
-              e.cyberRefs.length +
-              e.geointRefs.length;
-            return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(e.id)}" data-hover-marker="${esc(e.id)}">
-              <span class="globe-sig-dot" style="background:${im.color}"></span>
-              <span class="globe-sig-body">
-                <strong>${esc(e.shortName || e.name)}</strong>
-                <span>${esc(e.channel)}</span>
-              </span>
-              <span class="globe-dir-tag is-${esc(e.direction)}">${count > 0 ? `${count} live` : esc(e.direction)}</span>
-            </button>`;
-          })
-          .join("")}
+        ${(() => {
+          const exps = (stockProfile.exposures || []).filter((e) =>
+            matchesDiscipline(e.intType, activeIntFilter),
+          );
+          if (!exps.length) {
+            return `<p class="globe-hud-sub">No direct ${esc(activeIntFilter)} exposure nodes for ${esc(stockProfile.symbol)}. Switch to All to view full footprint.</p>`;
+          }
+          return exps
+            .slice(0, 6)
+            .map((e) => {
+              const im = intMeta(e.intType, e.status);
+              const count =
+                e.headlines.length +
+                e.journalRefs.length +
+                e.disclosures.length +
+                e.cyberRefs.length +
+                e.geointRefs.length;
+              return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(e.id)}" data-hover-marker="${esc(e.id)}">
+                <span class="globe-sig-dot" style="background:${im.color}"></span>
+                <span class="globe-sig-body">
+                  <strong>${esc(e.shortName || e.name)}</strong>
+                  <span>${esc(e.channel)}</span>
+                </span>
+                <span class="globe-dir-tag is-${esc(e.direction)}">${count > 0 ? `${count} live` : esc(e.direction)}</span>
+              </button>`;
+            })
+            .join("");
+        })()}
       </div>
     </div>`;
   }
@@ -249,17 +278,38 @@ export function renderLeftHUD({
   const pf = overview?.portfolio;
   if (viewMode === "portfolio" && pf?.holdingCount > 0) {
     const regColors = ["#4de8b4", "#5ce1ff", "#f5a352", "#c696ff"];
+    const cutoff =
+      timeWindow === "24H"
+        ? Date.now() - 24 * 3_600_000
+        : timeWindow === "7D"
+          ? Date.now() - 7 * 86_400_000
+          : 0;
+    const filteredShared = pf.sharedExposures.filter((exp) =>
+      matchesDiscipline(exp.intType, activeIntFilter),
+    );
+    const liveDisciplineSignals =
+      activeIntFilter !== "ALL"
+        ? (overview?.breakingSignals || [])
+            .filter(
+              (sig) =>
+                (!cutoff || !sig.publishedAt || sig.publishedAt >= cutoff) &&
+                matchesDiscipline(sig.intType, activeIntFilter),
+            )
+            .slice(0, 5)
+        : [];
+    const showLiveStream = activeIntFilter !== "ALL";
+
     return `<div class="globe-hud-left">
-      <div class="globe-hud-kicker">PORTFOLIO GLOBAL CONSTELLATION</div>
+      <div class="globe-hud-kicker">${showLiveStream ? `${esc(activeIntFilter)} · PORTFOLIO & LIVE SIGNALS` : "PORTFOLIO GLOBAL CONSTELLATION"}</div>
       <div class="globe-hud-metric-row">
-        <span class="globe-hud-big">${pf.holdingCount}</span>
-        <span class="globe-hud-unit">assets mapped</span>
+        <span class="globe-hud-big">${showLiveStream ? liveDisciplineSignals.length || filteredShared.length : pf.holdingCount}</span>
+        <span class="globe-hud-unit">${showLiveStream ? `${esc(activeIntFilter)} signals` : "assets mapped"}</span>
       </div>
       <div class="globe-hud-meta-line">
-        <span>${pf.holdingHubs.length} global hubs · ${pf.sharedExposures.length} shared nodes</span>
+        <span>${pf.holdingHubs.length} global hubs · ${filteredShared.length} ${activeIntFilter !== "ALL" ? `${esc(activeIntFilter)} ` : ""}shared nodes</span>
       </div>
       ${
-        pf.regionalWeights.length
+        !showLiveStream && pf.regionalWeights.length
           ? `<div class="globe-region-bar" aria-label="Geographic concentration">
               ${pf.regionalWeights
                 .map(
@@ -279,26 +329,66 @@ export function renderLeftHUD({
             </div>`
           : ""
       }
-      <div class="globe-hud-section-title">Top Shared Portfolio Risks (Hover to Preview)</div>
+      <div class="globe-hud-section-title">${
+        showLiveStream
+          ? `Live ${esc(activeIntFilter)} Intelligence Stream${timeWindow !== "ALL" ? ` · ${timeWindow}` : ""}`
+          : "Top Shared Portfolio Risks (Hover to Preview)"
+      }</div>
       <div class="globe-signal-list">
-        ${pf.sharedExposures
-          .slice(0, 5)
-          .map((exp) => {
-            const im = intMeta(exp.intType, "normal");
-            const syms = exp.holdings
-              .slice(0, 3)
-              .map((h) => h.symbol)
-              .join(", ");
-            return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(exp.nodeId)}" data-hover-marker="${esc(exp.nodeId)}">
-              <span class="globe-sig-dot" style="background:${im.color}"></span>
-              <span class="globe-sig-body">
-                <strong>${esc(exp.shortName || exp.name)}</strong>
-                <span>${esc(syms)}${exp.holdings.length > 3 ? ` +${exp.holdings.length - 3}` : ""}</span>
-              </span>
-              <span class="globe-dir-tag is-mixed">${exp.totalWeightPct}%</span>
-            </button>`;
-          })
-          .join("")}
+        ${
+          showLiveStream
+            ? liveDisciplineSignals.length
+              ? liveDisciplineSignals
+                  .map((sig) => {
+                    const im = intMeta(sig.intType, sig.severity);
+                    return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(sig.id)}" data-hover-marker="${esc(sig.id)}">
+                      <span class="globe-sig-dot" style="background:${im.color}"></span>
+                      <span class="globe-sig-body">
+                        <strong>${esc(sig.name)}</strong>
+                        <span>${esc(sig.subType || sig.provenance)}${sig.publishedAt ? ` · ${formatRelativeTime(sig.publishedAt)}` : ""}</span>
+                      </span>
+                    </button>`;
+                  })
+                  .join("")
+              : filteredShared.length
+                ? filteredShared
+                    .slice(0, 5)
+                    .map((exp) => {
+                      const im = intMeta(exp.intType, "normal");
+                      const syms = exp.holdings
+                        .slice(0, 3)
+                        .map((h) => h.symbol)
+                        .join(", ");
+                      return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(exp.nodeId)}" data-hover-marker="${esc(exp.nodeId)}">
+                        <span class="globe-sig-dot" style="background:${im.color}"></span>
+                        <span class="globe-sig-body">
+                          <strong>${esc(exp.shortName || exp.name)}</strong>
+                          <span>${esc(syms)}${exp.holdings.length > 3 ? ` +${exp.holdings.length - 3}` : ""}</span>
+                        </span>
+                        <span class="globe-dir-tag is-mixed">${exp.totalWeightPct}%</span>
+                      </button>`;
+                    })
+                    .join("")
+                : `<p class="globe-hud-sub">No active ${esc(activeIntFilter)} signals in this window.</p>`
+            : pf.sharedExposures
+                .slice(0, 5)
+                .map((exp) => {
+                  const im = intMeta(exp.intType, "normal");
+                  const syms = exp.holdings
+                    .slice(0, 3)
+                    .map((h) => h.symbol)
+                    .join(", ");
+                  return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(exp.nodeId)}" data-hover-marker="${esc(exp.nodeId)}">
+                    <span class="globe-sig-dot" style="background:${im.color}"></span>
+                    <span class="globe-sig-body">
+                      <strong>${esc(exp.shortName || exp.name)}</strong>
+                      <span>${esc(syms)}${exp.holdings.length > 3 ? ` +${exp.holdings.length - 3}` : ""}</span>
+                    </span>
+                    <span class="globe-dir-tag is-mixed">${exp.totalWeightPct}%</span>
+                  </button>`;
+                })
+                .join("")
+        }
       </div>
     </div>`;
   }
@@ -369,25 +459,25 @@ export function renderLeftHUD({
       ${eurusdVal !== null && fedVal === null ? `<div><span>EUR/USD</span><strong>${Number(eurusdVal).toFixed(3)}</strong></div>` : ""}
       ${sw?.kp != null ? `<div><span>NOAA Kp</span><strong>${sw.kp.toFixed(1)} ${esc(sw.scale)}</strong></div>` : ""}
     </div>
-    ${
-      breaking.length
-        ? `<div class="globe-hud-section-title">Live Multi-INT Signal Feed${timeWindow !== "ALL" ? ` · ${timeWindow}` : ""}</div>
-           <div class="globe-signal-list">
-             ${breaking
-               .map((sig) => {
-                 const im = intMeta(sig.intType, sig.severity);
-                 return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(sig.id)}" data-hover-marker="${esc(sig.id)}">
-                   <span class="globe-sig-dot" style="background:${im.color}"></span>
-                   <span class="globe-sig-body">
-                     <strong>${esc(sig.name)}</strong>
-                     <span>${esc(sig.subType || sig.provenance)}${sig.publishedAt ? ` · ${formatRelativeTime(sig.publishedAt)}` : ""}</span>
-                   </span>
-                 </button>`;
-               })
-               .join("")}
-           </div>`
-        : ""
-    }
+    <div class="globe-hud-section-title">Live ${activeIntFilter !== "ALL" ? `${esc(activeIntFilter)} ` : "Multi-INT "}Signal Feed${timeWindow !== "ALL" ? ` · ${timeWindow}` : ""}</div>
+    <div class="globe-signal-list">
+      ${
+        breaking.length
+          ? breaking
+              .map((sig) => {
+                const im = intMeta(sig.intType, sig.severity);
+                return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(sig.id)}" data-hover-marker="${esc(sig.id)}">
+                  <span class="globe-sig-dot" style="background:${im.color}"></span>
+                  <span class="globe-sig-body">
+                    <strong>${esc(sig.name)}</strong>
+                    <span>${esc(sig.subType || sig.provenance)}${sig.publishedAt ? ` · ${formatRelativeTime(sig.publishedAt)}` : ""}</span>
+                  </span>
+                </button>`;
+              })
+              .join("")
+          : `<p class="globe-hud-sub">No active ${esc(activeIntFilter)} signals in this window.</p>`
+      }
+    </div>
   </div>`;
 }
 
