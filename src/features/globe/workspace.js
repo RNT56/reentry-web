@@ -87,6 +87,7 @@ export function mountGlobe(
   let activeIntFilter = "ALL";
   let timeWindow = "ALL"; // "24H" | "7D" | "ALL"
   const layers = {
+    conflicts: false,
     subsea: false,
     energy: false,
     chokepoints: false,
@@ -96,6 +97,12 @@ export function mountGlobe(
     cloud: false,
     catalysts: false,
   };
+  let surfaceMode = "obsidian"; // "obsidian" | "terrain" | "physical"
+  let terrainTilt = true;
+  let activeDockTab = null;
+  let dockCollapsed = false;
+  let lastTerrainTelemetry = null;
+  let lastTerrainHudMs = 0;
   let layersMenuOpen = false;
   let activeDirectory = null; // "chokepoints" | "cloud" | "energy" | "subsea" | null
   let dirSubTab = "";
@@ -185,7 +192,15 @@ export function mountGlobe(
         <button type="button" data-reset-cam title="Reset view" aria-label="Reset view">${icon("refresh")}</button>
         <button type="button" data-toggle-orbit class="is-active" title="Toggle auto-orbit" aria-label="Toggle auto-orbit">${icon("compass")}</button>
       </div>
-      <div class="globe-layer-pill" role="group" aria-label="Flagship infrastructure layers and timeline">
+      <div class="globe-ground-pill" role="group" aria-label="Ground surface display mode">
+        <span class="globe-ground-label">GROUND</span>
+        <button type="button" class="is-active" data-surface-mode="obsidian" title="Dark Obsidian observatory base">Obsidian</button>
+        <button type="button" data-surface-mode="terrain" title="Tactical 3D Topography: DEM ridges, hills, flatlands, contours & 1,430 rivers">Topo</button>
+        <button type="button" data-surface-mode="physical" title="High-Fidelity 3D Earth: real satellite imagery + Swiss hillshade + 3D relief & rivers">3D Earth</button>
+      </div>
+      <div class="globe-layer-pill" role="group" aria-label="Intelligence layers and timeline">
+        <button type="button" class="globe-dock-layer-btn is-conflicts" data-toggle-layer="conflicts" title="Toggle Global Conflicts intel mode: real-time theaters, sovereign borders, involved nations & live wires"><i></i>Conflicts</button>
+        <span class="globe-pill-sep" aria-hidden="true"></span>
         <button type="button" class="globe-dock-layer-btn is-subsea" data-toggle-layer="subsea" title="Toggle live TeleGeography 736 subsea fiber cables & 1,930 landing stations"><i></i>Subsea</button>
         <button type="button" class="globe-dock-layer-btn is-energy" data-toggle-layer="energy" title="Toggle 33 oil/gas/HVDC pipelines, 117 live GIE sites, grids & energy hubs"><i></i>Energy</button>
         <button type="button" class="globe-dock-layer-btn is-cloud" data-toggle-layer="cloud" title="Toggle 42 cloud/AI hubs, 1,130 PeeringDB DCs & 634 live PCH IXPs"><i></i>Cloud & AI</button>
@@ -824,6 +839,24 @@ export function mountGlobe(
         }
       }
     }
+    if (layers.conflicts) {
+      for (const t of overview?.conflictTheaters || []) {
+        list.push({
+          id: `conflict:${t.id}`,
+          type: "conflict-theater",
+          intType: "CONFLICT",
+          severity: t.severity || "critical",
+          name: t.name,
+          shortName: t.shortName,
+          subtitle: `${t.status.toUpperCase()} · ${t.region} · Intensity ${t.intensity}/100`,
+          lat: t.lat,
+          lon: t.lon,
+          highlighted: t.status === "war",
+          pinLabel: t.status === "war" || t.intensity >= 74,
+          data: t,
+        });
+      }
+    }
     if (layers.catalysts) {
       for (const cat of overview?.macroCatalysts || []) {
         if (!matchesSelectedStock(cat)) continue;
@@ -959,6 +992,8 @@ export function mountGlobe(
   function activeFlagshipDockCount() {
     if (timelineOpen || activeStockProfiles().length > 0) return 0;
     return (
+      Number(layers.conflicts) +
+      Number(surfaceMode !== "obsidian") +
       Number(layers.subsea) +
       Number(layers.energy) +
       Number(layers.cloud) +
@@ -973,10 +1008,8 @@ export function mountGlobe(
     if (timelineOpen) return 168;
     if (activeDirectory && !activeStockProfiles().length) return 426;
     const n = activeFlagshipDockCount();
-    if (n === 1) return 148;
-    if (n === 2) return 204;
-    if (n >= 3) return 258;
-    return 78;
+    if (n === 0) return 78;
+    return dockCollapsed ? 112 : 186;
   }
 
   function positionHoverVisuals(screenX, screenY, marker, animateDraw = false) {
@@ -1027,11 +1060,33 @@ export function mountGlobe(
     }
   }
 
+  function syncNationHighlight(targetMarker = null) {
+    const src =
+      targetMarker &&
+      (targetMarker.type === "conflict-theater" || targetMarker.type === "conflict-event")
+        ? targetMarker
+        : selection &&
+            (selection.type === "conflict-theater" || selection.type === "conflict-event")
+          ? selection
+          : null;
+    if (src?.data?.involvedNations?.length) {
+      engine?.setHighlightedNations?.(src.data.involvedNations, {
+        lat: src.lat ?? src.data.lat,
+        lon: src.lon ?? src.data.lon,
+      });
+    } else {
+      engine?.setHighlightedNations?.([], null);
+    }
+  }
+
   function showHoverCard(marker) {
     clearTimeout(hoverLeaveTimer);
     if (!marker) return;
     const wasVisible = hoverCardEl.classList.contains("is-visible");
     const switched = activeHoverMarker?.id !== marker.id;
+
+    // Illuminate sovereign nations involved whenever hovering a conflict theater or live conflict event!
+    syncNationHighlight(marker);
 
     // If hovering a Portfolio Hub, transiently illuminate its holdings' exposure arcs!
     if (marker.type === "portfolio-hub" && marker.data?.members?.length) {
@@ -1083,6 +1138,7 @@ export function mountGlobe(
       leaderSvg.classList.remove("is-visible");
       engine?.setExternalHover(null);
       engine?.setPreviewArcs([]);
+      syncNationHighlight(null);
       setTimeout(() => {
         if (!hoverCardEl.classList.contains("is-visible")) {
           activeHoverMarker = null;
@@ -1175,10 +1231,25 @@ export function mountGlobe(
       vessels: layers.vessels && !stockFocused ? overview?.vessels || [] : [],
       pipelines: showPipes ? overview?.pipelines || [] : [],
       stormTracks: activeStorms,
+      conflictTheaters:
+        layers.conflicts && !stockFocused ? overview?.conflictTheaters || [] : [],
+      conflictEvents:
+        layers.conflicts && !stockFocused ? overview?.conflictEvents || [] : [],
+      conflictArcs:
+        layers.conflicts && !stockFocused ? overview?.conflictArcs || [] : [],
       stockArcs: buildActiveArcs(),
       selectedMarkerId: selection?.id || null,
       dimCorridors: stockFocused,
     });
+
+    engine?.setBorderMode?.(
+      layers.conflicts
+        ? "conflicts"
+        : surfaceMode !== "obsidian"
+          ? "terrain"
+          : "obsidian",
+    );
+    syncNationHighlight(activeHoverMarker);
 
     updateIntTabs();
     updateLayerControls();
@@ -1211,7 +1282,16 @@ export function mountGlobe(
     }
     layerDockSlot.innerHTML =
       !timelineOpen && !stockFocused && !activeDirectory
-        ? renderLayerTelemetryDock({ layers, overview, vesselLiveSync })
+        ? renderLayerTelemetryDock({
+            layers,
+            overview,
+            vesselLiveSync,
+            surfaceMode,
+            terrainTilt,
+            terrainTelemetry: lastTerrainTelemetry,
+            activeDockTab,
+            dockCollapsed,
+          })
         : "";
     if (activeDirectory && !timelineOpen && !stockFocused) {
       const frameKey = `${activeDirectory}|${dirSubTab}|${dirSort}`;
@@ -1252,6 +1332,7 @@ export function mountGlobe(
       activeIntFilter,
       timeWindow,
     });
+    root.querySelector(".globe-shell")?.classList.toggle("has-dossier", Boolean(selection));
     modalSlot.innerHTML = renderDetailModal({
       selection,
       entityDetail,
@@ -1282,7 +1363,30 @@ export function mountGlobe(
     });
   }
 
-  function handleFrame({ labels, hoveredPos }) {
+  function handleFrame({
+    labels,
+    hoveredPos,
+    landformLabels = [],
+    nationLabels = [],
+    terrainTelemetry = null,
+  }) {
+    if (terrainTelemetry) {
+      lastTerrainTelemetry = terrainTelemetry;
+      const nowMs = performance.now();
+      if (surfaceMode !== "obsidian" && nowMs - lastTerrainHudMs > 160) {
+        lastTerrainHudMs = nowMs;
+        const altEl = root.querySelector("#globe-terrain-alt");
+        const lodEl = root.querySelector("#globe-terrain-lod");
+        const tabBadgeEl = root.querySelector(".globe-deck-tab.is-terrain em");
+        if (altEl) altEl.textContent = `${terrainTelemetry.altitudeKm.toLocaleString("en-US")} km`;
+        if (tabBadgeEl) tabBadgeEl.textContent = `z${terrainTelemetry.tileZoom || 3}`;
+        if (lodEl) {
+          lodEl.textContent = `${terrainTelemetry.detailLabel} · 1,430 rivers · 405 lakes · 619 landforms${
+            terrainTelemetry.activeTiles > 0 ? ` · ${terrainTelemetry.activeTiles} 3D tiles` : ""
+          }`;
+        }
+      }
+    }
     if (activeHoverMarker && hoveredPos && hoveredPos.id === activeHoverMarker.id) {
       positionHoverVisuals(hoveredPos.screenX, hoveredPos.screenY, activeHoverMarker);
     } else if (activeHoverMarker && !hoveredPos && !hoverCardLocked) {
@@ -1320,19 +1424,72 @@ export function mountGlobe(
       if (collides) continue;
       placed.push(p);
     }
+    // Append illuminated sovereign nation role labels when hovering/inspecting a conflict
+    for (const nl of nationLabels) {
+      if (
+        nl.screenX < 44 ||
+        nl.screenX > rect.width - 130 ||
+        nl.screenY < 56 ||
+        nl.screenY > rect.height - bottomClamp
+      ) {
+        continue;
+      }
+      const collides = placed.some(
+        (q) =>
+          Math.abs(q.screenX - nl.screenX) < 124 &&
+          Math.abs(q.screenY - nl.screenY) < 22,
+      );
+      if (collides) continue;
+      placed.push({
+        id: nl.id,
+        shortName: nl.name,
+        nationRole: nl.role,
+        screenX: nl.screenX,
+        screenY: nl.screenY,
+      });
+    }
+    // Append zoom-adaptive real landform/mountain/plain/river labels in Terrain mode
+    for (const lf of landformLabels) {
+      if (
+        lf.screenX < 48 ||
+        lf.screenX > rect.width - 110 ||
+        lf.screenY < 58 ||
+        lf.screenY > rect.height - bottomClamp ||
+        (lf.screenX < 350 && lf.screenY < 145) ||
+        (lf.screenX > rect.width - 420 && lf.screenY < 118)
+      ) {
+        continue;
+      }
+      const collides = placed.some(
+        (q) =>
+          Math.abs(q.screenX - lf.screenX) < 102 &&
+          Math.abs(q.screenY - lf.screenY) < 22,
+      );
+      if (collides) continue;
+      placed.push({
+        id: lf.id,
+        shortName: lf.name,
+        landformKind: lf.kind,
+        screenX: lf.screenX,
+        screenY: lf.screenY,
+      });
+    }
     // Zero-trash keyed DOM label reconciler (eliminates 60fps innerHTML text morphing & GC)
     const activeIds = new Set();
     for (const p of placed) {
       activeIds.add(p.id);
       let el = labelNodes.get(p.id);
-      const cls =
-        p.intType === "ORIGIN"
-          ? "is-origin"
-          : p.intType === "PORTFOLIO"
-            ? "is-portfolio"
-            : p.severity === "critical"
-              ? "is-critical"
-              : "";
+      const cls = p.nationRole
+        ? `is-nation is-nat-${p.nationRole}`
+        : p.landformKind
+          ? `is-landform is-lf-${p.landformKind}`
+          : p.intType === "ORIGIN"
+            ? "is-origin"
+            : p.intType === "PORTFOLIO"
+              ? "is-portfolio"
+              : p.severity === "critical"
+                ? "is-critical"
+                : "";
       const fullClass = `globe-pin-label ${cls} ${p.isSelected ? "is-selected" : ""}`;
       if (!el) {
         el = document.createElement("span");
@@ -1538,6 +1695,40 @@ export function mountGlobe(
       return;
     }
     // Auto-enable physical infrastructure or catalyst layers when focused from search or telemetry dock
+    const conflictTheaterMatch = (overview?.conflictTheaters || []).find(
+      (t) => `conflict:${t.id}` === id || t.id === id,
+    );
+    if (conflictTheaterMatch) {
+      layers.conflicts = true;
+      timelineOpen = false;
+      updateTimeButtons();
+      syncScene();
+      const m = markerById.get(`conflict:${conflictTheaterMatch.id}`);
+      if (m) {
+        openMarker(m);
+        engine?.flyTo(conflictTheaterMatch.lat, conflictTheaterMatch.lon, 1.65);
+      }
+      return;
+    }
+    const conflictEventMatch = (overview?.conflictEvents || []).find((e) => e.id === id);
+    if (conflictEventMatch) {
+      layers.conflicts = true;
+      timelineOpen = false;
+      updateTimeButtons();
+      syncScene();
+      openMarker({
+        id: conflictEventMatch.id,
+        type: "conflict-event",
+        intType: "CONFLICT",
+        severity: conflictEventMatch.severity || "critical",
+        name: conflictEventMatch.name,
+        lat: conflictEventMatch.lat,
+        lon: conflictEventMatch.lon,
+        data: conflictEventMatch,
+      });
+      engine?.flyTo(conflictEventMatch.lat, conflictEventMatch.lon, 1.48);
+      return;
+    }
     const cpMatch = (overview?.maritimeChokepoints || []).find((c) => c.id === id);
     if (cpMatch) {
       layers.chokepoints = true;
@@ -1931,6 +2122,15 @@ export function mountGlobe(
       const em = btn.querySelector("em");
       if (em) em.textContent = on ? "ON" : "OFF";
     });
+    root.querySelectorAll("[data-surface-mode]").forEach((btn) => {
+      const active = btn.dataset.surfaceMode === surfaceMode;
+      btn.classList.toggle("is-active", active);
+      btn.setAttribute("aria-pressed", active ? "true" : "false");
+    });
+    root.querySelector(".globe-shell")?.classList.toggle(
+      "is-terrain-active",
+      surfaceMode !== "obsidian",
+    );
     if (layersPopover) {
       layersPopover.hidden = !layersMenuOpen;
     }
@@ -2324,7 +2524,8 @@ export function mountGlobe(
               engine?.setVesselTrack?.(entityDetail.track, accentHex);
             }
           }
-          modalSlot.innerHTML = renderDetailModal({
+          root.querySelector(".globe-shell")?.classList.toggle("has-dossier", Boolean(selection));
+    modalSlot.innerHTML = renderDetailModal({
             selection,
             entityDetail,
             entityLoading,
@@ -2564,14 +2765,89 @@ export function mountGlobe(
       updateLayerControls();
       return;
     }
+    const dockTabBtn = e.target.closest("[data-dock-tab]");
+    if (dockTabBtn) {
+      activeDockTab = dockTabBtn.dataset.dockTab;
+      dockCollapsed = false;
+      syncScene();
+      return;
+    }
+    if (e.target.closest("[data-toggle-dock-collapse]")) {
+      dockCollapsed = !dockCollapsed;
+      syncScene();
+      return;
+    }
+    const surfaceModeBtn = e.target.closest("[data-surface-mode]");
+    if (surfaceModeBtn) {
+      const next = surfaceModeBtn.dataset.surfaceMode;
+      if (next === "obsidian" || next === "terrain" || next === "physical") {
+        surfaceMode = next;
+        engine?.setSurfaceMode?.(surfaceMode);
+        if (surfaceMode !== "obsidian") {
+          activeDockTab = "terrain";
+          timelineOpen = false;
+          updateTimeButtons();
+        }
+        syncScene();
+      }
+      return;
+    }
+    const tiltBtn = e.target.closest("[data-toggle-tilt]");
+    if (tiltBtn) {
+      terrainTilt = !terrainTilt;
+      engine?.setTerrainTilt?.(terrainTilt);
+      syncScene();
+      return;
+    }
+    const flyTerrainBtn = e.target.closest("[data-fly-terrain]");
+    if (flyTerrainBtn) {
+      const [latS, lonS, distS] = String(flyTerrainBtn.dataset.flyTerrain || "").split(",");
+      const lat = Number(latS);
+      const lon = Number(lonS);
+      const dist = Number(distS) || 1.12;
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        if (surfaceMode === "obsidian") {
+          surfaceMode = "terrain";
+          engine?.setSurfaceMode?.(surfaceMode);
+        }
+        autoOrbit = false;
+        engine?.setAutoOrbit(false);
+        updateOrbitBtn();
+        engine?.flyTo(lat, lon, dist);
+        syncScene();
+      }
+      return;
+    }
+    const inspectTerrainBtn = e.target.closest("[data-inspect-terrain]");
+    if (inspectTerrainBtn) {
+      const [latS, lonS] = String(inspectTerrainBtn.dataset.inspectTerrain || "").split(",");
+      const lat = Number(latS);
+      const lon = Number(lonS);
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        surfaceMode = surfaceMode === "obsidian" ? "terrain" : surfaceMode;
+        engine?.setSurfaceMode?.(surfaceMode);
+        selection = null;
+        activeDirectory = null;
+        autoOrbit = false;
+        engine?.setAutoOrbit(false);
+        updateOrbitBtn();
+        engine?.flyTo(lat, lon, 1.12);
+        syncScene();
+      }
+      return;
+    }
     const layerBtn = e.target.closest("[data-toggle-layer]");
     if (layerBtn) {
       const key = layerBtn.dataset.toggleLayer;
       if (key in layers) {
         layers[key] = !layers[key];
+        if (layers[key]) {
+          activeDockTab = key;
+        }
         if (
           layers[key] &&
-          (key === "subsea" ||
+          (key === "conflicts" ||
+            key === "subsea" ||
             key === "energy" ||
             key === "cloud" ||
             key === "chokepoints" ||
@@ -2627,6 +2903,17 @@ export function mountGlobe(
     if (prev && !stockProfile && compareProfiles.length < 2) {
       previewHoldingArcs(prev.dataset.previewStock);
     }
+    const conflictTarget = e.target.closest('[data-focus-marker^="conflict:"]');
+    if (conflictTarget) {
+      const tid = conflictTarget.dataset.focusMarker.replace(/^conflict:/, "");
+      const theater = (overview?.conflictTheaters || []).find((t) => t.id === tid);
+      if (theater?.involvedNations?.length) {
+        engine?.setHighlightedNations?.(theater.involvedNations, {
+          lat: theater.lat,
+          lon: theater.lon,
+        });
+      }
+    }
   }
 
   function onRootPointerOut(e) {
@@ -2634,6 +2921,10 @@ export function mountGlobe(
     if (row && !hoverCardLocked) engine?.setExternalHover(null);
     const prev = e.target.closest("[data-preview-stock]");
     if (prev && !hoverCardLocked) engine?.setPreviewArcs([]);
+    const conflictTarget = e.target.closest('[data-focus-marker^="conflict:"]');
+    if (conflictTarget && !hoverCardLocked) {
+      syncNationHighlight(null);
+    }
   }
 
   function onKeyDown(e) {

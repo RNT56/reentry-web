@@ -2377,6 +2377,20 @@ a.globe-evidence-item:hover {
   gap: 6px;
   pointer-events: auto;
   animation: globeDockIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: left 240ms cubic-bezier(0.22, 1, 0.36, 1), width 240ms cubic-bezier(0.22, 1, 0.36, 1), max-width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@media (min-width: 980px) {
+  .globe-shell.has-dossier .globe-layer-dock {
+    left: calc(50% - 196px);
+    width: min(620px, calc(100% - 456px));
+    min-width: min(420px, calc(100% - 440px));
+  }
+  .globe-shell.has-dossier .globe-layer-dock.is-collapsed {
+    width: auto;
+    min-width: 0;
+    max-width: min(620px, calc(100% - 456px));
+  }
 }
 
 @keyframes globeDockIn {
@@ -3916,5 +3930,630 @@ a.globe-evidence-item:hover {
 @media (prefers-reduced-motion: reduce) {
   .globe-live-motion-pill i {
     animation: none;
+  }
+}
+
+/* ── Global Conflicts & High-Fidelity 3D Terrain Mode Styles ─────────────── */
+
+.globe-dock-layer-btn.is-conflicts i {
+  background: #ff4236;
+  box-shadow: 0 0 8px rgba(255, 66, 54, 0.72);
+}
+
+.globe-dock-layer-btn.is-conflicts.is-active {
+  background: rgba(255, 66, 54, 0.2);
+  border-color: rgba(255, 92, 82, 0.56);
+  color: #ffb6b0;
+}
+
+.globe-dock-layer-btn.is-terrain i {
+  background: #5bd69c;
+  box-shadow: 0 0 8px rgba(91, 214, 156, 0.68);
+}
+
+.globe-dock-layer-btn.is-terrain.is-active {
+  background: rgba(74, 212, 152, 0.18);
+  border-color: rgba(91, 214, 156, 0.52);
+  color: #b5f7d8;
+}
+
+.globe-dock-strip.is-conflicts {
+  border-color: rgba(255, 76, 64, 0.32);
+}
+
+.globe-dock-strip.is-terrain {
+  border-color: rgba(88, 214, 156, 0.3);
+}
+
+.globe-dock-badge.is-conflicts {
+  background: rgba(255, 66, 54, 0.18);
+  color: #ff9890;
+  border-color: rgba(255, 66, 54, 0.42);
+}
+
+.globe-dock-badge.is-terrain {
+  background: rgba(74, 212, 152, 0.16);
+  color: #96f2c7;
+  border-color: rgba(88, 214, 156, 0.4);
+}
+
+.globe-dock-explore-btn.is-conflicts {
+  color: #ffaaa3;
+  border-color: rgba(255, 76, 64, 0.36);
+  background: rgba(255, 66, 54, 0.12);
+}
+
+.globe-dock-explore-btn.is-conflicts:hover {
+  background: rgba(255, 66, 54, 0.24);
+  color: #ffffff;
+}
+
+.globe-dir-layer-btn.is-conflicts.is-active {
+  background: rgba(255, 66, 54, 0.2);
+  border-color: rgba(255, 76, 64, 0.46);
+  color: #ffb8b2;
+}
+
+/* Terrain Tactical / Physical switcher */
+.globe-terrain-style-toggle {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.globe-terrain-style-toggle button {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: rgba(215, 226, 244, 0.72);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.globe-terrain-style-toggle button.is-active {
+  background: rgba(88, 214, 156, 0.24);
+  color: #dcffef;
+}
+
+/* Terrain & Conflict legend swatches */
+.globe-pipe-legend span.is-ter-flat i { background: #3b634b; }
+.globe-pipe-legend span.is-ter-hill i { background: #8f8454; }
+.globe-pipe-legend span.is-ter-mtn i { background: #a87b59; }
+.globe-pipe-legend span.is-ter-peak i { background: #dce5f2; }
+.globe-pipe-legend span.is-ter-river i { background: #4fd2ff; }
+
+.globe-pipe-legend span.is-con-war i { background: #ff3b30; }
+.globe-pipe-legend span.is-con-front i { background: #ff1e14; box-shadow: 0 0 6px #ff3b30; }
+.globe-pipe-legend span.is-con-flash i { background: #ff9f2e; }
+.globe-pipe-legend span.is-con-wire i { background: #ff6e59; }
+
+/* Conflict Dossier Terrain Inspect CTA */
+.globe-conflict-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.globe-conflict-terrain-btn,
+.globe-conflict-source-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.globe-conflict-terrain-btn {
+  background: rgba(74, 212, 152, 0.16);
+  border: 1px solid rgba(88, 214, 156, 0.42);
+  color: #a4f7d0;
+}
+
+.globe-conflict-terrain-btn:hover {
+  background: rgba(74, 212, 152, 0.28);
+  color: #ffffff;
+}
+
+.globe-conflict-source-link {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #dce6f8;
+}
+
+.globe-conflict-source-link:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.globe-dossier-wires {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.globe-dossier-wire-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.38;
+  color: rgba(232, 238, 248, 0.88);
+}
+
+.globe-dossier-wire-item a {
+  color: #d6e6ff;
+  text-decoration: none;
+}
+
+.globe-dossier-wire-item a:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+.globe-wire-src {
+  flex-shrink: 0;
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 66, 54, 0.18);
+  color: #ffa59e;
+  border: 1px solid rgba(255, 66, 54, 0.32);
+}
+
+/* Zoom-Adaptive Cartographic Landform & River Labels */
+.globe-pin-label.is-landform {
+  background: rgba(4, 8, 14, 0.48);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  padding: 1px 5px;
+  border-radius: 3px;
+  backdrop-filter: blur(2px);
+}
+
+.globe-pin-label.is-lf-range {
+  color: rgba(244, 224, 196, 0.88);
+  font-weight: 600;
+}
+
+.globe-pin-label.is-lf-peak {
+  color: #f4f8ff;
+  font-family: "Geist Mono", monospace;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(8, 12, 20, 0.72);
+}
+
+.globe-pin-label.is-lf-plain,
+.globe-pin-label.is-lf-basin,
+.globe-pin-label.is-lf-plateau,
+.globe-pin-label.is-lf-desert {
+  color: rgba(182, 224, 198, 0.78);
+  font-style: italic;
+}
+
+.globe-pin-label.is-lf-river {
+  color: rgba(116, 220, 255, 0.88);
+  font-style: italic;
+  letter-spacing: 0.09em;
+}
+
+.globe-shell.is-terrain-active .globe-brand-block {
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: rgba(6, 10, 16, 0.62);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* Dedicated Ground Display Switcher (separate from Intel layers!) */
+.globe-ground-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px 4px 3px 8px;
+  border-radius: 999px;
+  background: rgba(9, 13, 21, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.44);
+}
+
+.globe-ground-label {
+  font-family: "Geist Mono", monospace;
+  font-size: 8.5px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: rgba(168, 184, 212, 0.58);
+  margin-right: 4px;
+}
+
+.globe-ground-pill button {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(215, 226, 244, 0.72);
+  font-size: 10px;
+  font-weight: 600;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.globe-ground-pill button:hover {
+  color: #ffffff;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.globe-ground-pill button.is-active {
+  background: rgba(88, 214, 156, 0.2);
+  border-color: rgba(91, 214, 156, 0.48);
+  color: #d2ffea;
+}
+
+.globe-ground-pill button[data-surface-mode="obsidian"].is-active {
+  background: rgba(255, 255, 255, 0.13);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.globe-pipe-legend span.is-con-coal i {
+  background: #4ae0ff;
+}
+
+.globe-pipe-legend span.is-con-diplo i {
+  background: #b38cff;
+}
+
+/* Sovereign Involved Nations Chips & Sourced Dossier List */
+.globe-nations-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.globe-nations-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.globe-nation-detail-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.025);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.globe-nation-detail-txt {
+  font-size: 10.5px;
+  color: rgba(212, 224, 242, 0.8);
+  line-height: 1.3;
+  flex: 1;
+  min-width: 140px;
+}
+
+.globe-actor-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 5px;
+  margin-top: 7px;
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  letter-spacing: 0.03em;
+  color: rgba(168, 184, 212, 0.68);
+}
+
+.globe-actor-sources-lbl {
+  color: rgba(188, 202, 228, 0.56);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.globe-actor-sources-sep {
+  opacity: 0.45;
+}
+
+.globe-actor-source-link,
+.globe-inline-ref-link {
+  color: #82e6ff;
+  text-decoration: none;
+  border-bottom: 1px solid rgba(130, 230, 255, 0.28);
+  transition: color 140ms ease, border-color 140ms ease;
+}
+
+.globe-actor-source-link:hover,
+.globe-inline-ref-link:hover {
+  color: #ffffff;
+  border-bottom-color: rgba(130, 230, 255, 0.85);
+}
+
+.globe-nation-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #eef3fb;
+}
+
+.globe-nation-chip i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.globe-nation-chip strong {
+  font-weight: 600;
+}
+
+.globe-nation-chip em {
+  font-style: normal;
+  font-family: "Geist Mono", monospace;
+  font-size: 8.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.78;
+}
+
+.globe-nation-chip.is-belligerent {
+  background: rgba(255, 59, 48, 0.16);
+  border-color: rgba(255, 90, 80, 0.42);
+}
+.globe-nation-chip.is-belligerent i {
+  background: #ff4236;
+  box-shadow: 0 0 6px #ff4236;
+}
+
+.globe-nation-chip.is-deployed,
+.globe-nation-chip.is-proxy {
+  background: rgba(255, 158, 56, 0.15);
+  border-color: rgba(255, 178, 88, 0.4);
+}
+.globe-nation-chip.is-deployed i,
+.globe-nation-chip.is-proxy i {
+  background: #ff9e38;
+}
+
+.globe-nation-chip.is-material_support,
+.globe-nation-chip.is-coalition {
+  background: rgba(74, 224, 255, 0.12);
+  border-color: rgba(74, 224, 255, 0.34);
+}
+.globe-nation-chip.is-material_support i,
+.globe-nation-chip.is-coalition i {
+  background: #4ae0ff;
+}
+
+.globe-nation-chip.is-diplomatic {
+  background: rgba(179, 140, 255, 0.12);
+  border-color: rgba(179, 140, 255, 0.34);
+}
+.globe-nation-chip.is-diplomatic i {
+  background: #b38cff;
+}
+
+/* Floating 3D Sovereign Nation Role Badges on Hover */
+.globe-pin-label.is-nation {
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 5px;
+  backdrop-filter: blur(6px);
+}
+
+.globe-pin-label.is-nat-belligerent {
+  background: rgba(76, 12, 12, 0.86);
+  border: 1px solid rgba(255, 94, 84, 0.68);
+  color: #ffc8c4;
+}
+
+.globe-pin-label.is-nat-deployed,
+.globe-pin-label.is-nat-proxy {
+  background: rgba(68, 38, 8, 0.84);
+  border: 1px solid rgba(255, 176, 76, 0.62);
+  color: #ffe0b5;
+}
+
+.globe-pin-label.is-nat-material_support,
+.globe-pin-label.is-nat-coalition {
+  background: rgba(10, 44, 62, 0.84);
+  border: 1px solid rgba(92, 225, 255, 0.56);
+  color: #c8f5ff;
+}
+
+.globe-pin-label.is-nat-diplomatic {
+  background: rgba(38, 22, 66, 0.84);
+  border: 1px solid rgba(188, 152, 255, 0.56);
+  color: #e6d6ff;
+}
+
+/* Single-Slot Tabbed & Collapsible Multi-Layer Telemetry Deck */
+.globe-layer-dock {
+  gap: 5px;
+}
+
+.globe-layer-dock.is-collapsed {
+  width: auto;
+  min-width: 0;
+  max-width: min(820px, calc(100% - 480px));
+}
+
+.globe-deck-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 10px;
+  background: rgba(8, 12, 20, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  backdrop-filter: blur(18px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.44);
+}
+
+.globe-deck-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  min-width: 0;
+}
+
+.globe-deck-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.globe-deck-tab {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(215, 226, 244, 0.72);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.globe-deck-tab:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: #ffffff;
+}
+
+.globe-deck-tab i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.globe-deck-tab em {
+  font-style: normal;
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  opacity: 0.72;
+}
+
+.globe-deck-tab.is-active {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+}
+
+.globe-deck-tab.is-terrain i { background: #5bd69c; }
+.globe-deck-tab.is-conflicts i { background: #ff4236; }
+.globe-deck-tab.is-subsea i { background: #38e4ff; }
+.globe-deck-tab.is-energy i { background: #ffbe55; }
+.globe-deck-tab.is-cloud i { background: #a882ff; }
+.globe-deck-tab.is-chokepoint i { background: #ffa940; }
+.globe-deck-tab.is-vessels i { background: #38e4ff; }
+.globe-deck-tab.is-refineries i { background: #e066ff; }
+.globe-deck-tab.is-fabs i { background: #c696ff; }
+
+.globe-deck-collapse-btn {
+  appearance: none;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(218, 228, 246, 0.82);
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 3px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.globe-dock-badge,
+.globe-dock-stat {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.globe-dock-collapse-btn:hover,
+.globe-deck-collapse-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+/* Specular Rim & Responsive Polish for Ground Switcher + Telemetry Deck */
+.globe-ground-pill,
+.globe-deck-bar {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.11),
+    0 8px 24px rgba(0, 0, 0, 0.46);
+}
+
+.globe-nation-detail-row {
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.globe-nation-detail-row:hover {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+@media (max-width: 1360px) {
+  .globe-bottom-center {
+    gap: 6px;
+  }
+  .globe-ground-pill {
+    padding: 3px 4px;
+  }
+  .globe-ground-pill button {
+    padding: 3px 7px;
+    font-size: 10px;
+  }
+}
+
+@media (max-width: 1120px) {
+  .globe-ground-pill-lbl {
+    display: none;
   }
 }

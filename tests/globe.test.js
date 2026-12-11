@@ -23,6 +23,11 @@ import {
   SUBSEA_CABLES,
   SUBSEA_LANDING_HUBS,
 } from "../src/domain/globe-catalog.js";
+import {
+  CONFLICT_ARCS,
+  CONFLICT_THEATERS,
+  extractMentionedNations,
+} from "../src/domain/globe-conflicts-catalog.js";
 import { createGlobeEventStore } from "../server/globe/event-store.js";
 import { validateHistoryInput } from "../src/domain/market-history.js";
 import { parseRoute } from "../src/app/router.js";
@@ -478,7 +483,80 @@ test("globe API serves public global intel without account and isolates portfoli
     assert.ok(
       aiSearch.json().nodes.some((n) => n.id === "ai-stargate-abilene"),
     );
+
+    const conflictSearch = await app.inject({
+      method: "GET",
+      url: "/api/globe/search?q=sudan",
+      headers: { cookie },
+    });
+    assert.equal(conflictSearch.statusCode, 200);
+    assert.ok(
+      conflictSearch.json().nodes.some((n) => n.id === "conflict:sudan-civil-war"),
+    );
+
+    const badTile = await app.inject({
+      method: "GET",
+      url: "/api/globe/terrain-tile/1/0/0",
+    });
+    assert.equal(badTile.statusCode, 400);
+
+    const outOfBoundsTile = await app.inject({
+      method: "GET",
+      url: "/api/globe/terrain-tile/4/99/0",
+    });
+    assert.equal(outOfBoundsTile.statusCode, 400);
+
+    const badLayerTile = await app.inject({
+      method: "GET",
+      url: "/api/globe/terrain-tile/unknown/5/10/10",
+    });
+    assert.equal(badLayerTile.statusCode, 400);
   } finally {
     await app.close();
   }
+});
+
+test("global conflicts catalog and terrain assets are complete and structurally valid", async () => {
+  assert.ok(CONFLICT_THEATERS.length >= 16);
+  assert.ok(CONFLICT_ARCS.length >= 6);
+  const validRoles = new Set(["belligerent", "deployed", "material_support", "diplomatic"]);
+  for (const t of CONFLICT_THEATERS) {
+    assert.ok(t.id && t.name && t.terrainFactor && t.actorSources);
+    assert.ok(Array.isArray(t.polygon) && t.polygon.length >= 4);
+    assert.ok(Array.isArray(t.involvedNations) && t.involvedNations.length >= 2);
+    for (const n of t.involvedNations) {
+      assert.ok(validRoles.has(n.role), `Invalid role ${n.role} in ${t.id}`);
+      assert.ok(n.detail && n.detail.length > 5);
+    }
+    assert.ok(Number.isFinite(t.lat) && Number.isFinite(t.lon));
+  }
+  const ua = CONFLICT_THEATERS.find((t) => t.id === "ukraine-russia");
+  assert.equal(ua.involvedNations.find((n) => n.iso === "616")?.role, "material_support");
+  assert.equal(ua.involvedNations.find((n) => n.iso === "840")?.role, "material_support");
+  const ht = CONFLICT_THEATERS.find((t) => t.id === "haiti-caribbean");
+  assert.equal(ht.involvedNations.find((n) => n.iso === "222")?.role, "deployed"); // El Salvador
+  assert.equal(ht.involvedNations.find((n) => n.iso === "320")?.role, "deployed"); // Guatemala
+  assert.equal(ht.involvedNations.find((n) => n.iso === "404")?.role, "deployed"); // Kenya
+  assert.equal(ht.involvedNations.find((n) => n.iso === "840")?.role, "material_support"); // US non-combat funding/logistics
+  const nations = extractMentionedNations("Iran and Israel exchange strikes near Lebanon");
+  assert.ok(nations.some((n) => n.iso === "364"));
+  assert.ok(nations.some((n) => n.iso === "376"));
+  assert.ok(nations.some((n) => n.iso === "422"));
+
+  const { stat, readFile } = await import("node:fs/promises");
+  const demStat = await stat("dist/public/data/terrain/dem-global.png");
+  assert.ok(demStat.size > 500_000);
+  const imgStat = await stat("dist/public/data/terrain/earth-imagery-global.webp");
+  assert.ok(imgStat.size > 50_000);
+  const hillStat = await stat("dist/public/data/terrain/earth-hillshade-global.webp");
+  assert.ok(hillStat.size > 10_000);
+  const rivers = JSON.parse(await readFile("dist/public/data/terrain/rivers-10m.json", "utf8"));
+  assert.ok(rivers.count >= 1000);
+  const lakes = JSON.parse(await readFile("dist/public/data/terrain/lakes-50m.json", "utf8"));
+  assert.ok(lakes.count >= 300);
+  const landforms = JSON.parse(await readFile("dist/public/data/terrain/landforms.json", "utf8"));
+  assert.ok(landforms.count >= 500);
+  assert.ok(landforms.items.some((x) => x.k === "peak" && x.n === "Mount Everest"));
+  assert.ok(landforms.items.some((x) => x.k === "range" && x.n === "Alps"));
+  assert.ok(landforms.items.some((x) => x.k === "plain"));
 });

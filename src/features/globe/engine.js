@@ -7,6 +7,12 @@
 
 import * as THREE from "three";
 import { feature as topoFeature, mesh as topoMesh } from "topojson-client";
+import {
+  buildConflicts3D,
+  createNationHighlighter,
+  createTerrainSystem,
+  TERRAIN_SHADING_GLSL,
+} from "./terrain-conflicts.js";
 
 const DEG2RAD = Math.PI / 180;
 const GLOBE_RADIUS = 1;
@@ -69,6 +75,8 @@ export function colorForIntType(intType, severity = "normal") {
       return 0xffd66b;
     case "CATALYST":
       return 0xffe17d;
+    case "CONFLICT":
+      return 0xff4236;
     case "GEOINT":
     case "MASINT":
       return 0xff7b42;
@@ -127,15 +135,70 @@ function buildEarthTextures(countriesGeo) {
     ctx.stroke();
   }
 
-  const drawRing = (targetCtx, ring, w, h) => {
-    for (let i = 0; i < ring.length; i++) {
-      const [lon, lat] = ring[i];
-      const x = ((lon + 180) / 360) * w;
-      const y = ((90 - lat) / 180) * h;
+  const traceUnwrapped = (targetCtx, pts, w, h, lonShift = 0) => {
+    for (let i = 0; i < pts.length; i++) {
+      const x = ((pts[i][0] + lonShift + 180) / 360) * w;
+      const y = ((90 - pts[i][1]) / 180) * h;
       if (i === 0) targetCtx.moveTo(x, y);
       else targetCtx.lineTo(x, y);
     }
     targetCtx.closePath();
+  };
+
+  // Antimeridian-safe ring rasterizer: unwraps Russia (Chukotka/Wrangel) & Fiji across ±180°
+  // so Canvas2D never draws 360°-wide horizontal streaks across the Arctic or Pacific!
+  const drawRing = (targetCtx, ring, w, h) => {
+    if (!ring || ring.length < 3) return;
+    let jumps = 0;
+    let maxLat = -90;
+    for (let i = 0; i < ring.length; i++) {
+      if (ring[i][1] > maxLat) maxLat = ring[i][1];
+      if (i > 0 && Math.abs(ring[i][0] - ring[i - 1][0]) > 180) jumps++;
+    }
+    if (jumps === 0) {
+      traceUnwrapped(targetCtx, ring, w, h, 0);
+      return;
+    }
+    if (jumps % 2 === 1 && maxLat < -50) {
+      // South-polar cap (Antarctica): route the single ±180° seam cleanly along the South Pole edge
+      const polarPts = [];
+      for (let i = 0; i < ring.length; i++) {
+        const cur = ring[i];
+        if (i > 0) {
+          const prev = ring[i - 1];
+          const dLon = cur[0] - prev[0];
+          if (dLon > 180) {
+            polarPts.push([-180, prev[1]], [-180, -90], [180, -90], [180, cur[1]]);
+          } else if (dLon < -180) {
+            polarPts.push([180, prev[1]], [180, -90], [-180, -90], [-180, cur[1]]);
+          }
+        }
+        polarPts.push(cur);
+      }
+      traceUnwrapped(targetCtx, polarPts, w, h, 0);
+      return;
+    }
+    // Even antimeridian crossings (e.g. Chukotka Peninsula, Wrangel Island, Fiji):
+    // unwrap continuously and stamp shifted copies so Canvas2D clips cleanly at x=0 and x=w
+    const unwrapped = [];
+    let offset = 0;
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    for (let i = 0; i < ring.length; i++) {
+      const [rawLon, lat] = ring[i];
+      if (i > 0) {
+        const diff = rawLon + offset - unwrapped[i - 1][0];
+        if (diff > 180) offset -= 360;
+        else if (diff < -180) offset += 360;
+      }
+      const lon = rawLon + offset;
+      if (lon < minLon) minLon = lon;
+      if (lon > maxLon) maxLon = lon;
+      unwrapped.push([lon, lat]);
+    }
+    traceUnwrapped(targetCtx, unwrapped, w, h, 0);
+    if (maxLon > 180) traceUnwrapped(targetCtx, unwrapped, w, h, -360);
+    if (minLon < -180) traceUnwrapped(targetCtx, unwrapped, w, h, 360);
   };
 
   if (countriesGeo?.features) {
@@ -265,6 +328,8 @@ function buildVectorBorders(topology) {
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uSunDir: { value: new THREE.Vector3(0.42, 0.80, -0.42).normalize() },
+      // 0 = standard obsidian, 1 = quiet terrain ground display, 2 = crisp sovereign conflict borders
+      uBorderMode: { value: 0.0 },
     },
     vertexShader: `
       varying vec3 vNormalWorld;
@@ -278,6 +343,7 @@ function buildVectorBorders(topology) {
     `,
     fragmentShader: `
       uniform vec3 uSunDir;
+      uniform float uBorderMode;
       varying vec3 vNormalWorld;
       varying vec3 vViewDirWorld;
       void main() {
@@ -290,16 +356,41 @@ function buildVectorBorders(topology) {
         float sunAlign = clamp(dot(N, normalize(uSunDir)) * 0.5 + 0.5, 0.0, 1.0);
         float warmKiss = pow(smoothstep(0.48, 0.99, sunAlign), 2.2) * limb;
 
-        vec3 baseCol = mix(vec3(0.40, 0.50, 0.68), vec3(0.58, 0.70, 0.92), limb);
-        vec3 col = mix(baseCol, vec3(1.0, 0.78, 0.48), warmKiss * 0.72);
-        float alpha = mix(0.24, 0.52, limb) * smoothstep(0.02, 0.16, ndotv) + warmKiss * 0.24;
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.78));
+        // Smooth interpolation across Obsidian (0) -> Quiet Terrain (1) -> Sovereign Conflict Borders (2)
+        vec3 obsidianCol = mix(
+          mix(vec3(0.40, 0.50, 0.68), vec3(0.58, 0.70, 0.92), limb),
+          vec3(1.0, 0.78, 0.48),
+          warmKiss * 0.72
+        );
+        float obsidianAlpha = clamp(
+          mix(0.24, 0.52, limb) * smoothstep(0.02, 0.16, ndotv) + warmKiss * 0.24,
+          0.0,
+          0.78
+        );
+
+        vec3 terrainCol = vec3(0.78, 0.84, 0.92);
+        float terrainAlpha = 0.14 * smoothstep(0.02, 0.18, ndotv);
+
+        vec3 conflictCol = mix(vec3(0.76, 0.82, 0.92), vec3(0.95, 0.96, 1.0), limb * 0.6);
+        float conflictAlpha = clamp(
+          mix(0.54, 0.78, limb) * smoothstep(0.02, 0.14, ndotv),
+          0.0,
+          0.86
+        );
+
+        float t01 = clamp(uBorderMode, 0.0, 1.0);
+        float t12 = clamp(uBorderMode - 1.0, 0.0, 1.0);
+        vec3 col = mix(mix(obsidianCol, terrainCol, t01), conflictCol, t12);
+        float alpha = mix(mix(obsidianAlpha, terrainAlpha, t01), conflictAlpha, t12);
+        gl_FragColor = vec4(col, alpha);
       }
     `,
     transparent: true,
     depthWrite: false,
   });
-  return new THREE.LineSegments(geometry, material);
+  const lines = new THREE.LineSegments(geometry, material);
+  lines.renderOrder = 4;
+  return lines;
 }
 
 function buildStarfield() {
@@ -397,6 +488,14 @@ function createEarthMaterial(colorMap, oceanMask) {
     uniforms: {
       uMap: { value: colorMap },
       uOceanMask: { value: oceanMask },
+      uDemMap: { value: colorMap },
+      uHasDem: { value: 0.0 },
+      uGlobalImagery: { value: colorMap },
+      uHasGlobalImagery: { value: 0.0 },
+      uGlobalHillshade: { value: colorMap },
+      uHasGlobalHillshade: { value: 0.0 },
+      uSurfaceMode: { value: 0.0 }, // 0 = obsidian, 1 = tactical terrain, 2 = physical 3D earth
+      uZoomFactor: { value: 0.0 },
       uTime: { value: 0 },
       uSunDir: { value: new THREE.Vector3(0.42, 0.80, -0.42).normalize() },
       uCoolFillDir: { value: new THREE.Vector3(-0.72, -0.42, 0.55).normalize() },
@@ -416,12 +515,22 @@ function createEarthMaterial(colorMap, oceanMask) {
     fragmentShader: `
       uniform sampler2D uMap;
       uniform sampler2D uOceanMask;
+      uniform sampler2D uDemMap;
+      uniform float uHasDem;
+      uniform sampler2D uGlobalImagery;
+      uniform float uHasGlobalImagery;
+      uniform sampler2D uGlobalHillshade;
+      uniform float uHasGlobalHillshade;
+      uniform float uSurfaceMode;
+      uniform float uZoomFactor;
       uniform float uTime;
       uniform vec3 uSunDir;
       uniform vec3 uCoolFillDir;
       varying vec2 vUv;
       varying vec3 vNormalWorld;
       varying vec3 vViewDirWorld;
+
+      ${TERRAIN_SHADING_GLSL}
 
       vec3 acesFilm(vec3 x) {
         return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -448,15 +557,68 @@ function createEarthMaterial(colorMap, oceanMask) {
 
         float ndotv = clamp(dot(N, V), 0.0, 1.0);
 
-        // Sculpted deep-space umbra volume: velvety abyssal ocean vs slightly warmer tactile land
-        float volume = mix(0.84 + 0.30 * pow(ndotv, 0.62), 0.66 + 0.34 * pow(ndotv, 0.78), isOcean);
-        float microRelief = isLand * (hash21(floor(vUv * vec2(512.0, 256.0))) - 0.5) * 0.012;
-        vec3 col = base * volume + vec3(0.008, 0.011, 0.018) * isLand * pow(ndotv, 1.1) + microRelief;
+        vec3 col;
+        if (uSurfaceMode > 0.5 && uHasDem > 0.5) {
+          // 10X Global Earth Relief: Real DEM + Real Esri Satellite Imagery + Real Swiss Hillshade + Contours
+          vec2 texel = vec2(1.0 / 2048.0, 1.0 / 1024.0);
+          vec2 demSize = vec2(2048.0, 1024.0);
+          float hC = sampleTerrariumBilinear(uDemMap, vUv, demSize, true);
+          float hL = sampleTerrariumBilinear(uDemMap, vec2(fract(vUv.x - texel.x), vUv.y), demSize, true);
+          float hR = sampleTerrariumBilinear(uDemMap, vec2(fract(vUv.x + texel.x), vUv.y), demSize, true);
+          float hD = sampleTerrariumBilinear(uDemMap, vec2(vUv.x, clamp(vUv.y - texel.y, 0.001, 0.999)), demSize, true);
+          float hU = sampleTerrariumBilinear(uDemMap, vec2(vUv.x, clamp(vUv.y + texel.y, 0.001, 0.999)), demSize, true);
 
-        // Subtle breathing urban night-light scintillation on warm city clusters
-        float cityMask = smoothstep(0.16, 0.42, base.r - base.b * 0.55) * isLand;
-        float twinkle = 0.92 + 0.14 * sin(uTime * 1.35 + vUv.x * 180.0 + vUv.y * 90.0);
-        col += vec3(1.0, 0.68, 0.34) * cityMask * 0.24 * twinkle;
+          float cosLat = max(0.22, sin(vUv.y * 3.14159265));
+          float dx = ((hR - hL) / (19500.0 * cosLat)) * 3.8;
+          float dy = ((hU - hD) / 19500.0) * 3.8;
+          vec3 up = vec3(0.0, 1.0, 0.0);
+          vec3 east = normalize(cross(up, N) + vec3(0.0001, 0.0, 0.0));
+          vec3 north = normalize(cross(N, east));
+          vec3 pN = normalize(N - east * dx - north * dy);
+
+          float slope = clamp(length(vec2(dx, dy)) * 1.45, 0.0, 1.0);
+          vec3 sunNW = normalize(north * 0.58 - east * 0.54 + N * 0.61);
+          vec3 fillW = normalize(-east * 0.72 - north * 0.25 + N * 0.65);
+          float analyticShade = clamp(dot(pN, sunNW) * 0.74 + dot(pN, fillW) * 0.26, 0.0, 1.0);
+          float valleyAo = 1.0 - clamp((hL + hR + hD + hU - 4.0 * hC) / 560.0, 0.0, 0.28);
+          analyticShade *= valleyAo;
+          float esriShade = uHasGlobalHillshade > 0.5 ? texture2D(uGlobalHillshade, vUv).r : 1.0;
+
+          vec3 imgRgb = uHasGlobalImagery > 0.5 ? texture2D(uGlobalImagery, vUv).rgb : vec3(0.0);
+
+          float stepM = mix(800.0, 350.0, uZoomFactor);
+          float fCon = abs(fract(hC / stepM + 0.5) - 0.5) / max(0.0001, fwidth(hC / stepM));
+          float contourMask = (1.0 - smoothstep(0.0, 1.4, fCon)) * isLand * smoothstep(60.0, 260.0, hC) * mix(0.42, 0.90, uZoomFactor);
+
+          float fBathy = abs(fract(-hC / 1500.0 + 0.5) - 0.5) / max(0.0001, fwidth(-hC / 1500.0));
+          float bathyContour = (1.0 - smoothstep(0.0, 1.45, fBathy)) * isOcean * smoothstep(-150.0, -700.0, hC);
+
+          float oceanBlend = max(isOcean, smoothstep(5.0, -25.0, hC) * 0.75);
+          col = composeTerrainColor(
+            hC,
+            slope,
+            oceanBlend,
+            analyticShade,
+            esriShade,
+            imgRgb,
+            uHasGlobalImagery,
+            uSurfaceMode,
+            contourMask,
+            bathyContour
+          );
+          // Subtle orbital volume shading so the globe retains dramatic 3D spherical curvature
+          col *= mix(0.76, 1.08, pow(ndotv, 0.45));
+        } else {
+          // Sculpted deep-space umbra volume: velvety abyssal ocean vs slightly warmer tactile land
+          float volume = mix(0.84 + 0.30 * pow(ndotv, 0.62), 0.66 + 0.34 * pow(ndotv, 0.78), isOcean);
+          float microRelief = isLand * (hash21(floor(vUv * vec2(512.0, 256.0))) - 0.5) * 0.012;
+          col = base * volume + vec3(0.008, 0.011, 0.018) * isLand * pow(ndotv, 1.1) + microRelief;
+
+          // Subtle breathing urban night-light scintillation on warm city clusters
+          float cityMask = smoothstep(0.16, 0.42, base.r - base.b * 0.55) * isLand;
+          float twinkle = 0.92 + 0.14 * sin(uTime * 1.35 + vUv.x * 180.0 + vUv.y * 90.0);
+          col += vec3(1.0, 0.68, 0.34) * cityMask * 0.24 * twinkle;
+        }
 
         // Cool stratospheric sapphire earthshine on anti-solar western/southern limb
         float coolAlign = clamp(dot(N, normalize(uCoolFillDir)) * 0.5 + 0.5, 0.0, 1.0);
@@ -1162,6 +1324,10 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
     },
     setAutoOrbit() {},
     setExternalHover() {},
+    setSurfaceMode() {},
+    setBorderMode() {},
+    setHighlightedNations() {},
+    setTerrainTilt() {},
     destroy() {
       cancelAnimationFrame(raf);
       ro.disconnect();
@@ -1221,6 +1387,21 @@ export function createGlobeEngine(
   const earthMaterial = createEarthMaterial(colorMap, oceanMask);
   scene.add(new THREE.Mesh(earthGeometry, earthMaterial));
 
+  const terrainSystem = createTerrainSystem({
+    scene,
+    earthMaterial,
+    latLonToVec3,
+    GLOBE_RADIUS,
+  });
+
+  const nationHighlighter = createNationHighlighter({
+    countriesGeo,
+    scene,
+    latLonToVec3,
+    GLOBE_RADIUS,
+    createAnimatedLine,
+  });
+
   let borderLines = null;
   if (topology) {
     borderLines = buildVectorBorders(topology);
@@ -1240,6 +1421,7 @@ export function createGlobeEngine(
   const vesselsGroup = new THREE.Group();
   const vesselTrackGroup = new THREE.Group();
   const stormsGroup = new THREE.Group();
+  const conflictsGroup = new THREE.Group();
   const stockArcsGroup = new THREE.Group();
   const previewArcsGroup = new THREE.Group();
   const markersGroup = new THREE.Group();
@@ -1250,6 +1432,7 @@ export function createGlobeEngine(
   scene.add(vesselsGroup);
   scene.add(vesselTrackGroup);
   scene.add(stormsGroup);
+  scene.add(conflictsGroup);
   scene.add(stockArcsGroup);
   scene.add(previewArcsGroup);
   scene.add(markersGroup);
@@ -1323,18 +1506,56 @@ export function createGlobeEngine(
     return { pos, dirVec };
   }
 
+  const MIN_CAM_DIST = 1.018;
+  const MAX_CAM_DIST = 3.7;
+  let terrainTiltEnabled = true;
+  let lastSunDir = new THREE.Vector3(0.42, 0.80, -0.42).normalize();
+
   function applyCamera() {
-    camState.lat = THREE.MathUtils.clamp(camState.lat, -1.25, 1.25);
-    camera.position.copy(
-      latLonToVec3(camState.lat / DEG2RAD, camState.lon / DEG2RAD, camState.distance),
-    );
-    camera.lookAt(0, 0, 0);
+    camState.lat = THREE.MathUtils.clamp(camState.lat, -1.35, 1.35);
+    const targetNormal = latLonToVec3(camState.lat / DEG2RAD, camState.lon / DEG2RAD, 1.0).normalize();
+    const alt = Math.max(0.018, camState.distance - GLOBE_RADIUS);
+
+    // Dynamic near plane prevents surface clipping & depth Z-fighting all the way to ~115 km altitude
+    const nextNear = Math.max(0.0014, Math.min(0.04, alt * 0.14));
+    if (Math.abs(camera.near - nextNear) > 0.0003) {
+      camera.near = nextNear;
+      camera.updateProjectionMatrix();
+    }
+
+    // Target-centered oblique 3D camera (Google Earth style):
+    // Keeps (camState.lat, camState.lon) DEAD CENTER while pulling the camera slightly south
+    // at up to 34 deg oblique tilt so mountain ranges rise in dramatic 3D silhouette!
+    const closeT =
+      terrainTiltEnabled && terrainSystem.getMode() !== "obsidian"
+        ? THREE.MathUtils.clamp((1.28 - camState.distance) / 0.24, 0, 1)
+        : 0;
+
+    const worldUp = new THREE.Vector3(0, 1, 0);
+    const eastVec = new THREE.Vector3().crossVectors(worldUp, targetNormal).normalize();
+    const northVec = new THREE.Vector3().crossVectors(targetNormal, eastVec).normalize();
+
+    if (closeT > 0.005) {
+      const tiltRad = Math.pow(closeT, 1.15) * (34 * DEG2RAD);
+      const surfaceTarget = targetNormal.clone().multiplyScalar(GLOBE_RADIUS * 1.003);
+      // Place camera at distance `alt` from surfaceTarget, tilted southward by `tiltRad`
+      const camPos = surfaceTarget
+        .clone()
+        .addScaledVector(targetNormal, alt * Math.cos(tiltRad))
+        .addScaledVector(northVec, -alt * Math.sin(tiltRad));
+      camera.position.copy(camPos);
+      camera.up.copy(targetNormal);
+      camera.lookAt(surfaceTarget);
+    } else {
+      camera.position.copy(targetNormal.clone().multiplyScalar(camState.distance));
+      camera.up.set(0, 1, 0);
+      camera.lookAt(0, 0, 0);
+    }
 
     // Position solar eclipse crown elegantly at upper-right limb relative to view
-    const up = new THREE.Vector3(0, 1, 0);
-    const viewDir = camera.position.clone().normalize();
-    const right = new THREE.Vector3().crossVectors(up, viewDir).normalize();
-    const trueUp = new THREE.Vector3().crossVectors(viewDir, right).normalize();
+    const viewDir = targetNormal;
+    const right = eastVec;
+    const trueUp = northVec;
 
     const sunDir = trueUp
       .clone()
@@ -1350,6 +1571,7 @@ export function createGlobeEngine(
       .addScaledVector(viewDir, 0.45)
       .normalize();
 
+    lastSunDir.copy(sunDir);
     earthMaterial.uniforms.uSunDir.value.copy(sunDir);
     earthMaterial.uniforms.uCoolFillDir.value.copy(coolDir);
     coronaMat.uniforms.uSunDir.value.copy(sunDir);
@@ -1897,6 +2119,9 @@ export function createGlobeEngine(
     vessels = [],
     pipelines = [],
     stormTracks = [],
+    conflictTheaters = [],
+    conflictEvents = [],
+    conflictArcs = [],
     stockArcs = [],
     selectedMarkerId = null,
     dimCorridors = false,
@@ -1910,6 +2135,7 @@ export function createGlobeEngine(
     clearGroup(refineriesGroup);
     clearGroup(vesselsGroup);
     clearGroup(stormsGroup);
+    clearGroup(conflictsGroup);
     clearGroup(stockArcsGroup);
     clearGroup(markersGroup);
     animatedLines.length = 0;
@@ -1940,6 +2166,24 @@ export function createGlobeEngine(
     }
 
     // 1b. Batched GPU Photon-Packet Subsea Fiber Mesh (ALL 736 real TeleGeography cables in 1 draw call!)
+    if (conflictTheaters.length || conflictEvents.length || conflictArcs.length) {
+      buildConflicts3D({
+        conflictsGroup,
+        theaters: conflictTheaters,
+        events: conflictEvents,
+        arcs: conflictArcs,
+        latLonToVec3,
+        GLOBE_RADIUS,
+        dpr,
+        animatedLines,
+        createAnimatedLine,
+        createGeoPointCloud,
+        interactivePoints,
+        hoveredPosMap,
+        hoveredColorMap,
+      });
+    }
+
     if (subseaCables.length) {
       const subseaMesh = createBatchedSubseaMesh(
         subseaCables,
@@ -2625,11 +2869,11 @@ export function createGlobeEngine(
   }
 
   function flyTo(lat, lon, distance = 2.52) {
-    camState.targetLat = THREE.MathUtils.clamp(lat * DEG2RAD, -1.2, 1.2);
+    camState.targetLat = THREE.MathUtils.clamp(lat * DEG2RAD, -1.32, 1.32);
     const target = lon * DEG2RAD;
     const diff = ((target - camState.lon + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
     camState.targetLon = camState.lon + diff;
-    camState.targetDistance = THREE.MathUtils.clamp(distance, 1.18, 3.7);
+    camState.targetDistance = THREE.MathUtils.clamp(distance, MIN_CAM_DIST, MAX_CAM_DIST);
     camState.flying = true;
     camState.velLat = 0;
     camState.velLon = 0;
@@ -2637,11 +2881,40 @@ export function createGlobeEngine(
 
   function zoomBy(delta) {
     camState.flying = false;
+    // Scale zoom step smoothly by altitude above globe surface so deep terrain zoom feels surgical
+    const alt = Math.max(0.05, camState.distance - 1.0);
+    const scaled = Math.sign(delta) * Math.min(Math.abs(delta), Math.max(0.035, alt * 0.42));
     camState.targetDistance = THREE.MathUtils.clamp(
-      camState.distance + delta,
-      1.18,
-      3.7,
+      camState.distance + scaled,
+      MIN_CAM_DIST,
+      MAX_CAM_DIST,
     );
+  }
+
+  function setSurfaceMode(nextMode) {
+    terrainSystem.setMode(nextMode);
+  }
+
+  let borderModeTarget = 0.0;
+
+  function setBorderMode(nextBorderMode) {
+    borderModeTarget =
+      nextBorderMode === "conflicts"
+        ? 2.0
+        : nextBorderMode === "terrain"
+          ? 1.0
+          : 0.0;
+    if (reducedMotion && borderLines?.material?.uniforms?.uBorderMode) {
+      borderLines.material.uniforms.uBorderMode.value = borderModeTarget;
+    }
+  }
+
+  function setHighlightedNations(nations = [], anchor = null) {
+    nationHighlighter.setHighlighted(nations, anchor);
+  }
+
+  function setTerrainTilt(enabled) {
+    terrainTiltEnabled = Boolean(enabled);
   }
 
   function resetView() {
@@ -2662,10 +2935,16 @@ export function createGlobeEngine(
   let lastY = 0;
 
   function projectToScreen(vec3, rect) {
+    const camDist = camera.position.length();
     const camDir = camera.position.clone().normalize();
-    const facing = vec3.clone().normalize().dot(camDir);
-    if (facing < 0.14) return null;
+    const ptNorm = vec3.clone().normalize();
+    const cosAngle = ptNorm.dot(camDir);
+    // Exact geometric spherical horizon cutoff from altitude camDist: cos(horizon) = R / camDist
+    const horizonCos = Math.min(0.992, GLOBE_RADIUS / Math.max(1.005, camDist));
+    const facing = (cosAngle - horizonCos) / Math.max(0.015, 1.0 - horizonCos);
+    if (facing < 0.08) return null;
     const p = vec3.clone().project(camera);
+    if (p.z < -1 || p.z > 1) return null;
     return {
       screenX: ((p.x + 1) / 2) * rect.width,
       screenY: ((-p.y + 1) / 2) * rect.height,
@@ -2866,7 +3145,8 @@ export function createGlobeEngine(
       movedDist += Math.hypot(dx, dy);
       lastX = e.clientX;
       lastY = e.clientY;
-      const sens = 0.004 * (camState.distance / 2.8);
+      const altScale = Math.max(0.06, camState.distance - 1.0);
+      const sens = Math.min(0.0042, 0.0022 * altScale);
       camState.lon -= dx * sens;
       camState.lat += dy * sens;
       camState.velLon = -dx * sens * 0.45;
@@ -2910,11 +3190,12 @@ export function createGlobeEngine(
   function onWheel(e) {
     e.preventDefault();
     camState.flying = false;
-    const step = Math.sign(e.deltaY) * 0.14;
+    const alt = Math.max(0.045, camState.targetDistance - 1.0);
+    const step = Math.sign(e.deltaY) * Math.min(0.16, Math.max(0.018, alt * 0.22));
     camState.targetDistance = THREE.MathUtils.clamp(
       camState.targetDistance + step,
-      1.18,
-      3.7,
+      MIN_CAM_DIST,
+      MAX_CAM_DIST,
     );
   }
 
@@ -2983,6 +3264,25 @@ export function createGlobeEngine(
 
     applyCamera();
 
+    terrainSystem.update({
+      camLatDeg: camState.lat / DEG2RAD,
+      camLonDeg: camState.lon / DEG2RAD,
+      distance: camState.distance,
+      dt,
+      sunDir: lastSunDir,
+    });
+
+    if (borderLines?.material?.uniforms?.uBorderMode) {
+      const curB = borderLines.material.uniforms.uBorderMode.value;
+      if (Math.abs(borderModeTarget - curB) > 0.002) {
+        borderLines.material.uniforms.uBorderMode.value =
+          curB + (borderModeTarget - curB) * (1 - Math.exp(-8.5 * dt));
+      } else {
+        borderLines.material.uniforms.uBorderMode.value = borderModeTarget;
+      }
+    }
+
+    nationHighlighter.update(elapsed, reducedMotion ? 1.0 : dt);
     stars.material.uniforms.uTime.value = elapsed;
     if (!reducedMotion) {
       earthMaterial.uniforms.uTime.value = elapsed;
@@ -3073,7 +3373,15 @@ export function createGlobeEngine(
         }
       }
 
-      onFrame({ labels, hoveredPos });
+      const landformLabels = terrainSystem.getVisibleLandformLabels(
+        camState.distance,
+        rect,
+        projectToScreen,
+      );
+      const nationLabels = nationHighlighter.getProjectedLabels(rect, projectToScreen);
+      const terrainTelemetry = terrainSystem.getTelemetry(camState.distance);
+
+      onFrame({ labels, hoveredPos, landformLabels, nationLabels, terrainTelemetry });
     }
   }
 
@@ -3087,6 +3395,10 @@ export function createGlobeEngine(
     updateVesselsLive,
     setPreviewArcs,
     setVesselTrack,
+    setSurfaceMode,
+    setBorderMode,
+    setHighlightedNations,
+    setTerrainTilt,
     flyTo,
     zoomBy,
     resetView,
@@ -3108,9 +3420,12 @@ export function createGlobeEngine(
       clearGroup(vesselsGroup);
       clearGroup(vesselTrackGroup);
       clearGroup(stormsGroup);
+      clearGroup(conflictsGroup);
       clearGroup(stockArcsGroup);
       clearGroup(previewArcsGroup);
       clearGroup(markersGroup);
+      terrainSystem.dispose();
+      nationHighlighter.dispose();
       earthGeometry.dispose();
       earthMaterial.dispose();
       colorMap.dispose();

@@ -154,6 +154,26 @@ await Promise.all([
   ),
   writeFile(atlasPath + ".gz", gzipSync(atlasBody, { level: 9 })),
 ]);
+for (const terrainJson of [
+  "dist/public/data/terrain/rivers-10m.json",
+  "dist/public/data/terrain/lakes-50m.json",
+  "dist/public/data/terrain/landforms.json",
+]) {
+  try {
+    const body = await readFile(terrainJson);
+    await Promise.all([
+      writeFile(
+        terrainJson + ".br",
+        brotliCompressSync(body, {
+          params: { [constants.BROTLI_PARAM_QUALITY]: 9 },
+        }),
+      ),
+      writeFile(terrainJson + ".gz", gzipSync(body, { level: 9 })),
+    ]);
+  } catch {
+    // Terrain JSONs are optional if not yet generated
+  }
+}
 await mkdir("dist/public/fonts", { recursive: true });
 await copyFile(
   "node_modules/@fontsource-variable/manrope/files/manrope-latin-wght-normal.woff2",

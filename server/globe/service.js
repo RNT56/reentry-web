@@ -21,6 +21,11 @@ import {
   SUBSEA_CABLES,
   SUBSEA_LANDING_HUBS,
 } from "../../src/domain/globe-catalog.js";
+import {
+  CONFLICT_ARCS,
+  CONFLICT_THEATERS,
+  resolveConflictSourceLinks,
+} from "../../src/domain/globe-conflicts-catalog.js";
 import { basis, qty } from "../../src/domain/portfolio.js";
 import {
   coordinatesForGeography,
@@ -88,6 +93,7 @@ export function createGlobeService({
   const stockCache = createRequestCache({ ttl: 3 * 60 * 1000, limit: 60 });
   const entityCache = createRequestCache({ ttl: 12 * 60 * 60 * 1000, limit: 250 });
   const vesselTrackCache = createRequestCache({ ttl: 90 * 1000, limit: 120 });
+  const terrainTileCache = createRequestCache({ ttl: 24 * 60 * 60 * 1000, limit: 640 });
 
   function extractFilingGeoSplits(sources = []) {
     const regions = [
@@ -940,6 +946,124 @@ export function createGlobeService({
       fabMineralsMeta,
       refineries,
       refineriesMeta,
+      conflictTheaters: (() => {
+        const nowMs = Date.now();
+        const dayMs = 86_400_000;
+        const allTemplates = [
+          ...CONFLICT_THEATERS,
+          ...(intel.conflictEmergingTheaters || []),
+        ];
+        const hydrated = allTemplates.map((t) => {
+          const dispatches = intel.conflictDispatchesByTheater?.[t.id] || t.dispatches || [];
+          const matchedEvents = (intel.conflictEvents || []).filter((e) => e.theaterId === t.id);
+          const recent24h = matchedEvents.filter(
+            (e) => e.publishedAt && nowMs - e.publishedAt <= dayMs,
+          ).length;
+          const criticalHits = matchedEvents.filter((e) => e.severity === "critical").length;
+          const uniqueWires = new Set(dispatches.map((d) => d.publisher).filter(Boolean)).size;
+          const wiki = intel.conflictWikiStats?.[t.id] || null;
+          // Dynamic real-time intensity (0-100) computed purely from live velocity, severity & corroboration
+          const floor = t.baseFloor ?? 50;
+          const liveBoost =
+            Math.min(18, matchedEvents.length * 2.2) +
+            Math.min(10, recent24h * 2.5) +
+            Math.min(8, criticalHits * 1.6) +
+            Math.min(6, uniqueWires * 1.4);
+          const intensity = Math.max(20, Math.min(99, Math.round(floor + liveBoost)));
+          const status =
+            t.isDynamic
+              ? recent24h >= 3 || criticalHits >= 2
+                ? "active"
+                : "emerging"
+              : t.baseStatus === "war" || intensity >= 86
+                ? "war"
+                : intensity >= 70
+                  ? "active"
+                  : t.baseStatus || "flashpoint";
+          const severity =
+            status === "war" || criticalHits >= 3 || intensity >= 82
+              ? "critical"
+              : intensity >= 58
+                ? "elevated"
+                : "normal";
+
+          // Real 7-day rolling activity series built from real dispatch timestamps (zero static numbers)
+          const activitySeries = new Array(7).fill(0);
+          for (const ev of matchedEvents) {
+            const ts = ev.publishedAt || nowMs;
+            const daysAgo = Math.floor((nowMs - ts) / dayMs);
+            if (daysAgo >= 0 && daysAgo < 7) {
+              activitySeries[6 - daysAgo] += 1;
+            }
+          }
+          const lastActivityAt =
+            matchedEvents.reduce((mx, e) => Math.max(mx, e.publishedAt || 0), 0) ||
+            dispatches.reduce((mx, d) => Math.max(mx, d.publishedAt || 0), 0) ||
+            null;
+
+          const nearbyRefineries = GLOBAL_REFINERIES.filter(
+            (r) => haversineKm({ lat: t.lat, lon: t.lon }, { lat: r.lat, lon: r.lon }) <= 520,
+          )
+            .slice(0, 4)
+            .map((r) => ({ id: r.id, name: r.shortName || r.name, category: r.category }));
+          const nearbyChokepoints = MARITIME_CHOKEPOINT_PROFILES.filter(
+            (cp) =>
+              (t.chokepointIds || []).includes(cp.canonicalNodeId || cp.id) ||
+              haversineKm({ lat: t.lat, lon: t.lon }, { lat: cp.lat, lon: cp.lon }) <= 650,
+          )
+            .slice(0, 3)
+            .map((cp) => ({ id: cp.id, name: cp.shortName || cp.name, tradeShare: cp.tradeShare }));
+          const liveProxies = (t.marketProxies || [])
+            .map((sym) => {
+              const b = Object.values(benchmarks || {}).find((x) => x?.symbol === sym);
+              return b
+                ? {
+                    symbol: b.symbol,
+                    label: b.label,
+                    price: b.price,
+                    changePct: b.changePct,
+                    unit: b.unit,
+                  }
+                : { symbol: sym, label: sym, price: null, changePct: null, unit: "" };
+            })
+            .slice(0, 4);
+
+          return {
+            ...t,
+            sourceLinks: resolveConflictSourceLinks(t.actorSources),
+            status,
+            severity,
+            intensity,
+            liveEventCount: matchedEvents.length,
+            recent24hCount: recent24h,
+            corroboratingWires: uniqueWires,
+            lastActivityAt,
+            activitySeries,
+            wikiStats: wiki,
+            dispatches: dispatches.slice(0, 10),
+            nearbyRefineries,
+            nearbyChokepoints,
+            liveProxies,
+          };
+        });
+        hydrated.sort(
+          (a, b) =>
+            (b.intensity || 0) - (a.intensity || 0) ||
+            (b.liveEventCount || 0) - (a.liveEventCount || 0),
+        );
+        return hydrated;
+      })(),
+      conflictEvents: intel.conflictEvents || [],
+      conflictArcs: CONFLICT_ARCS,
+      conflictMeta: {
+        ...(intel.conflictMeta || { gdeltCount: 0, wireCount: 0, activeWires: 0, emergingCount: 0, totalEvents: 0 }),
+        theatersCount: CONFLICT_THEATERS.length + (intel.conflictEmergingTheaters?.length || 0),
+        activeWarsCount: CONFLICT_THEATERS.filter((t) => t.baseStatus === "war").length,
+        emergingCount: intel.conflictEmergingTheaters?.length || 0,
+        flashpointsCount: CONFLICT_THEATERS.filter(
+          (t) => t.baseStatus === "flashpoint" || t.baseStatus === "escalated",
+        ).length,
+      },
       cloudRegions,
       topIxps: intel.peering?.topIxps || [],
       dcFacilities: liveDcs,
@@ -1002,6 +1126,7 @@ export function createGlobeService({
         ais: intel.status.ais,
         refineries: intel.status.refineries,
         mining: intel.status.mining,
+        conflicts: intel.status.conflicts,
         journal: journalPins.length > 0 ? "live" : "ready",
         capitol: capitolRecent.length > 0 ? "live" : "ready",
       },
@@ -1214,6 +1339,15 @@ export function createGlobeService({
         intType: t.isAiSupercluster ? "AI" : "CLOUD",
         status: "open",
         hay: `${t.name} ${t.code} ${t.region} ${t.subType}`.toLowerCase(),
+      })),
+      ...CONFLICT_THEATERS.map((t) => ({
+        type: "node",
+        id: `conflict:${t.id}`,
+        title: t.name,
+        subtitle: `${String(t.baseStatus || "active").toUpperCase()} · ${t.region}`,
+        intType: "CONFLICT",
+        status: t.baseStatus === "war" ? "critical" : "elevated",
+        hay: `${t.name} ${t.shortName} ${t.region} ${t.belligerents.join(" ")} ${(t.involvedNations || []).map((n) => n.name).join(" ")} ${t.keywords.join(" ")} conflict war theater`.toLowerCase(),
       })),
       ...buildUpcomingMacroCatalysts().map((c) => ({
         type: "node",
@@ -1644,5 +1778,72 @@ export function createGlobeService({
     return intelFeeds.readVessels({ force });
   }
 
-  return { overview, stockFocus, search, history, entityDetail, vessels, start, stop };
+  async function terrainTile(rawLayer, rawZ, rawX, rawY) {
+    // Support both (layer, z, x, y) and legacy (z, x, y)
+    let layer = "dem";
+    let zNum = rawZ;
+    let xNum = rawX;
+    let yNum = rawY;
+    if (rawY === undefined) {
+      zNum = rawLayer;
+      xNum = rawZ;
+      yNum = rawX;
+    } else {
+      layer = String(rawLayer || "dem").toLowerCase();
+    }
+    if (!["dem", "imagery", "hillshade"].includes(layer)) {
+      throw Object.assign(Error("Invalid terrain tile layer"), { statusCode: 400 });
+    }
+    const z = Number(zNum);
+    const x = Number(xNum);
+    const y = Number(yNum);
+    if (!Number.isInteger(z) || z < 3 || z > 10) {
+      throw Object.assign(Error("Invalid terrain zoom level"), { statusCode: 400 });
+    }
+    const maxTile = 1 << z;
+    if (!Number.isInteger(x) || !Number.isInteger(y) || x < 0 || x >= maxTile || y < 0 || y >= maxTile) {
+      throw Object.assign(Error("Invalid terrain tile coordinates"), { statusCode: 400 });
+    }
+    if (!enableLiveFeeds) {
+      throw Object.assign(Error("Terrain tiles unavailable offline"), { statusCode: 503 });
+    }
+    return terrainTileCache(`${layer}/${z}/${x}/${y}`, async () => {
+      const url =
+        layer === "imagery"
+          ? `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`
+          : layer === "hillshade"
+            ? `https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/${z}/${y}/${x}`
+            : `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
+      const contentType = layer === "dem" ? "image/png" : "image/jpeg";
+      let lastErr = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetcher(url, {
+            headers: { "user-agent": "Reentry-Global-Intelligence/3.0", accept: contentType },
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!res.ok) {
+            throw Object.assign(Error(`Terrain tile HTTP ${res.status}`), { statusCode: 502 });
+          }
+          return { buf: Buffer.from(await res.arrayBuffer()), contentType };
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0) await new Promise((r) => setTimeout(r, 250));
+        }
+      }
+      throw lastErr || Object.assign(Error("Terrain tile fetch failed"), { statusCode: 502 });
+    });
+  }
+
+  return {
+    overview,
+    stockFocus,
+    search,
+    history,
+    entityDetail,
+    vessels,
+    terrainTile,
+    start,
+    stop,
+  };
 }

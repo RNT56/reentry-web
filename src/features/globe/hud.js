@@ -103,6 +103,8 @@ export function intMeta(intType, severity = "normal") {
       return { label: "BAUXITE / IRON", cls: "is-finint", color: "#ffd66b" };
     case "CATALYST":
       return { label: "CATALYST", cls: "is-finint", color: "#ffe17d" };
+    case "CONFLICT":
+      return { label: "CONFLICT", cls: "is-critical", color: "#ff4236" };
     case "GEOINT":
     case "MASINT":
       return { label: "GEOINT", cls: "is-geoint", color: "#ff7b42" };
@@ -731,6 +733,17 @@ export function renderHoverCardContent(marker) {
       v: d.nearestNode ? `${d.nearestNode.km} km` : "Remote",
     });
     cells.push({ k: "Source", v: "Smithsonian" });
+  } else if (marker.type === "conflict-theater") {
+    cells.push({ k: "Live Index", v: `${d.intensity || 60}/100` });
+    cells.push({ k: "24H Signals", v: `${d.recent24hCount ?? d.liveEventCount ?? 0} live` });
+    cells.push({
+      k: "Nations",
+      v: `${d.involvedNations?.length || d.belligerents?.length || 0} involved`,
+    });
+  } else if (marker.type === "conflict-event") {
+    cells.push({ k: "Class", v: (d.conflictKind || "kinetic").toUpperCase() });
+    cells.push({ k: "Theater", v: (d.theaterName || "Global").slice(0, 14) });
+    cells.push({ k: "Source", v: (d.provenance || "OSINT").slice(0, 14) });
   } else if (marker.type === "cloud-incident") {
     cells.push({ k: "Provider", v: (d.provider || "Cloud").slice(0, 14) });
     cells.push({ k: "Region", v: (d.regionCode || "Global").slice(0, 14) });
@@ -1046,6 +1059,32 @@ export function renderHoverCardContent(marker) {
     }
 
     ${
+      (marker.type === "conflict-theater" || marker.type === "conflict-event") &&
+      d.involvedNations?.length
+        ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
+            <div class="globe-spec-line"><strong>Involved Nations (${d.involvedNations.length})</strong><span>Highlighted on globe</span></div>
+            <div class="globe-nations-chips">
+              ${d.involvedNations
+                .slice(0, 8)
+                .map(
+                  (n) =>
+                    `<span class="globe-nation-chip is-${esc(n.role || "belligerent")}" title="${esc(n.detail || n.name)}"><i></i><strong>${esc(n.name)}</strong><em>${esc(
+                      n.role === "belligerent"
+                        ? "Combatant"
+                        : n.role === "deployed"
+                          ? "Deployed"
+                          : n.role === "material_support"
+                            ? "Aid · Non-Combat"
+                            : "Diplomatic",
+                    )}</em></span>`,
+                )
+                .join("")}
+            </div>
+          </div>`
+        : ""
+    }
+
+    ${
       marker.type === "refinery"
         ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
             ${d.process ? `<div class="globe-spec-line"><strong>Process</strong><span>${esc(d.process)}</span></div>` : ""}
@@ -1328,6 +1367,17 @@ export function renderDetailModal({
     kpis.push({ val: "NOAA NHC", label: "Source" });
   } else if (selection.type === "volcano") {
     kpis.push({ val: "Active", label: "Volcano" });
+  } else if (selection.type === "conflict-theater") {
+    kpis.push({ val: `${d.intensity || 60}/100`, label: "Live Intensity" });
+    kpis.push({ val: `${d.recent24hCount ?? 0} / 24h`, label: "Live Velocity" });
+    kpis.push({
+      val: d.lastActivityAt ? formatRelativeTime(d.lastActivityAt) : d.since || "Live",
+      label: "Last Dispatch",
+    });
+  } else if (selection.type === "conflict-event") {
+    kpis.push({ val: String(d.conflictKind || "kinetic").toUpperCase(), label: "Event Class" });
+    kpis.push({ val: d.theaterName || "Global", label: "Theater" });
+    kpis.push({ val: d.provenance || "OSINT", label: "Wire Source" });
     kpis.push({
       val: d.nearestNode ? `${d.nearestNode.km} km` : "Remote",
       label: d.nearestNode ? d.nearestNode.name : "Proximity",
@@ -1754,6 +1804,132 @@ export function renderDetailModal({
                   : ""
               }
               ${d.globalRole ? `<p class="globe-modal-copy" style="margin-top:8px">${esc(d.globalRole)}</p>` : ""}
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "conflict-theater"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">SOVEREIGN NATIONS INVOLVED · ROLE & BASIS (ILLUMINATED ON GLOBE)</div>
+              ${
+                d.involvedNations?.length
+                  ? `<div class="globe-nations-detail-list">
+                      ${d.involvedNations
+                        .map(
+                          (n) =>
+                            `<div class="globe-nation-detail-row is-${esc(n.role || "belligerent")}">
+                              <span class="globe-nation-chip is-${esc(n.role || "belligerent")}"><i></i><strong>${esc(n.name)}</strong><em>${esc(
+                                n.role === "belligerent"
+                                  ? "Combatant"
+                                  : n.role === "deployed"
+                                    ? "Deployed"
+                                    : n.role === "material_support"
+                                      ? "Aid · Non-Combat"
+                                      : "Diplomatic",
+                              )}</em></span>
+                              ${n.detail ? `<span class="globe-nation-detail-txt">${esc(n.detail)}</span>` : ""}
+                            </div>`,
+                        )
+                        .join("")}
+                    </div>`
+                  : ""
+              }
+              ${
+                d.sourceLinks?.length
+                  ? `<div class="globe-actor-sources">
+                      <span class="globe-actor-sources-lbl">Verified Sources:</span>
+                      ${d.sourceLinks
+                        .map((s) =>
+                          s.url
+                            ? `<a class="globe-actor-source-link" href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.label)}</a>`
+                            : `<span>${esc(s.label)}</span>`,
+                        )
+                        .join(`<span class="globe-actor-sources-sep">·</span>`)}
+                    </div>`
+                  : d.actorSources
+                    ? `<div class="globe-actor-sources">Sources: ${esc(d.actorSources)}</div>`
+                    : ""
+              }
+              <div class="globe-hud-section-title" style="margin-top:10px">REAL-TIME THEATER INTELLIGENCE & TERRAIN PROFILE</div>
+              <div class="globe-hover-spec-bar is-dossier">
+                ${d.belligerents?.length ? `<div class="globe-spec-line is-wrap"><strong>Belligerents</strong><span>${esc(d.belligerents.join(" vs. "))}</span></div>` : ""}
+                ${d.externalActors?.length ? `<div class="globe-spec-line is-wrap"><strong>External Actors</strong><span>${esc(d.externalActors.join(" · "))}</span></div>` : ""}
+                ${d.corroboratingWires ? `<div class="globe-spec-line"><strong>Live Corroboration</strong><span>${d.corroboratingWires} independent security wire${d.corroboratingWires === 1 ? "" : "s"} · ${d.liveEventCount || 0} active reports</span></div>` : ""}
+                ${
+                  d.wikiStats?.recentFatalities
+                    ? `<div class="globe-spec-line is-wrap"><strong>UCDP / ACLED Registry</strong><span>${esc(d.wikiStats.recentFatalities)} (${esc(d.wikiStats.currYearLabel || "recent")})${d.wikiStats.cumulative ? ` · ${esc(d.wikiStats.cumulative)} cumulative` : ""} · <a class="globe-inline-ref-link" href="${esc(d.wikiStats.sourceUrl || "https://en.wikipedia.org/wiki/List_of_ongoing_armed_conflicts")}" target="_blank" rel="noopener noreferrer">Source</a></span></div>`
+                    : ""
+                }
+                ${d.terrainFactor ? `<div class="globe-spec-line is-wrap"><strong>Terrain & Hydrography</strong><span>${esc(d.terrainFactor)}</span></div>` : ""}
+              </div>
+              <div class="globe-conflict-actions">
+                <button type="button" class="globe-conflict-terrain-btn" data-inspect-terrain="${lat},${lon}">Inspect Theater in 3D Terrain ${icon("arrowRight")}</button>
+              </div>
+              ${
+                d.activitySeries?.some((v) => v > 0)
+                  ? `<div class="globe-hud-section-title" style="margin-top:10px">7-DAY LIVE DISPATCH VELOCITY (REAL TIMESTAMPS)</div>
+                     ${renderSparklineSVG(d.activitySeries, { accent: "#ff4236", height: 42, width: 320, animate: false })}`
+                  : ""
+              }
+              ${
+                d.commodities?.length
+                  ? `<div class="globe-hud-section-title" style="margin-top:10px">EXPOSED COMMODITIES & SUPPLY CHAINS</div>
+                     <div class="globe-cp-commodities">${d.commodities.map((c) => `<span>${esc(c)}</span>`).join("")}</div>`
+                  : ""
+              }
+              ${
+                d.liveProxies?.length
+                  ? `<div class="globe-hud-section-title" style="margin-top:10px">LIVE MARKET TRANSMISSION PROXIES</div>
+                     <div class="globe-spec-providers">${d.liveProxies
+                       .map(
+                         (p) =>
+                           `<span><strong>${esc(p.symbol)}</strong>${p.price != null ? ` ${Number(p.price).toFixed(2)}` : ""}${p.changePct != null ? ` (${p.changePct >= 0 ? "+" : ""}${Number(p.changePct).toFixed(1)}%)` : ""}</span>`,
+                       )
+                       .join("")}</div>`
+                  : ""
+              }
+              ${
+                d.nearbyChokepoints?.length || d.nearbyRefineries?.length
+                  ? `<div class="globe-hud-section-title" style="margin-top:10px">NEARBY CRITICAL INFRASTRUCTURE AT RISK</div>
+                     <div class="globe-spec-providers">
+                       ${(d.nearbyChokepoints || []).map((cp) => `<span>Strait: ${esc(cp.name)} (${esc(cp.tradeShare)})</span>`).join("")}
+                       ${(d.nearbyRefineries || []).map((rf) => `<span>Refinery: ${esc(rf.name)}</span>`).join("")}
+                     </div>`
+                  : ""
+              }
+              ${
+                d.dispatches?.length
+                  ? `<div class="globe-hud-section-title" style="margin-top:10px">LIVE VERIFIED DISPATCHES (${d.dispatches.length})</div>
+                     <div class="globe-dossier-wires">${d.dispatches
+                       .slice(0, 6)
+                       .map(
+                         (w) =>
+                           `<div class="globe-dossier-wire-item">
+                              <span class="globe-wire-src">${esc(w.publisher || "OSINT")}</span>
+                              ${w.url ? `<a href="${esc(w.url)}" target="_blank" rel="noopener noreferrer">${esc(w.title)}</a>` : `<span>${esc(w.title)}</span>`}
+                            </div>`,
+                       )
+                       .join("")}</div>`
+                  : ""
+              }
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "conflict-event"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">LIVE KINETIC / SECURITY DISPATCH</div>
+              <div class="globe-hover-spec-bar is-dossier">
+                <div class="globe-spec-line"><strong>Wire Source</strong><span>${esc(d.provenance || "OSINT")}</span></div>
+                <div class="globe-spec-line"><strong>Classification</strong><span>${esc(d.subType || d.conflictKind || "Conflict Event")}</span></div>
+                ${d.theaterName ? `<div class="globe-spec-line"><strong>Linked Theater</strong><span>${esc(d.theaterName)}</span></div>` : ""}
+              </div>
+              <div class="globe-conflict-actions">
+                <button type="button" class="globe-conflict-terrain-btn" data-inspect-terrain="${lat},${lon}">Inspect Local Terrain & Rivers ${icon("arrowRight")}</button>
+                ${d.url ? `<a class="globe-conflict-source-link" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open Original Dispatch ${icon("arrowRight")}</a>` : ""}
+              </div>
             </div>`
           : ""
       }
@@ -2328,6 +2504,7 @@ export function renderFeedLedger({
     ["GRID", feeds.powerGrids],
     ["SEC", feeds.sec8k],
     ["OSINT", feeds.osint],
+    ["CONF", feeds.conflicts],
   ];
   const updated = refreshedAt ? formatRelativeTime(refreshedAt) : "Live";
   const countLine = scopeLabel
@@ -2633,13 +2810,107 @@ function buildFabMineralQuickRail(overview) {
   }));
 }
 
-export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselLiveSync = null } = {}) {
+export function renderLayerTelemetryDock({
+  layers = {},
+  overview = null,
+  vesselLiveSync = null,
+  surfaceMode = "obsidian",
+  terrainTilt = true,
+  terrainTelemetry = null,
+  activeDockTab = null,
+  dockCollapsed = false,
+} = {}) {
   const strips = [];
+
+  if (surfaceMode !== "obsidian") {
+    const tt = terrainTelemetry || {
+      altitudeKm: 14500,
+      tileZoom: 3,
+      activeTiles: 0,
+      loadingTiles: 0,
+      detailLabel: "Global 3D Relief & Bathymetry (LOD z3)",
+    };
+    const terrainJumps = [
+      { label: "Alps & Rhine", metric: "4,807m", attr: 'data-fly-terrain="46.25,7.8,1.048"' },
+      { label: "Himalayas · Everest", metric: "8,848m", attr: 'data-fly-terrain="27.85,86.9,1.052"' },
+      { label: "Dnipro & Donbas", metric: "Steppe", attr: 'data-fly-terrain="48.2,35.1,1.075"' },
+      { label: "Zagros & Hormuz", metric: "Strait", attr: 'data-fly-terrain="26.8,56.2,1.07"' },
+      { label: "Andes · Aconcagua", metric: "6,959m", attr: 'data-fly-terrain="-32.6,-70.0,1.055"' },
+      { label: "Nile Valley", metric: "Delta", attr: 'data-fly-terrain="28.0,31.2,1.09"' },
+      { label: "Grand Canyon", metric: "Rockies", attr: 'data-fly-terrain="36.15,-112.1,1.048"' },
+      { label: "Taiwan Range", metric: "3,952m", attr: 'data-fly-terrain="23.8,121.0,1.055"' },
+    ];
+    strips.push({
+      id: "terrain",
+      label: surfaceMode === "physical" ? "3D Earth" : "Topo",
+      badge: `z${tt.tileZoom || 3}`,
+      cls: "is-terrain",
+      html: `<div class="globe-dock-strip is-terrain" data-dock-layer="terrain">
+      <div class="globe-dock-strip-head">
+        <span class="globe-dock-badge is-terrain">${surfaceMode === "physical" ? "3D EARTH RELIEF" : "TACTICAL TOPO"}</span>
+        <strong class="globe-dock-stat" id="globe-terrain-alt">${tt.altitudeKm.toLocaleString("en-US")} km</strong>
+        <span class="globe-dock-meta" id="globe-terrain-lod">${esc(tt.detailLabel)} · 1,430 rivers · 405 lakes · 619 landforms${tt.activeTiles > 0 ? ` · ${tt.activeTiles} 3D tiles` : ""}</span>
+        <div class="globe-terrain-style-toggle" role="group" aria-label="Terrain surface style and 3D tilt">
+          <button type="button" class="${surfaceMode === "terrain" ? "is-active" : ""}" data-surface-mode="terrain">Topo</button>
+          <button type="button" class="${surfaceMode === "physical" ? "is-active" : ""}" data-surface-mode="physical">3D Earth</button>
+          <button type="button" class="${terrainTilt ? "is-active" : ""}" data-toggle-tilt title="Toggle oblique 3D camera pitch on close terrain zoom">3D Tilt</button>
+        </div>
+      </div>
+      <div class="globe-pipe-legend">
+        <span class="is-ter-flat"><i></i>Flatlands</span>
+        <span class="is-ter-hill"><i></i>Hills & Plateaus</span>
+        <span class="is-ter-mtn"><i></i>Mountain Ranges</span>
+        <span class="is-ter-peak"><i></i>Alpine Peaks</span>
+        <span class="is-ter-river"><i></i>DEM-Draped Rivers</span>
+      </div>
+      ${renderQuickJumpRail(terrainJumps)}
+    </div>`,
+    });
+  }
+
+  if (layers.conflicts) {
+    const theaters = overview?.conflictTheaters || [];
+    const events = overview?.conflictEvents || [];
+    const cm = overview?.conflictMeta || {};
+    const quickTheaters = theaters.slice(0, 8).map((t) => ({
+      label: t.shortName,
+      metric: `${t.intensity}`,
+      alert: t.status === "war" || t.isDynamic,
+      attr: `data-focus-marker="conflict:${esc(t.id)}"`,
+    }));
+    const updatedAgo = cm.updatedAt ? formatRelativeTime(cm.updatedAt) : "live";
+    strips.push({
+      id: "conflicts",
+      label: "Conflicts",
+      badge: `${theaters.length}`,
+      cls: "is-conflicts",
+      html: `<div class="globe-dock-strip is-conflicts" data-dock-layer="conflicts">
+      <div class="globe-dock-strip-head">
+        <span class="globe-dock-badge is-conflicts">GLOBAL CONFLICTS · LIVE</span>
+        <strong class="globe-dock-stat">${theaters.length} zones</strong>
+        <span class="globe-dock-meta">${cm.activeWarsCount || 5} wars${cm.emergingCount ? ` · ${cm.emergingCount} emerging` : ""} · ${events.length} dispatches (${cm.activeWires || 0} wires${cm.wikiCount ? ` + ${cm.wikiCount} UCDP/ACLED` : ""}) · Synced ${esc(updatedAgo)}</span>
+        <button type="button" class="globe-dock-explore-btn is-conflicts" data-open-directory="conflicts">Explore all ${(theaters.length + events.length).toLocaleString("en-US")} ${icon("arrowRight")}</button>
+      </div>
+      <div class="globe-pipe-legend">
+        <span class="is-con-war"><i></i>Direct Combatants</span>
+        <span class="is-con-flash"><i></i>Deployed Mission / Forces</span>
+        <span class="is-con-coal"><i></i>Aid / Arms (Non-Combat)</span>
+        <span class="is-con-diplo"><i></i>Mediator / Spillover</span>
+      </div>
+      ${renderQuickJumpRail(quickTheaters)}
+    </div>`,
+    });
+  }
 
   if (layers.fabs) {
     const fm = overview?.fabMinerals || [];
     const meta = overview?.fabMineralsMeta || {};
-    strips.push(`<div class="globe-dock-strip is-fabs" data-dock-layer="fabs">
+    strips.push({
+      id: "fabs",
+      label: "Fabs & Mines",
+      badge: `${fm.length.toLocaleString("en-US")}`,
+      cls: "is-fabs",
+      html: `<div class="globe-dock-strip is-fabs" data-dock-layer="fabs">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-fabs">FABS & MINERALS</span>
         <strong class="globe-dock-stat">${fm.length.toLocaleString("en-US")}</strong>
@@ -2654,13 +2925,19 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
         <span class="is-gas"><i></i>${meta.bauxiteIronCount || 0} Bauxite/Fe</span>
       </div>
       ${renderQuickJumpRail(buildFabMineralQuickRail(overview))}
-    </div>`);
+    </div>`,
+    });
   }
 
   if (layers.refineries) {
     const refs = overview?.refineries || [];
     const rm = overview?.refineriesMeta || {};
-    strips.push(`<div class="globe-dock-strip is-refineries" data-dock-layer="refineries">
+    strips.push({
+      id: "refineries",
+      label: "Refineries",
+      badge: `${refs.length.toLocaleString("en-US")}`,
+      cls: "is-refineries",
+      html: `<div class="globe-dock-strip is-refineries" data-dock-layer="refineries">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-refineries">REFINERIES</span>
         <strong class="globe-dock-stat">${refs.length.toLocaleString("en-US")}</strong>
@@ -2675,7 +2952,8 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
         <span class="is-power"><i></i>${rm.metalsCount || 0} Metals/Alu</span>
       </div>
       ${renderQuickJumpRail(buildRefineryQuickRail(overview))}
-    </div>`);
+    </div>`,
+    });
   }
 
   if (layers.vessels) {
@@ -2694,7 +2972,12 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
           : `Live AIS synced · ${vm.underwayCount || 0} underway`
         : `Live DR + 60s AIS · ${vm.underwayCount || 0} underway`;
 
-    strips.push(`<div class="globe-dock-strip is-vessels" data-dock-layer="vessels">
+    strips.push({
+      id: "vessels",
+      label: "Vessels",
+      badge: `${vessels.length.toLocaleString("en-US")}`,
+      cls: "is-vessels",
+      html: `<div class="globe-dock-strip is-vessels" data-dock-layer="vessels">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-vessels">LIVE VESSELS</span>
         <strong class="globe-dock-stat">${vessels.length.toLocaleString("en-US")}</strong>
@@ -2711,7 +2994,8 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
         <span class="globe-live-motion-pill" title="Underway vessels advance smoothly in real time via spherical dead-reckoning and reconcile against live Open Waters & Digitraffic AIS fixes every 60s"><i></i>${esc(motionLabel)}</span>
       </div>
       ${renderQuickJumpRail(buildVesselQuickRail(overview))}
-    </div>`);
+    </div>`,
+    });
   }
 
   if (layers.chokepoints) {
@@ -2724,7 +3008,12 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
       .sort((a, b) => Math.abs(b.deltaVsBaselinePct) - Math.abs(a.deltaVsBaselinePct))
       .slice(0, 3);
 
-    strips.push(`<div class="globe-dock-strip is-chokepoint" data-dock-layer="chokepoints">
+    strips.push({
+      id: "chokepoints",
+      label: "Straits",
+      badge: `${cps.length}`,
+      cls: "is-chokepoint",
+      html: `<div class="globe-dock-strip is-chokepoint" data-dock-layer="chokepoints">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-chokepoint">CHOKEPOINTS</span>
         <strong class="globe-dock-stat">${cps.length} straits</strong>
@@ -2742,7 +3031,8 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
           : ""
       }
       ${renderQuickJumpRail(buildChokepointQuickRail(overview))}
-    </div>`);
+    </div>`,
+    });
   }
 
   if (layers.cloud) {
@@ -2760,7 +3050,12 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
         : "";
     const dcText = dcCount > 0 ? `${dcCount} DCs` : "";
 
-    strips.push(`<div class="globe-dock-strip is-cloud" data-dock-layer="cloud">
+    strips.push({
+      id: "cloud",
+      label: "Cloud & AI",
+      badge: `${totalGw.toFixed(0)}GW`,
+      cls: "is-cloud",
+      html: `<div class="globe-dock-strip is-cloud" data-dock-layer="cloud">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-ai">CLOUD & AI</span>
         <strong class="globe-dock-stat">${totalGw.toFixed(1)} GW</strong>
@@ -2782,7 +3077,8 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
         }).join("")}
       </div>
       ${renderQuickJumpRail(buildCloudQuickRail(overview))}
-    </div>`);
+    </div>`,
+    });
   }
 
   if (layers.energy) {
@@ -2814,7 +3110,12 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
     if (Number.isFinite(grids.totalMappedGw) && grids.totalMappedGw > 0)
       benchChips.push(`Live Grid ${grids.totalMappedGw} GW`);
 
-    strips.push(`<div class="globe-dock-strip is-energy" data-dock-layer="energy">
+    strips.push({
+      id: "energy",
+      label: "Energy",
+      badge: fillPct !== null ? `${fillPct.toFixed(0)}%` : `${pipes.length}`,
+      cls: "is-energy",
+      html: `<div class="globe-dock-strip is-energy" data-dock-layer="energy">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-energy">ENERGY & GRIDS</span>
         <span class="globe-pipe-legend">
@@ -2852,7 +3153,8 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
           : ""
       }
       ${renderQuickJumpRail(buildEnergyQuickRail(overview))}
-    </div>`);
+    </div>`,
+    });
   }
 
   if (layers.subsea) {
@@ -2867,7 +3169,12 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
       : "";
     const iodaCount = (overview?.iodaOutages || []).length;
 
-    strips.push(`<div class="globe-dock-strip is-subsea" data-dock-layer="subsea">
+    strips.push({
+      id: "subsea",
+      label: "Subsea",
+      badge: `${rendered}`,
+      cls: "is-subsea",
+      html: `<div class="globe-dock-strip is-subsea" data-dock-layer="subsea">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-subsea">SUBSEA FIBER</span>
         <strong class="globe-dock-stat">${rendered}</strong>
@@ -2879,11 +3186,26 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
         <span>${iodaCount > 0 ? `${iodaCount} live IODA BGP outage${iodaCount === 1 ? "" : "s"}` : "Global IODA BGP telemetry nominal"}</span>
       </div>
       ${renderQuickJumpRail(buildSubseaQuickRail(overview))}
-    </div>`);
+    </div>`,
+    });
   }
 
   if (!strips.length) return "";
-  return `<div class="globe-layer-dock" role="region" aria-label="Live physical infrastructure telemetry">${strips.join("")}</div>`;
+  const active = strips.find((s) => s.id === activeDockTab) || strips[0];
+  const tabsHtml = strips
+    .map((s) => {
+      const isAct = !dockCollapsed && s.id === active.id;
+      return `<button type="button" role="tab" class="globe-deck-tab ${s.cls} ${isAct ? "is-active" : ""}" data-dock-tab="${esc(s.id)}" aria-selected="${isAct ? "true" : "false"}"><i></i><span>${esc(s.label)}</span>${s.badge ? `<em>${esc(s.badge)}</em>` : ""}</button>`;
+    })
+    .join("");
+
+  return `<div class="globe-layer-dock ${dockCollapsed ? "is-collapsed" : ""}" role="region" aria-label="Active mode telemetry deck">
+    <div class="globe-deck-bar">
+      <div class="globe-deck-tabs" role="tablist" aria-label="Switch active mode telemetry">${tabsHtml}</div>
+      <button type="button" class="globe-deck-collapse-btn" data-toggle-dock-collapse title="${dockCollapsed ? "Expand telemetry panel" : "Collapse telemetry panel"}" aria-expanded="${dockCollapsed ? "false" : "true"}">${dockCollapsed ? `Expand (${strips.length}) ▴` : "Hide ▾"}</button>
+    </div>
+    ${dockCollapsed ? "" : active.html}
+  </div>`;
 }
 
 // ── Exhaustive Holographic Infrastructure Explorer Drawer ────────────────────
@@ -2895,6 +3217,7 @@ export function renderLayerTelemetryDock({ layers = {}, overview = null, vesselL
 const DIR_ROW_CAP = 120;
 
 function dirDefaultSubTab(layer) {
+  if (layer === "conflicts") return "theaters";
   if (layer === "refineries") return "all";
   if (layer === "fabs") return "all";
   if (layer === "vessels") return "all";
@@ -2924,6 +3247,18 @@ function isRussiaOrArctic(item) {
 }
 
 function getDirectorySubTabs(layer, overview) {
+  if (layer === "conflicts") {
+    const theaters = overview?.conflictTheaters || [];
+    const events = overview?.conflictEvents || [];
+    const wars = theaters.filter((t) => t.status === "war").length;
+    const flash = theaters.filter((t) => t.status === "flashpoint" || t.status === "escalated").length;
+    return [
+      ["theaters", `All Theaters (${theaters.length})`],
+      ["wars", `Active Wars (${wars})`],
+      ["flashpoints", `Flashpoints (${flash})`],
+      ["events", `Live Dispatches (${events.length})`],
+    ];
+  }
   if (layer === "refineries") {
     const refs = overview?.refineries || [];
     const oil = refs.filter((r) => r.category === "oil").length;
@@ -3048,6 +3383,68 @@ function buildDirectoryRows({
   const activeTab = subTab || dirDefaultSubTab(layer);
   const activeSort = sortBy || dirDefaultSort(layer);
   const rows = [];
+
+  if (layer === "conflicts") {
+    if (activeTab === "events") {
+      let evs = [...(overview?.conflictEvents || [])];
+      if (ql) {
+        evs = evs.filter((e) =>
+          `${e.name || ""} ${e.headline || ""} ${e.theaterName || ""} ${e.provenance || ""} ${e.subType || ""}`
+            .toLowerCase()
+            .includes(ql),
+        );
+      }
+      for (const e of evs) {
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === e.id ? "is-selected" : ""}" data-focus-marker="${esc(e.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(e.headline || e.name)}</strong>
+                <span class="globe-dir-sub-tag is-critical">${esc((e.conflictKind || "WIRE").toUpperCase())}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(e.provenance || "OSINT")}${e.theaterName ? ` · ${esc(e.theaterName)}` : ""} · ${esc(formatRelativeTime(e.publishedAt) || "Live")}</div>
+            </div>
+            <div class="globe-dir-row-metric">
+              <strong>${esc(e.theaterName || "Live")}</strong>
+              <span>${esc(formatCoords(e.lat, e.lon))}</span>
+            </div>
+          </button>`,
+        });
+      }
+    } else {
+      let items = [...(overview?.conflictTheaters || [])];
+      if (activeTab === "wars") items = items.filter((t) => t.status === "war");
+      else if (activeTab === "flashpoints")
+        items = items.filter((t) => t.status === "flashpoint" || t.status === "escalated");
+      if (ql) {
+        items = items.filter((t) =>
+          `${t.name} ${t.region} ${t.belligerents.join(" ")} ${t.commodities.join(" ")} ${t.terrainFactor || ""}`
+            .toLowerCase()
+            .includes(ql),
+        );
+      }
+      items.sort((a, b) => (b.intensity || 0) - (a.intensity || 0));
+      for (const t of items) {
+        const markerId = `conflict:${t.id}`;
+        const tagCls = t.status === "war" ? "is-critical" : "is-oil";
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === markerId ? "is-selected" : ""}" data-focus-marker="${esc(markerId)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(t.name)}</strong>
+                <span class="globe-dir-sub-tag ${tagCls}">${esc(t.status.toUpperCase())}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(t.region)} · ${esc(t.belligerents.slice(0, 2).join(" vs "))}${t.liveEventCount ? ` · ${t.liveEventCount} live dispatches` : ""}</div>
+            </div>
+            <div class="globe-dir-row-metric">
+              <strong>${t.intensity}/100</strong>
+              <span>${esc(t.since)}</span>
+            </div>
+          </button>`,
+        });
+      }
+    }
+  }
 
   if (layer === "refineries") {
     let items = [...(overview?.refineries || [])];
@@ -3725,6 +4122,12 @@ export function renderInfrastructureDirectory({
   const subTabs = getDirectorySubTabs(layer, overview);
 
   const layerSwitchers = [
+    [
+      "conflicts",
+      "Conflicts",
+      (overview.conflictTheaters || []).length + (overview.conflictEvents || []).length,
+      "is-conflicts",
+    ],
     ["refineries", "Refineries", (overview.refineries || []).length, "is-refineries"],
     ["fabs", "Fabs & Mines", (overview.fabMinerals || []).length, "is-fabs"],
     ["vessels", "Vessels", (overview.vessels || []).length, "is-vessels"],
@@ -3764,7 +4167,9 @@ export function renderInfrastructureDirectory({
   const fabTotalCount = (overview.fabMinerals || []).length;
 
   const placeholder =
-    layer === "refineries"
+    layer === "conflicts"
+      ? `Filter ${(overview.conflictTheaters || []).length} theaters & ${(overview.conflictEvents || []).length} live conflict dispatches...`
+      : layer === "refineries"
       ? `Filter ${refineryTotalCount.toLocaleString("en-US")} oil, petrochem, gas, REE & metal refineries...`
       : layer === "fabs"
         ? `Filter ${fabTotalCount.toLocaleString("en-US")} semi fabs, lithium, cobalt, uranium & copper mines...`

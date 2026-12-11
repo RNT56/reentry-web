@@ -8,6 +8,7 @@
 // - CYBINT / TECHINT: US CISA Known Exploited Vulnerabilities (KEV) Catalog
 // - SOCMINT / TECHINT: Hacker News Front-Page Tech/Policy Velocity
 
+import { inflateRawSync } from "node:zlib";
 import { safeURL } from "../platform/util.js";
 import {
   COUNTRY_COORDS,
@@ -19,6 +20,10 @@ import {
   FLAGSHIP_CABLE_SPECS,
   GLOBE_NODES,
 } from "../../src/domain/globe-catalog.js";
+import {
+  CONFLICT_THEATERS,
+  extractMentionedNations,
+} from "../../src/domain/globe-conflicts-catalog.js";
 
 const UA = "Reentry-Global-Intelligence/3.0 (contact@reentry.app)";
 
@@ -184,6 +189,93 @@ const OSINT_RSS_WIRES = [
   { id: "nikkei-asia", label: "Nikkei Asia", url: "https://asia.nikkei.com/rss/feed/nar", priority: 3 },
   { id: "moscow-times", label: "Moscow Times", url: "https://www.themoscowtimes.com/rss/news", priority: 3 },
 ];
+
+const CONFLICT_RSS_WIRES = [
+  { id: "gnews-conflict", label: "Global Wire", url: "https://news.google.com/rss/search?q=airstrike+OR+missile+OR+ceasefire+OR+clashes+OR+frontline+OR+military+offensive&hl=en-US&gl=US&ceid=US:en", priority: 1 },
+  { id: "crisisgroup", label: "Crisis Group", url: "https://www.crisisgroup.org/rss.xml", priority: 1 },
+  { id: "un-peace", label: "UN Peace & Security", url: "https://news.un.org/feed/subscribe/en/news/topic/peace-and-security/feed/rss.xml", priority: 1 },
+  { id: "bbc-me", label: "BBC Middle East", url: "https://feeds.bbci.co.uk/news/world/middle_east/rss.xml", priority: 2 },
+  { id: "bbc-eu", label: "BBC Europe", url: "https://feeds.bbci.co.uk/news/world/europe/rss.xml", priority: 2 },
+  { id: "bbc-af", label: "BBC Africa", url: "https://feeds.bbci.co.uk/news/world/africa/rss.xml", priority: 2 },
+  { id: "bbc-asia", label: "BBC Asia", url: "https://feeds.bbci.co.uk/news/world/asia/rss.xml", priority: 2 },
+  { id: "bbc-latam", label: "BBC Americas", url: "https://feeds.bbci.co.uk/news/world/latin_america/rss.xml", priority: 2 },
+  { id: "france24", label: "France 24", url: "https://www.france24.com/en/rss", priority: 2 },
+  { id: "dw-world", label: "DW World", url: "https://rss.dw.com/xml/rss-en-world", priority: 2 },
+  { id: "pravda-ua", label: "Ukrainska Pravda", url: "https://www.pravda.com.ua/eng/rss/", priority: 2 },
+  { id: "times-il", label: "Times of Israel", url: "https://www.timesofisrael.com/feed/", priority: 2 },
+  { id: "irrawaddy", label: "The Irrawaddy", url: "https://www.irrawaddy.com/feed", priority: 2 },
+  { id: "defense-one", label: "Defense One", url: "https://www.defenseone.com/rss/all/", priority: 3 },
+  { id: "breaking-def", label: "Breaking Defense", url: "https://breakingdefense.com/feed/", priority: 3 },
+  { id: "war-rocks", label: "War on the Rocks", url: "https://warontherocks.com/feed/", priority: 3 },
+];
+
+const CONFLICT_EVENT_RE =
+  /\b(war|airstrike|air strike|missile|drone|uav|strike|shelling|artillery|bombard|frontline|combat|clash|clashes|ceasefire|offensive|incursion|raid|attack|military|troops|soldiers|rebel|militia|insurgent|houthi|hezbollah|hamas|rsf|idf|tatmadaw|junta|m23|al-shabaab|navy|warship|blockade|sanction|nuclear|ballistic|icbm|hostage|siege|peacekeep|conflict|armed group|gunmen|abduct)\b/i;
+
+const CONFLICT_NOISE_RE =
+  /\b(celebrity|celebrities|box office|netflix|oscars|grammy|football|soccer|tennis|chef|recipe|fashion|album|movie)\b/i;
+
+const CAMEO_CONFLICT_LABELS = Object.freeze({
+  15: { kind: "posture", label: "Military Force Posture", severity: "elevated" },
+  17: { kind: "coercion", label: "Coercion / Blockade", severity: "elevated" },
+  18: { kind: "strike", label: "Kinetic Assault / Strike", severity: "critical" },
+  19: { kind: "ground", label: "Armed Combat / Fight", severity: "critical" },
+  20: { kind: "strike", label: "Heavy Mass Violence", severity: "critical" },
+});
+
+function extractSingleZipEntry(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 30) return null;
+  if (buf.readUInt32LE(0) !== 0x04034b50) return null; // PK\x03\x04
+  const method = buf.readUInt16LE(8);
+  const compSize = buf.readUInt32LE(18);
+  const nameLen = buf.readUInt16LE(26);
+  const extraLen = buf.readUInt16LE(28);
+  const dataStart = 30 + nameLen + extraLen;
+  // Handle data-descriptor (compSize === 0) by locating central directory PK\x01\x02
+  let dataEnd = compSize > 0 ? dataStart + compSize : buf.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]), dataStart);
+  if (dataEnd < dataStart || dataEnd > buf.length) dataEnd = buf.length;
+  const slice = buf.subarray(dataStart, dataEnd);
+  if (method === 0) return slice;
+  if (method === 8) return inflateRawSync(slice);
+  return null;
+}
+
+function classifyConflictKind(text = "") {
+  const s = String(text || "");
+  if (/\b(airstrike|air strike|missile|ballistic|rocket|drone|uav|bomb|jet|f-16|glide bomb|hypersonic)\b/i.test(s)) {
+    return { kind: "strike", label: "Air / Missile Strike", severity: "critical" };
+  }
+  if (/\b(red sea|vessel|ship|tanker|naval|warship|coast guard|maritime|strait|port|sea lane|anti-ship)\b/i.test(s)) {
+    return { kind: "maritime", label: "Maritime / Naval", severity: "critical" };
+  }
+  if (/\b(shelling|artillery|frontline|clash|combat|offensive|raid|troops|rebel|militia|insurgent|battle|siege)\b/i.test(s)) {
+    return { kind: "ground", label: "Ground Clash / Frontline", severity: "critical" };
+  }
+  if (/\b(cyber|jamming|spoofing|blackout|gps|satellite|radar|espionage)\b/i.test(s)) {
+    return { kind: "cyber", label: "Cyber / EW Disruption", severity: "elevated" };
+  }
+  return { kind: "escalation", label: "Security Escalation", severity: "elevated" };
+}
+
+function matchConflictTheater(text = "", lat = null, lon = null) {
+  const hay = String(text || "").toLowerCase();
+  for (const t of CONFLICT_THEATERS) {
+    if (t.keywords.some((kw) => hay.includes(kw))) return t;
+  }
+  if (Number.isFinite(lat) && Number.isFinite(lon)) {
+    let best = null;
+    let bestKm = 850;
+    for (const t of CONFLICT_THEATERS) {
+      const km = haversineKm({ lat, lon }, { lat: t.lat, lon: t.lon });
+      if (km < bestKm) {
+        bestKm = km;
+        best = t;
+      }
+    }
+    return best;
+  }
+  return null;
+}
 
 const AIS_GLOBAL_ZONES = [
   // Wide 10x10 deg (~100 sq deg max) regional ocean & open-sea shipping grids (zero-key Open Waters AIS)
@@ -433,6 +525,34 @@ export function createIntelFeeds({
         chunks.push(value);
       }
       return Buffer.concat(chunks).toString("utf8");
+    } finally {
+      await reader.cancel().catch(() => {});
+    }
+  }
+
+  async function fetchBoundedBuffer(url, limit = 1_600_000, timeoutMs = 6000) {
+    const res = await fetcher(url, {
+      headers: { Accept: "*/*", "User-Agent": UA },
+      redirect: "follow",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!res.ok) {
+      await res.body?.cancel?.();
+      throw Error(`Feed ${res.status}`);
+    }
+    const reader = res.body?.getReader?.();
+    if (!reader) return Buffer.from(await res.arrayBuffer());
+    const chunks = [];
+    let size = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.length;
+        if (size > limit) throw Error("Feed payload exceeded limit");
+        chunks.push(value);
+      }
+      return Buffer.concat(chunks);
     } finally {
       await reader.cancel().catch(() => {});
     }
@@ -3326,6 +3446,394 @@ export function createIntelFeeds({
     },
   });
 
+  // Live Real-Time Global Conflicts Intelligence:
+  // 16 Live Global Security Wires + Wikipedia Live Ongoing Armed Conflicts + Auto-Emerging Zones
+  const conflictsSlot = createFeedSlot({
+    name: "conflicts",
+    ttlMs: 5 * 60_000,
+    initial: cachedSnapshots.conflicts,
+    onSave: saveSnap,
+    fallback: {
+      status: "offline",
+      checkedAt: 0,
+      events: [],
+      dispatchesByTheater: {},
+      emergingTheaters: [],
+      wikiStatsByTheater: {},
+      meta: { gdeltCount: 0, wireCount: 0, activeWires: 0, wikiCount: 0, emergingCount: 0, totalEvents: 0, updatedAt: 0 },
+    },
+    async load() {
+      const events = [];
+      const dispatchesByTheater = {};
+      const wikiStatsByTheater = {};
+      const seenKeys = new Set();
+      let gdeltCount = 0;
+      let wireCount = 0;
+      let activeWires = 0;
+
+      const pushTheaterDispatch = (theaterId, item) => {
+        if (!theaterId) return;
+        const arr = (dispatchesByTheater[theaterId] ||= []);
+        if (arr.length < 14) arr.push(item);
+      };
+
+      // 1. Live Wikipedia "List of ongoing armed conflicts" (continuously updated UCDP/ACLED global registry)
+      const wikiTask = (async () => {
+        try {
+          const data = await fetchBoundedJSON(
+            "https://en.wikipedia.org/w/api.php?action=parse&page=List_of_ongoing_armed_conflicts&prop=wikitext&format=json&origin=*",
+            380_000,
+            6500,
+          );
+          const text = String(data?.parse?.wikitext?.["*"] || "");
+          if (!text) return;
+
+          // Extract live year column labels from the table header (e.g. "2025", "2026")
+          const headerYears = [...text.matchAll(/!\s*Fatalities\s+in\s+(20\d{2})/gi)].map((m) => m[1]);
+          const prevYearLabel = headerYears[0] || "Prev Yr";
+          const currYearLabel = headerYears[1] || "Current Yr";
+
+          const cleanWikiCell = (raw) => {
+            const cut = String(raw || "").split(/\n?\|\}|\n?\{\|/)[0];
+            return cut
+              .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, "")
+              .replace(/<ref[^>]*\/>/gi, "")
+              .replace(/\{\{nts\|([^}|]+)[^}]*\}\}/gi, (_, num) => {
+                const digits = num.replace(/,/g, "").trim();
+                const parsed = Number(digits);
+                return Number.isFinite(parsed) && parsed >= 1000
+                  ? parsed.toLocaleString("en-US")
+                  : num;
+              })
+              .replace(/\{\{[^}]+\}\}/g, "")
+              .replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1")
+              .replace(/<[^>]+>/g, " ")
+              .replace(/['*]+/g, "")
+              .replace(/\s+/g, " ")
+              .trim();
+          };
+
+          const rows = text.split(/\n\|-\s*\n/);
+          for (const row of rows) {
+            const cols = row.split(/\n\|(?![-}])/);
+            if (cols.length < 7) continue;
+            const titleCell = cleanWikiCell(cols[1]);
+            if (!titleCell || titleCell.length < 4) continue;
+            const matched = CONFLICT_THEATERS.find((t) => t.wikiMatchRe?.test(titleCell));
+            if (matched && !wikiStatsByTheater[matched.id]) {
+              const cumulative = cleanWikiCell(cols[4]).replace(/^[^0-9]+/, "").slice(0, 36);
+              const prevYr = cleanWikiCell(cols[5]).replace(/^[^0-9]+/, "").slice(0, 28);
+              const currYr = cleanWikiCell(cols[6]).replace(/^[^0-9]+/, "").slice(0, 28);
+              wikiStatsByTheater[matched.id] = {
+                conflictTitle: titleCell.slice(0, 72),
+                cumulative: cumulative || null,
+                prevYearFatalities: prevYr || null,
+                recentFatalities: currYr || prevYr || null,
+                prevYearLabel,
+                currYearLabel,
+                sourceUrl: "https://en.wikipedia.org/wiki/List_of_ongoing_armed_conflicts",
+              };
+            }
+          }
+        } catch {
+          // Wikipedia optional enrichment
+        }
+      })();
+
+      // 2. Live GDELT 2.0 15-Minute Global Events Export (whenever CDN is online)
+      const gdeltTask = (async () => {
+        try {
+          const manifest = await fetchBoundedText(
+            "https://data.gdeltproject.org/gdeltv2/lastupdate.txt",
+            8192,
+            4000,
+          );
+          const exportLine = manifest
+            .split(/\r?\n/)
+            .map((l) => l.trim().split(/\s+/))
+            .find((parts) => parts[2]?.endsWith(".export.CSV.zip"));
+          const zipUrl = exportLine?.[2]?.replace(/^http:\/\//i, "https://");
+          if (!zipUrl) return;
+          const zipBuf = await fetchBoundedBuffer(zipUrl, 900_000, 5500);
+          const csvBuf = extractSingleZipEntry(zipBuf);
+          if (!csvBuf) return;
+          const lines = csvBuf.toString("utf8").split(/\r?\n/);
+          const candidates = [];
+          for (const line of lines) {
+            if (!line) continue;
+            const cols = line.split("\t");
+            if (cols.length < 61) continue;
+            const rootCode = Number(cols[28]);
+            if (!CAMEO_CONFLICT_LABELS[rootCode]) continue;
+            const lat = Number(cols[56]);
+            const lon = Number(cols[57]);
+            if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) continue;
+            const mentions = Number(cols[31]) || 1;
+            const goldstein = Number(cols[30]) || 0;
+            const actor1 = cleanText(cols[6] || cols[5] || "", 42);
+            const actor2 = cleanText(cols[16] || cols[15] || "", 42);
+            const place = cleanText(cols[52] || "", 72);
+            const sourceUrl = safeLink(cols[60] || "");
+            if (!place && !actor1) continue;
+            const theater = matchConflictTheater(`${place} ${actor1} ${actor2}`, lat, lon);
+            if (!theater && mentions < 3 && rootCode < 18) continue;
+            const score = (theater ? 40 : 0) + (rootCode >= 18 ? 30 : 12) + Math.min(25, mentions * 3) + Math.abs(Math.min(0, goldstein)) * 2;
+            candidates.push({
+              id: `gdelt:${cols[0]}`,
+              rootCode,
+              eventCode: cols[26],
+              lat: Number(lat.toFixed(3)),
+              lon: Number(lon.toFixed(3)),
+              place: place || theater?.name || "Global Conflict Zone",
+              actor1,
+              actor2,
+              mentions,
+              goldstein,
+              url: sourceUrl,
+              theater,
+              score,
+            });
+          }
+          candidates.sort((a, b) => b.score - a.score);
+          for (const c of candidates) {
+            const locKey = `gd:${Math.round(c.lat * 2)}:${Math.round(c.lon * 2)}:${c.rootCode}`;
+            if (seenKeys.has(locKey)) continue;
+            seenKeys.add(locKey);
+            const meta = CAMEO_CONFLICT_LABELS[c.rootCode];
+            const actorStr =
+              c.actor1 && c.actor2
+                ? `${c.actor1} vs ${c.actor2}`
+                : c.actor1 || c.actor2 || "Armed Actors";
+            const headline = `${meta.label}: ${actorStr} near ${c.place}`;
+            const mentioned = extractMentionedNations(`${c.place} ${c.actor1} ${c.actor2}`, 3).map(
+              (n) => ({ iso: n.iso, name: n.name, role: "belligerent", lat: n.lat, lon: n.lon }),
+            );
+            const evt = {
+              id: c.id,
+              type: "conflict-event",
+              intType: "CONFLICT",
+              conflictKind: meta.kind,
+              subType: `GDELT 2.0 · ${meta.label}`,
+              theaterId: c.theater?.id || null,
+              theaterName: c.theater?.shortName || null,
+              involvedNations: c.theater?.involvedNations || mentioned,
+              name: c.place,
+              shortName: c.place.split(",")[0].slice(0, 22),
+              headline,
+              summary: `Real-time GDELT CAMEO-${c.eventCode} event (${c.mentions} mentions, Goldstein ${c.goldstein.toFixed(1)})${c.theater ? ` · Linked to ${c.theater.name}` : ""}.`,
+              lat: c.lat,
+              lon: c.lon,
+              severity: c.rootCode >= 18 ? "critical" : "elevated",
+              mentions: c.mentions,
+              goldstein: c.goldstein,
+              publishedAt: Date.now(),
+              url: c.url,
+              provenance: "GDELT 2.0 Real-Time",
+            };
+            events.push(evt);
+            gdeltCount++;
+            if (c.theater) {
+              pushTheaterDispatch(c.theater.id, {
+                title: headline,
+                publisher: "GDELT 2.0",
+                url: c.url,
+                publishedAt: evt.publishedAt,
+                kind: meta.kind,
+                severity: evt.severity,
+              });
+            }
+            if (gdeltCount >= 95) break;
+          }
+        } catch {
+          // GDELT degraded — live security wires still populate real-time events
+        }
+      })();
+
+      // 3. Live Dedicated Conflict & Regional Security OSINT Wires (16 verified real-time feeds)
+      const wireTasks = CONFLICT_RSS_WIRES.map(async (wire) => {
+        try {
+          const xml = await fetchBoundedText(wire.url, 950_000, 5600);
+          const parsed = parseRssItems(xml, wire.label, wire.priority);
+          if (parsed.length > 0) activeWires++;
+          return { wire, items: parsed };
+        } catch {
+          return { wire, items: [] };
+        }
+      });
+
+      const [, , ...wireResults] = await Promise.all([wikiTask, gdeltTask, ...wireTasks]);
+
+      const wireItems = [];
+      for (const { items } of wireResults) {
+        for (const it of items) {
+          const hay = `${it.title} ${it.summary}`;
+          if (!CONFLICT_EVENT_RE.test(hay) || CONFLICT_NOISE_RE.test(hay)) continue;
+          const fp = titleFingerprint(it.title);
+          if (fp && seenKeys.has(`wire:${fp}`)) continue;
+          if (fp) seenKeys.add(`wire:${fp}`);
+          wireItems.push(it);
+        }
+      }
+      wireItems.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
+
+      // Bucket unmatched dispatches by primary nation so brand-new real-world conflicts emerge automatically!
+      const unmatchedByNation = new Map();
+
+      for (const [idx, it] of wireItems.entries()) {
+        const hay = `${it.title} ${it.summary}`;
+        const geo = geocodeHeadlineText(hay);
+        const mentionedNations = extractMentionedNations(hay, 4);
+        const theater = matchConflictTheater(
+          hay,
+          geo?.lat ?? mentionedNations[0]?.lat ?? null,
+          geo?.lon ?? mentionedNations[0]?.lon ?? null,
+        );
+        const primaryNation = mentionedNations[0] || null;
+        if (!theater && !geo && !primaryNation) continue;
+
+        const kindMeta = classifyConflictKind(hay);
+        const baseLat = geo?.lat ?? theater?.lat ?? primaryNation.lat;
+        const baseLon = geo?.lon ?? theater?.lon ?? primaryNation.lon;
+        const angle = ((idx * 137.5) % 360) * (Math.PI / 180);
+        const rad = 0.24 + (idx % 4) * 0.2;
+        const lat = Number(Math.max(-80, Math.min(80, baseLat + Math.sin(angle) * rad)).toFixed(3));
+        const lon = Number((((baseLon + Math.cos(angle) * rad + 540) % 360) - 180).toFixed(3));
+
+        const eventInvolved = theater
+          ? theater.involvedNations
+          : mentionedNations.map((n, ni) => ({
+              iso: n.iso,
+              name: n.name,
+              role: ni < 2 ? "belligerent" : "diplomatic",
+              detail: ni < 2 ? "Mentioned Primary State (Live Wire)" : "Mentioned Regional State (Live Wire)",
+              lat: n.lat,
+              lon: n.lon,
+            }));
+
+        const dynamicTheaterId = !theater && primaryNation ? `dyn-${primaryNation.code.toLowerCase()}` : null;
+        const evt = {
+          id: `cwire:${idx}:${titleFingerprint(it.title).slice(0, 18)}`,
+          type: "conflict-event",
+          intType: "CONFLICT",
+          conflictKind: kindMeta.kind,
+          subType: `${it.publisher} · ${kindMeta.label}`,
+          theaterId: theater?.id || dynamicTheaterId,
+          theaterName: theater?.shortName || (primaryNation ? `${primaryNation.name} Alert` : geo?.place || null),
+          involvedNations: eventInvolved,
+          name: theater ? `${theater.shortName} · ${kindMeta.label}` : primaryNation?.name || geo.place,
+          shortName: theater?.shortName || primaryNation?.name || geo?.place || "Conflict Alert",
+          headline: it.title,
+          summary: it.summary || `${it.publisher} security dispatch.`,
+          lat,
+          lon,
+          severity: kindMeta.severity,
+          publishedAt: it.publishedAt || Date.now(),
+          url: it.url,
+          provenance: it.publisher,
+        };
+        events.push(evt);
+        wireCount++;
+
+        if (theater) {
+          pushTheaterDispatch(theater.id, {
+            title: it.title,
+            publisher: it.publisher,
+            url: it.url,
+            publishedAt: evt.publishedAt,
+            kind: kindMeta.kind,
+            severity: kindMeta.severity,
+          });
+        } else if (primaryNation) {
+          const bucket = unmatchedByNation.get(primaryNation.iso) || {
+            nation: primaryNation,
+            coNations: new Map(),
+            dispatches: [],
+          };
+          for (const co of mentionedNations.slice(1)) {
+            bucket.coNations.set(co.iso, co);
+          }
+          bucket.dispatches.push({
+            title: it.title,
+            publisher: it.publisher,
+            url: it.url,
+            publishedAt: evt.publishedAt,
+            kind: kindMeta.kind,
+            severity: kindMeta.severity,
+          });
+          unmatchedByNation.set(primaryNation.iso, bucket);
+        }
+        if (wireCount >= 115) break;
+      }
+
+      // Auto-synthesize live emerging conflict zones for any nation with 2+ live breaking conflict dispatches!
+      const emergingTheaters = [];
+      for (const bucket of unmatchedByNation.values()) {
+        if (bucket.dispatches.length < 2) continue;
+        const n = bucket.nation;
+        const coList = [...bucket.coNations.values()].slice(0, 3);
+        const involvedNations = [
+          { iso: n.iso, name: n.name, role: "belligerent", lat: n.lat, lon: n.lon },
+          ...coList.map((c) => ({ iso: c.iso, name: c.name, role: "belligerent", lat: c.lat, lon: c.lon })),
+        ];
+        const dLat = 1.9;
+        const dLon = 2.4;
+        const dynId = `dyn-${n.code.toLowerCase()}`;
+        const label = coList.length
+          ? `${n.name}–${coList[0].name} Flashpoint`
+          : `${n.name} Security Escalation`;
+        emergingTheaters.push({
+          id: dynId,
+          isDynamic: true,
+          name: label,
+          shortName: `${n.name} (Live)`,
+          region: "Live Emerging Flashpoint",
+          baseStatus: "active",
+          baseFloor: 52,
+          since: "Live Detected",
+          lat: n.lat,
+          lon: n.lon,
+          belligerents: involvedNations.map((x) => x.name),
+          externalActors: ["Auto-Detected via Live Multi-Wire OSINT"],
+          involvedNations,
+          terrainFactor: `Auto-detected real-time security hotspot centered on ${n.name}; click Inspect in 3D Terrain to examine local ridges, flatlands, and rivers.`,
+          summary: bucket.dispatches[0]?.title || `Live security escalation detected across ${bucket.dispatches.length} breaking dispatches.`,
+          sectors: ["defense", "energy", "commodities"],
+          chokepointIds: [],
+          commodities: ["Regional Risk"],
+          marketProxies: ["GC=F", "BZ=F"],
+          polygon: [
+            [n.lon - dLon, n.lat - dLat],
+            [n.lon + dLon, n.lat - dLat],
+            [n.lon + dLon, n.lat + dLat],
+            [n.lon - dLon, n.lat + dLat],
+          ],
+          dispatches: bucket.dispatches.slice(0, 10),
+        });
+        dispatchesByTheater[dynId] = bucket.dispatches.slice(0, 10);
+        if (emergingTheaters.length >= 6) break;
+      }
+
+      const now = Date.now();
+      return {
+        status: events.length > 0 ? "live" : "offline",
+        checkedAt: now,
+        events,
+        dispatchesByTheater,
+        emergingTheaters,
+        wikiStatsByTheater,
+        meta: {
+          gdeltCount,
+          wireCount,
+          activeWires,
+          wikiCount: Object.keys(wikiStatsByTheater).length,
+          emergingCount: emergingTheaters.length,
+          totalEvents: events.length,
+          updatedAt: now,
+        },
+      };
+    },
+  });
+
   async function collectAll({ force = false } = {}) {
     if (!enabled) {
       return {
@@ -3349,8 +3857,14 @@ export function createIntelFeeds({
           ais: "disabled",
           refineries: "disabled",
           mining: "disabled",
+          conflicts: "disabled",
         },
         wireCount: 0,
+        conflictEvents: [],
+        conflictDispatchesByTheater: {},
+        conflictEmergingTheaters: [],
+        conflictWikiStats: {},
+        conflictMeta: { gdeltCount: 0, wireCount: 0, activeWires: 0, emergingCount: 0, totalEvents: 0, updatedAt: 0 },
         seismicEvents: [],
         earthEvents: [],
         cyberEvents: [],
@@ -3435,6 +3949,7 @@ export function createIntelFeeds({
       vesselsRes,
       wdRefineries,
       miningRes,
+      conflictsRes,
     ] = await Promise.all([
       usgsSlot.read(opts),
       nasaSlot.read(opts),
@@ -3455,6 +3970,7 @@ export function createIntelFeeds({
       vesselsSlot.read(opts),
       refineriesSlot.read(opts),
       miningSlot.read(opts),
+      conflictsSlot.read(opts),
     ]);
 
     const mergedHeadlinesByNode = { ...(osint.headlinesByNode || {}) };
@@ -3481,6 +3997,7 @@ export function createIntelFeeds({
       ...(infraCyber.icsEvents || []),
       ...(infraCyber.iodaOutages || []),
       ...(sec8k.items || []),
+      ...(conflictsRes.events || []).slice(0, 60),
     ]);
 
     return {
@@ -3504,12 +4021,26 @@ export function createIntelFeeds({
         ais: vesselsRes.status,
         refineries: wdRefineries.status,
         mining: miningRes.status,
+        conflicts: conflictsRes.status,
       },
       wireCount:
         (osint.wireCount || 0) +
         (cb.bankCount || (cb.status === "live" ? 7 : 0)) +
         (policy.status === "live" ? 2 : 0) +
-        (marEnergy.status === "live" ? 5 : 0),
+        (marEnergy.status === "live" ? 5 : 0) +
+        (conflictsRes.meta?.activeWires || 0),
+      conflictEvents: conflictsRes.events || [],
+      conflictDispatchesByTheater: conflictsRes.dispatchesByTheater || {},
+      conflictEmergingTheaters: conflictsRes.emergingTheaters || [],
+      conflictWikiStats: conflictsRes.wikiStatsByTheater || {},
+      conflictMeta: conflictsRes.meta || {
+        gdeltCount: 0,
+        wireCount: 0,
+        activeWires: 0,
+        emergingCount: 0,
+        totalEvents: 0,
+        updatedAt: 0,
+      },
       seismicEvents: usgs.items || [],
       earthEvents: nasa.items || [],
       cyberEvents: cisa.items || [],

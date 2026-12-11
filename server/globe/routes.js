@@ -63,4 +63,34 @@ export function registerGlobeRoutes(app, globe) {
     }
     return globe.vessels({ force });
   });
+
+  const tileRateConfig = {
+    config: {
+      rateLimit: { max: 1200, timeWindow: "1 minute" },
+    },
+  };
+
+  app.get("/api/globe/terrain-tile/:layer/:z/:x/:y", tileRateConfig, async (req, reply) => {
+    const { buf, contentType } = await globe.terrainTile(
+      req.params.layer,
+      req.params.z,
+      req.params.x,
+      String(req.params.y || "").replace(/\.(png|jpg|jpeg)$/i, ""),
+    );
+    reply.header("Content-Type", contentType);
+    reply.header("Cache-Control", "public, max-age=604800, immutable");
+    return reply.send(buf);
+  });
+
+  app.get("/api/globe/terrain-tile/:z/:x/:y", tileRateConfig, async (req, reply) => {
+    const { buf, contentType } = await globe.terrainTile(
+      "dem",
+      req.params.z,
+      req.params.x,
+      String(req.params.y || "").replace(/\.(png|jpg|jpeg)$/i, ""),
+    );
+    reply.header("Content-Type", contentType);
+    reply.header("Cache-Control", "public, max-age=604800, immutable");
+    return reply.send(buf);
+  });
 }
