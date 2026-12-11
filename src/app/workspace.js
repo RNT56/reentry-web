@@ -37,6 +37,7 @@ import { emptyPortfolio } from "../domain/portfolio.js";
 import { qty, basis } from "../domain/portfolio.js";
 import { validatePortfolio as validate } from "../domain/portfolio-validation.js";
 import { $, esc, today, money } from "../shared/format.js";
+import { preloadWorldAtlas } from "../shared/globe-skeleton.js";
 import {
   modal,
   close,
@@ -829,6 +830,7 @@ export function startWorkspace(boot) {
           });
       } else if (model.page === "globe") {
         const initialPage = read("/api/globe/overview");
+        preloadWorldAtlas().catch(() => {});
         const { mountGlobe } = await loadRoute("globe");
         if (live())
           secondary = mountGlobe($("#globe-workspace"), {
@@ -923,6 +925,7 @@ export function startWorkspace(boot) {
       const footer = document.querySelector("#workspace-content > .foot");
       if (!footer) return;
       document.querySelector("#workspace-content .workspace-opening")?.remove();
+      document.querySelector("#workspace-content .globe-loader")?.remove();
       footer.insertAdjacentHTML(
         "beforebegin",
         `<section class="workspace-load-error" role="alert">

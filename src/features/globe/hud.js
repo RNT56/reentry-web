@@ -610,28 +610,43 @@ export function computeHoverPlacement(
   width,
   height,
   measuredHeight = 310,
-  { bottomClearance = 78, rightClearance = 18 } = {},
+  { bottomClearance = 78, rightClearance = 18, topClearance = 20, preferLeft = null } = {},
 ) {
-  const cardW = 352;
-  const maxRight = Math.max(cardW + 36, width - rightClearance);
-  const cardH = Math.max(
-    200,
-    Math.min(measuredHeight || 310, height - 92 - bottomClearance),
-  );
-  const goLeft = x > (maxRight * 0.56) || x + 52 + cardW > maxRight;
+  const cardW = Math.min(352, Math.max(260, width - 36));
+  const maxRight = Math.max(cardW + 24, width - rightClearance);
+  const availH = Math.max(180, height - Math.max(24, topClearance) - bottomClearance);
+  const cardH = Math.max(160, Math.min(measuredHeight || 310, availH));
+
+  // Side selection with hysteresis so gentle orbital drift never oscillates left ↔ right
+  const fitsRight = x + 52 + cardW <= maxRight;
+  const fitsLeft = x - 52 - cardW >= 18;
+  let goLeft;
+  if (preferLeft === true) {
+    goLeft = fitsLeft || !fitsRight;
+  } else if (preferLeft === false) {
+    goLeft = !fitsRight && fitsLeft;
+  } else {
+    goLeft = (x > maxRight * 0.56 && fitsLeft) || (!fitsRight && fitsLeft);
+  }
+
   const goUp = y > (height - bottomClearance) * 0.56;
-  const kneeX = x + (goLeft ? -38 : 38);
-  const kneeY = y + (goUp ? -30 : -22);
+  const kneeX = Math.max(12, Math.min(width - 12, x + (goLeft ? -36 : 36)));
+  const kneeY = Math.max(20, Math.min(height - bottomClearance - 16, y + (goUp ? -28 : -20)));
   const cardX = Math.max(
     18,
     Math.min(maxRight - cardW, goLeft ? kneeX - cardW - 14 : kneeX + 14),
   );
-  const cardY = Math.max(
-    86,
-    Math.min(height - cardH - bottomClearance, kneeY - 24),
-  );
+
+  // Respect top-left brand rail and top-right search bar when the card aligns horizontally with them
+  let effectiveTop = topClearance;
+  if (cardX < 386) effectiveTop = Math.max(effectiveTop, 118);
+  if (cardX + cardW > width - 424) effectiveTop = Math.max(effectiveTop, 108);
+  const maxCardY = Math.max(topClearance, height - cardH - bottomClearance);
+  const minCardY = Math.min(effectiveTop, maxCardY);
+  const cardY = Math.max(minCardY, Math.min(maxCardY, kneeY - 26));
+
   const anchorX = goLeft ? cardX + cardW : cardX;
-  const anchorY = Math.max(cardY + 18, Math.min(cardY + cardH - 22, cardY + 26));
+  const anchorY = Math.max(cardY + 20, Math.min(cardY + cardH - 22, kneeY));
   return { cardX, cardY, kneeX, kneeY, anchorX, anchorY, goLeft };
 }
 
@@ -1496,6 +1511,7 @@ export function renderDetailModal({
   stockProfile,
   trackedStocks = [],
   authenticated = true,
+  animate = true,
 }) {
   if (!selection) return "";
   const d = selection.data || {};
@@ -1887,7 +1903,7 @@ export function renderDetailModal({
   ].slice(0, 4);
   const secFilings = stockProfile?.secFilings?.slice(0, 4) || [];
 
-  return `<aside class="globe-modal" role="dialog" style="--card-accent:${im.color}" aria-label="${esc(selection.name || d.name || "Intelligence Dossier")}">
+  return `<aside class="globe-modal${animate ? "" : " is-static"}" role="dialog" style="--card-accent:${im.color}" aria-label="${esc(selection.name || d.name || "Intelligence Dossier")}">
     <div class="globe-hover-rim" aria-hidden="true"></div>
     <div class="globe-modal-map">
       ${mapSvg}
@@ -2640,6 +2656,7 @@ export function renderSearchDropdown({
   results,
   trackedStocks = [],
   portfolioHoldings = [],
+  animate = true,
 }) {
   if (!open) return "";
   const stocks = results?.stocks || [];
@@ -2696,7 +2713,7 @@ export function renderSearchDropdown({
         ]
       : rawStockList;
 
-  return `<div class="globe-search-dropdown" role="listbox" aria-label="Search results">
+  return `<div class="globe-search-dropdown${animate ? "" : " is-static"}" role="listbox" aria-label="Search results">
     <div class="globe-search-list">
       ${
         stockList.length
@@ -3104,6 +3121,7 @@ export function renderLayerTelemetryDock({
   weatherLoading = false,
   activeDockTab = null,
   dockCollapsed = false,
+  animate = true,
 } = {}) {
   const strips = [];
 
@@ -3659,7 +3677,7 @@ export function renderLayerTelemetryDock({
     })
     .join("");
 
-  return `<div class="globe-layer-dock ${dockCollapsed ? "is-collapsed" : ""}" role="region" aria-label="Active mode telemetry deck">
+  return `<div class="globe-layer-dock ${dockCollapsed ? "is-collapsed" : ""}${animate ? "" : " is-static"}" role="region" aria-label="Active mode telemetry deck">
     <div class="globe-deck-bar">
       <div class="globe-deck-tabs" role="tablist" aria-label="Switch active mode telemetry">${tabsHtml}</div>
       <button type="button" class="globe-deck-collapse-btn" data-toggle-dock-collapse title="${dockCollapsed ? "Expand telemetry panel" : "Collapse telemetry panel"}" aria-expanded="${dockCollapsed ? "false" : "true"}">${dockCollapsed ? `Expand (${strips.length}) ▴` : "Hide ▾"}</button>
@@ -4687,6 +4705,7 @@ export function renderInfrastructureDirectory({
   overview = null,
   weatherSummary = null,
   selectedId = null,
+  animate = true,
 } = {}) {
   if (!layer || !overview) return "";
   const activeTab = subTab || dirDefaultSubTab(layer);
@@ -4780,7 +4799,7 @@ export function renderInfrastructureDirectory({
           ]
         : [];
 
-  return `<div class="globe-directory-drawer is-${esc(layer)}" role="region" aria-label="Exhaustive infrastructure explorer">
+  return `<div class="globe-directory-drawer is-${esc(layer)}${animate ? "" : " is-static"}" role="region" aria-label="Exhaustive infrastructure explorer">
     <div class="globe-dir-head">
       <div class="globe-dir-layers" role="tablist" aria-label="Infrastructure layer directory">
         ${layerSwitchers

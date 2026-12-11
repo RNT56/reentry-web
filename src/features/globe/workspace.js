@@ -5,6 +5,10 @@
 // - 24H / 7D / ALL time filter + real subsea fiber-optic cable toggle + perpetual background refresh
 
 import { esc } from "../../shared/format.js";
+import {
+  globeLoadingSkeleton,
+  preloadWorldAtlas,
+} from "../../shared/globe-skeleton.js";
 import { request } from "../../shared/http.js";
 import { icon } from "../../shared/ui.js";
 import { buildMultiAssetComparison } from "../../domain/globe-simulation.js";
@@ -44,24 +48,6 @@ const INT_FILTERS = [
   ["CYBINT", "CYBINT", "is-cybint"],
   ["HUMINT", "HUMINT", "is-humint"],
 ];
-
-let cachedAtlasPromise = null;
-function loadWorldAtlas() {
-  if (!cachedAtlasPromise) {
-    cachedAtlasPromise = fetch("/data/countries-50m.json", {
-      credentials: "same-origin",
-    })
-      .then((r) => {
-        if (!r.ok) throw Error("Could not load world atlas");
-        return r.json();
-      })
-      .catch((err) => {
-        cachedAtlasPromise = null;
-        throw err;
-      });
-  }
-  return cachedAtlasPromise;
-}
 
 export function mountGlobe(
   root,
@@ -148,8 +134,21 @@ export function mountGlobe(
   let activeHoverMarker = null;
   let hoveredStackById = new Map();
   let hoverCardLocked = false;
+  let hoverGraceActive = false;
   let hoverLeaveTimer = null;
+  let hoverClearTimer = null;
+  let hoverShowRaf = 0;
   let glideTimer = null;
+  let dossierCloseTimer = null;
+  let directoryCloseTimer = null;
+  let searchCloseTimer = null;
+  let revealSafetyTimer = null;
+  let loaderCleanupTimer = null;
+  let lastRenderedModalId = null;
+  let lastDockMounted = false;
+  let lastDirMounted = false;
+  let lastSearchMounted = false;
+  let globeRevealed = false;
   const labelNodes = new Map();
 
   let searchOpen = false;
@@ -157,7 +156,11 @@ export function mountGlobe(
   let searchResults = null;
   let searchTimer = null;
 
-  root.innerHTML = `<div class="globe-shell">
+  // Preserve any pre-mounted orbital skeleton node so its CSS animations keep running with zero stutter
+  const preservedLoader = root.querySelector("#globe-loader");
+  if (preservedLoader) preservedLoader.remove();
+
+  root.innerHTML = `<div class="globe-shell is-booting">
     <div class="globe-stage" id="globe-stage"></div>
     <div class="globe-labels-layer" id="globe-labels" aria-hidden="true"></div>
     <div class="globe-wx-probe" id="globe-wx-probe" aria-hidden="true"></div>
@@ -202,7 +205,7 @@ export function mountGlobe(
     <div id="globe-directory-slot"></div>
 
     <div class="globe-bottom-center" role="toolbar" aria-label="Globe camera, time window, and infrastructure controls">
-      <div class="globe-layers-popover" id="globe-layers-popover" hidden>
+      <div class="globe-layers-popover" id="globe-layers-popover" aria-hidden="true">
         <div class="globe-layers-head">ADDITIONAL OVERLAYS</div>
         <button type="button" class="globe-layer-item" data-toggle-layer="fabs"><span class="globe-layer-dot" style="background:#c696ff"></span><span>Fabs & Critical Minerals</span><em>OFF</em></button>
         <button type="button" class="globe-layer-item" data-toggle-layer="catalysts"><span class="globe-layer-dot" style="background:#ffe17d"></span><span>Macro Catalyst Calendar</span><em>OFF</em></button>
@@ -241,6 +244,46 @@ export function mountGlobe(
 
     <div id="globe-bottom-right-slot"></div>
   </div>`;
+
+  const shellEl = root.querySelector(".globe-shell");
+  if (preservedLoader) {
+    shellEl.append(preservedLoader);
+  } else {
+    shellEl.insertAdjacentHTML(
+      "beforeend",
+      globeLoadingSkeleton("Syncing Multi-INT feeds & world atlas…", 36),
+    );
+  }
+  let loaderEl = shellEl.querySelector("#globe-loader");
+
+  function setLoaderStage(text, pct) {
+    if (!loaderEl || globeRevealed) return;
+    const statusEl = loaderEl.querySelector("[data-globe-loader-status]");
+    const barEl = loaderEl.querySelector("[data-globe-loader-progress]");
+    if (statusEl && text) statusEl.textContent = text;
+    if (barEl && Number.isFinite(pct)) barEl.style.setProperty("--gl-pct", `${pct}%`);
+  }
+
+  function revealGlobe() {
+    if (globeRevealed || destroyed) return;
+    globeRevealed = true;
+    clearTimeout(revealSafetyTimer);
+    setLoaderStage("Telemetry online", 100);
+    shellEl.classList.remove("is-booting");
+    shellEl.classList.add("is-ready");
+    if (loaderEl) {
+      const node = loaderEl;
+      node.classList.add("is-leaving");
+      node.setAttribute("aria-hidden", "true");
+      clearTimeout(loaderCleanupTimer);
+      loaderCleanupTimer = setTimeout(() => {
+        node.remove();
+        if (loaderEl === node) loaderEl = null;
+      }, 480);
+    }
+  }
+
+  setLoaderStage("Syncing Multi-INT feeds & world atlas…", 42);
 
   const stageEl = root.querySelector("#globe-stage");
   const labelsEl = root.querySelector("#globe-labels");
@@ -1080,13 +1123,23 @@ export function mountGlobe(
     return 186;
   }
 
-  function positionHoverVisuals(screenX, screenY, marker, animateDraw = false) {
+  function positionHoverVisuals(
+    screenX,
+    screenY,
+    marker,
+    { animateDraw = false, preserveSide = false } = {},
+  ) {
     const rect = stageEl.getBoundingClientRect();
     const measuredH = hoverCardEl.offsetHeight || 310;
+    const preferLeft =
+      preserveSide && hoverCardEl.dataset.side
+        ? hoverCardEl.dataset.side === "left"
+        : null;
     const { cardX, cardY, kneeX, kneeY, anchorX, anchorY, goLeft } =
       computeHoverPlacement(screenX, screenY, rect.width, rect.height, measuredH, {
         bottomClearance: bottomDockClearance(),
         rightClearance: selection ? 384 : 18,
+        preferLeft,
       });
     const im = intMeta(marker.intType, marker.severity);
 
@@ -1149,6 +1202,9 @@ export function mountGlobe(
 
   function showHoverCard(marker) {
     clearTimeout(hoverLeaveTimer);
+    clearTimeout(hoverClearTimer);
+    cancelAnimationFrame(hoverShowRaf);
+    hoverGraceActive = false;
     if (!marker) return;
     const wasVisible = hoverCardEl.classList.contains("is-visible");
     const switched = activeHoverMarker?.id !== marker.id;
@@ -1189,10 +1245,19 @@ export function mountGlobe(
           : null;
       hoverCardEl.innerHTML = renderHoverCardContent(marker, { localWeather });
     }
+    engine?.setExternalHover(marker.id);
     if (Number.isFinite(marker.screenX) && Number.isFinite(marker.screenY)) {
-      positionHoverVisuals(marker.screenX, marker.screenY, marker, switched);
+      positionHoverVisuals(marker.screenX, marker.screenY, marker, {
+        animateDraw: switched,
+        preserveSide: !switched && wasVisible,
+      });
     }
-    requestAnimationFrame(() => {
+    if (!wasVisible) {
+      // Force starting optical-aperture state to commit before toggling .is-visible
+      void hoverCardEl.offsetWidth;
+    }
+    hoverShowRaf = requestAnimationFrame(() => {
+      hoverShowRaf = 0;
       if (destroyed || activeHoverMarker?.id !== marker.id) return;
       hoverCardEl.classList.add("is-visible");
       hoverCardEl.setAttribute("aria-hidden", "false");
@@ -1200,35 +1265,48 @@ export function mountGlobe(
     });
   }
 
-  function scheduleHideHover(immediate = false) {
+  function scheduleHideHover(immediate = false, delayMs = 270) {
     clearTimeout(hoverLeaveTimer);
+    clearTimeout(hoverClearTimer);
+    if (immediate) cancelAnimationFrame(hoverShowRaf);
     if (hoverCardLocked && !immediate) return;
     const hideNow = () => {
+      cancelAnimationFrame(hoverShowRaf);
+      hoverShowRaf = 0;
       hoverCardLocked = false;
+      hoverGraceActive = false;
       hoverCardEl.classList.remove("is-visible", "is-gliding");
       hoverCardEl.setAttribute("aria-hidden", "true");
       leaderSvg.classList.remove("is-visible");
       engine?.setExternalHover(null);
       engine?.setPreviewArcs([]);
       syncNationHighlight(null);
-      setTimeout(() => {
+      hoverClearTimer = setTimeout(() => {
         if (!hoverCardEl.classList.contains("is-visible")) {
           activeHoverMarker = null;
         }
       }, 210);
     };
-    if (immediate) hideNow();
-    else hoverLeaveTimer = setTimeout(hideNow, 230);
+    if (immediate) {
+      hideNow();
+    } else if (activeHoverMarker) {
+      // Keep the projected anchor & pause auto-orbit during the pointer-to-card bridge
+      hoverGraceActive = true;
+      engine?.setExternalHover(activeHoverMarker.id);
+      hoverLeaveTimer = setTimeout(hideNow, delayMs);
+    }
   }
 
   hoverCardEl.addEventListener("pointerenter", () => {
     hoverCardLocked = true;
+    hoverGraceActive = false;
     clearTimeout(hoverLeaveTimer);
+    clearTimeout(hoverClearTimer);
     if (activeHoverMarker) engine?.setExternalHover(activeHoverMarker.id);
   });
   hoverCardEl.addEventListener("pointerleave", () => {
     hoverCardLocked = false;
-    scheduleHideHover(false);
+    scheduleHideHover(false, 165);
   });
 
   function syncScene({ preserveTimelineSlider = false } = {}) {
@@ -1366,7 +1444,7 @@ export function mountGlobe(
     if (activeDirectory && (!layers[activeDirectory] || timelineOpen || (stockFocused && activeDirectory !== "weather"))) {
       activeDirectory = null;
     }
-    layerDockSlot.innerHTML =
+    const dockHtml =
       !timelineOpen && !activeDirectory && (!stockFocused || layers.weather)
         ? renderLayerTelemetryDock({
             layers: stockFocused ? { weather: layers.weather } : layers,
@@ -1381,9 +1459,14 @@ export function mountGlobe(
             weatherLoading,
             activeDockTab: stockFocused ? "weather" : activeDockTab,
             dockCollapsed,
+            animate: !lastDockMounted,
           })
         : "";
+    layerDockSlot.innerHTML = dockHtml;
+    lastDockMounted = Boolean(dockHtml);
+
     if (activeDirectory && !timelineOpen && (!stockFocused || activeDirectory === "weather")) {
+      clearTimeout(directoryCloseTimer);
       const frameKey = `${activeDirectory}|${dirSubTab}|${dirSort}`;
       const existingList = directorySlot.querySelector("#globe-dir-list");
       if (existingList && frameKey === lastDirFrameKey) {
@@ -1408,10 +1491,13 @@ export function mountGlobe(
           overview,
           weatherSummary,
           selectedId: selection?.id || null,
+          animate: !lastDirMounted,
         });
       }
+      lastDirMounted = true;
     } else {
       lastDirFrameKey = "";
+      lastDirMounted = false;
       directorySlot.innerHTML = "";
     }
     leftSlot.innerHTML = renderLeftHUD({
@@ -1424,19 +1510,36 @@ export function mountGlobe(
       activeIntFilter,
       timeWindow,
     });
-    root.querySelector(".globe-shell")?.classList.toggle("has-dossier", Boolean(selection));
-    modalSlot.innerHTML = renderDetailModal({
-      selection,
-      entityDetail,
-      entityLoading,
-      weatherPointDetail,
-      weatherPointLoading,
-      countriesGeo: engine?.countriesGeo,
-      corridors: overview?.corridors || [],
-      stockProfile,
-      trackedStocks: overview?.trackedStocks || [],
-      authenticated: isSignedIn(),
-    });
+    shellEl.classList.toggle("has-dossier", Boolean(selection));
+    if (selection) {
+      clearTimeout(dossierCloseTimer);
+      const existingModal = modalSlot.querySelector(".globe-modal:not(.is-closing)");
+      const sameModal = Boolean(existingModal && lastRenderedModalId === selection.id);
+      const prevBodyScroll = sameModal
+        ? existingModal.querySelector(".globe-modal-body")?.scrollTop || 0
+        : 0;
+      modalSlot.innerHTML = renderDetailModal({
+        selection,
+        entityDetail,
+        entityLoading,
+        weatherPointDetail,
+        weatherPointLoading,
+        countriesGeo: engine?.countriesGeo,
+        corridors: overview?.corridors || [],
+        stockProfile,
+        trackedStocks: overview?.trackedStocks || [],
+        authenticated: isSignedIn(),
+        animate: !sameModal,
+      });
+      if (sameModal && prevBodyScroll > 0) {
+        const newBody = modalSlot.querySelector(".globe-modal-body");
+        if (newBody) newBody.scrollTop = prevBodyScroll;
+      }
+      lastRenderedModalId = selection.id;
+    } else {
+      lastRenderedModalId = null;
+      modalSlot.innerHTML = "";
+    }
     bottomRightSlot.innerHTML = renderFeedLedger({
       feeds: overview?.feeds,
       totalSignals: totalLiveSignalCount(),
@@ -1448,13 +1551,7 @@ export function mountGlobe(
           ? compareProfiles.map((p) => p.symbol).join(" vs ")
           : stockProfile?.symbol || "",
     });
-    searchDropdownSlot.innerHTML = renderSearchDropdown({
-      open: searchOpen,
-      query: searchQuery,
-      results: searchResults,
-      trackedStocks: overview?.trackedStocks || [],
-      portfolioHoldings: overview?.portfolio?.holdings || [],
-    });
+    renderSearchSlot();
   }
 
   function handleFrame({
@@ -1483,8 +1580,10 @@ export function mountGlobe(
       }
     }
     if (activeHoverMarker && hoveredPos && hoveredPos.id === activeHoverMarker.id) {
-      positionHoverVisuals(hoveredPos.screenX, hoveredPos.screenY, activeHoverMarker);
-    } else if (activeHoverMarker && !hoveredPos && !hoverCardLocked) {
+      positionHoverVisuals(hoveredPos.screenX, hoveredPos.screenY, activeHoverMarker, {
+        preserveSide: true,
+      });
+    } else if (activeHoverMarker && !hoveredPos && !hoverCardLocked && !hoverGraceActive) {
       scheduleHideHover(true);
     }
 
@@ -1712,12 +1811,16 @@ export function mountGlobe(
 
   function openMarker(marker) {
     if (!marker) return;
+    clearTimeout(dossierCloseTimer);
     scheduleHideHover(true);
-    searchOpen = false;
+    closeSearchSmooth(true);
     searchQuery = "";
     searchInput.value = "";
-    searchDropdownSlot.innerHTML = "";
     searchInput.blur();
+    if (layersMenuOpen) {
+      layersMenuOpen = false;
+      updateLayerControls();
+    }
     autoOrbit = false;
     engine?.setAutoOrbit(false);
     updateOrbitBtn();
@@ -1904,19 +2007,24 @@ export function mountGlobe(
 
   function handleSurfaceHover(info) {
     if (!wxProbeEl) return;
-    if (!info || !layers.weather || !info.weather) {
+    if (!info || !layers.weather || !info.weather || activeHoverMarker || searchOpen || layersMenuOpen) {
       wxProbeEl.classList.remove("is-visible");
       return;
     }
     const w = info.weather;
     const rect = stageEl.getBoundingClientRect();
-    const rightBound = selection ? rect.width - 396 - 265 : rect.width - 265;
+    const probeW = Math.max(220, wxProbeEl.offsetWidth || 268);
+    const rightBound = selection ? rect.width - 396 - probeW : rect.width - probeW - 16;
     if (selection && info.screenX > rect.width - 396) {
       wxProbeEl.classList.remove("is-visible");
       return;
     }
     const px = Math.min(Math.max(14, rightBound), Math.max(14, info.screenX + 18));
-    const py = Math.min(rect.height - bottomDockClearance() - 56, Math.max(72, info.screenY - 18));
+    const minTop = px < 386 ? 118 : px + probeW > rect.width - 424 ? 108 : 22;
+    const py = Math.min(
+      Math.max(minTop, rect.height - bottomDockClearance() - 56),
+      Math.max(minTop, info.screenY - 18),
+    );
     const coord = `${Math.abs(info.lat).toFixed(1)}°${info.lat >= 0 ? "N" : "S"} ${Math.abs(info.lon).toFixed(1)}°${info.lon >= 0 ? "E" : "W"}`;
     const precipTag =
       w.precipMmh >= 0.1
@@ -2326,10 +2434,9 @@ export function mountGlobe(
     const token = ++stockToken;
     loadingStock = clean;
     compareProfiles = [];
-    searchOpen = false;
+    closeSearchSmooth(true);
     searchQuery = "";
     searchInput.value = "";
-    searchDropdownSlot.innerHTML = "";
     hoverCardLocked = false;
     selection = null;
     scheduleHideHover(true);
@@ -2365,10 +2472,9 @@ export function mountGlobe(
           : [];
     if (base.some((p) => p.symbol === clean)) return;
     if (base.length >= 3) return;
-    searchOpen = false;
+    closeSearchSmooth(true);
     searchQuery = "";
     searchInput.value = "";
-    searchDropdownSlot.innerHTML = "";
     hoverCardLocked = false;
     scheduleHideHover(true);
     try {
@@ -2405,10 +2511,9 @@ export function mountGlobe(
     stockProfile = null;
     compareProfiles = [];
     selection = null;
-    searchOpen = false;
+    closeSearchSmooth(true);
     searchQuery = "";
     searchInput.value = "";
-    searchDropdownSlot.innerHTML = "";
     scheduleHideHover(true);
     writeContext?.("globe", {}, { replace: true });
     engine?.resetView();
@@ -2472,7 +2577,8 @@ export function mountGlobe(
       surfaceMode !== "obsidian",
     );
     if (layersPopover) {
-      layersPopover.hidden = !layersMenuOpen;
+      layersPopover.classList.toggle("is-open", layersMenuOpen);
+      layersPopover.setAttribute("aria-hidden", layersMenuOpen ? "false" : "true");
     }
   }
 
@@ -2717,15 +2823,46 @@ export function mountGlobe(
     return { query: q, stocks: knownStocks, nodes, corridors };
   }
 
-  async function runSearch(q) {
-    searchResults = localSearchSnapshot(q);
+  function renderSearchSlot() {
+    clearTimeout(searchCloseTimer);
+    if (!searchOpen) {
+      lastSearchMounted = false;
+      searchDropdownSlot.innerHTML = "";
+      return;
+    }
     searchDropdownSlot.innerHTML = renderSearchDropdown({
-      open: searchOpen,
+      open: true,
       query: searchQuery,
       results: searchResults,
       trackedStocks: overview?.trackedStocks || [],
       portfolioHoldings: overview?.portfolio?.holdings || [],
+      animate: !lastSearchMounted,
     });
+    lastSearchMounted = true;
+  }
+
+  function closeSearchSmooth(immediate = false) {
+    clearTimeout(searchTimer);
+    clearTimeout(searchCloseTimer);
+    searchOpen = false;
+    const dd = searchDropdownSlot.querySelector(".globe-search-dropdown");
+    if (immediate || !dd) {
+      lastSearchMounted = false;
+      searchDropdownSlot.innerHTML = "";
+      return;
+    }
+    dd.classList.add("is-closing");
+    searchCloseTimer = setTimeout(() => {
+      if (destroyed || searchOpen) return;
+      lastSearchMounted = false;
+      searchDropdownSlot.innerHTML = "";
+    }, 150);
+  }
+
+  async function runSearch(q) {
+    if (!searchOpen) return;
+    searchResults = localSearchSnapshot(q);
+    renderSearchSlot();
     try {
       const data = await request(
         "/api/globe/search?" + new URLSearchParams({ q }),
@@ -2745,23 +2882,19 @@ export function mountGlobe(
           ...searchResults.stocks.filter((s) => !seenSyms.has(s.symbol)),
         ],
       };
-      searchDropdownSlot.innerHTML = renderSearchDropdown({
-        open: searchOpen,
-        query: searchQuery,
-        results: searchResults,
-        trackedStocks: overview?.trackedStocks || [],
-        portfolioHoldings: overview?.portfolio?.holdings || [],
-      });
+      renderSearchSlot();
     } catch {
       // Retain instant local results.
     }
   }
 
   function closeDossierSmooth() {
+    clearTimeout(dossierCloseTimer);
     engine?.setVesselTrack?.([]);
     const modalEl = modalSlot.querySelector(".globe-modal");
     if (!modalEl) {
       selection = null;
+      lastRenderedModalId = null;
       entityDetail = null;
       entityLoading = false;
       engine?.setVesselTrack?.([]);
@@ -2769,14 +2902,33 @@ export function mountGlobe(
       return;
     }
     modalEl.classList.add("is-closing");
-    setTimeout(() => {
+    dossierCloseTimer = setTimeout(() => {
       if (destroyed) return;
       selection = null;
+      lastRenderedModalId = null;
       entityDetail = null;
       entityLoading = false;
       engine?.setVesselTrack?.([]);
       syncScene();
-    }, 170);
+    }, 165);
+  }
+
+  function closeDirectorySmooth() {
+    clearTimeout(directoryCloseTimer);
+    const dirEl = directorySlot.querySelector(".globe-directory-drawer");
+    if (!dirEl) {
+      activeDirectory = null;
+      lastDirMounted = false;
+      syncScene();
+      return;
+    }
+    dirEl.classList.add("is-closing");
+    directoryCloseTimer = setTimeout(() => {
+      if (destroyed) return;
+      activeDirectory = null;
+      lastDirMounted = false;
+      syncScene();
+    }, 165);
   }
 
   async function pollLiveVessels() {
@@ -2929,6 +3081,17 @@ export function mountGlobe(
   }
 
   function onRootClick(e) {
+    if (
+      layersMenuOpen &&
+      !e.target.closest(".globe-layers-popover") &&
+      !e.target.closest("[data-toggle-layers-menu]")
+    ) {
+      layersMenuOpen = false;
+      updateLayerControls();
+    }
+    if (searchOpen && !e.target.closest(".globe-top-right")) {
+      closeSearchSmooth();
+    }
     if (e.target.closest("[data-globe-signin]")) {
       onSignIn?.();
       return;
@@ -3059,8 +3222,7 @@ export function mountGlobe(
       return;
     }
     if (e.target.closest("[data-close-directory]")) {
-      activeDirectory = null;
-      syncScene();
+      closeDirectorySmooth();
       return;
     }
     const dirTabBtn = e.target.closest("[data-dir-tab]");
@@ -3286,8 +3448,7 @@ export function mountGlobe(
       return;
     }
     if (searchOpen && !e.target.closest(".globe-top-right")) {
-      searchOpen = false;
-      searchDropdownSlot.innerHTML = "";
+      closeSearchSmooth();
     }
   }
 
@@ -3334,19 +3495,18 @@ export function mountGlobe(
         e.preventDefault();
         searchInput.focus();
       }
-    } else if (e.key === "Escape") {
+    } else if (e.key === "Escape" || e.code === "Escape") {
       if (layersMenuOpen) {
         layersMenuOpen = false;
         updateLayerControls();
       } else if (searchOpen) {
-        searchOpen = false;
+        e.preventDefault();
+        closeSearchSmooth();
         searchInput.blur();
-        searchDropdownSlot.innerHTML = "";
       } else if (selection) {
         closeDossierSmooth();
       } else if (activeDirectory) {
-        activeDirectory = null;
-        syncScene();
+        closeDirectorySmooth();
       } else if (timelineOpen) {
         timelineOpen = false;
         timelineScrubPct = 100;
@@ -3383,19 +3543,18 @@ export function mountGlobe(
   }
 
   searchInput.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
+    if (e.key === "Escape" || e.code === "Escape") {
       e.preventDefault();
-      searchOpen = false;
+      e.stopPropagation();
+      closeSearchSmooth();
       searchInput.blur();
-      searchDropdownSlot.innerHTML = "";
     } else if (e.key === "Enter") {
       e.preventDefault();
       const firstStock = searchResults?.stocks?.[0];
       const firstNode = searchResults?.nodes?.[0];
       const firstCorridor = searchResults?.corridors?.[0];
       const q = searchInput.value.trim().toUpperCase();
-      searchOpen = false;
-      searchDropdownSlot.innerHTML = "";
+      closeSearchSmooth(true);
       searchInput.blur();
       if (firstStock?.symbol) {
         selectStock(firstStock.symbol, firstStock.subtitle || "");
@@ -3452,87 +3611,149 @@ export function mountGlobe(
       }
     }
   });
+  function onDocumentPointerDown(e) {
+    if (
+      layersMenuOpen &&
+      !e.target.closest?.(".globe-layers-popover") &&
+      !e.target.closest?.("[data-toggle-layers-menu]")
+    ) {
+      layersMenuOpen = false;
+      updateLayerControls();
+    }
+    if (searchOpen && !e.target.closest?.(".globe-top-right")) {
+      closeSearchSmooth();
+    }
+  }
+
   root.addEventListener("click", onRootClick);
   root.addEventListener("pointerover", onRootPointerOver);
   root.addEventListener("pointerout", onRootPointerOut);
-  window.addEventListener("keydown", onKeyDown);
+  document.addEventListener("pointerdown", onDocumentPointerDown, true);
+  window.addEventListener("keydown", onKeyDown, true);
 
-  Promise.all([
-    initialPage || request("/api/globe/overview"),
-    loadWorldAtlas(),
-  ])
-    .then(([data, topology]) => {
-      if (destroyed) return;
-      overview = data;
-      // Default to Portfolio Constellation view automatically when the user has holdings
-      if ((data.portfolio?.holdingCount || 0) > 0 && !params?.get("symbol") && !params?.get("node")) {
-        viewMode = "portfolio";
-      }
+  function bootGlobe() {
+    Promise.all([
+      initialPage || request("/api/globe/overview"),
+      preloadWorldAtlas(),
+    ])
+      .then(([data, topology]) => {
+        if (destroyed) return;
+        overview = data;
+        setLoaderStage("Igniting 3D Earth shaders…", 82);
+        // Default to Portfolio Constellation view automatically when the user has holdings
+        if ((data.portfolio?.holdingCount || 0) > 0 && !params?.get("symbol") && !params?.get("node")) {
+          viewMode = "portfolio";
+        }
 
-      engine = createGlobeEngine(stageEl, {
-        topology,
-        onHover: (marker, { immediate } = {}) => {
-          if (marker) {
-            if (wxProbeEl) wxProbeEl.classList.remove("is-visible");
-            showHoverCard(marker);
-          } else {
-            scheduleHideHover(immediate);
-          }
-        },
-        onSelect: openMarker,
-        onSurfaceHover: handleSurfaceHover,
-        onSurfaceClick: (surf) => {
-          if (layers.weather && surf) {
-            openWeatherProbe({ lat: surf.lat, lon: surf.lon, dist: null, weather: surf.weather });
-          }
-        },
-        onFrame: handleFrame,
+        engine = createGlobeEngine(stageEl, {
+          topology,
+          onHover: (marker, { immediate } = {}) => {
+            if (marker) {
+              if (wxProbeEl) wxProbeEl.classList.remove("is-visible");
+              showHoverCard(marker);
+            } else {
+              scheduleHideHover(immediate);
+            }
+          },
+          onSelect: openMarker,
+          onSurfaceHover: handleSurfaceHover,
+          onSurfaceClick: (surf) => {
+            if (layers.weather && surf) {
+              openWeatherProbe({ lat: surf.lat, lon: surf.lon, dist: null, weather: surf.weather });
+            }
+          },
+          onCanvasPointerDown: () => {
+            if (layersMenuOpen) {
+              layersMenuOpen = false;
+              updateLayerControls();
+            }
+            if (searchOpen) {
+              closeSearchSmooth();
+              searchInput.blur();
+            }
+          },
+          onEmptyClick: () => {
+            if (activeHoverMarker && !hoverCardLocked) {
+              scheduleHideHover(true);
+            }
+          },
+          onFirstRender: () => {
+            requestAnimationFrame(() => revealGlobe());
+          },
+          onFrame: handleFrame,
+        });
+
+        const initialSymbol = params?.get("symbol");
+        const initialNode = params?.get("node");
+        const initialMode = params?.get("mode");
+        const initialGround = params?.get("ground");
+        if (initialGround === "terrain" || initialGround === "physical" || initialGround === "obsidian") {
+          surfaceMode = initialGround;
+          engine?.setSurfaceMode?.(surfaceMode);
+        }
+        if (initialMode === "weather") {
+          layers.weather = true;
+          activeDockTab = "weather";
+          syncWeatherPoller();
+        }
+        syncScene();
+        ready?.();
+
+        // Safety fallback in case tab begins backgrounded and rAF is paused by the browser
+        revealSafetyTimer = setTimeout(() => revealGlobe(), 2400);
+
+        autoRefreshTimer = setInterval(() => {
+          if (!document.hidden && !destroyed) refreshOverview({ force: false });
+        }, 90_000);
+
+        if (initialSymbol) {
+          selectStock(initialSymbol);
+        } else if (initialNode) {
+          focusMarkerById(initialNode);
+        }
+      })
+      .catch((err) => {
+        if (destroyed) return;
+        revealGlobe();
+        stageEl.innerHTML = `<div class="globe-error">
+          <h2>Couldn’t initialize Global Intelligence</h2>
+          <p>${esc(err.message || "Unable to load globe assets.")}</p>
+          <button type="button" class="globe-error-retry" id="globe-retry-init">Retry observatory</button>
+        </div>`;
+        const retryBtn = stageEl.querySelector("#globe-retry-init");
+        if (retryBtn) {
+          retryBtn.onclick = () => {
+            stageEl.innerHTML = "";
+            globeRevealed = false;
+            shellEl.classList.remove("is-ready");
+            shellEl.classList.add("is-booting");
+            shellEl.insertAdjacentHTML(
+              "beforeend",
+              globeLoadingSkeleton("Reconnecting orbital telemetry…", 30),
+            );
+            loaderEl = shellEl.querySelector("#globe-loader");
+            bootGlobe();
+          };
+        }
+        ready?.();
       });
+  }
 
-      syncScene();
-      ready?.();
-
-      autoRefreshTimer = setInterval(() => {
-        if (!document.hidden && !destroyed) refreshOverview({ force: false });
-      }, 90_000);
-
-      const initialSymbol = params?.get("symbol");
-      const initialNode = params?.get("node");
-      const initialMode = params?.get("mode");
-      const initialGround = params?.get("ground");
-      if (initialGround === "terrain" || initialGround === "physical" || initialGround === "obsidian") {
-        surfaceMode = initialGround;
-        engine?.setSurfaceMode?.(surfaceMode);
-      }
-      if (initialMode === "weather") {
-        layers.weather = true;
-        activeDockTab = "weather";
-        syncWeatherPoller();
-        syncScene();
-      } else if (initialGround && initialGround !== "obsidian") {
-        syncScene();
-      }
-      if (initialSymbol) {
-        selectStock(initialSymbol);
-      } else if (initialNode) {
-        focusMarkerById(initialNode);
-      }
-    })
-    .catch((err) => {
-      if (destroyed) return;
-      stageEl.innerHTML = `<div class="globe-error">
-        <h2>Couldn’t initialize Global Intelligence</h2>
-        <p>${esc(err.message || "Unable to load globe assets.")}</p>
-      </div>`;
-      ready?.();
-    });
+  bootGlobe();
 
   return {
     destroy() {
       destroyed = true;
       clearTimeout(searchTimer);
       clearTimeout(hoverLeaveTimer);
+      clearTimeout(hoverClearTimer);
+      cancelAnimationFrame(hoverShowRaf);
       clearTimeout(glideTimer);
+      clearTimeout(dossierCloseTimer);
+      clearTimeout(directoryCloseTimer);
+      clearTimeout(searchCloseTimer);
+      clearTimeout(revealSafetyTimer);
+      clearTimeout(loaderCleanupTimer);
       clearInterval(autoRefreshTimer);
       clearInterval(vesselPollTimer);
       clearInterval(weatherPollTimer);
@@ -3542,7 +3763,8 @@ export function mountGlobe(
       root.removeEventListener("click", onRootClick);
       root.removeEventListener("pointerover", onRootPointerOver);
       root.removeEventListener("pointerout", onRootPointerOut);
-      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onDocumentPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
       engine?.destroy();
     },
   };

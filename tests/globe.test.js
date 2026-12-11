@@ -31,6 +31,8 @@ import {
 import { createGlobeEventStore } from "../server/globe/event-store.js";
 import { validateHistoryInput } from "../src/domain/market-history.js";
 import { parseRoute } from "../src/app/router.js";
+import { globeLoadingSkeleton } from "../src/shared/globe-skeleton.js";
+import { computeHoverPlacement } from "../src/features/globe/hud.js";
 
 test("globe route parses cleanly in workspace router", () => {
   assert.equal(parseRoute("#/globe").page, "globe");
@@ -570,4 +572,46 @@ test("global conflicts catalog and terrain assets are complete and structurally 
   assert.ok(landforms.items.some((x) => x.k === "peak" && x.n === "Mount Everest"));
   assert.ok(landforms.items.some((x) => x.k === "range" && x.n === "Alps"));
   assert.ok(landforms.items.some((x) => x.k === "plain"));
+});
+
+test("globe loading skeleton and hover card placement stay accessible, clamped, and hysteresis-stable", () => {
+  const html = globeLoadingSkeleton("Syncing feeds & <atlas>", 64);
+  assert.match(html, /id="globe-loader"/);
+  assert.match(html, /role="status"/);
+  assert.match(html, /Syncing feeds &amp; &lt;atlas&gt;/);
+  assert.match(html, /--gl-pct:64%/);
+  assert.match(html, /globe-loader-svg/);
+
+  // Side-flip hysteresis prevents oscillation when tracking near the viewport midpoint
+  const rightPref = computeHoverPlacement(790, 420, 1440, 820, 320, {
+    bottomClearance: 96,
+    preferLeft: false,
+  });
+  assert.equal(rightPref.goLeft, false);
+  assert.ok(rightPref.cardX + 352 <= 1440 - 18);
+
+  const leftPref = computeHoverPlacement(790, 420, 1440, 820, 320, {
+    bottomClearance: 96,
+    preferLeft: true,
+  });
+  assert.equal(leftPref.goLeft, true);
+  assert.ok(leftPref.cardX >= 18);
+
+  // Near right edge with an open right-hand dossier, hover card flips left and never clips
+  const withDossier = computeHoverPlacement(1020, 140, 1440, 820, 340, {
+    bottomClearance: 186,
+    rightClearance: 384,
+    preferLeft: false,
+  });
+  assert.equal(withDossier.goLeft, true);
+  assert.ok(withDossier.cardX >= 18);
+  assert.ok(withDossier.cardX + 352 <= 1440 - 384);
+  assert.ok(withDossier.cardY >= 20);
+  assert.ok(withDossier.cardY + 340 <= 820 - 186);
+
+  // Near top-left HUD brand rail, hover card clears the brand & stock chip strip
+  const nearBrand = computeHoverPlacement(120, 50, 1440, 820, 260, {
+    bottomClearance: 78,
+  });
+  assert.ok(nearBrand.cardY >= 118);
 });

@@ -6,6 +6,7 @@ import {
   workspaceURL,
 } from "./router.js";
 import { esc } from "../shared/format.js";
+import { globeLoadingSkeleton } from "../shared/globe-skeleton.js";
 import { icon, logo } from "../shared/ui.js";
 import { portfolioView } from "../features/portfolio/view.js";
 import { themePicker } from "../shared/theme.js";
@@ -37,7 +38,7 @@ function content(model, services) {
   if (page === "markets")
     return `<section id="macro-workspace" class="macro-workspace">${opening(page)}</section>`;
   if (page === "globe")
-    return `<section id="globe-workspace" class="globe-workspace">${opening(page)}</section>`;
+    return `<section id="globe-workspace" class="globe-workspace">${globeLoadingSkeleton("Loading 3D observatory…", 24)}</section>`;
   if (page === "politics")
     return `<section id="capitol-workspace" class="capitol-workspace">${opening(page)}</section>`;
   if (page === "journal")

@@ -1279,7 +1279,7 @@ function createGeoPointCloud(
 }
 
 // Graceful 2D fallback if WebGL is unavailable
-function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
+function createFallbackEngine(container, { onHover, onSelect, onFrame, onFirstRender }) {
   const canvas = document.createElement("canvas");
   canvas.className = "globe-canvas";
   container.append(canvas);
@@ -1291,6 +1291,8 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
   let latCenter = 21;
   let zoom = 1;
   let raf = 0;
+  let dataPopulated = false;
+  let firstRenderFired = false;
 
   function resize() {
     const rect = container.getBoundingClientRect();
@@ -1373,6 +1375,10 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
     }
 
     onFrame?.({ labels: [], hoveredPos: null, weatherCenters: projectedWeatherCenters });
+    if (dataPopulated && !firstRenderFired) {
+      firstRenderFired = true;
+      onFirstRender?.();
+    }
     raf = requestAnimationFrame(draw);
   }
 
@@ -1421,6 +1427,7 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
     isFallback: true,
     setData({ markers: m = [] }) {
       markers = m;
+      dataPopulated = true;
     },
     updateVesselsLive() {
       return { matchedCount: 0, movedCount: 0, totalCount: 0, rebuilt: false };
@@ -1464,7 +1471,17 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
 
 export function createGlobeEngine(
   container,
-  { topology, onHover, onSelect, onFrame, onSurfaceHover, onSurfaceClick } = {},
+  {
+    topology,
+    onHover,
+    onSelect,
+    onFrame,
+    onSurfaceHover,
+    onSurfaceClick,
+    onFirstRender,
+    onCanvasPointerDown,
+    onEmptyClick,
+  } = {},
 ) {
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
@@ -1476,7 +1493,7 @@ export function createGlobeEngine(
       powerPreference: "high-performance",
     });
   } catch {
-    return createFallbackEngine(container, { onHover, onSelect, onFrame });
+    return createFallbackEngine(container, { onHover, onSelect, onFrame, onFirstRender });
   }
 
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -2318,6 +2335,7 @@ export function createGlobeEngine(
     hoveredPosMap.clear();
     hoveredColorMap.clear();
     liveFleetState = null;
+    dataPopulated = true;
 
     // 1. Tightly ocean-hugging trade & energy corridors
     for (const c of corridors) {
@@ -3339,6 +3357,7 @@ export function createGlobeEngine(
     camState.velLat = 0;
     camState.velLon = 0;
     renderer.domElement.setPointerCapture?.(e.pointerId);
+    onCanvasPointerDown?.();
   }
 
   const raycaster = new THREE.Raycaster();
@@ -3433,7 +3452,11 @@ export function createGlobeEngine(
             ...surf,
             weather: weatherSystem.sampleAt(surf.lat, surf.lon),
           });
+        } else {
+          onEmptyClick?.();
         }
+      } else {
+        onEmptyClick?.();
       }
     }
   }
@@ -3480,6 +3503,9 @@ export function createGlobeEngine(
 
   let rafId = 0;
   let hidden = document.hidden;
+  let dataPopulated = false;
+  let renderedFrames = 0;
+  let firstRenderFired = false;
   const clock = new THREE.Clock();
 
   function onVisibility() {
@@ -3616,6 +3642,14 @@ export function createGlobeEngine(
     }
 
     renderer.render(scene, camera);
+
+    if (dataPopulated && !firstRenderFired) {
+      renderedFrames += 1;
+      if (renderedFrames >= 2) {
+        firstRenderFired = true;
+        onFirstRender?.();
+      }
+    }
 
     if (onFrame) {
       const rect = renderer.domElement.getBoundingClientRect();

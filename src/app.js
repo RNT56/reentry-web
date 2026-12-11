@@ -2,6 +2,10 @@ import { initialRoute, routeParams, workspaceURL } from "./app/router.js";
 import { loadRoute, prepareDestination } from "./app/route-modules.js";
 import { showAuth } from "./features/identity/session.js";
 import { esc } from "./shared/format.js";
+import {
+  globeLoadingSkeleton,
+  preloadWorldAtlas,
+} from "./shared/globe-skeleton.js";
 import { request } from "./shared/http.js";
 import { installTheme, themePicker } from "./shared/theme.js";
 import { icon, logo } from "./shared/ui.js";
@@ -72,15 +76,8 @@ async function enterPublicGlobe(session = lastSession) {
   publicGlobe?.destroy?.();
   publicGlobe = null;
   document.title = "Globe · Reentry";
-  app.innerHTML =
-    '<main class="auth-shell"><p role="status">Opening Global Intelligence Globe…</p></main>';
-  try {
-    const [{ mountGlobe }, initialPage] = await Promise.all([
-      loadRoute("globe"),
-      request("/api/globe/overview").catch(() => null),
-      workspaceStyles(),
-    ]);
-    if (token !== publicGlobeToken || activeUser) return;
+
+  const renderPublicShell = () => {
     app.innerHTML = `<div class="shell" data-view="globe">
       <a class="workspace-skip" href="#workspace-content">Skip to globe</a>
       <header class="app-header">
@@ -96,11 +93,29 @@ async function enterPublicGlobe(session = lastSession) {
         </div>
       </header>
       <main id="workspace-content" tabindex="-1" class="workspace-main">
-        <section id="globe-workspace" class="globe-workspace"></section>
+        <section id="globe-workspace" class="globe-workspace">${globeLoadingSkeleton("Loading 3D observatory…", 24)}</section>
       </main>
     </div>`;
     const signInBtn = app.querySelector("#public-globe-signin");
     if (signInBtn) signInBtn.onclick = () => openGuestAuth(session);
+  };
+
+  try {
+    // Kick off styles, Three.js globe chunk, live overview, and 50m world atlas in parallel
+    const routePromise = loadRoute("globe");
+    const overviewPromise = request("/api/globe/overview").catch(() => null);
+    preloadWorldAtlas().catch(() => {});
+
+    await workspaceStyles();
+    if (token !== publicGlobeToken || activeUser) return;
+    // Mount the real shared header + high-fidelity globe skeleton immediately
+    renderPublicShell();
+
+    const [{ mountGlobe }, initialPage] = await Promise.all([
+      routePromise,
+      overviewPromise,
+    ]);
+    if (token !== publicGlobeToken || activeUser) return;
     const writeContext = (page, values = {}, { replace = true } = {}) => {
       const next = workspaceURL(page, values);
       if (location.hash === next) return;
