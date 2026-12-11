@@ -61,9 +61,11 @@ import {
 import {
   advanceVesselSpherical,
   computeFlyToDistance,
+  computeProjectionFrame,
   GLOBE_MAX_CAM_DIST,
   GLOBE_MIN_CAM_DIST,
   isStationaryNavStatus,
+  projectNdcToOverlay,
 } from "../src/features/globe/engine.js";
 import {
   computeHoverPlacement,
@@ -692,6 +694,57 @@ test("globe loading skeleton and hover card placement stay accessible, clamped, 
     bottomClearance: 78,
   });
   assert.ok(nearBrand.cardY >= 118);
+  assert.equal(nearBrand.anchorX, nearBrand.cardX);
+  assert.equal(nearBrand.kneeY, nearBrand.anchorY);
+  assert.ok(nearBrand.kneeX <= nearBrand.anchorX);
+
+  // Left-side placement honors live measuredWidth so leaderEnd touches exact card right edge
+  const customWidthLeft = computeHoverPlacement(1100, 400, 1440, 820, 280, {
+    bottomClearance: 96,
+    measuredWidth: 312,
+  });
+  assert.equal(customWidthLeft.goLeft, true);
+  assert.equal(customWidthLeft.anchorX, customWidthLeft.cardX + 312);
+  assert.equal(customWidthLeft.kneeY, customWidthLeft.anchorY);
+  assert.ok(customWidthLeft.kneeX >= customWidthLeft.anchorX);
+  assert.ok(
+    customWidthLeft.anchorY >= customWidthLeft.cardY + 20 &&
+      customWidthLeft.anchorY <= customWidthLeft.cardY + 280 - 22,
+  );
+});
+
+test("globe projection frame maps 3D NDC coordinates to overlay space accurately during and after CSS scale transforms", () => {
+  // Simulate `.globe-shell.is-booting` where `.globe-stage` has transform: scale(0.968) inside 1440x900 overlay
+  const overlayRect = { left: 0, top: 64, width: 1440, height: 900 };
+  const bootingCanvasRect = {
+    left: 23.04,
+    top: 64 + 14.4,
+    width: 1440 * 0.968,
+    height: 900 * 0.968,
+  };
+  const bootFrame = computeProjectionFrame(bootingCanvasRect, overlayRect);
+  // Center NDC (0, 0) stays dead-center at (720, 450) in overlay space even while scaled!
+  const centerBoot = projectNdcToOverlay(0, 0, bootFrame);
+  assert.ok(Math.abs(centerBoot.screenX - 720) < 0.01);
+  assert.ok(Math.abs(centerBoot.screenY - 450) < 0.01);
+
+  // Arbitrary point at NDC (0.5, -0.5) matches exact viewport position minus overlay origin
+  const sampleBoot = projectNdcToOverlay(0.5, -0.5, bootFrame);
+  const expectedViewportX = bootingCanvasRect.left + 0.75 * bootingCanvasRect.width;
+  const expectedViewportY = bootingCanvasRect.top + 0.75 * bootingCanvasRect.height;
+  assert.ok(Math.abs(sampleBoot.screenX - (expectedViewportX - overlayRect.left)) < 0.01);
+  assert.ok(Math.abs(sampleBoot.screenY - (expectedViewportY - overlayRect.top)) < 0.01);
+  // Picking pointer at that exact viewport pixel yields 0px delta against projected overlay coords
+  assert.ok(Math.abs(sampleBoot.screenX - (expectedViewportX - bootFrame.left)) < 0.01);
+  assert.ok(Math.abs(sampleBoot.screenY - (expectedViewportY - bootFrame.top)) < 0.01);
+
+  // After `.is-ready` (scale(1)), canvasRect === overlayRect and offset is identically (0, 0)
+  const readyFrame = computeProjectionFrame(overlayRect, overlayRect);
+  assert.equal(readyFrame.offsetX, 0);
+  assert.equal(readyFrame.offsetY, 0);
+  const sampleReady = projectNdcToOverlay(0.5, -0.5, readyFrame);
+  assert.equal(sampleReady.screenX, 1080);
+  assert.equal(sampleReady.screenY, 675);
 });
 
 test("maritime vessel flags resolve from ISO/MMSI MID and render inline SVG in hover & dossier modals", () => {

@@ -68,6 +68,36 @@ export function advanceVesselSpherical(lat, lon, courseDeg, sogKnots, dtSec) {
   };
 }
 
+export function computeProjectionFrame(canvasRect, overlayRect = canvasRect) {
+  const cLeft = Number(canvasRect?.left) || 0;
+  const cTop = Number(canvasRect?.top) || 0;
+  const cWidth = Number(canvasRect?.width) || 0;
+  const cHeight = Number(canvasRect?.height) || 0;
+  const oLeft = Number(overlayRect?.left ?? cLeft) || 0;
+  const oTop = Number(overlayRect?.top ?? cTop) || 0;
+  const oWidth = Number(overlayRect?.width ?? cWidth) || 0;
+  const oHeight = Number(overlayRect?.height ?? cHeight) || 0;
+  return {
+    left: oLeft,
+    top: oTop,
+    canvasLeft: cLeft,
+    canvasTop: cTop,
+    width: cWidth,
+    height: cHeight,
+    offsetX: cLeft - oLeft,
+    offsetY: cTop - oTop,
+    overlayWidth: oWidth,
+    overlayHeight: oHeight,
+  };
+}
+
+export function projectNdcToOverlay(ndcX, ndcY, frame) {
+  return {
+    screenX: ((ndcX + 1) / 2) * frame.width + (frame.offsetX || 0),
+    screenY: ((-ndcY + 1) / 2) * frame.height + (frame.offsetY || 0),
+  };
+}
+
 export function computeFlyToDistance(
   currentDistance,
   requestedDistance = null,
@@ -1836,8 +1866,10 @@ export function createGlobeEngine(
   const vesselTrackAnimatedLines = [];
   const beaconEntries = new Map();
   const interactivePoints = [];
+  const interactivePointById = new Map();
   const interactivePipelines = [];
   const hoveredPosMap = new Map();
+  const hoveredLiftedSet = new Set();
   let markerDataList = [];
   let hoveredId = null;
   let externalHoverId = null;
@@ -2641,10 +2673,12 @@ export function createGlobeEngine(
   }
 
   let aviationInteractivePts = [];
+  let aviationPointById = new Map();
   function setAviation(aircraft = []) {
     markActive();
     clearGroup(aviationGroup);
     aviationInteractivePts = [];
+    aviationPointById = new Map();
     if (!Array.isArray(aircraft) || !aircraft.length) return;
     const positions = new Float32Array(aircraft.length * 3);
     const colors = new Float32Array(aircraft.length * 3);
@@ -2673,7 +2707,7 @@ export function createGlobeEngine(
       vecPositions[count * 6 + 4] = bowPos.y;
       vecPositions[count * 6 + 5] = bowPos.z;
 
-      aviationInteractivePts.push({
+      const acEntry = {
         id: ac.id,
         type: "aircraft",
         intType: "GEOINT",
@@ -2687,7 +2721,9 @@ export function createGlobeEngine(
         pos,
         norm: pos.clone().normalize(),
         priority: 1,
-      });
+      };
+      aviationInteractivePts.push(acEntry);
+      aviationPointById.set(ac.id, acEntry);
       count++;
     }
     if (!count) return;
@@ -2802,11 +2838,36 @@ export function createGlobeEngine(
     clearGroup(markersGroup);
     animatedLines.length = 0;
     pinnedPointClouds.length = 0;
+    const preservedTransientIds = [hoveredId, externalHoverId, selectedId].filter(
+      (id) =>
+        id &&
+        hoveredPosMap.has(id) &&
+        (hoveredLiftedSet.has(id) ||
+          (typeof id === "string" && (id.startsWith("pipe:") || id.startsWith("hvdc:")))),
+    );
+    const preservedPos = new Map(
+      preservedTransientIds.map((id) => [
+        id,
+        {
+          pos: hoveredPosMap.get(id),
+          color: hoveredColorMap.get(id),
+          lifted: hoveredLiftedSet.has(id),
+        },
+      ]),
+    );
+
     beaconEntries.clear();
     interactivePoints.length = 0;
+    interactivePointById.clear();
     interactivePipelines.length = 0;
     hoveredPosMap.clear();
     hoveredColorMap.clear();
+    hoveredLiftedSet.clear();
+    for (const [id, saved] of preservedPos) {
+      hoveredPosMap.set(id, saved.pos);
+      if (saved.color != null) hoveredColorMap.set(id, saved.color);
+      if (saved.lifted) hoveredLiftedSet.add(id);
+    }
     liveFleetState = null;
     dataPopulated = true;
 
@@ -3395,6 +3456,11 @@ export function createGlobeEngine(
       });
     }
 
+    for (let i = 0; i < interactivePoints.length; i++) {
+      const pt = interactivePoints[i];
+      if (pt?.id) interactivePointById.set(pt.id, pt);
+    }
+
     syncPinnedElevations(true);
   }
 
@@ -3812,10 +3878,12 @@ export function createGlobeEngine(
   }
 
   function setExternalHover(id) {
-    externalHoverId = id || null;
+    const next = id || null;
+    if (next !== externalHoverId) markActive();
+    externalHoverId = next;
     satelliteSystem.setHoveredSatId(
-      typeof id === "string" && (id.startsWith("sat-") || id.startsWith("starlink:"))
-        ? id
+      typeof next === "string" && (next.startsWith("sat-") || next.startsWith("starlink:"))
+        ? next
         : null,
     );
   }
@@ -3831,9 +3899,10 @@ export function createGlobeEngine(
     if (vis < 0.08) return null;
     const p = pos.clone().project(camera);
     if (p.z < -1 || p.z > 1) return null;
+    const { screenX, screenY } = projectNdcToOverlay(p.x, p.y, rect);
     return {
-      screenX: ((p.x + 1) / 2) * rect.width,
-      screenY: ((-p.y + 1) / 2) * rect.height,
+      screenX,
+      screenY,
       facing: vis,
     };
   }
@@ -3849,16 +3918,63 @@ export function createGlobeEngine(
     return { dSq: (px - cx) ** 2 + (py - cy) ** 2, t };
   }
 
-  let cachedCanvasRect = null;
-  function refreshCanvasRect() {
-    cachedCanvasRect = renderer.domElement.getBoundingClientRect();
-    return cachedCanvasRect;
-  }
   function getCanvasRect() {
-    if (!cachedCanvasRect || cachedCanvasRect.width < 1 || cachedCanvasRect.height < 1) {
-      return refreshCanvasRect();
+    const canvasRect = renderer.domElement.getBoundingClientRect();
+    const overlayEl = container.parentElement || container;
+    const overlayRect = overlayEl.getBoundingClientRect();
+    return computeProjectionFrame(canvasRect, overlayRect);
+  }
+
+  function resolveTargetPosition(id) {
+    if (!id) return null;
+    const beaconEntry = beaconEntries.get(id);
+    if (beaconEntry?.position) {
+      return {
+        pos: beaconEntry.position,
+        alreadyLifted: true,
+        isBeacon: true,
+        colorHex: beaconEntry.colorHex,
+      };
     }
-    return cachedCanvasRect;
+    if (typeof id === "string" && (id.startsWith("sat-") || id.startsWith("starlink:"))) {
+      const liveOrbPos = satelliteSystem.getSatPosition(id)?.worldPos || null;
+      if (liveOrbPos) {
+        return {
+          pos: liveOrbPos,
+          alreadyLifted: true,
+          isBeacon: false,
+          colorHex: hoveredColorMap.get(id) || 0x3ce2ff,
+        };
+      }
+    }
+    const acEntry = aviationPointById.get(id);
+    if (acEntry?.pos) {
+      return {
+        pos: acEntry.pos,
+        alreadyLifted: true,
+        isBeacon: false,
+        colorHex: acEntry.data?.category === "military" ? 0xff7b42 : 0x5ce1ff,
+      };
+    }
+    const cachedPos = hoveredPosMap.get(id);
+    if (cachedPos) {
+      return {
+        pos: cachedPos,
+        alreadyLifted: hoveredLiftedSet.has(id) || cachedPos.length() > GLOBE_RADIUS + 0.02,
+        isBeacon: false,
+        colorHex: hoveredColorMap.get(id) || 0x38cbe8,
+      };
+    }
+    const pt = interactivePointById.get(id);
+    if (pt?.pos) {
+      return {
+        pos: pt.pos,
+        alreadyLifted: false,
+        isBeacon: false,
+        colorHex: pt.colorHex || colorForIntType(pt.intType, pt.severity),
+      };
+    }
+    return null;
   }
 
   function pickAt(clientX, clientY) {
@@ -3871,7 +3987,10 @@ export function createGlobeEngine(
       if (satHit) {
         if (satHit.kind === "satellite") {
           const sp = satelliteSystem.getSatPosition(satHit.id);
-          if (sp?.worldPos) hoveredPosMap.set(satHit.id, sp.worldPos.clone());
+          if (sp?.worldPos) {
+            hoveredPosMap.set(satHit.id, sp.worldPos.clone());
+            hoveredLiftedSet.add(satHit.id);
+          }
           hoveredColorMap.set(
             satHit.id,
             satHit.type === "starlink"
@@ -3886,9 +4005,11 @@ export function createGlobeEngine(
           );
         } else if (satHit.kind === "starlink-gateway") {
           hoveredPosMap.set(satHit.id, latLonToVec3(satHit.lat, satHit.lon, GLOBE_RADIUS * 1.0042));
+          hoveredLiftedSet.add(satHit.id);
           hoveredColorMap.set(satHit.id, satHit.data?.kind === "pop" ? 0x4de8b4 : 0xffe074);
         } else if (satHit.kind === "thermal") {
           hoveredPosMap.set(satHit.id, latLonToVec3(satHit.lat, satHit.lon, GLOBE_RADIUS * 1.0035));
+          hoveredLiftedSet.add(satHit.id);
           hoveredColorMap.set(satHit.id, satHit.severity === "critical" ? 0xff493b : 0xff8a30);
         }
         return satHit;
@@ -3910,8 +4031,7 @@ export function createGlobeEngine(
       if (computeHorizonVisibility(entry.position, camera.position, GLOBE_RADIUS) < 0.08) continue;
       tmp.copy(entry.position).project(camera);
       if (tmp.z < -1 || tmp.z > 1) continue;
-      const sx = ((tmp.x + 1) / 2) * rect.width;
-      const sy = ((-tmp.y + 1) / 2) * rect.height;
+      const { screenX: sx, screenY: sy } = projectNdcToOverlay(tmp.x, tmp.y, rect);
       const dx = sx - px;
       const dy = sy - py;
       const dSq = dx * dx + dy * dy;
@@ -3946,8 +4066,7 @@ export function createGlobeEngine(
       if (computeHorizonVisibility(tmp, camera.position, GLOBE_RADIUS) < 0.08) continue;
       tmp.project(camera);
       if (tmp.z < -1 || tmp.z > 1) continue;
-      const sx = ((tmp.x + 1) / 2) * rect.width;
-      const sy = ((-tmp.y + 1) / 2) * rect.height;
+      const { screenX: sx, screenY: sy } = projectNdcToOverlay(tmp.x, tmp.y, rect);
       const dx = sx - px;
       const dy = sy - py;
       const dSq = dx * dx + dy * dy;
@@ -3976,8 +4095,7 @@ export function createGlobeEngine(
       if (computeHorizonVisibility(pt.pos, camera.position, GLOBE_RADIUS) < 0.05) continue;
       tmp.copy(pt.pos).project(camera);
       if (tmp.z < -1 || tmp.z > 1) continue;
-      const sx = ((tmp.x + 1) / 2) * rect.width;
-      const sy = ((-tmp.y + 1) / 2) * rect.height;
+      const { screenX: sx, screenY: sy } = projectNdcToOverlay(tmp.x, tmp.y, rect);
       const dSq = (sx - px) * (sx - px) + (sy - py) * (sy - py);
       if (dSq <= 16.0 * 16.0 && dSq < bestScore) {
         bestScore = dSq;
@@ -3985,6 +4103,7 @@ export function createGlobeEngine(
           ...pt,
           screenX: sx,
           screenY: sy,
+          alreadyLifted: true,
           colorHex: pt.data?.category === "military" ? 0xff7b42 : 0x5ce1ff,
         };
       }
@@ -4003,6 +4122,8 @@ export function createGlobeEngine(
           if (c.pos) {
             hoveredPosMap.set(c.id, c.pos);
             hoveredColorMap.set(c.id, c.colorHex || colorForIntType(c.intType, c.severity));
+            if (c.alreadyLifted) hoveredLiftedSet.add(c.id);
+            else hoveredLiftedSet.delete(c.id);
           }
           if (stack.length >= 6) break;
         }
@@ -4013,6 +4134,8 @@ export function createGlobeEngine(
       if (best.pos) {
         hoveredPosMap.set(best.id, best.pos);
         hoveredColorMap.set(best.id, best.colorHex || colorForIntType(best.intType, best.severity));
+        if (best.alreadyLifted) hoveredLiftedSet.add(best.id);
+        else hoveredLiftedSet.delete(best.id);
       }
       return best;
     }
@@ -4036,8 +4159,7 @@ export function createGlobeEngine(
             continue;
           }
           tmp.copy(pinned).project(camera);
-          const sx = ((tmp.x + 1) / 2) * rect.width;
-          const sy = ((-tmp.y + 1) / 2) * rect.height;
+          const { screenX: sx, screenY: sy } = projectNdcToOverlay(tmp.x, tmp.y, rect);
           if (prevVis) {
             const { dSq, t } = distToSegmentSq(px, py, prevX, prevY, sx, sy);
             if (dSq < bestDSq) {
@@ -4069,7 +4191,10 @@ export function createGlobeEngine(
           screenX: bestScreenX,
           screenY: bestScreenY,
         };
-        if (bestVec3) hoveredPosMap.set(marker.id, bestVec3);
+        if (bestVec3) {
+          hoveredPosMap.set(marker.id, bestVec3);
+          hoveredLiftedSet.delete(marker.id);
+        }
         return marker;
       }
     }
@@ -4138,8 +4263,8 @@ export function createGlobeEngine(
   function pickGlobeLatLon(clientX, clientY) {
     const rect = getCanvasRect();
     if (rect.width < 1 || rect.height < 1) return null;
-    ndcVec.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-    ndcVec.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    ndcVec.x = ((clientX - rect.canvasLeft) / rect.width) * 2 - 1;
+    ndcVec.y = -((clientY - rect.canvasTop) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndcVec, camera);
     if (!raycaster.ray.intersectSphere(pickSphere, hitPt)) return null;
     // 2-pass DEM elevation refinement so tilted 3D Topo / 3D Earth mountain peaks probe the exact surface coordinate!
@@ -4349,19 +4474,15 @@ export function createGlobeEngine(
   renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
 
   function resize() {
-    const rect = container.getBoundingClientRect();
-    const w = Math.max(1, rect.width);
-    const h = Math.max(1, rect.height);
+    // Use untransformed CSS layout dimensions so `.globe-shell.is-booting`'s
+    // `transform: scale(0.968)` never shrinks the WebGL drawing buffer.
+    const w = Math.max(1, container.clientWidth || container.offsetWidth || Math.round(container.getBoundingClientRect().width));
+    const h = Math.max(1, container.clientHeight || container.offsetHeight || Math.round(container.getBoundingClientRect().height));
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
-    refreshCanvasRect();
+    markActive();
   }
-  const onViewportShift = () => {
-    cachedCanvasRect = null;
-  };
-  window.addEventListener("scroll", onViewportShift, { passive: true });
-  window.addEventListener("resize", onViewportShift, { passive: true });
 
   resize();
   const resizeObserver = new ResizeObserver(resize);
@@ -4533,26 +4654,25 @@ export function createGlobeEngine(
       entry.mesh.scale.setScalar(scale);
     }
 
-    // Optical 3D lock-on reticle for hovered/selected point-cloud targets (vessels, refineries, fabs, DCs, IXPs, landings)
-    const reticleId =
-      (activeHoverId && !beaconEntries.has(activeHoverId) && hoveredPosMap.has(activeHoverId)
-        ? activeHoverId
-        : null) ||
-      (selectedId && !beaconEntries.has(selectedId) && hoveredPosMap.has(selectedId)
-        ? selectedId
-        : null);
-    if (reticleId) {
-      const rawRPos = hoveredPosMap.get(reticleId);
-      const isOrbitalTarget = rawRPos.length() > GLOBE_RADIUS + 0.02;
-      const rPos = isOrbitalTarget
-        ? rawRPos
-        : terrainSystem.pinToSurface(rawRPos);
+    // Optical 3D lock-on reticle for hovered/selected point-cloud targets (vessels, refineries, fabs, DCs, IXPs, landings, aircraft, gateways)
+    const activeTarget = activeHoverId ? resolveTargetPosition(activeHoverId) : null;
+    const selectedTarget =
+      !activeTarget?.isBeacon && selectedId && selectedId !== activeHoverId
+        ? resolveTargetPosition(selectedId)
+        : null;
+    const reticleTarget =
+      (activeTarget && !activeTarget.isBeacon ? activeTarget : null) ||
+      (selectedTarget && !selectedTarget.isBeacon ? selectedTarget : null);
+    if (reticleTarget) {
+      const rPos = reticleTarget.alreadyLifted
+        ? reticleTarget.pos
+        : terrainSystem.pinToSurface(reticleTarget.pos);
       const rNormal = rPos.clone().normalize();
       hoverReticleMesh.position.copy(rPos);
       hoverReticleMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), rNormal);
       const reticleBase = 0.064 - closeZoom * 0.018;
       hoverReticleMesh.scale.setScalar(reticleBase * zoomComp);
-      hoverReticleMat.uniforms.uColor.value.setHex(hoveredColorMap.get(reticleId) || 0x38cbe8);
+      hoverReticleMat.uniforms.uColor.value.setHex(reticleTarget.colorHex || 0x38cbe8);
       if (!reducedMotion) hoverReticleMat.uniforms.uTime.value = elapsed;
       hoverReticleMesh.visible = true;
     } else {
@@ -4591,27 +4711,16 @@ export function createGlobeEngine(
       }
 
       let hoveredPos = null;
-      if (activeHoverId) {
-        const beaconEntry = beaconEntries.get(activeHoverId);
-        const liveOrbPos =
-          !beaconEntry &&
-          typeof activeHoverId === "string" &&
-          (activeHoverId.startsWith("sat-") || activeHoverId.startsWith("starlink:"))
-            ? satelliteSystem.getSatPosition(activeHoverId)?.worldPos || null
-            : null;
-        const rawVec3 = beaconEntry?.position || liveOrbPos || hoveredPosMap.get(activeHoverId) || null;
-        if (rawVec3) {
-          const isOrbital = !beaconEntry && rawVec3.length() > GLOBE_RADIUS + 0.02;
-          const proj = projectToScreen(rawVec3, rect, {
-            alreadyLifted: Boolean(beaconEntry || isOrbital),
-          });
-          if (proj) {
-            hoveredPos = {
-              id: activeHoverId,
-              screenX: proj.screenX,
-              screenY: proj.screenY,
-            };
-          }
+      if (activeHoverId && activeTarget?.pos) {
+        const proj = projectToScreen(activeTarget.pos, rect, {
+          alreadyLifted: activeTarget.alreadyLifted,
+        });
+        if (proj) {
+          hoveredPos = {
+            id: activeHoverId,
+            screenX: proj.screenX,
+            screenY: proj.screenY,
+          };
         }
       }
 
@@ -4722,8 +4831,6 @@ export function createGlobeEngine(
       cancelAnimationFrame(rafId);
       if (hoverPickRaf) cancelAnimationFrame(hoverPickRaf);
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("scroll", onViewportShift);
-      window.removeEventListener("resize", onViewportShift);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);

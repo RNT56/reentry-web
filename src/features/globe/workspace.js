@@ -598,6 +598,7 @@ export function mountGlobe(
   });
   const labelsEl = root.querySelector("#globe-labels");
   const wxProbeEl = root.querySelector("#globe-wx-probe");
+  const hoverLayerEl = root.querySelector("#globe-hover-layer");
   const leaderSvg = root.querySelector("#globe-leader-svg");
   const leaderLine = root.querySelector("#globe-leader-line");
   const leaderRing = root.querySelector("#globe-leader-ring");
@@ -1465,13 +1466,21 @@ export function mountGlobe(
     return 186;
   }
 
+  function getOverlaySize() {
+    return {
+      width: hoverLayerEl?.clientWidth || shellEl?.clientWidth || stageEl.clientWidth || 1,
+      height: hoverLayerEl?.clientHeight || shellEl?.clientHeight || stageEl.clientHeight || 1,
+    };
+  }
+
   function positionHoverVisuals(
     screenX,
     screenY,
     marker,
     { animateDraw = false, preserveSide = false } = {},
   ) {
-    const rect = stageEl.getBoundingClientRect();
+    const rect = getOverlaySize();
+    const measuredW = hoverCardEl.offsetWidth || null;
     const measuredH = hoverCardEl.offsetHeight || 310;
     const preferLeft =
       preserveSide && hoverCardEl.dataset.side
@@ -1482,10 +1491,11 @@ export function mountGlobe(
         bottomClearance: bottomDockClearance(),
         rightClearance: selection ? 384 : 18,
         preferLeft,
+        measuredWidth: measuredW,
       });
     const im = intMeta(marker.intType, marker.severity);
 
-    hoverCardEl.style.transform = `translate3d(${cardX.toFixed(0)}px,${cardY.toFixed(0)}px,0)`;
+    hoverCardEl.style.transform = `translate3d(${cardX}px,${cardY}px,0)`;
     hoverCardEl.dataset.side = goLeft ? "left" : "right";
 
     leaderLine.setAttribute(
@@ -2048,7 +2058,7 @@ export function mountGlobe(
     }
 
     if (!labelsEl) return;
-    const rect = stageEl.getBoundingClientRect();
+    const rect = getOverlaySize();
     const sorted = [...labels].sort(
       (a, b) =>
         Number(b.isSelected || b.intType === "ORIGIN" || b.intType === "PORTFOLIO") -
@@ -2848,7 +2858,7 @@ export function mountGlobe(
       return;
     }
     const w = info.weather;
-    const rect = stageEl.getBoundingClientRect();
+    const rect = getOverlaySize();
     const probeW = Math.max(220, wxProbeEl.offsetWidth || 268);
     const rightBound = selection ? rect.width - 396 - probeW : rect.width - probeW - 16;
     if (selection && info.screenX > rect.width - 396) {

@@ -1010,9 +1010,19 @@ export function computeHoverPlacement(
   width,
   height,
   measuredHeight = 310,
-  { bottomClearance = 78, rightClearance = 18, topClearance = 20, preferLeft = null } = {},
+  {
+    bottomClearance = 78,
+    rightClearance = 18,
+    topClearance = 20,
+    preferLeft = null,
+    measuredWidth = null,
+  } = {},
 ) {
-  const cardW = Math.min(352, Math.max(260, width - 36));
+  const defaultCardW = Math.min(352, Math.max(260, width - 36));
+  const cardW =
+    Number.isFinite(measuredWidth) && measuredWidth >= 200
+      ? Math.min(measuredWidth, Math.max(200, width - 36))
+      : defaultCardW;
   const maxRight = Math.max(cardW + 24, width - rightClearance);
   const availH = Math.max(180, height - Math.max(24, topClearance) - bottomClearance);
   const cardH = Math.max(160, Math.min(measuredHeight || 310, availH));
@@ -1030,11 +1040,13 @@ export function computeHoverPlacement(
   }
 
   const goUp = y > (height - bottomClearance) * 0.56;
-  const kneeX = Math.max(12, Math.min(width - 12, x + (goLeft ? -36 : 36)));
-  const kneeY = Math.max(20, Math.min(height - bottomClearance - 16, y + (goUp ? -28 : -20)));
-  const cardX = Math.max(
-    18,
-    Math.min(maxRight - cardW, goLeft ? kneeX - cardW - 14 : kneeX + 14),
+  const rawKneeX = Math.max(12, Math.min(width - 12, x + (goLeft ? -36 : 36)));
+  const rawKneeY = Math.max(20, Math.min(height - bottomClearance - 16, y + (goUp ? -28 : -20)));
+  const cardX = Math.round(
+    Math.max(
+      18,
+      Math.min(maxRight - cardW, goLeft ? rawKneeX - cardW - 14 : rawKneeX + 14),
+    ),
   );
 
   // Respect top-left brand rail and top-right search bar when the card aligns horizontally with them
@@ -1043,10 +1055,15 @@ export function computeHoverPlacement(
   if (cardX + cardW > width - 424) effectiveTop = Math.max(effectiveTop, 108);
   const maxCardY = Math.max(topClearance, height - cardH - bottomClearance);
   const minCardY = Math.min(effectiveTop, maxCardY);
-  const cardY = Math.max(minCardY, Math.min(maxCardY, kneeY - 26));
+  const cardY = Math.round(Math.max(minCardY, Math.min(maxCardY, rawKneeY - 26)));
 
   const anchorX = goLeft ? cardX + cardW : cardX;
-  const anchorY = Math.max(cardY + 20, Math.min(cardY + cardH - 22, kneeY));
+  const anchorY = Math.max(cardY + 20, Math.min(cardY + cardH - 22, rawKneeY));
+  // Keep the callout elbow outside the card border and horizontally flush with anchorY
+  const kneeX = goLeft
+    ? Math.max(anchorX, Math.min(x, rawKneeX))
+    : Math.min(anchorX, Math.max(x, rawKneeX));
+  const kneeY = anchorY;
   return { cardX, cardY, kneeX, kneeY, anchorX, anchorY, goLeft };
 }
 
