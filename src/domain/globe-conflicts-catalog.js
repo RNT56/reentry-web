@@ -1,9 +1,12 @@
 // Real-Time Global Conflicts & Sovereign Nation Mapping Catalog:
-// - Strict, sourced 4-tier sovereign involvement taxonomy (never conflates non-combat aid with combat!):
-//     * belligerent      : Direct military combatant
+// - Strict, sourced 6-tier sovereign involvement taxonomy (never conflates flashpoints,
+//   non-combat aid, or unverified wire mentions with direct armed combat!):
+//     * belligerent      : Direct military combatant in an active war / armed conflict
+//     * standoff         : Military deterrence / border standoff / gray-zone friction (no open war)
 //     * deployed         : Uniformed military/police/naval forces physically deployed in-theater
 //     * material_support : Arms, funding, intel, training, or logistics hub (non-combat)
 //     * diplomatic       : Diplomatic mediator, oversight group, or border/chokepoint spillover
+//     * mentioned        : Reported geographic location / live OSINT mention (unverified state role)
 // - Every ISO numeric ID is verified 1:1 against world-atlas countries-50m.json.
 // - All intensity scores, live velocity, timestamps, and emerging conflicts are computed live at runtime.
 
@@ -15,6 +18,14 @@ export const INVOLVEMENT_ROLES = Object.freeze({
     color: "#ff3b30",
     hex: 0xff3b30,
     borderHex: 0xff8078,
+  },
+  standoff: {
+    id: "standoff",
+    label: "Military Standoff / Posture (No Open War)",
+    shortLabel: "Standoff",
+    color: "#ff8c38",
+    hex: 0xff8c38,
+    borderHex: 0xffbd82,
   },
   deployed: {
     id: "deployed",
@@ -40,6 +51,14 @@ export const INVOLVEMENT_ROLES = Object.freeze({
     hex: 0xb38cff,
     borderHex: 0xd4beff,
   },
+  mentioned: {
+    id: "mentioned",
+    label: "Reported Area / Mentioned (Unverified Role)",
+    shortLabel: "Reported Area",
+    color: "#8fa8c8",
+    hex: 0x8fa8c8,
+    borderHex: 0xc0d4ee,
+  },
 });
 
 export const NATION_DIRECTORY = Object.freeze([
@@ -58,8 +77,8 @@ export const NATION_DIRECTORY = Object.freeze([
   { iso: "634", code: "QA", name: "Qatar", lat: 25.29, lon: 51.53, re: /\b(qatar|doha)\b/i },
   { iso: "048", code: "BH", name: "Bahrain", lat: 26.22, lon: 50.58, re: /\b(bahrain|manama)\b/i },
   { iso: "818", code: "EG", name: "Egypt", lat: 30.04, lon: 31.24, re: /\b(egypt|egyptian|cairo|suez|sinai)\b/i },
-  { iso: "400", code: "JO", name: "Jordan", lat: 31.95, lon: 35.93, re: /\b(jordan|amman)\b/i },
-  { iso: "792", code: "TR", name: "Turkey", lat: 39.93, lon: 32.86, re: /\b(turkey|turkish|ankara|istanbul|erdogan|pkk)\b/i },
+  { iso: "400", code: "JO", name: "Jordan", lat: 31.95, lon: 35.93, re: /\b(jordanian|amman|kingdom of jordan)\b|\bjordan\b(?!\s+(?:peterson|belfort|peele|spiet|poole|love|clarkson|davis|henderson|pickford|ayew|neely))\b/i },
+  { iso: "792", code: "TR", name: "Turkey", lat: 39.93, lon: 32.86, re: /\b(türkiye|turkiye|turkish|ankara|istanbul|erdogan|pkk)\b|\b(?<!thanksgiving\s)(?<!roast\s)(?<!wild\s)turkey\b/i },
   { iso: "840", code: "US", name: "United States", lat: 38.9, lon: -77.04, re: /\b(united states|u\.s\.|pentagon|centcom|us military|american forces|washington)\b/i },
   { iso: "124", code: "CA", name: "Canada", lat: 45.42, lon: -75.69, re: /\b(canada|canadian|ottawa)\b/i },
   { iso: "826", code: "GB", name: "United Kingdom", lat: 51.51, lon: -0.13, re: /\b(united kingdom|britain|british|royal navy|uk forces|london)\b/i },
@@ -73,7 +92,7 @@ export const NATION_DIRECTORY = Object.freeze([
   { iso: "208", code: "DK", name: "Denmark", lat: 55.68, lon: 12.57, re: /\b(denmark|danish|copenhagen)\b/i },
   { iso: "578", code: "NO", name: "Norway", lat: 59.91, lon: 10.75, re: /\b(norway|norwegian|oslo)\b/i },
   { iso: "246", code: "FI", name: "Finland", lat: 60.17, lon: 24.94, re: /\b(finland|finnish|helsinki)\b/i },
-  { iso: "203", code: "CZ", name: "Czechia", lat: 50.08, lon: 14.44, re: /\b(czechia|czech republic|prague)\b/i },
+  { iso: "203", code: "CZ", name: "Czechia", lat: 50.08, lon: 14.44, re: /\b(czechia|czech republic|prague|czech\s+(?:military|army|forces|ministry|government|artillery|munitions|initiative|defence|defense))\b/i },
   { iso: "724", code: "ES", name: "Spain", lat: 40.42, lon: -3.7, re: /\b(spain|spanish|madrid)\b/i },
   { iso: "056", code: "BE", name: "Belgium", lat: 50.85, lon: 4.35, re: /\b(belgium|belgian|brussels)\b/i },
   { iso: "233", code: "EE", name: "Estonia", lat: 59.44, lon: 24.75, re: /\b(estonia|estonian|tallinn)\b/i },
@@ -116,9 +135,9 @@ export const NATION_DIRECTORY = Object.freeze([
   { iso: "454", code: "MW", name: "Malawi", lat: -13.96, lon: 33.77, re: /\b(malawi|lilongwe)\b/i },
   { iso: "466", code: "ML", name: "Mali", lat: 12.64, lon: -8.0, re: /\b(mali|malian|bamako|kidal|gao)\b/i },
   { iso: "854", code: "BF", name: "Burkina Faso", lat: 12.37, lon: -1.52, re: /\b(burkina faso|ouagadougou)\b/i },
-  { iso: "562", code: "NE", name: "Niger", lat: 13.51, lon: 2.13, re: /\b(\bniger\b|niamey)\b/i },
+  { iso: "562", code: "NE", name: "Niger", lat: 13.51, lon: 2.13, re: /\b(niger(?!ia)|niamey)\b/i },
   { iso: "566", code: "NG", name: "Nigeria", lat: 9.08, lon: 7.4, re: /\b(nigeria|nigerian|borno|maiduguri|boko haram|iswap|abuja)\b/i },
-  { iso: "148", code: "TD", name: "Chad", lat: 12.13, lon: 15.05, re: /\b(\bchad\b|ndjamena|lake chad)\b/i },
+  { iso: "148", code: "TD", name: "Chad", lat: 12.13, lon: 15.05, re: /\b(ndjamena|n'djamena|lake chad|chadian)\b|\bchad\b(?!\s+(?:wick|smith|gables|michael|ochocinco|daybell|kelly|mendes))\b/i },
   { iso: "120", code: "CM", name: "Cameroon", lat: 3.85, lon: 11.5, re: /\b(cameroon|yaounde)\b/i },
   { iso: "706", code: "SO", name: "Somalia", lat: 2.05, lon: 45.32, re: /\b(somalia|somali|mogadishu|al-shabaab|shabaab|somaliland)\b/i },
   { iso: "231", code: "ET", name: "Ethiopia", lat: 9.03, lon: 38.74, re: /\b(ethiopia|ethiopian|addis ababa|amhara|tigray|oromia)\b/i },
@@ -131,14 +150,14 @@ export const NATION_DIRECTORY = Object.freeze([
   { iso: "044", code: "BS", name: "Bahamas", lat: 25.04, lon: -77.35, re: /\b(bahamas|nassau)\b/i },
   { iso: "084", code: "BZ", name: "Belize", lat: 17.25, lon: -88.77, re: /\b(belize|belmopan)\b/i },
   { iso: "591", code: "PA", name: "Panama", lat: 8.98, lon: -79.52, re: /\b(panama)\b/i },
-  { iso: "484", code: "MX", name: "Mexico", lat: 19.43, lon: -99.13, re: /\b(mexico|mexican|sinaloa|cartel|culiacan)\b/i },
+  { iso: "484", code: "MX", name: "Mexico", lat: 19.43, lon: -99.13, re: /\b(mexico|mexican|sinaloa|culiacan|jalisco)\b/i },
   { iso: "170", code: "CO", name: "Colombia", lat: 4.71, lon: -74.07, re: /\b(colombia|colombian|bogota|eln|farc)\b/i },
   { iso: "862", code: "VE", name: "Venezuela", lat: 10.48, lon: -66.9, re: /\b(venezuela|caracas|essequibo)\b/i },
   { iso: "218", code: "EC", name: "Ecuador", lat: -0.18, lon: -78.47, re: /\b(ecuador|guayaquil|quito)\b/i },
   { iso: "031", code: "AZ", name: "Azerbaijan", lat: 40.41, lon: 49.87, re: /\b(azerbaijan|baku|karabakh)\b/i },
   { iso: "051", code: "AM", name: "Armenia", lat: 40.18, lon: 44.51, re: /\b(armenia|yerevan|zangezur)\b/i },
-  { iso: "268", code: "GE", name: "Georgia", lat: 41.72, lon: 44.83, re: /\b(tbilisi|south ossetia|abkhazia)\b/i },
-  { iso: "688", code: "RS", name: "Serbia", lat: 44.79, lon: 20.45, re: /\b(serbia|belgrade|kosovo)\b/i },
+  { iso: "268", code: "GE", name: "Georgia", lat: 41.72, lon: 44.83, re: /\b(tbilisi|south ossetia|abkhazia|republic of georgia)\b/i },
+  { iso: "688", code: "RS", name: "Serbia", lat: 44.79, lon: 20.45, re: /\b(serbia|serbian|belgrade|kosovo)\b/i },
   { iso: "764", code: "TH", name: "Thailand", lat: 13.76, lon: 100.5, re: /\b(thailand|bangkok)\b/i },
   { iso: "116", code: "KH", name: "Cambodia", lat: 11.56, lon: 104.92, re: /\b(cambodia|phnom penh)\b/i },
   { iso: "508", code: "MZ", name: "Mozambique", lat: -15.0, lon: 39.2, re: /\b(mozambique|cabo delgado)\b/i },
@@ -147,6 +166,10 @@ export const NATION_DIRECTORY = Object.freeze([
 
 export const NATION_BY_ISO = Object.freeze(
   Object.fromEntries(NATION_DIRECTORY.map((n) => [n.iso, n])),
+);
+
+export const NATION_BY_CODE = Object.freeze(
+  Object.fromEntries(NATION_DIRECTORY.map((n) => [n.code, n])),
 );
 
 export const CONFLICT_SOURCE_LINKS = Object.freeze({
@@ -193,10 +216,24 @@ export function resolveConflictSourceLinks(actorSources = "") {
   }));
 }
 
+const HOLIDAY_TURKEY_RE =
+  /\b(thanksgiving|roast(?:ed)?\s+turkey|turkey\s+dinner|turkey\s+day|wild\s+turkey|butterball|stuffing|cranberry)\b/i;
+const PERSON_JORDAN_RE =
+  /\b(michael|jim|david|sarah|chris|alex|ryan|kevin|deandre|magic)\s+jordan\b/i;
+
 export function extractMentionedNations(text = "", max = 4) {
   const hay = String(text || "");
+  if (!hay.trim()) return [];
+  const skipTurkey =
+    HOLIDAY_TURKEY_RE.test(hay) &&
+    !/\b(ankara|istanbul|turkish|erdogan|türkiye|turkiye|pkk)\b/i.test(hay);
+  const skipJordan =
+    PERSON_JORDAN_RE.test(hay) &&
+    !/\b(amman|jordanian|kingdom of jordan|middle east|levant|israel|syria|iraq)\b/i.test(hay);
   const out = [];
   for (const n of NATION_DIRECTORY) {
+    if (n.code === "TR" && skipTurkey) continue;
+    if (n.code === "JO" && skipJordan) continue;
     if (n.re.test(hay)) {
       out.push(n);
       if (out.length >= max) break;
@@ -211,6 +248,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Ukraine–Russia War",
     shortName: "Ukraine Front",
     region: "Eastern Europe",
+    category: "war",
     baseStatus: "war",
     baseFloor: 72,
     since: "Feb 2022",
@@ -289,9 +327,12 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["RHM.DE", "TTF=F", "LMT", "BZ=F"],
     wikiMatchRe: /russo-ukrainian|ukraine/i,
     keywords: [
-      "ukraine", "ukrainian", "kyiv", "kharkiv", "donbas", "donetsk", "pokrovsk",
-      "zaporizhzhia", "kherson", "odesa", "odessa", "crimea", "kursk", "belgorod",
-      "black sea", "dnipro", "sumy", "luhansk", "zelensky",
+      "ukraine", "ukrainian", "kyiv", "kiev", "kharkiv", "donbas", "donetsk", "pokrovsk",
+      "zaporizhzhia", "kherson", "odesa", "odessa", "crimea", "sevastopol", "kursk", "belgorod",
+      "black sea", "dnipro", "sumy", "luhansk", "chernihiv", "cherkasy", "kryvyi rih", "kovel",
+      "pavlohrad", "marhanets", "mykolaiv", "poltava", "lviv", "kramatorsk", "sloviansk",
+      "kupiansk", "toretsk", "chasiv yar", "taganrog", "veliky novgorod", "oryol", "ust-luga",
+      "zelensky",
     ],
     polygon: [
       [30.0, 51.8], [33.5, 52.3], [36.8, 51.6], [39.9, 49.9], [40.2, 47.4],
@@ -308,6 +349,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Levant & Middle East Theater",
     shortName: "Levant / Gaza",
     region: "Middle East",
+    category: "war",
     baseStatus: "war",
     baseFloor: 70,
     since: "Oct 2023",
@@ -337,9 +379,9 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["BZ=F", "GC=F", "LMT", "CHKP"],
     wikiMatchRe: /middle eastern crisis|gaza war|israel/i,
     keywords: [
-      "gaza", "israel", "idf", "hamas", "hezbollah", "lebanon", "beirut",
-      "rafah", "khan younis", "tel aviv", "west bank", "golan", "syria",
-      "damascus", "litani", "bekaa", "netanyahu",
+      "gaza", "israel", "israeli", "idf", "hamas", "hezbollah", "lebanon", "lebanese", "beirut",
+      "rafah", "khan younis", "tel aviv", "west bank", "golan", "syria", "syrian",
+      "damascus", "litani", "bekaa",
     ],
     polygon: [
       [34.1, 31.1], [35.4, 31.1], [36.8, 32.6], [36.9, 34.4], [35.7, 34.6],
@@ -354,6 +396,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Red Sea & Yemen Maritime Theater",
     shortName: "Red Sea / Yemen",
     region: "Red Sea / Arabian Peninsula",
+    category: "war",
     baseStatus: "war",
     baseFloor: 64,
     since: "Nov 2023",
@@ -385,8 +428,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["BZ=F", "XLE", "ITA"],
     wikiMatchRe: /red sea|yemen/i,
     keywords: [
-      "houthi", "yemen", "sanaa", "hodeidah", "red sea", "bab el-mandeb",
-      "gulf of aden", "aden", "ukmto", "anti-ship", "maritime strike",
+      "houthi", "houthis", "ansar allah", "yemen", "yemeni", "sanaa", "hodeidah", "red sea",
+      "bab el-mandeb", "gulf of aden", "port of aden", "ukmto",
     ],
     polygon: [
       [39.8, 17.5], [43.8, 17.4], [46.5, 15.6], [49.0, 13.8], [45.2, 11.4],
@@ -401,6 +444,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Haiti Security & Multinational Mission",
     shortName: "Haiti Crisis",
     region: "Caribbean",
+    category: "armed_conflict",
     baseStatus: "active",
     baseFloor: 56,
     since: "2023 Escalation",
@@ -442,6 +486,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Sudan Civil War",
     shortName: "Sudan War",
     region: "Northeast Africa",
+    category: "war",
     baseStatus: "war",
     baseFloor: 68,
     since: "Apr 2023",
@@ -469,7 +514,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     wikiMatchRe: /sudanese civil war|sudan/i,
     keywords: [
       "sudan", "sudanese", "khartoum", "omdurman", "darfur", "el fasher",
-      "rsf", "port sudan", "kordofan", "gezira", "wad madani",
+      "rapid support forces", "port sudan", "kordofan", "gezira", "wad madani",
     ],
     polygon: [
       [22.4, 15.6], [26.8, 19.2], [35.5, 19.6], [37.4, 18.2], [35.2, 12.6],
@@ -484,6 +529,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Eastern DR Congo (Kivu)",
     shortName: "Eastern DRC",
     region: "Central Africa",
+    category: "armed_conflict",
     baseStatus: "active",
     baseFloor: 62,
     since: "2022 Resurgence",
@@ -511,8 +557,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["SOXX", "GC=F"],
     wikiMatchRe: /kivu|congo|m23/i,
     keywords: [
-      "congo", "drc", "goma", "kivu", "m23", "bukavu", "rwanda",
-      "kinshasa", "ituri", "coltan",
+      "dr congo", "democratic republic of congo", "congo", "drc", "goma", "kivu", "m23",
+      "bukavu", "kinshasa", "ituri", "fardc", "wazalendo",
     ],
     polygon: [
       [27.4, 1.8], [30.1, 1.8], [30.0, -3.6], [27.6, -3.5], [26.8, -0.8],
@@ -526,6 +572,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Myanmar Civil War",
     shortName: "Myanmar",
     region: "Southeast Asia",
+    category: "war",
     baseStatus: "war",
     baseFloor: 64,
     since: "Feb 2021",
@@ -551,8 +598,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["SOXX", "GC=F"],
     wikiMatchRe: /myanmar civil war|myanmar/i,
     keywords: [
-      "myanmar", "burma", "junta", "tatmadaw", "rakhine", "shan state",
-      "kachin", "mandalay", "yangon", "naypyidaw", "arakan army", "kayah",
+      "myanmar", "burma", "myanmar junta", "tatmadaw", "rakhine", "shan state",
+      "kachin", "sagaing", "mandalay", "yangon", "naypyidaw", "arakan army", "kayah",
     ],
     polygon: [
       [92.4, 21.0], [94.2, 26.2], [98.2, 26.8], [100.8, 21.2], [98.5, 15.8],
@@ -567,6 +614,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Central Sahel Insurgency",
     shortName: "Sahel Belt",
     region: "West Africa",
+    category: "armed_conflict",
     baseStatus: "active",
     baseFloor: 58,
     since: "2012",
@@ -591,8 +639,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["CCJ", "GC=F"],
     wikiMatchRe: /maghreb|sahel|mali war|burkina/i,
     keywords: [
-      "sahel", "mali", "burkina faso", "niger", "bamako", "ouagadougou",
-      "niamey", "jnim", "kidal", "gao", "liptako",
+      "sahel", "mali", "malian", "burkina faso", "niger", "bamako", "ouagadougou",
+      "niamey", "jnim", "isgs", "kidal", "gao", "liptako",
     ],
     polygon: [
       [-6.5, 16.8], [2.5, 18.8], [8.5, 15.2], [4.5, 11.4], [-4.8, 10.6],
@@ -604,6 +652,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Persian Gulf & Strait of Hormuz",
     shortName: "Hormuz Tension",
     region: "Middle East",
+    category: "flashpoint",
     baseStatus: "escalated",
     baseFloor: 56,
     since: "Ongoing",
@@ -613,7 +662,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     externalActors: ["Bahrain (5th Fleet HQ)", "Saudi Arabia, UAE, Qatar (Chokepoint Dependent)"],
     actorSources: "US Navy 5th Fleet / IMSC · IMF PortWatch · Crisis Group",
     involvedNations: [
-      { iso: "364", name: "Iran", role: "belligerent", detail: "IRGC Naval Patrols, Seizure & Chokepoint Leverage", lat: 35.69, lon: 51.39 },
+      { iso: "364", name: "Iran", role: "standoff", detail: "IRGC Naval Patrols, Seizure Risk & Chokepoint Leverage (Military Standoff)", lat: 35.69, lon: 51.39 },
       { iso: "840", name: "United States", role: "deployed", detail: "US 5th Fleet & Maritime Security Deterrence Patrols", lat: 38.9, lon: -77.04 },
       { iso: "048", name: "Bahrain", role: "deployed", detail: "Host Nation for US 5th Fleet & Combined Maritime Forces", lat: 26.22, lon: 50.58 },
       { iso: "682", name: "Saudi Arabia", role: "diplomatic", detail: "Gulf Oil Export Chokepoint Exposure", lat: 24.71, lon: 46.68 },
@@ -643,6 +692,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Taiwan Strait Flashpoint",
     shortName: "Taiwan Strait",
     region: "East Asia",
+    category: "flashpoint",
     baseStatus: "flashpoint",
     baseFloor: 54,
     since: "Ongoing",
@@ -652,8 +702,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     externalActors: ["United States (Arms Sales & FONOPs)", "Japan (Regional Deterrence)"],
     actorSources: "CSIS China Power · Taiwan MND · IISS",
     involvedNations: [
-      { iso: "156", name: "China", role: "belligerent", detail: "PLA Air/Naval Drills & Coast Guard Patrols (No Open War)", lat: 39.9, lon: 116.4 },
-      { iso: "158", name: "Taiwan", role: "belligerent", detail: "ROC Air/Naval Defense & Territorial Sovereignty", lat: 25.03, lon: 121.56 },
+      { iso: "156", name: "China", role: "standoff", detail: "PLA Air/Naval Drills & Coast Guard Patrols (No Open War)", lat: 39.9, lon: 116.4 },
+      { iso: "158", name: "Taiwan", role: "standoff", detail: "ROC Air/Naval Defense & Territorial Sovereignty (No Open War)", lat: 25.03, lon: 121.56 },
       { iso: "840", name: "United States", role: "material_support", detail: "Taiwan Relations Act Arms Sales & Strait Transits (Non-Combat)", lat: 38.9, lon: -77.04 },
       { iso: "392", name: "Japan", role: "diplomatic", detail: "Southwest Islands Deterrence & Sea-Lane Exposure", lat: 35.68, lon: 139.65 },
     ],
@@ -667,8 +717,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["TSM", "NVDA", "SOXX", "LMT"],
     wikiMatchRe: /taiwan strait/i,
     keywords: [
-      "taiwan", "taipei", "pla", "taiwan strait", "median line", "kinmen",
-      "tsmc", "encirclement",
+      "taiwan", "taiwanese", "taipei", "taiwan strait", "median line", "kinmen",
+      "people's liberation army", "pla navy", "pla air force", "pla eastern theater",
     ],
     polygon: [
       [117.4, 22.0], [122.8, 21.6], [123.4, 26.2], [119.8, 26.4], [117.6, 24.5],
@@ -682,6 +732,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "South China Sea Maritime Friction",
     shortName: "South China Sea",
     region: "Indo-Pacific",
+    category: "flashpoint",
     baseStatus: "flashpoint",
     baseFloor: 50,
     since: "Ongoing",
@@ -691,8 +742,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     externalActors: ["United States (Mutual Defense Treaty)", "Australia & Japan (Joint Patrols)"],
     actorSources: "CSIS Asia Maritime Transparency Initiative (AMTI)",
     involvedNations: [
-      { iso: "156", name: "China", role: "belligerent", detail: "Coast Guard & Maritime Militia Reef Outposts", lat: 39.9, lon: 116.4 },
-      { iso: "608", name: "Philippines", role: "belligerent", detail: "EEZ Resupply Missions (Second Thomas / Sabina Shoals)", lat: 14.6, lon: 120.98 },
+      { iso: "156", name: "China", role: "standoff", detail: "Coast Guard & Maritime Militia Reef Outposts (Gray-Zone Standoff)", lat: 39.9, lon: 116.4 },
+      { iso: "608", name: "Philippines", role: "standoff", detail: "EEZ Resupply Missions (Second Thomas / Sabina Shoals; No Open War)", lat: 14.6, lon: 120.98 },
       { iso: "704", name: "Vietnam", role: "diplomatic", detail: "Competing Spratly & Paracel Maritime Claims", lat: 21.03, lon: 105.85 },
       { iso: "840", name: "United States", role: "material_support", detail: "US–Philippines Mutual Defense Treaty & FONOPs", lat: 38.9, lon: -77.04 },
       { iso: "036", name: "Australia", role: "diplomatic", detail: "Joint Indo-Pacific Maritime Patrols", lat: -35.28, lon: 149.13 },
@@ -708,7 +759,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     wikiMatchRe: /south china sea/i,
     keywords: [
       "south china sea", "spratly", "scarborough", "second thomas", "sabina shoal",
-      "philippines", "manila", "nine-dash",
+      "nine-dash", "china coast guard", "philippine coast guard",
     ],
     polygon: [
       [109.5, 16.5], [118.8, 16.2], [119.2, 7.2], [111.0, 7.0],
@@ -719,6 +770,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Horn of Africa & Somalia",
     shortName: "Somalia / Horn",
     region: "East Africa",
+    category: "armed_conflict",
     baseStatus: "active",
     baseFloor: 56,
     since: "Ongoing",
@@ -745,8 +797,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["BZ=F"],
     wikiMatchRe: /somali civil war|ethiopian civil/i,
     keywords: [
-      "somalia", "mogadishu", "al-shabaab", "shabaab", "somaliland", "ethiopia",
-      "amhara", "tigray", "piracy", "horn of africa",
+      "somalia", "somali", "mogadishu", "al-shabaab", "shabaab", "somaliland", "ethiopia",
+      "amhara", "tigray", "somali piracy", "horn of africa",
     ],
     polygon: [
       [40.8, 1.5], [43.0, 9.8], [50.8, 11.4], [48.5, 4.2], [43.2, -0.8],
@@ -757,6 +809,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Korean Peninsula DMZ",
     shortName: "Korean DMZ",
     region: "East Asia",
+    category: "flashpoint",
     baseStatus: "flashpoint",
     baseFloor: 52,
     since: "1953 Armistice",
@@ -766,8 +819,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     externalActors: ["United States (USFK Deterrence)", "Russia (Mutual Defense Treaty)", "China & Japan"],
     actorSources: "38 North · CSIS Beyond Parallel · IISS",
     involvedNations: [
-      { iso: "408", name: "North Korea", role: "belligerent", detail: "ICBM/Missile Testing & DMZ Fortifications", lat: 39.03, lon: 125.75 },
-      { iso: "410", name: "South Korea", role: "belligerent", detail: "ROK Armed Forces Deterrence Posture", lat: 37.57, lon: 126.98 },
+      { iso: "408", name: "North Korea", role: "standoff", detail: "ICBM/Missile Testing & DMZ Fortifications (1953 Armistice Standoff)", lat: 39.03, lon: 125.75 },
+      { iso: "410", name: "South Korea", role: "standoff", detail: "ROK Armed Forces Deterrence Posture (1953 Armistice Standoff)", lat: 37.57, lon: 126.98 },
       { iso: "840", name: "United States", role: "deployed", detail: "US Forces Korea (USFK) Mutual Defense Deployment", lat: 38.9, lon: -77.04 },
       { iso: "643", name: "Russia", role: "material_support", detail: "2024 Mutual Defense Pact & Tech/Arms Cooperation", lat: 55.76, lon: 37.62 },
       { iso: "392", name: "Japan", role: "diplomatic", detail: "Trilateral Missile Defense & Regional Deterrence", lat: 35.68, lon: 139.65 },
@@ -782,8 +835,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["SOXX", "LMT", "ITA"],
     wikiMatchRe: /korean conflict/i,
     keywords: [
-      "north korea", "pyongyang", "kim jong", "icbm", "dmz", "korean peninsula",
-      "seoul", "ballistic missile",
+      "north korea", "dprk", "pyongyang", "kim jong", "dmz", "korean peninsula",
+      "korean dmz", "north korean missile", "korean border",
     ],
     polygon: [
       [124.8, 37.3], [129.4, 37.3], [129.6, 40.4], [124.5, 40.2],
@@ -797,6 +850,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Kashmir & Himalayan Borders",
     shortName: "Kashmir / LAC",
     region: "South Asia",
+    category: "flashpoint",
     baseStatus: "flashpoint",
     baseFloor: 50,
     since: "Ongoing",
@@ -806,8 +860,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     externalActors: ["Nuclear-Adjacent Frontier"],
     actorSources: "UCDP · Crisis Group · SATP",
     involvedNations: [
-      { iso: "356", name: "India", role: "belligerent", detail: "Line of Control & Himalayan LAC Patrols", lat: 28.61, lon: 77.21 },
-      { iso: "586", name: "Pakistan", role: "belligerent", detail: "Line of Control & Western Frontier Counter-Insurgency", lat: 33.69, lon: 73.04 },
+      { iso: "356", name: "India", role: "standoff", detail: "Line of Control & Himalayan LAC Patrols (Frontier Standoff)", lat: 28.61, lon: 77.21 },
+      { iso: "586", name: "Pakistan", role: "standoff", detail: "Line of Control & Western Frontier Counter-Insurgency (Frontier Standoff)", lat: 33.69, lon: 73.04 },
       { iso: "156", name: "China", role: "deployed", detail: "PLA High-Altitude Ladakh / LAC Frontier Posture", lat: 39.9, lon: 116.4 },
     ],
     terrainFactor:
@@ -820,8 +874,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["LMT", "GC=F"],
     wikiMatchRe: /kashmir|insurgency in khyber|balochistan/i,
     keywords: [
-      "kashmir", "jammu", "ladakh", "line of control", "india pakistan",
-      "srinagar", "balochistan", "khyber", "ttp",
+      "kashmir", "jammu", "ladakh", "line of control", "india pakistan", "india-pakistan",
+      "srinagar", "balochistan", "khyber pakhtunkhwa", "tehrik-i-taliban", "pakistani taliban",
     ],
     polygon: [
       [73.2, 32.5], [78.8, 32.6], [79.5, 35.8], [74.0, 36.2],
@@ -832,6 +886,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "Lake Chad Basin & Nigeria",
     shortName: "Lake Chad",
     region: "West / Central Africa",
+    category: "armed_conflict",
     baseStatus: "active",
     baseFloor: 54,
     since: "2009",
@@ -856,7 +911,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["BZ=F"],
     wikiMatchRe: /boko haram|nigeria/i,
     keywords: [
-      "boko haram", "iswap", "borno", "lake chad", "maiduguri", "nigeria",
+      "boko haram", "iswap", "borno", "lake chad", "maiduguri", "nigeria", "nigerian",
+      "plateau state", "mnjtf",
     ],
     polygon: [
       [11.2, 10.6], [15.8, 10.8], [16.2, 14.4], [11.8, 14.3],
@@ -867,6 +923,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     name: "South Caucasus Corridor",
     shortName: "South Caucasus",
     region: "Eurasia",
+    category: "flashpoint",
     baseStatus: "flashpoint",
     baseFloor: 42,
     since: "Ongoing",
@@ -876,8 +933,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     externalActors: ["Turkey (Ally of Azerbaijan)", "Russia (Regional Security)", "EU Monitoring Mission"],
     actorSources: "EUMA · Crisis Group · UCDP",
     involvedNations: [
-      { iso: "031", name: "Azerbaijan", role: "belligerent", detail: "Border Demarcation & Corridor Posture", lat: 40.41, lon: 49.87 },
-      { iso: "051", name: "Armenia", role: "belligerent", detail: "Border Defense & Peace Treaty Talks", lat: 40.18, lon: 44.51 },
+      { iso: "031", name: "Azerbaijan", role: "standoff", detail: "Border Demarcation & Corridor Posture (No Active War)", lat: 40.41, lon: 49.87 },
+      { iso: "051", name: "Armenia", role: "standoff", detail: "Border Defense & Peace Treaty Talks (No Active War)", lat: 40.18, lon: 44.51 },
       { iso: "792", name: "Turkey", role: "material_support", detail: "Defense Ally of Azerbaijan (Non-Combat)", lat: 39.93, lon: 32.86 },
       { iso: "643", name: "Russia", role: "diplomatic", detail: "Regional Security & Transit Influence", lat: 55.76, lon: 37.62 },
       { iso: "364", name: "Iran", role: "diplomatic", detail: "Southern Aras Border Red Line", lat: 35.69, lon: 51.39 },
@@ -892,8 +949,8 @@ export const CONFLICT_THEATERS = Object.freeze([
     marketProxies: ["BZ=F", "TTF=F"],
     wikiMatchRe: /armenia|azerbaijan|caucasus/i,
     keywords: [
-      "armenia", "azerbaijan", "caucasus", "zangezur", "yerevan", "baku",
-      "georgia", "tbilisi", "south ossetia",
+      "armenia", "armenian", "azerbaijan", "azerbaijani", "south caucasus", "nagorno-karabakh",
+      "karabakh", "zangezur", "yerevan", "baku", "tbilisi", "south ossetia", "abkhazia",
     ],
     polygon: [
       [43.4, 38.8], [48.8, 38.8], [48.6, 41.9], [43.5, 41.7],

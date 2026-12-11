@@ -1,3 +1,4 @@
+import { deflateRawSync } from "node:zlib";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openStore, emptyPortfolio } from "../server/store.js";
@@ -32,6 +33,12 @@ import {
   CONFLICT_THEATERS,
   extractMentionedNations,
 } from "../src/domain/globe-conflicts-catalog.js";
+import {
+  CONFLICT_CLASSIFIER_VERSION,
+  classifyConflictDispatch,
+  evaluateGdeltRow,
+  matchConflictTheater,
+} from "../src/domain/globe-conflict-classifier.js";
 import { createGlobeEventStore } from "../server/globe/event-store.js";
 import { validateHistoryInput } from "../src/domain/market-history.js";
 import { parseRoute } from "../src/app/router.js";
@@ -558,17 +565,22 @@ test("globe API serves public global intel without account and isolates portfoli
 test("global conflicts catalog and terrain assets are complete and structurally valid", async () => {
   assert.ok(CONFLICT_THEATERS.length >= 16);
   assert.ok(CONFLICT_ARCS.length >= 6);
-  const validRoles = new Set(["belligerent", "deployed", "material_support", "diplomatic"]);
+  const validRoles = new Set(["belligerent", "standoff", "deployed", "material_support", "diplomatic", "mentioned"]);
   for (const t of CONFLICT_THEATERS) {
-    assert.ok(t.id && t.name && t.terrainFactor && t.actorSources);
+    assert.ok(t.id && t.name && t.terrainFactor && t.actorSources && t.category);
     assert.ok(Array.isArray(t.polygon) && t.polygon.length >= 4);
     assert.ok(Array.isArray(t.involvedNations) && t.involvedNations.length >= 2);
     for (const n of t.involvedNations) {
       assert.ok(validRoles.has(n.role), `Invalid role ${n.role} in ${t.id}`);
       assert.ok(n.detail && n.detail.length > 5);
+      if (t.category === "flashpoint") {
+        assert.notEqual(n.role, "belligerent", `Peacetime flashpoint ${t.id} must not label ${n.name} as belligerent`);
+      }
     }
     assert.ok(Number.isFinite(t.lat) && Number.isFinite(t.lon));
   }
+  // Holiday culinary "turkey" must never match the Republic of Turkey
+  assert.deepEqual(extractMentionedNations("Where Soldiers Enjoyed Thanksgiving turkey"), []);
   const ua = CONFLICT_THEATERS.find((t) => t.id === "ukraine-russia");
   assert.ok(ua.involvedNations.length >= 40, "Ukraine-Russia should cover EU-27, NATO/G7, and Russia backers");
   assert.equal(ua.involvedNations.find((n) => n.iso === "616")?.role, "material_support");
@@ -1164,4 +1176,613 @@ test("intel feeds preserve exact real coordinates with zero synthetic jitter and
   } finally {
     harness.stop();
   }
+});
+
+function buildSingleFileZip(filename, contentStr) {
+  const nameBuf = Buffer.from(filename, "utf8");
+  const raw = Buffer.from(contentStr, "utf8");
+  const comp = deflateRawSync(raw);
+  const header = Buffer.alloc(30);
+  header.writeUInt32LE(0x04034b50, 0);
+  header.writeUInt16LE(20, 4);
+  header.writeUInt16LE(0, 6);
+  header.writeUInt16LE(8, 8); // deflate
+  header.writeUInt32LE(comp.length, 18);
+  header.writeUInt32LE(raw.length, 22);
+  header.writeUInt16LE(nameBuf.length, 26);
+  header.writeUInt16LE(0, 28);
+  return Buffer.concat([header, nameBuf, comp]);
+}
+
+function makeGdeltCols(overrides = {}) {
+  const c = new Array(61).fill("");
+  c[0] = overrides.id || "100001";
+  c[5] = overrides.actor1Code || "RUSMIL";
+  c[6] = overrides.actor1 || "RUSSIAN MILITARY";
+  c[12] = overrides.actor1Type || "MIL";
+  c[15] = overrides.actor2Code || "UKRMIL";
+  c[16] = overrides.actor2 || "UKRAINIAN MILITARY";
+  c[22] = overrides.actor2Type || "MIL";
+  c[25] = String(overrides.isRoot ?? 1);
+  c[26] = overrides.eventCode || "195";
+  c[27] = overrides.baseCode || "195";
+  c[28] = overrides.rootCode || "19";
+  c[29] = String(overrides.quadClass ?? 4);
+  c[30] = String(overrides.goldstein ?? -10.0);
+  c[31] = String(overrides.mentions ?? 8);
+  c[32] = String(overrides.numSources ?? 3);
+  c[52] = overrides.place || "Kyiv, Ukraine";
+  c[53] = overrides.fips || "UP";
+  c[56] = String(overrides.lat ?? 50.45);
+  c[57] = String(overrides.lon ?? 30.52);
+  c[60] = overrides.url ?? "https://www.reuters.com/world/europe/russian-missile-strike-hits-kyiv-2026-12-11/";
+  return c;
+}
+
+test("conflict classifier strictly differentiates actual armed conflicts from civil unrest, political debates, crime, and KentOnline postal news", () => {
+  // 1. User-reported live bug: KentOnline Royal Fail article must NEVER flag Czechia as combatant or conflict!
+  const kentUrl =
+    "https://www.kentonline.co.uk/medway/news/royal-fail-fury-as-delays-leave-kent-residents-without-post-348316/";
+  assert.equal(
+    classifyConflictDispatch({
+      title: "Royal Fail fury as delays leave Kent residents without post",
+      summary: "Residents angry at Czech-owned Royal Mail postal delays across Medway and Kent.",
+      url: kentUrl,
+      publisher: "KentOnline",
+    }).verdict,
+    "non_conflict",
+  );
+  for (const [eventCode, baseCode, rootCode, actor1Type, actor2Type] of [
+    ["172", "172", "17", "BUS", "CVL"],
+    ["180", "180", "18", "", ""],
+    ["190", "190", "19", "MIL", "GOV"],
+    ["195", "195", "19", "MIL", "MIL"],
+  ]) {
+    assert.equal(
+      evaluateGdeltRow(
+        makeGdeltCols({
+          actor1Code: "CZE",
+          actor1: "CZECH REPUBLIC",
+          actor1Type,
+          actor2Code: "GBR",
+          actor2: "UNITED KINGDOM",
+          actor2Type,
+          eventCode,
+          baseCode,
+          rootCode,
+          place: "Prague, Czech Republic",
+          fips: "EZ",
+          lat: 50.08,
+          lon: 14.44,
+          url: kentUrl,
+        }),
+      ),
+      null,
+      `GDELT CAMEO-${eventCode} for KentOnline postal article must be rejected`,
+    );
+  }
+
+  // 2. Real-world GDELT false positives observed on live must ALL be rejected
+  const gdeltGarbage = [
+    makeGdeltCols({
+      actor1: "BELGIAN",
+      actor1Type: "",
+      actor2: "",
+      actor2Type: "",
+      eventCode: "190",
+      baseCode: "190",
+      place: "Texas, United States",
+      fips: "US",
+      lat: 31.0,
+      lon: -99.0,
+      url: "https://collider.com/best-stephen-king-books-since-2000-ranked/",
+    }),
+    makeGdeltCols({
+      actor1: "POLICE",
+      actor1Type: "COP",
+      actor2: "BUSINESS",
+      actor2Type: "BUS",
+      eventCode: "151",
+      baseCode: "151",
+      rootCode: "15",
+      place: "Whatcom County, Washington, United States",
+      fips: "US",
+      lat: 48.8,
+      lon: -122.4,
+      url: "https://timesofindia.indiatimes.com/world/us/someone-stole-a-giant-green-dinosaur-from-a-washington-gas-station/articleshow/136642771.cms",
+    }),
+    makeGdeltCols({
+      actor1: "UNITED STATES",
+      actor1Type: "GOV",
+      actor2: "SUPERIOR COURT",
+      actor2Type: "JUD",
+      eventCode: "172",
+      baseCode: "172",
+      rootCode: "17",
+      place: "Clayton County, Georgia, United States",
+      fips: "US",
+      lat: 33.54,
+      lon: -84.36,
+      url: "https://www.news-daily.com/news/seven-months-later-georgia-supreme-court-affirms-judge-elect-s-election/",
+    }),
+    makeGdeltCols({
+      actor1: "ISRAEL",
+      actor1Type: "GOV",
+      actor2: "ISRAEL",
+      actor2Type: "LEG",
+      eventCode: "190",
+      baseCode: "190",
+      place: "Jerusalem, Israel",
+      fips: "IS",
+      lat: 31.78,
+      lon: 35.22,
+      url: "https://www.reuters.com/world/middle-east/eisenkot-replaces-netanyahu-as-israels-prime-minister-after-knesset-vote/",
+    }),
+    makeGdeltCols({
+      actor1: "CHICAGO",
+      actor1Type: "",
+      actor2: "",
+      actor2Type: "",
+      eventCode: "190",
+      baseCode: "190",
+      place: "Chicago, Illinois, United States",
+      fips: "US",
+      lat: 41.88,
+      lon: -87.63,
+      url: "https://pagesix.com/2026/12/10/celebrity-news/co-star-cancer-battle-before-death-at-48/",
+    }),
+    makeGdeltCols({ url: "" }), // unverifiable null URL
+  ];
+  for (const row of gdeltGarbage) {
+    assert.equal(evaluateGdeltRow(row), null);
+  }
+
+  // 3. Verified kinetic GDELT row inside active war passes and gets curated theater nations;
+  //    verified kinetic GDELT row outside curated theaters NEVER labels states as belligerent!
+  const verifiedKyiv = evaluateGdeltRow(makeGdeltCols());
+  assert.ok(verifiedKyiv);
+  assert.equal(verifiedKyiv.theater.id, "ukraine-russia");
+  assert.equal(verifiedKyiv.classifierVersion, CONFLICT_CLASSIFIER_VERSION);
+
+  const verifiedUnmatched = evaluateGdeltRow(
+    makeGdeltCols({
+      id: "200002",
+      actor1Code: "COLMIL",
+      actor1: "COLOMBIAN ARMY",
+      actor1Type: "MIL",
+      actor2Code: "COLREB",
+      actor2: "ELN REBELS",
+      actor2Type: "REB",
+      eventCode: "195",
+      baseCode: "195",
+      place: "Catatumbo, Colombia",
+      fips: "CO",
+      lat: 8.65,
+      lon: -72.85,
+      numSources: 3,
+      mentions: 9,
+      url: "https://www.reuters.com/world/americas/colombia-military-airstrike-targets-eln-rebels-catatumbo-2026-12-11/",
+    }),
+  );
+  assert.ok(verifiedUnmatched);
+  assert.equal(verifiedUnmatched.theater, null);
+  assert.ok(verifiedUnmatched.involvedNations.length >= 1);
+  assert.ok(
+    verifiedUnmatched.involvedNations.every((n) => n.role === "mentioned"),
+    "Unmatched live GDELT events must never auto-assign belligerent/combatant",
+  );
+
+  // 4. Theater matching fixes substring & homonym traps (pla/plant, ttp/https, niger/nigeria, Georgia USA, ballistic missile)
+  assert.equal(
+    matchConflictTheater("Russia reports missile attack, electronics plant damaged in Oryol region")?.id,
+    "ukraine-russia",
+  );
+  assert.equal(
+    matchConflictTheater("Jet-powered Shahed drone hits Epicentr shopping centre in Kovel")?.id,
+    "ukraine-russia",
+  );
+  assert.equal(
+    matchConflictTheater("In Kiev, it flew over the Southern Bridge: the missile attack continues")?.id,
+    "ukraine-russia",
+  );
+  assert.equal(
+    matchConflictTheater("Drones attack Ust-Luga port in Russia's Leningrad Oblast, causing fire")?.id,
+    "ukraine-russia",
+  );
+  assert.equal(
+    matchConflictTheater("Nigeria Orders Military Offensive as Plateau Death Toll Rises to 98")?.id,
+    "lake-chad-basin",
+  );
+  assert.equal(
+    matchConflictTheater("Henry County, Georgia, United States", "attorneys file lawsuit", 33.45, -84.15, "US"),
+    null,
+  );
+
+  // 5. Three-way RSS separation: Armed Conflict vs. Civil Unrest (Non-War) vs. Non-Conflict Noise
+  const trueArmed = [
+    ["Russian ballistic missiles rock Kyiv, damage critical water infrastructure", "ukraine-russia"],
+    ["Myanmar junta airstrike kills two as Sagaing-Kachin border offensive intensifies", "myanmar-civil-war"],
+    ["Houthi missile attack on Riyadh's Kingdom Tower in Saudi Arabia injures 13", "red-sea-yemen"],
+    ["Saudi-led coalition, Yemeni government attack Houthis after Riyadh strike", "red-sea-yemen"],
+    ["UN condemns drone strike on humanitarian guesthouse in Sudan", "sudan-civil-war"],
+    ["Hamas military chief killed in overnight Gaza strike", "gaza-levant"],
+    ["Nigeria Orders Military Offensive as Plateau Death Toll Rises to 98", "lake-chad-basin"],
+  ];
+  for (const [title, expectedTheater] of trueArmed) {
+    const res = classifyConflictDispatch({ title, publisher: "Global Wire" });
+    assert.equal(res.verdict, "armed_conflict", `Expected armed_conflict for: ${title}`);
+    assert.equal(res.theater?.id, expectedTheater, `Wrong theater for: ${title}`);
+  }
+
+  const trueCivilUnrest = [
+    "Netanyahu tells supporters to join save our country protest on Saturday, to coincide with pro-Eisenkot rally",
+    "What led to Indonesian Papua's deadliest riots in more than a decade?",
+    "Inside a West Bank church set on fire by Israeli extremists",
+  ];
+  for (const title of trueCivilUnrest) {
+    const res = classifyConflictDispatch({ title, publisher: "BBC World" });
+    assert.equal(res.verdict, "civil_unrest", `Expected civil_unrest (non-war) for: ${title}`);
+    assert.ok(res.nations.every((n) => n.role === "mentioned"));
+  }
+
+  const nonConflicts = [
+    { title: "How AfD's Ulrich Siegmund made history in Germany after election win", publisher: "BBC Europe" },
+    { title: "US House demands end to Iran war in fresh, symbolic rebuke to Trump", publisher: "Times of Israel" },
+    { title: "Senate Dems advocate for amendment to stop offensive military funding for Iran", publisher: "Global Wire" },
+    { title: "UK police ruined my life, says Kenyan man wrongly convicted over attack on British couple", publisher: "BBC Africa" },
+    { title: "Huge medieval church unearthed in Sudan after centuries", summary: "Built long before the Sudan war.", publisher: "France 24" },
+    { title: "Where Soldiers Enjoyed Thanksgiving", summary: "Turkey dinners served to soldiers.", publisher: "War on the Rocks" },
+    { title: "Rheinmetall unveils mock-up of Germany's future air defense missile vehicle", publisher: "Breaking Defense" },
+    { title: "Does Congress Really Want Its War Powers Back?", publisher: "War on the Rocks" },
+    { title: "What role did ChatGPT play in Canadian school shooting?", publisher: "DW World" },
+    { title: "Militarised and fractured: 20 years of Mexico's drug war", publisher: "BBC Americas" },
+    { title: "Startup Announces Bizarre Plan to Launch Military Attack Drones Into Lake Superior", publisher: "Global Wire" },
+  ];
+  for (const item of nonConflicts) {
+    const res = classifyConflictDispatch(item);
+    assert.equal(res.verdict, "non_conflict", `Expected non_conflict for: ${item.title}`);
+  }
+});
+
+test("intel feeds purge legacy pre-v2 conflict cache on boot, isolate civil unrest, and harden HUD roles", async () => {
+  const db = openStore(":memory:");
+  // Initialize schema via minimal app boot
+  const boot = await createApp({
+    db,
+    origin: "http://localhost:4173",
+    logger: false,
+    disableRateLimit: true,
+    platform: { startWorker: false, workerEnabled: false, enableLiveFeeds: false },
+  });
+  await boot.close();
+
+  const eventStore = createGlobeEventStore(db);
+  // Seed poisoned legacy pre-v2 snapshot and archived KentOnline + non-conflict policy event
+  eventStore.saveFeedSnapshot("conflicts", {
+    status: "live",
+    events: [{ id: "gdelt:legacy-kent", headline: "KentOnline Royal Fail", involvedNations: [{ iso: "203", name: "Czechia", role: "belligerent" }] }],
+    meta: { gdeltCount: 1, totalEvents: 1 }, // missing schemaVersion: 2
+  });
+  eventStore.recordEvents([
+    {
+      id: "gdelt:legacy-kent",
+      type: "conflict-event",
+      intType: "CONFLICT",
+      severity: "critical",
+      name: "Prague, Czech Republic",
+      lat: 50.08,
+      lon: 14.44,
+      publishedAt: Date.now() - 10_000,
+    },
+    {
+      id: "policy:keep-me",
+      type: "policy",
+      intType: "FININT",
+      severity: "normal",
+      name: "Keep non-conflict event",
+      lat: 50.85,
+      lon: 4.35,
+      publishedAt: Date.now() - 10_000,
+    },
+  ]);
+
+  const gdeltTsv = [
+    makeGdeltCols({
+      id: "kent-bad-1",
+      actor1Code: "CZE",
+      actor1: "CZECH REPUBLIC",
+      actor1Type: "BUS",
+      actor2Code: "GBR",
+      actor2: "UNITED KINGDOM",
+      actor2Type: "CVL",
+      eventCode: "172",
+      baseCode: "172",
+      rootCode: "17",
+      place: "Prague, Czech Republic",
+      fips: "EZ",
+      lat: 50.08,
+      lon: 14.44,
+      url: "https://www.kentonline.co.uk/medway/news/royal-fail-fury-as-delays-leave-kent-residents-without-post-348316/",
+    }).join("\t"),
+    makeGdeltCols({ id: "kyiv-real-1" }).join("\t"),
+  ].join("\n");
+  const gdeltZip = buildSingleFileZip("20261211.export.CSV", gdeltTsv);
+
+  const sampleRss = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>
+    <item><title>Russian ballistic missiles rock Kyiv, damage critical water infrastructure</title><link>https://www.reuters.com/kyiv-strike</link><pubDate>${new Date().toUTCString()}</pubDate></item>
+    <item><title>How AfD's Ulrich Siegmund made history in Germany after election win</title><link>https://www.bbc.co.uk/afd-election</link><pubDate>${new Date().toUTCString()}</pubDate></item>
+    <item><title>What led to Indonesian Papua's deadliest riots in more than a decade?</title><link>https://www.bbc.co.uk/papua-riots</link><pubDate>${new Date().toUTCString()}</pubDate></item>
+    <item><title>Colombian president says his helicopter was targeted in drone attack</title><link>https://www.bbc.co.uk/colombia-drone</link><pubDate>${new Date().toUTCString()}</pubDate></item>
+  </channel></rss>`;
+
+  const mockFetcher = async (url) => {
+    const u = String(url);
+    if (u.includes("lastupdate.txt")) {
+      return { ok: true, status: 200, async text() { return "123 abc https://data.gdeltproject.org/gdeltv2/20261211.export.CSV.zip"; } };
+    }
+    if (u.endsWith(".export.CSV.zip")) {
+      return { ok: true, status: 200, async arrayBuffer() { return gdeltZip.buffer.slice(gdeltZip.byteOffset, gdeltZip.byteOffset + gdeltZip.byteLength); } };
+    }
+    if (u.includes("feeds.bbci.co.uk/news/world/europe")) {
+      return { ok: true, status: 200, async text() { return sampleRss; } };
+    }
+    throw new Error("Offline stub");
+  };
+
+  const harness = createIntelFeeds({ enabled: true, fetcher: mockFetcher, eventStore });
+  try {
+    // Legacy poisoned GDELT KentOnline row purged immediately on boot; non-conflict policy row preserved
+    const histAfterBoot = eventStore.queryHistory({ sinceMs: Date.now() - 86_400_000, limit: 50 });
+    assert.ok(!histAfterBoot.events.some((e) => e.id === "gdelt:legacy-kent"));
+    assert.ok(histAfterBoot.events.some((e) => e.id === "policy:keep-me"));
+
+    const collected = await harness.collectAll({ force: true });
+    assert.equal(collected.conflictMeta.schemaVersion, CONFLICT_CLASSIFIER_VERSION);
+    assert.equal(collected.conflictMeta.gdeltCount, 1);
+    assert.ok(!collected.conflictEvents.some((e) => /kentonline|royal|afd|papua/i.test(`${e.headline} ${e.url}`)));
+    assert.ok(collected.conflictEvents.some((e) => e.theaterId === "ukraine-russia"));
+    assert.equal(collected.conflictEmergingTheaters.length, 0);
+    // Colombia single unmatched drone incident keeps role="mentioned", NEVER "belligerent"
+    const colEv = collected.conflictEvents.find((e) => /colombian president/i.test(e.headline));
+    assert.ok(colEv);
+    assert.ok(colEv.involvedNations.every((n) => n.role === "mentioned"));
+    // Papua riots cleanly separated into conflictUnrestEvents (Non-War)
+    assert.equal(collected.conflictUnrestEvents.length, 1);
+    assert.match(collected.conflictUnrestEvents[0].headline, /Papua's deadliest riots/i);
+
+    // HUD rendering uses Standoff / Reported Area (never Combatant) and omits bogus USGS/GVP from conflict events
+    const taiwanTheater = CONFLICT_THEATERS.find((t) => t.id === "taiwan-strait");
+    const twHover = renderHoverCardContent({
+      id: "conflict:taiwan-strait",
+      type: "conflict-theater",
+      intType: "FLASHPOINT",
+      name: taiwanTheater.name,
+      lat: taiwanTheater.lat,
+      lon: taiwanTheater.lon,
+      data: { ...taiwanTheater, status: "flashpoint", intensity: 54 },
+    });
+    assert.match(twHover, /Standoff/);
+    assert.doesNotMatch(twHover, /Combatant/);
+
+    const colModal = renderDetailModal({
+      selection: {
+        id: colEv.id,
+        type: "conflict-event",
+        intType: "CONFLICT",
+        name: colEv.name,
+        lat: colEv.lat,
+        lon: colEv.lon,
+        data: colEv,
+      },
+    });
+    assert.match(colModal, /Reported Area/);
+    assert.doesNotMatch(colModal, /Combatant/);
+    assert.doesNotMatch(colModal, /USGS\/GVP/);
+  } finally {
+    harness.stop();
+    db.close();
+  }
+});
+
+test("static catalog integrity, live macro calendar parsers, dynamic enrichments, and HUD provenance hold end-to-end", async () => {
+  const {
+    GLOBE_NODES,
+    GLOBE_CORRIDORS,
+    SUBSEA_LANDING_HUBS,
+    STRATEGIC_PIPELINES,
+    GLOBAL_REFINERIES,
+    FAB_MINERAL_HUBS,
+  } = await import("../src/domain/globe-catalog.js");
+  const { CURATED_SATELLITES } = await import("../src/domain/globe-satellites.js");
+  const {
+    parseFomcCalendarHtml,
+    parseBlsScheduleHtml,
+    parseEcbCalendarHtml,
+    parseBoeMpcHtml,
+    parseBojScheduleHtml,
+  } = await import("../server/globe/intel-feeds.js");
+  const {
+    renderLeftHUD,
+    renderHoverCardContent,
+    renderDetailModal,
+    renderLayerTelemetryDock,
+    renderInfrastructureDirectory,
+    renderFeedLedger,
+    resolveEntityProvenance,
+  } = await import("../src/features/globe/hud.js");
+
+  // 1. Zero duplicate IDs across all strategic catalogs
+  const allCatalogs = [
+    ["GLOBE_NODES", GLOBE_NODES],
+    ["GLOBE_CORRIDORS", GLOBE_CORRIDORS],
+    ["CLOUD_AI_REGIONS", CLOUD_AI_REGIONS],
+    ["ENERGY_LNG_TERMINALS", ENERGY_LNG_TERMINALS],
+    ["SUBSEA_LANDING_HUBS", SUBSEA_LANDING_HUBS],
+    ["STRATEGIC_PIPELINES", STRATEGIC_PIPELINES],
+    ["GLOBAL_REFINERIES", GLOBAL_REFINERIES],
+    ["FAB_MINERAL_HUBS", FAB_MINERAL_HUBS],
+    ["CONFLICT_THEATERS", CONFLICT_THEATERS],
+    ["CURATED_SATELLITES", CURATED_SATELLITES],
+  ];
+  for (const [label, arr] of allCatalogs) {
+    const ids = new Set();
+    for (const item of arr) {
+      assert.ok(item.id, `Missing id in ${label}`);
+      assert.ok(!ids.has(item.id), `Duplicate id ${item.id} in ${label}`);
+      ids.add(item.id);
+    }
+  }
+  // No duplicate Shenzhen Dapeng LNG overlap
+  const dapeng = ENERGY_LNG_TERMINALS.find((t) => t.id === "lng-dapeng-dahej");
+  const ningbo = ENERGY_LNG_TERMINALS.find((t) => t.id === "lng-ningbo-shenzhen-china");
+  assert.ok(Math.abs(dapeng.lat - ningbo.lat) > 5, "Dapeng and Ningbo LNG must have distinct real coordinates");
+
+  // 2. Official live macro calendar HTML parsers & live-override provenance
+  const fomcDates = parseFomcCalendarHtml(`
+    <h4>2027 FOMC Meetings</h4>
+    <div class="row">January 26-27</div>
+    <div class="row">April/May 27-28</div>
+    <div class="row">June 8-9*</div>
+  `);
+  assert.ok(fomcDates.includes("2027-01-27T19:00:00.000Z"));
+  assert.ok(fomcDates.includes("2027-06-09T18:00:00.000Z"));
+
+  const blsDates = parseBlsScheduleHtml(`
+    <table>
+      <tr><td>December 2026</td><td>Jan. 14, 2027</td><td>08:30 AM</td></tr>
+      <tr><td>May 2027</td><td>June 10, 2027</td><td>08:30 AM</td></tr>
+    </table>
+  `);
+  assert.ok(blsDates.includes("2027-01-14T13:30:00.000Z"));
+  assert.ok(blsDates.includes("2027-06-10T12:30:00.000Z"));
+
+  const ecbDates = parseEcbCalendarHtml(`
+    <div>28 January 2027 Monetary policy meeting of the Governing Council</div>
+    <div>10 June 2027 Monetary policy meeting of the Governing Council</div>
+  `);
+  assert.ok(ecbDates.includes("2027-01-28T13:15:00.000Z"));
+  assert.ok(ecbDates.includes("2027-06-10T12:15:00.000Z"));
+
+  const boeDates = parseBoeMpcHtml(`<li>4 February 2027</li><li>17 June 2027</li>`);
+  assert.ok(boeDates.includes("2027-02-04T12:00:00.000Z"));
+  assert.ok(boeDates.includes("2027-06-17T11:00:00.000Z"));
+
+  const bojDates = parseBojScheduleHtml(`<p>January 21 and 22, 2027</p><p>March 17-18, 2027</p>`);
+  assert.ok(bojDates.includes("2027-01-22T03:00:00.000Z"));
+  assert.ok(bojDates.includes("2027-03-18T03:00:00.000Z"));
+
+  const nowMs = Date.parse("2027-01-05T10:00:00Z");
+  const liveCats = buildUpcomingMacroCatalysts(nowMs, {
+    verifiedAt: nowMs,
+    dates: { cpi: blsDates, fomc: fomcDates },
+  });
+  const liveCpi = liveCats.find((c) => c.id === "cat-us-cpi");
+  assert.equal(liveCpi.scheduleSource, "live-official");
+  assert.equal(new Date(liveCpi.scheduledAt).toISOString().slice(0, 10), "2027-01-14");
+  const fallbackNfp = liveCats.find((c) => c.id === "cat-us-nfp");
+  assert.equal(fallbackNfp.scheduleSource, "estimated-rule");
+  const baselineEcb = liveCats.find((c) => c.id === "cat-ecb");
+  assert.equal(baselineEcb.scheduleSource, "official-schedule");
+
+  // 3. HUD provenance, anti-drift & dynamic rendering guards
+  const loadingHtml = renderLeftHUD({
+    overview: { wireCount: 28 },
+    loadingStock: "NVDA",
+  });
+  assert.match(loadingHtml, /28 live wires/);
+  assert.doesNotMatch(loadingHtml, /10 live wires/);
+
+  const dockHtml = renderLayerTelemetryDock({
+    layers: { cloud: true, subsea: true, satellites: true, refineries: true },
+    overview: {
+      cloudRegions: CLOUD_AI_REGIONS,
+      providerHealth: { aws: "operational" },
+      peeringMeta: { totalPeakTbps: 45, reportingIxpCount: 12, dcLive: false },
+      topIxps: [],
+      dcFacilities: [{ id: "dc:1", name: "Equinix DC1", nets: 100 }],
+      subseaCables: [{ id: "cable-marea", name: "MAREA" }],
+      subseaLandingPoints: [],
+      subseaMeta: { renderedCount: 1, totalCatalogCount: 4, totalFlagshipTbps: 4200, live: false },
+      refineries: GLOBAL_REFINERIES,
+      refineriesMeta: {
+        totalCount: GLOBAL_REFINERIES.length,
+        flagshipCount: GLOBAL_REFINERIES.length,
+        climateTraceCount: 0,
+        inventoryYear: 2025,
+        countriesCount: 40,
+      },
+      iodaOutages: [],
+    },
+    satSummary: { status: "live", orbitsCount: 17, frames: [], activeSatellites: [] },
+    satConfig: { mode: "orbits", showOrbits: true },
+    activeDockTab: "cloud",
+  });
+  assert.match(dockHtml, /AI superclusters/);
+  assert.match(dockHtml, /GW est\./);
+  assert.match(dockHtml, /DC FALLBACK/);
+  assert.doesNotMatch(dockHtml, /hubs · \d+ GW/);
+
+  const satDockHtml = renderLayerTelemetryDock({
+    layers: { satellites: true },
+    overview: {},
+    satSummary: { status: "live", orbitsCount: 17, frames: [], activeSatellites: [] },
+    satConfig: { mode: "orbits", showOrbits: true },
+    activeDockTab: "satellites",
+  });
+  assert.match(satDockHtml, /All \(17\)/);
+  assert.doesNotMatch(satDockHtml, /All \(19\)/);
+
+  const dirSourcesHtml = renderInfrastructureDirectory({
+    layer: "macro",
+    subTab: "sources",
+    overview: {
+      macroIndicators: [],
+      macroAnalytics: { centralBankMatrix: new Array(12).fill({}) },
+      macroProviderHealth: { ecb: { status: "live", available: 10, total: 10 } },
+    },
+  });
+  assert.doesNotMatch(dirSourcesHtml, /2026 HICP/);
+  assert.match(dirSourcesHtml, /G12 central banks/);
+  assert.match(dirSourcesHtml, /across 12 major economies/);
+
+  const ledgerHtml = renderFeedLedger({
+    feeds: { ecb: "live", macroCalendar: "live" },
+    totalSignals: 42,
+  });
+  assert.match(ledgerHtml, />CAL</);
+
+  const corridorProv = resolveEntityProvenance("corridor", { telemetrySource: "live-imf+intel" });
+  assert.equal(corridorProv.kind, "hybrid");
+  const corridorModal = renderDetailModal({
+    selection: {
+      id: "cor-test",
+      type: "corridor",
+      intType: "GEOINT",
+      name: "Asia → Europe",
+      lat: 20,
+      lon: 55,
+      data: {
+        ...GLOBE_CORRIDORS[0],
+        liveStatus: "disrupted",
+        liveTransitShips7d: 142,
+        worstDeltaPct: -34,
+        activeDisruptions: [{ id: "bab-el-mandeb", name: "Bab el-Mandeb", reason: "IMF PortWatch -34%", severity: "critical" }],
+        telemetrySource: "live-imf+intel",
+      },
+    },
+  });
+  assert.match(corridorModal, /ACTIVE ROUTE DISRUPTIONS/);
+  assert.match(corridorModal, /LIVE IMF \+ REF/);
+  assert.match(corridorModal, /142 ships\/day/);
+
+  const catHover = renderHoverCardContent({
+    id: liveCpi.id,
+    type: "catalyst",
+    intType: "FININT",
+    name: liveCpi.title,
+    lat: liveCpi.lat,
+    lon: liveCpi.lon,
+    data: liveCpi,
+  });
+  assert.match(catHover, /OFFICIAL LIVE/);
 });

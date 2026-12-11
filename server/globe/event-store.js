@@ -9,6 +9,7 @@ export function createGlobeEventStore(db) {
       loadFeedSnapshots: () => ({}),
       saveFeedSnapshot: () => {},
       recordEvents: () => {},
+      purgeLegacyConflictEvents: () => 0,
       queryHistory: () => ({ events: [], buckets: [], total: 0 }),
       touchUserVisit: () => ({ previousVisitAt: 0, now: Date.now() }),
     };
@@ -190,10 +191,36 @@ export function createGlobeEventStore(db) {
     }
   }
 
+  function purgeLegacyConflictEvents(minClassifierVersion = 2) {
+    try {
+      const rows = db
+        .prepare("SELECT id, payload FROM globe_events WHERE kind = 'conflict-event'")
+        .all();
+      const staleIds = [];
+      for (const r of rows) {
+        let ver = 0;
+        try {
+          const parsed = JSON.parse(r.payload);
+          ver = Number(parsed?.classifierVersion) || 0;
+        } catch {
+          ver = 0;
+        }
+        if (ver < minClassifierVersion) staleIds.push(r.id);
+      }
+      if (!staleIds.length) return 0;
+      const del = db.prepare("DELETE FROM globe_events WHERE id = ?");
+      for (const id of staleIds) del.run(id);
+      return staleIds.length;
+    } catch {
+      return 0;
+    }
+  }
+
   return {
     loadFeedSnapshots,
     saveFeedSnapshot,
     recordEvents,
+    purgeLegacyConflictEvents,
     queryHistory,
     touchUserVisit,
   };

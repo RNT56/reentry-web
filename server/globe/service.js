@@ -230,6 +230,8 @@ export function createGlobeService({
   }
   let macroInFlight = null;
   let macroTimer = null;
+  let lastIntelSnapshot = null;
+  let lastLiveNodesById = null;
 
   function mergeMacroSnapshots(prev, next) {
     const prevList = prev?.indicators || prev?.series || [];
@@ -594,6 +596,7 @@ export function createGlobeService({
       intelFeeds.collectAll({ force }),
       fetchLiveBenchmarks(),
     ]);
+    lastIntelSnapshot = intel;
 
     const macroList = macroRes?.indicators || macroRes?.series || [];
     const macroById = {};
@@ -647,20 +650,6 @@ export function createGlobeService({
       }),
     );
 
-    const portfolioConstellation = buildPortfolioGlobalConstellation({
-      holdings: pricedHoldings,
-      journalPins,
-      cyberAlerts: intel.cyberEvents,
-      geointAlerts: [...intel.seismicEvents, ...intel.earthEvents],
-      osintByNode: intel.headlinesByNode,
-    });
-
-    const allTracked = [
-      ...userAssets.holdings,
-      ...userAssets.watchlist,
-      ...userAssets.research,
-    ].slice(0, 24);
-
     // Map live benchmark symbols for hotspot cross-asset market proxy strips
     const benchBySymbol = new Map();
     for (const b of Object.values(benchmarks)) {
@@ -674,49 +663,6 @@ export function createGlobeService({
     for (const cb of macroAnalytics.centralBankMatrix || []) {
       if (cb.nodeId && !cbByNodeId.has(cb.nodeId)) cbByNodeId.set(cb.nodeId, cb);
     }
-
-    const trackedStocks = allTracked.map((asset) => {
-      const pfMatch = portfolioConstellation.holdings.find(
-        (h) => h.symbol === asset.symbol,
-      );
-      if (pfMatch) {
-        return {
-          symbol: pfMatch.symbol,
-          name: pfMatch.name,
-          exchange: pfMatch.exchange,
-          source: "portfolio",
-          weightPct: pfMatch.weightPct,
-          sector: pfMatch.sector,
-          origin: pfMatch.origin,
-          liveSignalCount: pfMatch.liveSignalCount,
-          exposedNodeIds: pfMatch.exposedNodeIds,
-          topChannel: pfMatch.topChannel,
-        };
-      }
-      const profile = buildStockGlobalProfile({
-        symbol: asset.symbol,
-        name: asset.name,
-        exchange: asset.exchange,
-        journalArticles: journalPins.filter((j) =>
-          j.symbols.includes(asset.symbol),
-        ),
-        cyberAlerts: intel.cyberEvents,
-        geointAlerts: [...intel.seismicEvents, ...intel.earthEvents],
-        osintByNode: intel.headlinesByNode,
-      });
-      return {
-        symbol: asset.symbol,
-        name: asset.name,
-        exchange: asset.exchange,
-        source: asset.source,
-        weightPct: null,
-        sector: profile.sector,
-        origin: profile.origin,
-        liveSignalCount: profile.liveSignalCount,
-        exposedNodeIds: profile.exposures.map((e) => e.nodeId).filter(Boolean),
-        topChannel: profile.exposures[0]?.channel || "",
-      };
-    });
 
     const cpByPortId = intel.chokepoints?.byPortId || {};
     const maritimeChokepoints = MARITIME_CHOKEPOINT_PROFILES.map((cp) => {
@@ -746,8 +692,285 @@ export function createGlobeService({
         .filter((cp) => cp.canonicalNodeId)
         .map((cp) => [cp.canonicalNodeId, cp]),
     );
+    const chokepointByKey = new Map();
+    for (const cp of maritimeChokepoints) {
+      chokepointByKey.set(cp.id, cp);
+      if (cp.canonicalNodeId) chokepointByKey.set(cp.canonicalNodeId, cp);
+    }
+
+    // Hydrate Conflict Theaters FIRST so live theater status/intensity can feed nodes, corridors & conflictMeta
+    const conflictTheaters = (() => {
+      const nowMs = Date.now();
+      const dayMs = 86_400_000;
+      const allTemplates = [
+        ...CONFLICT_THEATERS,
+        ...(intel.conflictEmergingTheaters || []),
+      ];
+      const hydrated = allTemplates.map((t) => {
+        const dispatches = intel.conflictDispatchesByTheater?.[t.id] || t.dispatches || [];
+        const matchedEvents = (intel.conflictEvents || []).filter((e) => e.theaterId === t.id);
+        const recent24h = matchedEvents.filter(
+          (e) => e.publishedAt && nowMs - e.publishedAt <= dayMs,
+        ).length;
+        const criticalHits = matchedEvents.filter((e) => e.severity === "critical").length;
+        const uniqueWires = new Set(dispatches.map((d) => d.publisher).filter(Boolean)).size;
+        const wiki = intel.conflictWikiStats?.[t.id] || null;
+        // Dynamic real-time intensity (0-100): transparent baseline floor + live wire velocity/severity boost
+        const floor = t.baseFloor ?? 50;
+        const rawLiveBoost =
+          Math.min(18, matchedEvents.length * 2.2) +
+          Math.min(10, recent24h * 2.5) +
+          Math.min(8, criticalHits * 1.6) +
+          Math.min(6, uniqueWires * 1.4);
+        const liveIntensityBoost = Math.round(rawLiveBoost);
+        const intensity = Math.max(20, Math.min(99, Math.round(floor + rawLiveBoost)));
+        const intensitySource =
+          matchedEvents.length > 0 || dispatches.length > 0
+            ? "live-wires+baseline"
+            : "curated-baseline";
+        const status = t.isDynamic
+          ? "emerging"
+          : t.baseStatus === "war"
+            ? "war"
+            : t.baseStatus === "active"
+              ? "active"
+              : (t.baseStatus === "escalated" || (intensity >= 68 && recent24h >= 2 && criticalHits >= 2))
+                ? "escalated"
+                : "flashpoint";
+        const severity =
+          status === "war" || (status === "active" && (criticalHits >= 3 || intensity >= 82))
+            ? "critical"
+            : status === "active" || status === "escalated" || status === "emerging" || intensity >= 58
+              ? "elevated"
+              : "normal";
+
+        // Real 7-day rolling activity series built from real dispatch timestamps (zero static numbers)
+        const activitySeries = new Array(7).fill(0);
+        for (const ev of matchedEvents) {
+          const ts = ev.publishedAt || nowMs;
+          const daysAgo = Math.floor((nowMs - ts) / dayMs);
+          if (daysAgo >= 0 && daysAgo < 7) {
+            activitySeries[6 - daysAgo] += 1;
+          }
+        }
+        const lastActivityAt =
+          matchedEvents.reduce((mx, e) => Math.max(mx, e.publishedAt || 0), 0) ||
+          dispatches.reduce((mx, d) => Math.max(mx, d.publishedAt || 0), 0) ||
+          null;
+
+        const nearbyRefineries = GLOBAL_REFINERIES.filter(
+          (r) => haversineKm({ lat: t.lat, lon: t.lon }, { lat: r.lat, lon: r.lon }) <= 520,
+        )
+          .slice(0, 4)
+          .map((r) => ({ id: r.id, name: r.shortName || r.name, category: r.category }));
+        const nearbyChokepoints = MARITIME_CHOKEPOINT_PROFILES.filter(
+          (cp) =>
+            (t.chokepointIds || []).includes(cp.canonicalNodeId || cp.id) ||
+            haversineKm({ lat: t.lat, lon: t.lon }, { lat: cp.lat, lon: cp.lon }) <= 650,
+        )
+          .slice(0, 3)
+          .map((cp) => ({ id: cp.id, name: cp.shortName || cp.name, tradeShare: cp.tradeShare }));
+        const liveProxies = (t.marketProxies || [])
+          .map((sym) => {
+            const b = benchBySymbol.get(sym);
+            return b
+              ? {
+                  symbol: b.symbol,
+                  label: b.label,
+                  price: b.value,
+                  value: b.value,
+                  changePct: b.changePct ?? null,
+                  unit: b.unit,
+                }
+              : { symbol: sym, label: sym, price: null, value: null, changePct: null, unit: "" };
+          })
+          .slice(0, 4);
+
+        return {
+          ...t,
+          sourceLinks: resolveConflictSourceLinks(t.actorSources),
+          status,
+          severity,
+          intensity,
+          baseIntensityFloor: floor,
+          liveIntensityBoost,
+          intensitySource,
+          liveEventCount: matchedEvents.length,
+          recent24hCount: recent24h,
+          corroboratingWires: uniqueWires,
+          lastActivityAt,
+          activitySeries,
+          wikiStats: wiki,
+          dispatches: dispatches.slice(0, 10),
+          nearbyRefineries,
+          nearbyChokepoints,
+          liveProxies,
+        };
+      });
+      hydrated.sort(
+        (a, b) =>
+          (b.intensity || 0) - (a.intensity || 0) ||
+          (b.liveEventCount || 0) - (a.liveEventCount || 0),
+      );
+      return hydrated;
+    })();
+
+    // Pre-compute live operational status for canonical nodes so portfolio & tracked stocks inherit live status
+    const liveStatusMetaByNodeId = new Map();
+    for (const node of GLOBE_NODES) {
+      const liveHeadlines = intel.headlinesByNode[node.id] || [];
+      const nearbyGeoint = [
+        ...(intel.seismicEvents || []),
+        ...(intel.earthEvents || []),
+        ...(intel.volcanoEvents || []),
+      ].filter((g) => g.nearestNode?.id === node.id);
+      const relatedCyber =
+        node.id === "silicon-valley" || node.id === "us-tariff-corridor"
+          ? [
+              ...(intel.cyberEvents || []).slice(0, 4),
+              ...(intel.icsEvents || []).slice(0, 2),
+              ...(intel.cloudIncidents || []).slice(0, 2),
+            ]
+          : [];
+      const linkedCp = chokepointByCanonicalNode.get(node.id) || null;
+      const linkedTheaters = conflictTheaters.filter(
+        (t) =>
+          (t.chokepointIds || []).includes(node.id) ||
+          haversineKm({ lat: node.lat, lon: node.lon }, { lat: t.lat, lon: t.lon }) <= 480,
+      );
+      const statusReasons = [];
+      let liveRank = 0; // 0 = open, 1 = elevated, 2 = critical
+
+      if (linkedCp && Number.isFinite(linkedCp.deltaVsBaselinePct)) {
+        if (linkedCp.deltaVsBaselinePct <= -25) {
+          liveRank = Math.max(liveRank, 2);
+          statusReasons.push(`IMF PortWatch transit ${linkedCp.deltaVsBaselinePct}% vs baseline`);
+        } else if (linkedCp.deltaVsBaselinePct <= -12) {
+          liveRank = Math.max(liveRank, 1);
+          statusReasons.push(`IMF PortWatch transit ${linkedCp.deltaVsBaselinePct}% vs baseline`);
+        }
+      }
+      for (const th of linkedTheaters) {
+        if (th.status === "war" && (th.recent24hCount > 0 || th.liveEventCount >= 3)) {
+          liveRank = Math.max(liveRank, 2);
+          statusReasons.push(`${th.shortName} active war (${th.liveEventCount} live dispatches)`);
+        } else if (
+          (th.status === "active" || th.status === "escalated" || th.status === "emerging") &&
+          th.liveEventCount > 0
+        ) {
+          liveRank = Math.max(liveRank, 1);
+          statusReasons.push(`${th.shortName} ${th.status} (${th.liveEventCount} live dispatches)`);
+        }
+      }
+      const majorSeismic = nearbyGeoint.find(
+        (g) => (g.type === "seismic" && (g.magnitude || 0) >= 6.0) || g.tsunami,
+      );
+      if (majorSeismic) {
+        liveRank = Math.max(liveRank, 2);
+        statusReasons.push(`USGS M${majorSeismic.magnitude} near hub`);
+      } else if (nearbyGeoint.length >= 2) {
+        liveRank = Math.max(liveRank, 1);
+        statusReasons.push(`${nearbyGeoint.length} active GEOINT hazards nearby`);
+      }
+      if (relatedCyber.some((c) => c.active || c.ransomware)) {
+        liveRank = Math.max(liveRank, 1);
+        statusReasons.push("Active CYBINT / cloud disruption");
+      }
+      const criticalNews = liveHeadlines.filter((h) => h.severity === "critical").length;
+      if (criticalNews >= 2) {
+        liveRank = Math.max(liveRank, 1);
+        statusReasons.push(`${criticalNews} critical wire alerts`);
+      }
+
+      const hasLiveSignalInput =
+        statusReasons.length > 0 ||
+        (linkedCp && Number.isFinite(linkedCp.avg7dTotal)) ||
+        linkedTheaters.some((t) => t.liveEventCount > 0) ||
+        liveHeadlines.length > 0;
+      const baseRank = node.status === "critical" ? 2 : node.status === "elevated" ? 1 : 0;
+      const finalRank = statusReasons.length > 0 ? Math.max(liveRank, baseRank) : baseRank;
+      const computedStatus = finalRank >= 2 ? "critical" : finalRank === 1 ? "elevated" : "open";
+      const statusSource =
+        statusReasons.length > 0
+          ? "live-telemetry"
+          : hasLiveSignalInput
+            ? "live-verified-baseline"
+            : "curated-baseline";
+      liveStatusMetaByNodeId.set(node.id, {
+        ...node,
+        baseStatus: node.status,
+        status: computedStatus,
+        statusSource,
+        statusReasons: statusReasons.slice(0, 3),
+        liveHeadlines,
+        nearbyGeoint,
+        relatedCyber,
+        linkedCp,
+      });
+    }
+    lastLiveNodesById = liveStatusMetaByNodeId;
+
+    const portfolioConstellation = buildPortfolioGlobalConstellation({
+      holdings: pricedHoldings,
+      journalPins,
+      cyberAlerts: intel.cyberEvents,
+      geointAlerts: [...intel.seismicEvents, ...intel.earthEvents],
+      osintByNode: intel.headlinesByNode,
+      liveNodesById: liveStatusMetaByNodeId,
+    });
+
+    const allTracked = [
+      ...userAssets.holdings,
+      ...userAssets.watchlist,
+      ...userAssets.research,
+    ].slice(0, 24);
+
+    const trackedStocks = allTracked.map((asset) => {
+      const pfMatch = portfolioConstellation.holdings.find(
+        (h) => h.symbol === asset.symbol,
+      );
+      if (pfMatch) {
+        return {
+          symbol: pfMatch.symbol,
+          name: pfMatch.name,
+          exchange: pfMatch.exchange,
+          source: "portfolio",
+          weightPct: pfMatch.weightPct,
+          sector: pfMatch.sector,
+          origin: pfMatch.origin,
+          liveSignalCount: pfMatch.liveSignalCount,
+          exposedNodeIds: pfMatch.exposedNodeIds,
+          topChannel: pfMatch.topChannel,
+        };
+      }
+      const profile = buildStockGlobalProfile({
+        symbol: asset.symbol,
+        name: asset.name,
+        exchange: asset.exchange,
+        journalArticles: journalPins.filter((j) =>
+          j.symbols.includes(asset.symbol),
+        ),
+        cyberAlerts: intel.cyberEvents,
+        geointAlerts: [...intel.seismicEvents, ...intel.earthEvents],
+        osintByNode: intel.headlinesByNode,
+        liveNodesById: liveStatusMetaByNodeId,
+      });
+      return {
+        symbol: asset.symbol,
+        name: asset.name,
+        exchange: asset.exchange,
+        source: asset.source,
+        weightPct: null,
+        sector: profile.sector,
+        origin: profile.origin,
+        liveSignalCount: profile.liveSignalCount,
+        exposedNodeIds: profile.exposures.map((e) => e.nodeId).filter(Boolean),
+        topChannel: profile.exposures[0]?.channel || "",
+      };
+    });
 
     const nodes = GLOBE_NODES.map((node) => {
+      const liveMeta = liveStatusMetaByNodeId.get(node.id);
       const macroMetrics = (node.macroIds || [])
         .map((id) => macroById[id])
         .filter(Boolean);
@@ -769,21 +992,10 @@ export function createGlobeService({
       const relatedTracked = trackedStocks.filter((s) =>
         s.exposedNodeIds.includes(node.id),
       );
-      const liveHeadlines = intel.headlinesByNode[node.id] || [];
+      const liveHeadlines = liveMeta?.liveHeadlines || [];
       const wireSources = intel.wireSourcesByNode?.[node.id] || [];
-      const nearbyGeoint = [
-        ...(intel.seismicEvents || []),
-        ...(intel.earthEvents || []),
-        ...(intel.volcanoEvents || []),
-      ].filter((g) => g.nearestNode?.id === node.id);
-      const relatedCyber =
-        node.id === "silicon-valley" || node.id === "us-tariff-corridor"
-          ? [
-              ...(intel.cyberEvents || []).slice(0, 4),
-              ...(intel.icsEvents || []).slice(0, 2),
-              ...(intel.cloudIncidents || []).slice(0, 2),
-            ]
-          : [];
+      const nearbyGeoint = liveMeta?.nearbyGeoint || [];
+      const relatedCyber = liveMeta?.relatedCyber || [];
       const proxyQuotes = (HOTSPOT_MARKET_PROXIES[node.id] || [])
         .map((sym) => benchBySymbol.get(sym))
         .filter(Boolean);
@@ -801,10 +1013,14 @@ export function createGlobeService({
               ? "TECHINT"
               : "GEOINT";
 
-      const linkedCp = chokepointByCanonicalNode.get(node.id) || null;
+      const linkedCp = liveMeta?.linkedCp || null;
       const centralBankProfile = cbByNodeId.get(node.id) || null;
       return {
         ...node,
+        baseStatus: liveMeta?.baseStatus || node.status,
+        status: liveMeta?.status || node.status,
+        statusSource: liveMeta?.statusSource || "curated-baseline",
+        statusReasons: liveMeta?.statusReasons || [],
         intType,
         macroMetrics,
         centralBankProfile,
@@ -956,15 +1172,37 @@ export function createGlobeService({
       landingsCount: SUBSEA_LANDING_HUBS.length,
       totalLandingPoints: subseaLandingPoints.length,
       totalFlagshipTbps,
+      live: (intel.subseaLiveCables?.length || 0) > 0,
     };
 
-    // Merge 105 Authoritative Flagship Refineries with live Climate TRACE v6 (728 Oil, 243 Steam Crackers,
-    // 313 Alumina/Aluminum, 448 Chemicals) + Wikidata oil registry!
-    // Enrich flagship refineries with live satellite throughput/utilization/CO2e when co-located within 18 km.
+    // Peek cached NASA FIRMS 375m thermal hotspots (0ms, no network) for live industrial & pipeline correlation
+    const firmsThermalPoints = satelliteService.peek()?.firms?.thermalPoints || [];
+    const findNearbyThermal = (lat, lon, maxKm = 28) => {
+      let count = 0;
+      let maxFrp = 0;
+      for (const pt of firmsThermalPoints) {
+        if (Math.abs(pt.lat - lat) > 0.45 || Math.abs(pt.lon - lon) > 0.65) continue;
+        if (haversineKm({ lat, lon }, { lat: pt.lat, lon: pt.lon }) <= maxKm) {
+          count += pt.count || 1;
+          if ((pt.maxFrp || 0) > maxFrp) maxFrp = pt.maxFrp || 0;
+        }
+      }
+      return { liveThermalCount: count, liveMaxFrp: maxFrp > 0 ? Math.round(maxFrp) : null };
+    };
+
+    // Merge 105 Authoritative Flagship Refineries with live Climate TRACE v6 + Wikidata oil registry!
+    // Enrich flagship refineries with live satellite throughput/utilization/CO2e (18 km) & live FIRMS thermals (28 km).
     const liveRefItems = intel.wikidataRefineries || [];
     const ctOilList = liveRefItems.filter((r) => r.climateTrace && r.category === "oil");
     const enrichedFlagships = GLOBAL_REFINERIES.map((fl) => {
-      if (fl.category !== "oil") return fl;
+      const thermal = firmsThermalPoints.length ? findNearbyThermal(fl.lat, fl.lon, 28) : { liveThermalCount: 0, liveMaxFrp: null };
+      if (fl.category !== "oil") {
+        return {
+          ...fl,
+          ...thermal,
+          dataProvenance: thermal.liveThermalCount > 0 ? "curated+firms" : "curated-flagship",
+        };
+      }
       let match = null;
       let matchDist = Infinity;
       for (const ct of ctOilList) {
@@ -974,11 +1212,18 @@ export function createGlobeService({
           matchDist = d;
         }
       }
-      if (!match) return fl;
+      if (!match) {
+        return {
+          ...fl,
+          ...thermal,
+          dataProvenance: thermal.liveThermalCount > 0 ? "curated+firms" : "curated-flagship",
+        };
+      }
       const adoptExactSatelliteCentroid =
         matchDist <= 8 && isValidRealCoord(match.lat, match.lon);
       return {
         ...fl,
+        ...thermal,
         lat: adoptExactSatelliteCentroid ? match.lat : fl.lat,
         lon: adoptExactSatelliteCentroid ? match.lon : fl.lon,
         annualThroughput: match.annualThroughput || "",
@@ -986,6 +1231,7 @@ export function createGlobeService({
         co2eMtYr: match.co2eMtYr || "",
         emissionsIntensity: match.emissionsIntensity || "",
         climateTraceEnriched: true,
+        dataProvenance: "curated+climatetrace",
       };
     });
 
@@ -997,7 +1243,12 @@ export function createGlobeService({
           (ex.category === item.category || (!item.climateTrace && ex.category === "oil")) &&
           haversineKm({ lat: ex.lat, lon: ex.lon }, { lat: item.lat, lon: item.lon }) < threshKm,
       );
-      if (!dup) acceptedRefs.push(item);
+      if (!dup) {
+        acceptedRefs.push({
+          ...item,
+          dataProvenance: item.climateTrace ? "live-climatetrace" : "live-wikidata",
+        });
+      }
     }
     const refineries = acceptedRefs;
     const refineriesMeta = {
@@ -1009,19 +1260,31 @@ export function createGlobeService({
       reeCount: refineries.filter((r) => r.category === "ree").length,
       metalsCount: refineries.filter((r) => r.category === "metals").length,
       climateTraceCount: refineries.filter((r) => r.climateTrace || r.climateTraceEnriched).length,
+      inventoryYear: intel.refineriesInventoryYear || null,
       countriesCount: new Set(refineries.map((r) => r.country).filter(Boolean)).size,
     };
 
-    // Merge Exhaustive Flagship Semiconductor Fabs & Critical Minerals with live Climate TRACE v6
-    // Copper (914), Bauxite (274) & Iron Ore (260) operating mines (deduplicated within 10 km).
-    const acceptedFabsMinerals = [...FAB_MINERAL_HUBS];
+    // Merge Exhaustive Flagship Semiconductor Fabs & Critical Minerals with live Climate TRACE v6 mines
+    const acceptedFabsMinerals = FAB_MINERAL_HUBS.map((fl) => {
+      const thermal = firmsThermalPoints.length ? findNearbyThermal(fl.lat, fl.lon, 28) : { liveThermalCount: 0, liveMaxFrp: null };
+      return {
+        ...fl,
+        ...thermal,
+        dataProvenance: thermal.liveThermalCount > 0 ? "curated+firms" : "curated-flagship",
+      };
+    });
     for (const mine of intel.climateTraceMines || []) {
       const dup = acceptedFabsMinerals.some(
         (ex) =>
           ex.category === mine.category &&
           haversineKm({ lat: ex.lat, lon: ex.lon }, { lat: mine.lat, lon: mine.lon }) < 10,
       );
-      if (!dup) acceptedFabsMinerals.push(mine);
+      if (!dup) {
+        acceptedFabsMinerals.push({
+          ...mine,
+          dataProvenance: "live-climatetrace",
+        });
+      }
     }
     const fabMinerals = acceptedFabsMinerals;
     const fabMineralsMeta = {
@@ -1033,10 +1296,121 @@ export function createGlobeService({
       copperCount: fabMinerals.filter((f) => f.category === "copper").length,
       bauxiteIronCount: fabMinerals.filter((f) => f.category === "bauxite_iron").length,
       climateTraceCount: fabMinerals.filter((f) => f.climateTrace).length,
+      inventoryYear: intel.miningInventoryYear || null,
       countriesCount: new Set(fabMinerals.map((f) => f.country).filter(Boolean)).size,
     };
 
-    const macroCatalysts = buildUpcomingMacroCatalysts(Date.now());
+    // Live-enrich Shipping Corridors with IMF PortWatch chokepoint telemetry + active conflicts & cyclones
+    const liveCorridors = GLOBE_CORRIDORS.map((c) => {
+      let shipsSum = 0;
+      let hasLiveShips = false;
+      let worstDelta = null;
+      const activeDisruptions = [];
+      for (const cpId of c.chokepoints || []) {
+        const cp = chokepointByKey.get(cpId);
+        if (cp && Number.isFinite(cp.avg7dTotal)) {
+          shipsSum += cp.avg7dTotal;
+          hasLiveShips = true;
+        }
+        if (cp && Number.isFinite(cp.deltaVsBaselinePct)) {
+          if (worstDelta === null || cp.deltaVsBaselinePct < worstDelta) {
+            worstDelta = cp.deltaVsBaselinePct;
+          }
+          if (cp.deltaVsBaselinePct <= -12) {
+            activeDisruptions.push({
+              id: cp.id,
+              name: cp.shortName || cp.name,
+              reason: `IMF PortWatch ${cp.deltaVsBaselinePct}% vs baseline`,
+              severity: cp.deltaVsBaselinePct <= -25 ? "critical" : "elevated",
+            });
+          }
+        }
+        const liveNode = liveStatusMetaByNodeId.get(cpId);
+        if (liveNode && liveNode.statusSource === "live-telemetry" && liveNode.statusReasons?.length) {
+          activeDisruptions.push({
+            id: liveNode.id,
+            name: liveNode.shortName || liveNode.name,
+            reason: liveNode.statusReasons[0],
+            severity: liveNode.status,
+          });
+        }
+      }
+      for (const storm of intel.stormTracks || []) {
+        const near = (c.waypoints || []).some(
+          ([lat, lon]) => haversineKm({ lat, lon }, { lat: storm.lat, lon: storm.lon }) <= 650,
+        );
+        if (near) {
+          activeDisruptions.push({
+            id: storm.id,
+            name: storm.shortName || storm.name,
+            reason: `Active cyclone (${storm.windKt || "?"} kt)`,
+            severity: (storm.windKt || 0) >= 64 ? "critical" : "elevated",
+          });
+        }
+      }
+      const dedupedDisruptions = activeDisruptions
+        .filter((d, idx, arr) => arr.findIndex((x) => x.id === d.id) === idx)
+        .slice(0, 4);
+      const liveStatus = dedupedDisruptions.some((d) => d.severity === "critical")
+        ? "disrupted"
+        : dedupedDisruptions.length > 0
+          ? "elevated"
+          : "nominal";
+      return {
+        ...c,
+        liveStatus,
+        liveTransitShips7d: hasLiveShips ? Math.round(shipsSum) : null,
+        worstDeltaPct: worstDelta,
+        activeDisruptions: dedupedDisruptions,
+        telemetrySource:
+          hasLiveShips || dedupedDisruptions.length > 0 ? "live-imf+intel" : "curated-baseline",
+      };
+    });
+
+    // Live-enrich Strategic Pipelines with live maritime/energy/conflict wires & FIRMS thermals
+    const pipelineSignalPool = [
+      ...(intel.maritimeEvents || []),
+      ...(intel.conflictEvents || []).slice(0, 40),
+    ];
+    const livePipelines = STRATEGIC_PIPELINES.map((p) => {
+      const spec = PIPELINE_TECH_SPECS[p.id] || {};
+      const tokens = `${p.name} ${p.code} ${spec.operator || ""}`
+        .toLowerCase()
+        .split(/[^a-z0-9]+/)
+        .filter((w) => w.length >= 4 && !/^(pipeline|crude|oil|gas|power|interconnector|link|east|west|north|south|main|line|trans|europe)$/.test(w));
+      const matchedAlerts = pipelineSignalPool
+        .filter((ev) => {
+          const hay = `${ev.name || ""} ${ev.headline || ""}`.toLowerCase();
+          return tokens.some((tok) => hay.includes(tok));
+        })
+        .slice(0, 3)
+        .map((ev) => ({
+          id: ev.id,
+          title: ev.headline || ev.name,
+          source: ev.provenance || ev.subType || "Live Wire",
+          publishedAt: ev.publishedAt || null,
+          url: ev.url || "",
+        }));
+      let liveThermalCount = 0;
+      if (firmsThermalPoints.length && p.waypoints?.length) {
+        const samplePts = p.waypoints.filter((_, idx) => idx === 0 || idx === p.waypoints.length - 1 || idx % 2 === 0);
+        for (const [lat, lon] of samplePts) {
+          const t = findNearbyThermal(lat, lon, 25);
+          liveThermalCount += t.liveThermalCount;
+        }
+      }
+      return {
+        ...p,
+        ...spec,
+        liveAlerts: matchedAlerts,
+        liveAlertCount: matchedAlerts.length,
+        liveThermalCount,
+        telemetrySource:
+          matchedAlerts.length > 0 || liveThermalCount > 0 ? "live-intel+firms" : "curated-baseline",
+      };
+    });
+
+    const macroCatalysts = buildUpcomingMacroCatalysts(Date.now(), intel.macroCalendar);
     const visit = userId
       ? eventStore.touchUserVisit(userId)
       : { previousVisitAt: 0 };
@@ -1062,7 +1436,7 @@ export function createGlobeService({
       },
       archiveTotal: historyMeta.total,
       nodes,
-      corridors: GLOBE_CORRIDORS,
+      corridors: liveCorridors,
       subseaCables,
       subseaLandings: SUBSEA_LANDING_HUBS,
       subseaLandingPoints,
@@ -1098,132 +1472,33 @@ export function createGlobeService({
         totalMappedGw: 0,
         avgSpotEurMwh: null,
       },
-      pipelines: STRATEGIC_PIPELINES.map((p) => ({
-        ...p,
-        ...(PIPELINE_TECH_SPECS[p.id] || {}),
-      })),
+      pipelines: livePipelines,
       fabMinerals,
       fabMineralsMeta,
       refineries,
       refineriesMeta,
-      conflictTheaters: (() => {
-        const nowMs = Date.now();
-        const dayMs = 86_400_000;
-        const allTemplates = [
-          ...CONFLICT_THEATERS,
-          ...(intel.conflictEmergingTheaters || []),
-        ];
-        const hydrated = allTemplates.map((t) => {
-          const dispatches = intel.conflictDispatchesByTheater?.[t.id] || t.dispatches || [];
-          const matchedEvents = (intel.conflictEvents || []).filter((e) => e.theaterId === t.id);
-          const recent24h = matchedEvents.filter(
-            (e) => e.publishedAt && nowMs - e.publishedAt <= dayMs,
-          ).length;
-          const criticalHits = matchedEvents.filter((e) => e.severity === "critical").length;
-          const uniqueWires = new Set(dispatches.map((d) => d.publisher).filter(Boolean)).size;
-          const wiki = intel.conflictWikiStats?.[t.id] || null;
-          // Dynamic real-time intensity (0-100) computed purely from live velocity, severity & corroboration
-          const floor = t.baseFloor ?? 50;
-          const liveBoost =
-            Math.min(18, matchedEvents.length * 2.2) +
-            Math.min(10, recent24h * 2.5) +
-            Math.min(8, criticalHits * 1.6) +
-            Math.min(6, uniqueWires * 1.4);
-          const intensity = Math.max(20, Math.min(99, Math.round(floor + liveBoost)));
-          const status =
-            t.isDynamic
-              ? recent24h >= 3 || criticalHits >= 2
-                ? "active"
-                : "emerging"
-              : t.baseStatus === "war" || intensity >= 86
-                ? "war"
-                : intensity >= 70
-                  ? "active"
-                  : t.baseStatus || "flashpoint";
-          const severity =
-            status === "war" || criticalHits >= 3 || intensity >= 82
-              ? "critical"
-              : intensity >= 58
-                ? "elevated"
-                : "normal";
-
-          // Real 7-day rolling activity series built from real dispatch timestamps (zero static numbers)
-          const activitySeries = new Array(7).fill(0);
-          for (const ev of matchedEvents) {
-            const ts = ev.publishedAt || nowMs;
-            const daysAgo = Math.floor((nowMs - ts) / dayMs);
-            if (daysAgo >= 0 && daysAgo < 7) {
-              activitySeries[6 - daysAgo] += 1;
-            }
-          }
-          const lastActivityAt =
-            matchedEvents.reduce((mx, e) => Math.max(mx, e.publishedAt || 0), 0) ||
-            dispatches.reduce((mx, d) => Math.max(mx, d.publishedAt || 0), 0) ||
-            null;
-
-          const nearbyRefineries = GLOBAL_REFINERIES.filter(
-            (r) => haversineKm({ lat: t.lat, lon: t.lon }, { lat: r.lat, lon: r.lon }) <= 520,
-          )
-            .slice(0, 4)
-            .map((r) => ({ id: r.id, name: r.shortName || r.name, category: r.category }));
-          const nearbyChokepoints = MARITIME_CHOKEPOINT_PROFILES.filter(
-            (cp) =>
-              (t.chokepointIds || []).includes(cp.canonicalNodeId || cp.id) ||
-              haversineKm({ lat: t.lat, lon: t.lon }, { lat: cp.lat, lon: cp.lon }) <= 650,
-          )
-            .slice(0, 3)
-            .map((cp) => ({ id: cp.id, name: cp.shortName || cp.name, tradeShare: cp.tradeShare }));
-          const liveProxies = (t.marketProxies || [])
-            .map((sym) => {
-              const b = benchBySymbol.get(sym);
-              return b
-                ? {
-                    symbol: b.symbol,
-                    label: b.label,
-                    price: b.value,
-                    value: b.value,
-                    changePct: b.changePct ?? null,
-                    unit: b.unit,
-                  }
-                : { symbol: sym, label: sym, price: null, value: null, changePct: null, unit: "" };
-            })
-            .slice(0, 4);
-
-          return {
-            ...t,
-            sourceLinks: resolveConflictSourceLinks(t.actorSources),
-            status,
-            severity,
-            intensity,
-            liveEventCount: matchedEvents.length,
-            recent24hCount: recent24h,
-            corroboratingWires: uniqueWires,
-            lastActivityAt,
-            activitySeries,
-            wikiStats: wiki,
-            dispatches: dispatches.slice(0, 10),
-            nearbyRefineries,
-            nearbyChokepoints,
-            liveProxies,
-          };
-        });
-        hydrated.sort(
-          (a, b) =>
-            (b.intensity || 0) - (a.intensity || 0) ||
-            (b.liveEventCount || 0) - (a.liveEventCount || 0),
-        );
-        return hydrated;
-      })(),
+      conflictTheaters,
       conflictEvents: intel.conflictEvents || [],
+      conflictUnrestEvents: intel.conflictUnrestEvents || [],
       conflictArcs: CONFLICT_ARCS,
       conflictMeta: {
-        ...(intel.conflictMeta || { gdeltCount: 0, wireCount: 0, activeWires: 0, emergingCount: 0, totalEvents: 0 }),
-        theatersCount: CONFLICT_THEATERS.length + (intel.conflictEmergingTheaters?.length || 0),
-        activeWarsCount: CONFLICT_THEATERS.filter((t) => t.baseStatus === "war").length,
-        emergingCount: intel.conflictEmergingTheaters?.length || 0,
-        flashpointsCount: CONFLICT_THEATERS.filter(
-          (t) => t.baseStatus === "flashpoint" || t.baseStatus === "escalated",
+        ...(intel.conflictMeta || {
+          gdeltCount: 0,
+          wireCount: 0,
+          activeWires: 0,
+          emergingCount: 0,
+          unrestCount: 0,
+          filteredNonConflictCount: 0,
+          totalEvents: 0,
+        }),
+        theatersCount: conflictTheaters.length,
+        activeWarsCount: conflictTheaters.filter((t) => t.status === "war").length,
+        armedConflictsCount: conflictTheaters.filter((t) => t.status === "active").length,
+        emergingCount: conflictTheaters.filter((t) => t.isDynamic || t.status === "emerging").length,
+        flashpointsCount: conflictTheaters.filter(
+          (t) => t.status === "flashpoint" || t.status === "escalated",
         ).length,
+        unrestCount: (intel.conflictUnrestEvents || []).length,
       },
       cloudRegions,
       topIxps: intel.peering?.topIxps || [],
@@ -1324,6 +1599,7 @@ export function createGlobeService({
           refineries: intel.status.refineries,
           mining: intel.status.mining,
           conflicts: intel.status.conflicts,
+          macroCalendar: intel.status.macroCalendar,
           weather: weatherService.peek().status,
           satellites: satelliteService.peek().status,
           journal: journalPins.length > 0 ? "live" : "ready",
@@ -1439,6 +1715,7 @@ export function createGlobeService({
       cyberAlerts: intel.cyberEvents,
       geointAlerts: [...intel.seismicEvents, ...intel.earthEvents],
       osintByNode: intel.headlinesByNode,
+      liveNodesById: lastLiveNodesById,
     });
 
     return {
@@ -1544,12 +1821,12 @@ export function createGlobeService({
         type: "node",
         id: `conflict:${t.id}`,
         title: t.name,
-        subtitle: `${String(t.baseStatus || "active").toUpperCase()} · ${t.region}`,
+        subtitle: `${t.baseStatus === "war" ? "ACTIVE WAR" : t.baseStatus === "active" ? "ARMED CONFLICT" : "FLASHPOINT (NO WAR)"} · ${t.region}`,
         intType: "CONFLICT",
         status: t.baseStatus === "war" ? "critical" : "elevated",
-        hay: `${t.name} ${t.shortName} ${t.region} ${t.belligerents.join(" ")} ${(t.involvedNations || []).map((n) => n.name).join(" ")} ${t.keywords.join(" ")} conflict war theater`.toLowerCase(),
+        hay: `${t.name} ${t.shortName} ${t.region} ${t.belligerents.join(" ")} ${(t.involvedNations || []).map((n) => n.name).join(" ")} ${t.keywords.join(" ")} conflict war theater flashpoint`.toLowerCase(),
       })),
-      ...buildUpcomingMacroCatalysts().map((c) => ({
+      ...buildUpcomingMacroCatalysts(Date.now(), lastIntelSnapshot?.macroCalendar).map((c) => ({
         type: "node",
         id: c.id,
         title: c.title,
@@ -1558,9 +1835,63 @@ export function createGlobeService({
         status: c.daysAway <= 3 ? "elevated" : "open",
         hay: `${c.title} ${c.shortName} ${c.city} ${c.category}`.toLowerCase(),
       })),
+      ...(lastIntelSnapshot?.conflictEmergingTheaters || []).map((t) => ({
+        type: "node",
+        id: `conflict:${t.id}`,
+        title: t.name,
+        subtitle: `EMERGING CONFLICT · ${t.region}`,
+        intType: "CONFLICT",
+        status: "elevated",
+        hay: `${t.name} ${t.shortName || ""} ${t.region || ""} emerging conflict`.toLowerCase(),
+      })),
+      ...(lastIntelSnapshot?.vessels || []).slice(0, 600).map((v) => ({
+        type: "node",
+        id: `vessel:${v.mmsi}`,
+        title: v.name || `MMSI ${v.mmsi}`,
+        subtitle: `${v.shipClass || "Vessel"} · MMSI ${v.mmsi}${v.destination ? ` → ${v.destination}` : ""}`,
+        intType: "VESSEL",
+        status: "open",
+        hay: `${v.name || ""} ${v.mmsi || ""} ${v.imo || ""} ${v.destination || ""} ${v.flag || ""} ${v.corridor || ""}`.toLowerCase(),
+      })),
+      ...(lastIntelSnapshot?.peering?.topIxps || []).slice(0, 200).map((ix) => ({
+        type: "node",
+        id: ix.id,
+        title: ix.name,
+        subtitle: `${ix.peakTbps ? `${ix.peakTbps.toFixed(1)} Tbps · ` : ""}${ix.city || ""} ${ix.country || ""}`.trim(),
+        intType: "IXP",
+        status: "open",
+        hay: `${ix.name} ${ix.city || ""} ${ix.country || ""} ixp peering`.toLowerCase(),
+      })),
+      ...(lastIntelSnapshot?.peering?.dcFacilities || []).slice(0, 400).map((dc) => ({
+        type: "node",
+        id: dc.id,
+        title: dc.name,
+        subtitle: `${dc.org || "Colocation"} · ${dc.city || ""} ${dc.country || ""}`.trim(),
+        intType: "CLOUD",
+        status: "open",
+        hay: `${dc.name} ${dc.org || ""} ${dc.city || ""} ${dc.country || ""} datacenter colocation`.toLowerCase(),
+      })),
+      ...(lastIntelSnapshot?.wikidataRefineries || []).slice(0, 600).map((r) => ({
+        type: "node",
+        id: r.id,
+        title: r.name,
+        subtitle: `${r.capacity || r.subCategory || "Refinery"} · ${r.country || ""}`.trim(),
+        intType: "REF_OIL",
+        status: "open",
+        hay: `${r.name} ${r.operator || ""} ${r.country || ""} ${r.category || ""} refinery`.toLowerCase(),
+      })),
+      ...(lastIntelSnapshot?.climateTraceMines || []).slice(0, 600).map((m) => ({
+        type: "node",
+        id: m.id,
+        title: m.name,
+        subtitle: `${m.capacity || m.subType || "Mine"} · ${m.country || ""}`.trim(),
+        intType: "FABS",
+        status: "open",
+        hay: `${m.name} ${m.operator || ""} ${m.country || ""} ${m.category || ""} mine`.toLowerCase(),
+      })),
     ]
       .filter((item) => ql && item.hay.includes(ql))
-      .slice(0, 6)
+      .slice(0, 10)
       .map(({ type, id, title, subtitle, intType, status }) => ({
         type,
         id,
@@ -2137,10 +2468,22 @@ export function createGlobeService({
       });
     }
 
-    // Optional date for daily VIIRS layers (defaults to yesterday UTC for 100% global swath completeness)
+    // Optional date for daily VIIRS layers (strict calendar check + clamped to last 365 days)
     const rawDate = String(opts?.date || "").trim();
-    const defaultDate = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-    const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : defaultDate;
+    const nowMs = Date.now();
+    const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+    const defaultDate = new Date(nowMs - 86_400_000).toISOString().slice(0, 10);
+    let safeDate = defaultDate;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) {
+      const parsedMs = Date.parse(`${rawDate}T00:00:00Z`);
+      if (
+        Number.isFinite(parsedMs) &&
+        new Date(parsedMs).toISOString().slice(0, 10) === rawDate &&
+        parsedMs >= nowMs - 365 * 86_400_000
+      ) {
+        safeDate = parsedMs > nowMs ? todayIso : rawDate;
+      }
+    }
     const goesSlotKey = Math.floor(Date.now() / 600_000);
     const cacheKey =
       layer === "viirs-day" || layer === "viirs-night"

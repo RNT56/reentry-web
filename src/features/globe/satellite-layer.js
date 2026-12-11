@@ -199,7 +199,7 @@ function createViirsGlobalMaterial(blankTex, overlayUniforms) {
       varying vec3 vViewDirWorld;
       void main() {
         vUv = uv;
-        vec3 lifted = mix(position, liftByTerrainDem(position), 0.35);
+        vec3 lifted = liftByTerrainDem(position);
         vec4 wp = modelMatrix * vec4(lifted, 1.0);
         vWorldPos = wp.xyz;
         vNormalWorld = normalize(wp.xyz);
@@ -236,14 +236,18 @@ function createViirsGlobalMaterial(blankTex, overlayUniforms) {
         vec4 tex = texture2D(uMap, vUv);
 
         if (uIsNightDnb > 0.5) {
-          // VIIRS Day/Night Band: render crisp golden city grids & oil/gas flaring over dark Earth
+          // VIIRS Day/Night Band: dramatic nocturnal midnight veil + molten-gold city grids & flaring
           float lum = max(tex.r, max(tex.g, tex.b)) * tex.a;
-          float cityGlow = smoothstep(0.24, 0.92, lum);
-          float softBg = smoothstep(0.08, 0.42, lum) * 0.24;
-          vec3 goldCore = mix(vec3(0.95, 0.58, 0.16), vec3(1.0, 0.93, 0.72), pow(cityGlow, 1.25));
-          vec3 moonTint = vec3(0.14, 0.24, 0.44) * softBg;
-          vec3 col = moonTint + goldCore * pow(cityGlow, 1.1) * 1.25;
-          float alpha = clamp((softBg * 0.65 + cityGlow * 0.94) * (1.0 - uTileDim * 0.65) * uOpacity * vis, 0.0, 0.95);
+          float cityGlow = smoothstep(0.20, 0.88, lum);
+          float softBg = smoothstep(0.06, 0.38, lum) * 0.28;
+          vec3 midnightVeil = vec3(0.014, 0.025, 0.056);
+          vec3 goldCore = mix(vec3(0.96, 0.56, 0.14), vec3(1.0, 0.94, 0.74), pow(cityGlow, 1.2));
+          vec3 moonTint = vec3(0.14, 0.24, 0.46) * softBg;
+          vec3 col = midnightVeil + moonTint + goldCore * pow(cityGlow, 1.05) * 1.38;
+          float rimN = pow(1.0 - ndotv, 4.2);
+          col += vec3(0.10, 0.26, 0.58) * rimN * 0.42;
+          float baseVeil = mix(0.72, 0.28, uTileDim);
+          float alpha = clamp(max(baseVeil, softBg * 0.75 + cityGlow * 0.96) * uOpacity * vis, 0.0, 0.96);
           if (alpha <= 0.01) discard;
           gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
           return;
@@ -273,7 +277,7 @@ function createViirsGlobalMaterial(blankTex, overlayUniforms) {
     `,
     transparent: true,
     depthWrite: false,
-    depthTest: true,
+    depthTest: false,
   });
 }
 
@@ -529,6 +533,15 @@ export function createSatelliteSystem({
     return null;
   }
 
+  function normalizeThermalFilter(raw = "all") {
+    const k = String(raw || "all").toLowerCase();
+    if (k === "conflict" || k === "conflict-thermal") return "conflict-thermal";
+    if (k === "industrial" || k === "industrial-flare") return "industrial-flare";
+    if (k === "mine" || k === "mine-thermal") return "mine-thermal";
+    if (k === "wildfire") return "wildfire";
+    return "all";
+  }
+
   function rebuildFirmsCloud() {
     if (firmsMesh) {
       firmsGroup.remove(firmsMesh);
@@ -536,10 +549,11 @@ export function createSatelliteSystem({
       firmsMesh = null;
     }
     firmsPointsData = [];
+    const targetKind = normalizeThermalFilter(config.thermalFilter);
     const filtered =
-      config.thermalFilter === "all"
+      targetKind === "all"
         ? allFirmsPoints
-        : allFirmsPoints.filter((p) => p.kind === config.thermalFilter);
+        : allFirmsPoints.filter((p) => p.kind === targetKind);
     if (!filtered.length) return;
 
     const count = filtered.length;
@@ -594,20 +608,57 @@ export function createSatelliteSystem({
     firmsGroup.add(firmsMesh);
   }
 
-  // Draw crisp 3D bounding polygon on Earth for an inspected Copernicus Sentinel-2 / Sentinel-1 STAC pass
-  function setStacFootprint(bbox = null, kind = "optical") {
-    clearGroup(stacFootprintGroup);
+  // Draw horizon-culled, antimeridian-safe 3D bounding polygon(s) for inspected Copernicus Optical & SAR passes
+  function makeFootprintShaderMaterial(colHex, opacity = 0.9) {
+    return new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(colHex) },
+        uOpacity: { value: opacity },
+        ...(overlayUniforms || defaultOverlayUniforms()),
+      },
+      vertexShader: `
+        ${OVERLAY_DEM_LIFT_GLSL}
+        varying vec3 vWorldPos;
+        void main() {
+          vec3 lifted = liftByTerrainDem(position);
+          vec4 wp = modelMatrix * vec4(lifted, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec3 vWorldPos;
+        ${OVERLAY_HORIZON_GLSL}
+        void main() {
+          float vis = earthHorizonVisibility(vWorldPos);
+          if (vis < 0.04) discard;
+          gl_FragColor = vec4(uColor, uOpacity * vis);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      depthTest: false,
+      side: THREE.DoubleSide,
+    });
+  }
+
+  function addSingleStacFootprint(bbox, kind = "optical") {
     if (!Array.isArray(bbox) || bbox.length < 4) return;
-    const [west, south, east, north] = bbox.map(Number);
-    if (![west, south, east, north].every(Number.isFinite)) return;
+    const [rawWest, south, rawEast, north] = bbox.map(Number);
+    if (![rawWest, south, rawEast, north].every(Number.isFinite)) return;
+    // Antimeridian-safe longitude span unwrapping
+    const west = rawWest;
+    const east = rawEast < rawWest ? rawEast + 360 : rawEast;
+    const wrapLon = (lo) => (lo > 180 ? lo - 360 : lo < -180 ? lo + 360 : lo);
     const steps = 16;
+    const r = GLOBE_RADIUS * 1.0044;
     const pts = [];
     const pushEdge = (la0, lo0, la1, lo1) => {
       for (let i = 0; i < steps; i++) {
         const t = i / steps;
-        pts.push(
-          latLonToVec3(la0 + (la1 - la0) * t, lo0 + (lo1 - lo0) * t, GLOBE_RADIUS * 1.0042),
-        );
+        pts.push(latLonToVec3(la0 + (la1 - la0) * t, wrapLon(lo0 + (lo1 - lo0) * t), r));
       }
     };
     pushEdge(north, west, north, east);
@@ -617,16 +668,48 @@ export function createSatelliteSystem({
     pts.push(pts[0].clone());
 
     const colHex = kind === "sar" ? 0xff9d42 : 0x4de8b4;
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mat = new THREE.LineBasicMaterial({
-      color: colHex,
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-    });
-    const line = new THREE.Line(geo, mat);
-    line.renderOrder = 12;
+    const lineGeo = new THREE.BufferGeometry().setFromPoints(pts);
+    const lineMat = makeFootprintShaderMaterial(colHex, kind === "sar" ? 0.76 : 0.94);
+    const line = new THREE.Line(lineGeo, lineMat);
+    line.renderOrder = kind === "sar" ? 11 : 12;
     stacFootprintGroup.add(line);
+
+    // Subtle translucent interior swath fill (4x4 spherical patch so it curves cleanly over Earth!)
+    const seg = 4;
+    const fillVerts = [];
+    for (let iy = 0; iy < seg; iy++) {
+      const la0 = south + ((north - south) * iy) / seg;
+      const la1 = south + ((north - south) * (iy + 1)) / seg;
+      for (let ix = 0; ix < seg; ix++) {
+        const lo0 = wrapLon(west + ((east - west) * ix) / seg);
+        const lo1 = wrapLon(west + ((east - west) * (ix + 1)) / seg);
+        const p00 = latLonToVec3(la0, lo0, r);
+        const p10 = latLonToVec3(la0, lo1, r);
+        const p01 = latLonToVec3(la1, lo0, r);
+        const p11 = latLonToVec3(la1, lo1, r);
+        fillVerts.push(
+          p00.x, p00.y, p00.z, p10.x, p10.y, p10.z, p11.x, p11.y, p11.z,
+          p00.x, p00.y, p00.z, p11.x, p11.y, p11.z, p01.x, p01.y, p01.z,
+        );
+      }
+    }
+    const fillGeo = new THREE.BufferGeometry();
+    fillGeo.setAttribute("position", new THREE.Float32BufferAttribute(fillVerts, 3));
+    const fillMat = makeFootprintShaderMaterial(colHex, kind === "sar" ? 0.06 : 0.11);
+    const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+    fillMesh.renderOrder = 10;
+    stacFootprintGroup.add(fillMesh);
+  }
+
+  function setStacFootprint(arg = null, kind = "optical") {
+    clearGroup(stacFootprintGroup);
+    if (!arg) return;
+    if (Array.isArray(arg)) {
+      addSingleStacFootprint(arg, kind);
+    } else if (typeof arg === "object") {
+      if (arg.sar) addSingleStacFootprint(arg.sar, "sar");
+      if (arg.optical) addSingleStacFootprint(arg.optical, "optical");
+    }
   }
 
   function setSummary(nextSummary) {
@@ -706,6 +789,13 @@ export function createSatelliteSystem({
         transitionCache: null,
       });
     }
+    lastTrackBuildAt = 0;
+  }
+
+  function setHoveredSatId(satId = null) {
+    const next = satId || null;
+    if (config.hoveredSatId === next) return;
+    config.hoveredSatId = next;
     lastTrackBuildAt = 0;
   }
 
@@ -1157,6 +1247,7 @@ export function createSatelliteSystem({
     setSummary,
     setOrbits,
     setConfig,
+    setHoveredSatId,
     setStacFootprint,
     update,
     pickAtScreen,

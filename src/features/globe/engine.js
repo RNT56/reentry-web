@@ -150,6 +150,10 @@ export function colorForIntType(intType, severity = "normal") {
       return 0xffe17d;
     case "CONFLICT":
       return 0xff4236;
+    case "FLASHPOINT":
+      return 0xf5b041;
+    case "UNREST":
+      return 0xb38cff;
     case "WEATHER":
       return 0x3ec4ea;
     case "GEOINT":
@@ -1646,6 +1650,7 @@ export function createGlobeEngine(
     onFirstRender,
     onCanvasPointerDown,
     onEmptyClick,
+    onFollowRelease,
   } = {},
 ) {
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
@@ -3578,6 +3583,9 @@ export function createGlobeEngine(
 
   function setExternalHover(id) {
     externalHoverId = id || null;
+    satelliteSystem.setHoveredSatId(
+      typeof id === "string" && id.startsWith("sat-") ? id : null,
+    );
   }
 
   let dragging = false;
@@ -3620,8 +3628,10 @@ export function createGlobeEngine(
         if (satHit.kind === "satellite") {
           const sp = satelliteSystem.getSatPosition(satHit.id);
           if (sp?.worldPos) hoveredPosMap.set(satHit.id, sp.worldPos.clone());
+          hoveredColorMap.set(satHit.id, satHit.data?.role === "sar" ? 0xff9d42 : satHit.data?.role === "geo" ? 0x9e7cff : 0x4de8b4);
         } else if (satHit.kind === "thermal") {
           hoveredPosMap.set(satHit.id, latLonToVec3(satHit.lat, satHit.lon, GLOBE_RADIUS * 1.0035));
+          hoveredColorMap.set(satHit.id, satHit.severity === "critical" ? 0xff493b : 0xff8a30);
         }
         return satHit;
       }
@@ -3797,7 +3807,10 @@ export function createGlobeEngine(
     lastX = e.clientX;
     lastY = e.clientY;
     camState.flying = false;
-    followSatId = null;
+    if (followSatId) {
+      followSatId = null;
+      onFollowRelease?.();
+    }
     camState.velLat = 0;
     camState.velLon = 0;
     renderer.domElement.setPointerCapture?.(e.pointerId);
@@ -3861,6 +3874,7 @@ export function createGlobeEngine(
     const nextId = hit?.id || null;
     if (nextId !== hoveredId) {
       hoveredId = nextId;
+      satelliteSystem.setHoveredSatId(hit?.kind === "satellite" ? hit.id : null);
       onHover?.(hit, { immediate: false });
     }
     if (!hit && (weatherSystem.isActive() || satelliteSystem.isActive())) {
@@ -3911,6 +3925,7 @@ export function createGlobeEngine(
     dragging = false;
     if (hoveredId) {
       hoveredId = null;
+      satelliteSystem.setHoveredSatId(null);
       onHover?.(null, { immediate: false });
     }
     if (weatherSystem.isActive()) onSurfaceHover?.(null);

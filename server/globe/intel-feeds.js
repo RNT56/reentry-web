@@ -25,6 +25,11 @@ import {
   CONFLICT_THEATERS,
   extractMentionedNations,
 } from "../../src/domain/globe-conflicts-catalog.js";
+import {
+  CONFLICT_CLASSIFIER_VERSION,
+  classifyConflictDispatch,
+  evaluateGdeltRow,
+} from "../../src/domain/globe-conflict-classifier.js";
 
 const UA = "Reentry-Global-Intelligence/3.0 (contact@reentry.app)";
 
@@ -218,20 +223,6 @@ const CONFLICT_RSS_WIRES = [
   { id: "war-rocks", label: "War on the Rocks", url: "https://warontherocks.com/feed/", priority: 3 },
 ];
 
-const CONFLICT_EVENT_RE =
-  /\b(war|airstrike|air strike|missile|drone|uav|strike|shelling|artillery|bombard|frontline|combat|clash|clashes|ceasefire|offensive|incursion|raid|attack|military|troops|soldiers|rebel|militia|insurgent|houthi|hezbollah|hamas|rsf|idf|tatmadaw|junta|m23|al-shabaab|navy|warship|blockade|sanction|nuclear|ballistic|icbm|hostage|siege|peacekeep|conflict|armed group|gunmen|abduct)\b/i;
-
-const CONFLICT_NOISE_RE =
-  /\b(celebrity|celebrities|box office|netflix|oscars|grammy|football|soccer|tennis|chef|recipe|fashion|album|movie)\b/i;
-
-const CAMEO_CONFLICT_LABELS = Object.freeze({
-  15: { kind: "posture", label: "Military Force Posture", severity: "elevated" },
-  17: { kind: "coercion", label: "Coercion / Blockade", severity: "elevated" },
-  18: { kind: "strike", label: "Kinetic Assault / Strike", severity: "critical" },
-  19: { kind: "ground", label: "Armed Combat / Fight", severity: "critical" },
-  20: { kind: "strike", label: "Heavy Mass Violence", severity: "critical" },
-});
-
 function extractSingleZipEntry(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 30) return null;
   if (buf.readUInt32LE(0) !== 0x04034b50) return null; // PK\x03\x04
@@ -249,41 +240,26 @@ function extractSingleZipEntry(buf) {
   return null;
 }
 
-function classifyConflictKind(text = "") {
-  const s = String(text || "");
-  if (/\b(airstrike|air strike|missile|ballistic|rocket|drone|uav|bomb|jet|f-16|glide bomb|hypersonic)\b/i.test(s)) {
-    return { kind: "strike", label: "Air / Missile Strike", severity: "critical" };
+function countDistinctIncidents(dispatches = []) {
+  const clusters = [];
+  for (const d of dispatches) {
+    const tokens = new Set(
+      String(d?.title || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, " ")
+        .split(/\s+/)
+        .filter((w) => w.length > 3),
+    );
+    if (!tokens.size) continue;
+    const isSame = clusters.some((prev) => {
+      let inter = 0;
+      for (const t of tokens) if (prev.has(t)) inter++;
+      const union = prev.size + tokens.size - inter;
+      return union > 0 && inter / union >= 0.42;
+    });
+    if (!isSame) clusters.push(tokens);
   }
-  if (/\b(red sea|vessel|ship|tanker|naval|warship|coast guard|maritime|strait|port|sea lane|anti-ship)\b/i.test(s)) {
-    return { kind: "maritime", label: "Maritime / Naval", severity: "critical" };
-  }
-  if (/\b(shelling|artillery|frontline|clash|combat|offensive|raid|troops|rebel|militia|insurgent|battle|siege)\b/i.test(s)) {
-    return { kind: "ground", label: "Ground Clash / Frontline", severity: "critical" };
-  }
-  if (/\b(cyber|jamming|spoofing|blackout|gps|satellite|radar|espionage)\b/i.test(s)) {
-    return { kind: "cyber", label: "Cyber / EW Disruption", severity: "elevated" };
-  }
-  return { kind: "escalation", label: "Security Escalation", severity: "elevated" };
-}
-
-function matchConflictTheater(text = "", lat = null, lon = null) {
-  const hay = String(text || "").toLowerCase();
-  for (const t of CONFLICT_THEATERS) {
-    if (t.keywords.some((kw) => hay.includes(kw))) return t;
-  }
-  if (Number.isFinite(lat) && Number.isFinite(lon)) {
-    let best = null;
-    let bestKm = 850;
-    for (const t of CONFLICT_THEATERS) {
-      const km = haversineKm({ lat, lon }, { lat: t.lat, lon: t.lon });
-      if (km < bestKm) {
-        bestKm = km;
-        best = t;
-      }
-    }
-    return best;
-  }
-  return null;
+  return clusters.length;
 }
 
 const AIS_GLOBAL_ZONES = [
@@ -501,6 +477,183 @@ function createFeedSlot({ name, ttlMs, fallback, load, initial = null, onSave = 
   };
 }
 
+const MONTHS_MAP = Object.freeze({
+  jan: 0, january: 0,
+  feb: 1, february: 1,
+  mar: 2, march: 2,
+  apr: 3, april: 3,
+  may: 4,
+  jun: 5, june: 5,
+  jul: 6, july: 6,
+  aug: 7, august: 7,
+  sep: 8, sept: 8, september: 8,
+  oct: 9, october: 9,
+  nov: 10, november: 10,
+  dec: 11, december: 11,
+});
+
+function isUsDstDate(year, monthIndex, day) {
+  // Second Sunday in March to first Sunday in November
+  const march1Dow = new Date(Date.UTC(year, 2, 1)).getUTCDay();
+  const secondSunMar = 1 + ((7 - march1Dow) % 7) + 7;
+  const nov1Dow = new Date(Date.UTC(year, 10, 1)).getUTCDay();
+  const firstSunNov = 1 + ((7 - nov1Dow) % 7);
+  if (monthIndex > 2 && monthIndex < 10) return true;
+  if (monthIndex === 2) return day >= secondSunMar;
+  if (monthIndex === 10) return day < firstSunNov;
+  return false;
+}
+
+function isEuDstDate(year, monthIndex, day) {
+  // Last Sunday in March to last Sunday in October
+  const mar31Dow = new Date(Date.UTC(year, 2, 31)).getUTCDay();
+  const lastSunMar = 31 - mar31Dow;
+  const oct31Dow = new Date(Date.UTC(year, 9, 31)).getUTCDay();
+  const lastSunOct = 31 - oct31Dow;
+  if (monthIndex > 2 && monthIndex < 9) return true;
+  if (monthIndex === 2) return day >= lastSunMar;
+  if (monthIndex === 9) return day < lastSunOct;
+  return false;
+}
+
+function isoUtc(year, monthIndex, day, hour, minute = 0) {
+  if (!Number.isFinite(year) || year < 2025 || year > 2040) return null;
+  if (monthIndex < 0 || monthIndex > 11 || day < 1 || day > 31) return null;
+  const dt = new Date(Date.UTC(year, monthIndex, day, hour, minute, 0));
+  if (dt.getUTCMonth() !== monthIndex) return null;
+  return dt.toISOString();
+}
+
+function dedupeSortedIso(list) {
+  return [...new Set(list.filter(Boolean))].sort();
+}
+
+export function parseFomcCalendarHtml(html = "") {
+  const out = [];
+  const text = String(html || "");
+  const yearBlocks = text.split(/(?=(?:20[2-3]\d)\s+FOMC\s+Meetings)/i);
+  for (const block of yearBlocks) {
+    const ym = block.match(/^(20[2-3]\d)\s+FOMC\s+Meetings/i);
+    if (!ym) continue;
+    const year = Number(ym[1]);
+    const clean = block
+      .replace(/<script[\s\S]*?<\/script>/gi, " ")
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<[^>]+>/g, " ")
+      .replace(/&nbsp;/gi, " ")
+      .replace(/\s+/g, " ");
+    // Matches "January 27-28", "April/May 30-1", "March 17-18*", "December 9-10"
+    const re =
+      /\b(January|February|March|April|May|June|July|August|September|October|November|December)(?:\/(January|February|March|April|May|June|July|August|September|October|November|December))?\s+(\d{1,2})\s*[-–]\s*(\d{1,2})\*?/gi;
+    let m;
+    while ((m = re.exec(clean)) !== null) {
+      const decisionMonthName = (m[2] || m[1]).toLowerCase();
+      const monthIdx = MONTHS_MAP[decisionMonthName];
+      const decisionDay = Number(m[4]);
+      if (monthIdx === undefined || !Number.isFinite(decisionDay)) continue;
+      const hour = isUsDstDate(year, monthIdx, decisionDay) ? 18 : 19;
+      const iso = isoUtc(year, monthIdx, decisionDay, hour, 0);
+      if (iso) out.push(iso);
+    }
+  }
+  return dedupeSortedIso(out);
+}
+
+export function parseBlsScheduleHtml(html = "") {
+  const out = [];
+  const clean = String(html || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ");
+  // Matches e.g. "Jan. 14, 2027" or "January 14, 2027" near "8:30 AM"
+  const re =
+    /\b(Jan(?:uary|\.)?|Feb(?:ruary|\.)?|Mar(?:ch|\.)?|Apr(?:il|\.)?|May|Jun(?:e|\.)?|Jul(?:y|\.)?|Aug(?:ust|\.)?|Sep(?:t(?:ember)?|\.)?|Oct(?:ober|\.)?|Nov(?:ember|\.)?|Dec(?:ember|\.)?)\s+(\d{1,2}),\s*(20[2-3]\d)\b/gi;
+  let m;
+  while ((m = re.exec(clean)) !== null) {
+    const key = m[1].replace(/\.$/, "").toLowerCase();
+    const monthIdx = MONTHS_MAP[key];
+    const day = Number(m[2]);
+    const year = Number(m[3]);
+    if (monthIdx === undefined) continue;
+    const hour = isUsDstDate(year, monthIdx, day) ? 12 : 13;
+    const iso = isoUtc(year, monthIdx, day, hour, 30);
+    if (iso) out.push(iso);
+  }
+  return dedupeSortedIso(out);
+}
+
+export function parseEcbCalendarHtml(html = "") {
+  const out = [];
+  const clean = String(html || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ");
+  // ECB lists monetary policy meeting dates as DD Month YYYY or DD/MM/YYYY near "Monetary policy meeting"
+  const segments = clean.split(/(?=\b\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+20[2-3]\d\b)/i);
+  for (const seg of segments) {
+    if (!/monetary policy meeting/i.test(seg)) continue;
+    const dm = seg.match(
+      /\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20[2-3]\d)\b/i,
+    );
+    if (!dm) continue;
+    const day = Number(dm[1]);
+    const monthIdx = MONTHS_MAP[dm[2].toLowerCase()];
+    const year = Number(dm[3]);
+    const hour = isEuDstDate(year, monthIdx, day) ? 12 : 13;
+    const iso = isoUtc(year, monthIdx, day, hour, 15);
+    if (iso) out.push(iso);
+  }
+  return dedupeSortedIso(out);
+}
+
+export function parseBoeMpcHtml(html = "") {
+  const out = [];
+  const clean = String(html || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ");
+  const re =
+    /\b(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(20[2-3]\d)\b/gi;
+  let m;
+  while ((m = re.exec(clean)) !== null) {
+    const day = Number(m[1]);
+    const monthIdx = MONTHS_MAP[m[2].toLowerCase()];
+    const year = Number(m[3]);
+    const hour = isEuDstDate(year, monthIdx, day) ? 11 : 12;
+    const iso = isoUtc(year, monthIdx, day, hour, 0);
+    if (iso) out.push(iso);
+  }
+  return dedupeSortedIso(out);
+}
+
+export function parseBojScheduleHtml(html = "") {
+  const out = [];
+  const clean = String(html || "")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style[\s\S]*?<\/style>/gi, " ")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/gi, " ")
+    .replace(/\s+/g, " ");
+  // Matches "January 21 and 22, 2027", "March 17-18, 2027", "April 27 and 28, 2026"
+  const re =
+    /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2}\s*(?:and|[-–]|to)\s*(?:(January|February|March|April|May|June|July|August|September|October|November|December)\s+)?(\d{1,2}),?\s*(20[2-3]\d)\b/gi;
+  let m;
+  while ((m = re.exec(clean)) !== null) {
+    const monthIdx = MONTHS_MAP[(m[2] || m[1]).toLowerCase()];
+    const day = Number(m[3]);
+    const year = Number(m[4]);
+    const iso = isoUtc(year, monthIdx, day, 3, 0);
+    if (iso) out.push(iso);
+  }
+  return dedupeSortedIso(out);
+}
+
 export function createIntelFeeds({
   fetcher = fetch,
   enabled = true,
@@ -508,6 +661,14 @@ export function createIntelFeeds({
 } = {}) {
   let bgTimer = null;
   const cachedSnapshots = enabled && eventStore ? eventStore.loadFeedSnapshots() : {};
+  // Auto-purge legacy unverified pre-v2 conflict snapshots & archived events on boot
+  if (enabled && eventStore) {
+    eventStore.purgeLegacyConflictEvents?.(CONFLICT_CLASSIFIER_VERSION);
+  }
+  const initialConflictsSnap =
+    cachedSnapshots.conflicts?.data?.meta?.schemaVersion === CONFLICT_CLASSIFIER_VERSION
+      ? cachedSnapshots.conflicts
+      : null;
   const saveSnap = (slot, data, status, ts) =>
     eventStore?.saveFeedSnapshot?.(slot, data, status, ts);
 
@@ -569,6 +730,26 @@ export function createIntelFeeds({
 
   async function fetchBoundedJSON(url, limit = 3_200_000, timeoutMs = 5200) {
     return JSON.parse(await fetchBoundedText(url, limit, timeoutMs));
+  }
+
+  async function fetchClimateTraceSubsector(subsector, limitBytes, timeoutMs = 8500) {
+    const latestCompleted = Math.max(2024, new Date().getUTCFullYear() - 1);
+    const candidateYears = [latestCompleted, Math.max(2024, latestCompleted - 1)];
+    for (const yr of candidateYears) {
+      try {
+        const data = await fetchBoundedJSON(
+          `https://api.climatetrace.org/v6/assets?subsectors=${encodeURIComponent(subsector)}&limit=1000&year=${yr}`,
+          limitBytes,
+          timeoutMs,
+        );
+        if (Array.isArray(data?.assets) && data.assets.length > 0) {
+          return { assets: data.assets, year: yr };
+        }
+      } catch {
+        // Fall through to previous completed inventory year
+      }
+    }
+    return { assets: [], year: null };
   }
 
   const usgsSlot = createFeedSlot({
@@ -2906,32 +3087,21 @@ export function createIntelFeeds({
       } GROUP BY ?item ?itemLabel ?coord ?countryLabel LIMIT 320`;
 
       const [ctOilRes, ctCrackRes, ctAluRes, ctChemRes, wdRes] = await Promise.allSettled([
-        fetchBoundedJSON(
-          "https://api.climatetrace.org/v6/assets?subsectors=oil-and-gas-refining&limit=1000&year=2025",
-          5_000_000,
-          9000,
-        ),
-        fetchBoundedJSON(
-          "https://api.climatetrace.org/v6/assets?subsectors=petrochemical-steam-cracking&limit=1000&year=2025",
-          2_500_000,
-          8500,
-        ),
-        fetchBoundedJSON(
-          "https://api.climatetrace.org/v6/assets?subsectors=aluminum&limit=1000&year=2025",
-          2_800_000,
-          8500,
-        ),
-        fetchBoundedJSON(
-          "https://api.climatetrace.org/v6/assets?subsectors=chemicals&limit=1000&year=2025",
-          3_200_000,
-          8500,
-        ),
+        fetchClimateTraceSubsector("oil-and-gas-refining", 5_000_000, 9000),
+        fetchClimateTraceSubsector("petrochemical-steam-cracking", 2_500_000, 8500),
+        fetchClimateTraceSubsector("aluminum", 2_800_000, 8500),
+        fetchClimateTraceSubsector("chemicals", 3_200_000, 8500),
         fetchBoundedJSON(
           `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
           1_200_000,
           8500,
         ),
       ]);
+      const inventoryYear =
+        [ctOilRes, ctCrackRes, ctAluRes, ctChemRes]
+          .filter((r) => r.status === "fulfilled" && Number.isFinite(r.value?.year))
+          .map((r) => r.value.year)
+          .sort((a, b) => b - a)[0] || null;
 
       const parsed = [];
       const seenId = new Set();
@@ -3201,6 +3371,7 @@ export function createIntelFeeds({
       return {
         status: lastGoodRefineries.length > 0 ? "live" : "offline",
         checkedAt: Date.now(),
+        inventoryYear,
         items: lastGoodRefineries,
       };
     },
@@ -3220,22 +3391,15 @@ export function createIntelFeeds({
     },
     async load() {
       const [cuRes, bxRes, feRes] = await Promise.allSettled([
-        fetchBoundedJSON(
-          "https://api.climatetrace.org/v6/assets?subsectors=copper-mining&limit=1000&year=2025",
-          5_500_000,
-          9000,
-        ),
-        fetchBoundedJSON(
-          "https://api.climatetrace.org/v6/assets?subsectors=bauxite-mining&limit=1000&year=2025",
-          2_500_000,
-          8500,
-        ),
-        fetchBoundedJSON(
-          "https://api.climatetrace.org/v6/assets?subsectors=iron-mining&limit=1000&year=2025",
-          5_000_000,
-          9000,
-        ),
+        fetchClimateTraceSubsector("copper-mining", 5_500_000, 9000),
+        fetchClimateTraceSubsector("bauxite-mining", 2_500_000, 8500),
+        fetchClimateTraceSubsector("iron-mining", 5_000_000, 9000),
       ]);
+      const inventoryYear =
+        [cuRes, bxRes, feRes]
+          .filter((r) => r.status === "fulfilled" && Number.isFinite(r.value?.year))
+          .map((r) => r.value.year)
+          .sort((a, b) => b - a)[0] || null;
 
       const parsed = [];
       const seen = new Set();
@@ -3366,7 +3530,57 @@ export function createIntelFeeds({
       return {
         status: lastGoodMines.length > 0 ? "live" : "offline",
         checkedAt: Date.now(),
+        inventoryYear,
         items: lastGoodMines,
+      };
+    },
+  });
+
+  // ── Live Official Macro & Central Bank Release Calendar (12h TTL) ──────────
+  let lastGoodCalendar = cachedSnapshots.macroCalendar?.data?.dates || {};
+  const macroCalendarSlot = createFeedSlot({
+    name: "macroCalendar",
+    initial: cachedSnapshots.macroCalendar,
+    onSave: saveSnap,
+    ttlMs: 12 * 60 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      dates: lastGoodCalendar,
+      liveSources: [],
+    },
+    async load() {
+      const [fomcR, cpiR, nfpR, ecbR, boeR, bojR] = await Promise.allSettled([
+        fetchBoundedText("https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm", 450_000, 5500),
+        fetchBoundedText("https://www.bls.gov/schedule/news_release/cpi.htm", 350_000, 5500),
+        fetchBoundedText("https://www.bls.gov/schedule/news_release/empsit.htm", 350_000, 5500),
+        fetchBoundedText("https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html", 450_000, 5500),
+        fetchBoundedText("https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates", 350_000, 5500),
+        fetchBoundedText("https://www.boj.or.jp/en/mopo/mpmsche_minu/index.htm", 350_000, 5500),
+      ]);
+      const parsed = {
+        fomc: fomcR.status === "fulfilled" ? parseFomcCalendarHtml(fomcR.value) : [],
+        cpi: cpiR.status === "fulfilled" ? parseBlsScheduleHtml(cpiR.value) : [],
+        nfp: nfpR.status === "fulfilled" ? parseBlsScheduleHtml(nfpR.value) : [],
+        ecb: ecbR.status === "fulfilled" ? parseEcbCalendarHtml(ecbR.value) : [],
+        boe: boeR.status === "fulfilled" ? parseBoeMpcHtml(boeR.value) : [],
+        boj: bojR.status === "fulfilled" ? parseBojScheduleHtml(bojR.value) : [],
+      };
+      const merged = { ...lastGoodCalendar };
+      const liveSources = [];
+      for (const [k, list] of Object.entries(parsed)) {
+        if (list.length > 0) {
+          merged[k] = list;
+          liveSources.push(k);
+        }
+      }
+      if (liveSources.length > 0) lastGoodCalendar = merged;
+      const hasAny = Object.values(merged).some((arr) => Array.isArray(arr) && arr.length > 0);
+      return {
+        status: hasAny ? "live" : "offline",
+        checkedAt: Date.now(),
+        dates: merged,
+        liveSources,
       };
     },
   });
@@ -3432,30 +3646,46 @@ export function createIntelFeeds({
     },
   });
 
-  // Live Real-Time Global Conflicts Intelligence:
-  // 16 Live Global Security Wires + Wikipedia Live Ongoing Armed Conflicts + Auto-Emerging Zones
+  // Live Real-Time Global Conflicts Intelligence (Hardened v2):
+  // - Strictly separates verified kinetic warfare / armed conflicts from civil unrest / political turmoil
+  // - Filters out domestic politics, elections, crime, consumer disputes, commentary, and GDELT false positives
+  // - Never assigns "belligerent" ("Combatant") to unverified live mentions or peacetime flashpoints
   const conflictsSlot = createFeedSlot({
     name: "conflicts",
     ttlMs: 5 * 60_000,
-    initial: cachedSnapshots.conflicts,
+    initial: initialConflictsSnap,
     onSave: saveSnap,
     fallback: {
       status: "offline",
       checkedAt: 0,
       events: [],
+      civilUnrestEvents: [],
       dispatchesByTheater: {},
       emergingTheaters: [],
       wikiStatsByTheater: {},
-      meta: { gdeltCount: 0, wireCount: 0, activeWires: 0, wikiCount: 0, emergingCount: 0, totalEvents: 0, updatedAt: 0 },
+      meta: {
+        schemaVersion: CONFLICT_CLASSIFIER_VERSION,
+        gdeltCount: 0,
+        wireCount: 0,
+        activeWires: 0,
+        wikiCount: 0,
+        emergingCount: 0,
+        unrestCount: 0,
+        filteredNonConflictCount: 0,
+        totalEvents: 0,
+        updatedAt: 0,
+      },
     },
     async load() {
       const events = [];
+      const civilUnrestEvents = [];
       const dispatchesByTheater = {};
       const wikiStatsByTheater = {};
       const seenKeys = new Set();
       let gdeltCount = 0;
       let wireCount = 0;
       let activeWires = 0;
+      let filteredNonConflictCount = 0;
 
       const pushTheaterDispatch = (theaterId, item) => {
         if (!theaterId) return;
@@ -3526,7 +3756,7 @@ export function createIntelFeeds({
         }
       })();
 
-      // 2. Live GDELT 2.0 15-Minute Global Events Export (whenever CDN is online)
+      // 2. Live GDELT 2.0 15-Minute Global Events Export (strictly hardened via evaluateGdeltRow)
       const gdeltTask = (async () => {
         try {
           const manifest = await fetchBoundedText(
@@ -3548,73 +3778,53 @@ export function createIntelFeeds({
           for (const line of lines) {
             if (!line) continue;
             const cols = line.split("\t");
-            if (cols.length < 61) continue;
-            const rootCode = Number(cols[28]);
-            if (!CAMEO_CONFLICT_LABELS[rootCode]) continue;
-            const lat = Number(cols[56]);
-            const lon = Number(cols[57]);
-            if (!isValidRealCoord(lat, lon)) continue;
-            const mentions = Number(cols[31]) || 1;
-            const goldstein = Number(cols[30]) || 0;
-            const actor1 = cleanText(cols[6] || cols[5] || "", 42);
-            const actor2 = cleanText(cols[16] || cols[15] || "", 42);
-            const place = cleanText(cols[52] || "", 72);
-            const sourceUrl = safeLink(cols[60] || "");
-            if (!place && !actor1) continue;
-            const theater = matchConflictTheater(`${place} ${actor1} ${actor2}`, lat, lon);
-            if (!theater && mentions < 3 && rootCode < 18) continue;
-            const score = (theater ? 40 : 0) + (rootCode >= 18 ? 30 : 12) + Math.min(25, mentions * 3) + Math.abs(Math.min(0, goldstein)) * 2;
-            candidates.push({
-              id: `gdelt:${cols[0]}`,
-              rootCode,
-              eventCode: cols[26],
-              lat: Number(lat.toFixed(5)),
-              lon: Number(lon.toFixed(5)),
-              place: place || theater?.name || "Global Conflict Zone",
-              actor1,
-              actor2,
-              mentions,
-              goldstein,
-              url: sourceUrl,
-              theater,
-              score,
+            const evaluated = evaluateGdeltRow(cols, {
+              cleanTextFn: cleanText,
+              safeLinkFn: safeLink,
             });
+            if (!evaluated) continue;
+            candidates.push(evaluated);
           }
           candidates.sort((a, b) => b.score - a.score);
           for (const c of candidates) {
-            const locKey = `gd:${Math.round(c.lat * 2)}:${Math.round(c.lon * 2)}:${c.rootCode}`;
+            const locKey = `gd:${Math.round(c.lat * 2)}:${Math.round(c.lon * 2)}:${c.baseCode}`;
             if (seenKeys.has(locKey)) continue;
             seenKeys.add(locKey);
-            const meta = CAMEO_CONFLICT_LABELS[c.rootCode];
+            const urlKey = `gdurl:${c.url}`;
+            if (seenKeys.has(urlKey)) continue;
+            seenKeys.add(urlKey);
             const actorStr =
               c.actor1 && c.actor2
                 ? `${c.actor1} vs ${c.actor2}`
-                : c.actor1 || c.actor2 || "Armed Actors";
-            const headline = `${meta.label}: ${actorStr} near ${c.place}`;
-            const mentioned = extractMentionedNations(`${c.place} ${c.actor1} ${c.actor2}`, 3).map(
-              (n) => ({ iso: n.iso, name: n.name, role: "belligerent", lat: n.lat, lon: n.lon }),
-            );
+                : c.actor1 || c.actor2 || "Armed Forces";
+            const headline = `${c.meta.label}: ${actorStr} near ${c.place}`;
             const evt = {
               id: c.id,
               type: "conflict-event",
               intType: "CONFLICT",
-              conflictKind: meta.kind,
-              subType: `GDELT 2.0 · ${meta.label}`,
+              eventCategory: c.eventCategory,
+              conflictKind: c.meta.kind,
+              subType: `GDELT 2.0 · ${c.meta.label}`,
+              verificationBasis: c.theater
+                ? `GDELT CAMEO-${c.eventCode} · ${c.numSources} src · ${c.theater.shortName}`
+                : `GDELT CAMEO-${c.eventCode} · ${c.numSources} src · Kinetic Verified`,
+              classifierVersion: CONFLICT_CLASSIFIER_VERSION,
               theaterId: c.theater?.id || null,
               theaterName: c.theater?.shortName || null,
-              involvedNations: c.theater?.involvedNations || mentioned,
+              involvedNations: c.involvedNations,
               name: c.place,
               shortName: c.place.split(",")[0].slice(0, 22),
               headline,
-              summary: `Real-time GDELT CAMEO-${c.eventCode} event (${c.mentions} mentions, Goldstein ${c.goldstein.toFixed(1)})${c.theater ? ` · Linked to ${c.theater.name}` : ""}.`,
+              summary: `Verified GDELT CAMEO-${c.eventCode} kinetic signal (${c.numSources} source${c.numSources === 1 ? "" : "s"}, ${c.mentions} mentions, Goldstein ${c.goldstein.toFixed(1)})${c.theater ? ` · Linked to ${c.theater.name}` : ""}.`,
               lat: c.lat,
               lon: c.lon,
-              severity: c.rootCode >= 18 ? "critical" : "elevated",
+              severity: c.eventCategory === "flashpoint_activity" ? "elevated" : c.meta.severity,
               mentions: c.mentions,
+              numSources: c.numSources,
               goldstein: c.goldstein,
               publishedAt: Date.now(),
               url: c.url,
-              provenance: "GDELT 2.0 Real-Time",
+              provenance: "GDELT 2.0 Verified",
             };
             events.push(evt);
             gdeltCount++;
@@ -3624,11 +3834,12 @@ export function createIntelFeeds({
                 publisher: "GDELT 2.0",
                 url: c.url,
                 publishedAt: evt.publishedAt,
-                kind: meta.kind,
+                kind: c.meta.kind,
+                eventCategory: c.eventCategory,
                 severity: evt.severity,
               });
             }
-            if (gdeltCount >= 95) break;
+            if (gdeltCount >= 45) break;
           }
         } catch {
           // GDELT degraded — live security wires still populate real-time events
@@ -3652,8 +3863,6 @@ export function createIntelFeeds({
       const wireItems = [];
       for (const { items } of wireResults) {
         for (const it of items) {
-          const hay = `${it.title} ${it.summary}`;
-          if (!CONFLICT_EVENT_RE.test(hay) || CONFLICT_NOISE_RE.test(hay)) continue;
           const fp = titleFingerprint(it.title);
           if (fp && seenKeys.has(`wire:${fp}`)) continue;
           if (fp) seenKeys.add(`wire:${fp}`);
@@ -3662,57 +3871,114 @@ export function createIntelFeeds({
       }
       wireItems.sort((a, b) => (b.publishedAt || 0) - (a.publishedAt || 0));
 
-      // Bucket unmatched dispatches by primary nation so brand-new real-world conflicts emerge automatically!
+      // Bucket unmatched verified-kinetic dispatches by primary nation for strict emerging-crisis detection
       const unmatchedByNation = new Map();
+      const nowMs = Date.now();
+      const seventyTwoHoursMs = 72 * 3_600_000;
 
       for (const [idx, it] of wireItems.entries()) {
-        const hay = `${it.title} ${it.summary}`;
-        const geo = geocodeHeadlineText(hay);
-        const mentionedNations = extractMentionedNations(hay, 4);
-        const theater = matchConflictTheater(
-          hay,
-          geo?.lat ?? mentionedNations[0]?.lat ?? null,
-          geo?.lon ?? mentionedNations[0]?.lon ?? null,
-        );
-        const primaryNation = mentionedNations[0] || null;
+        const titleGeo = geocodeHeadlineText(it.title);
+        const geo = titleGeo || geocodeHeadlineText(it.summary);
+        // Never pass coarse supply-chain hub coords (e.g. "Russian" -> Vladivostok Kozmino) as a geo veto for RSS text!
+        const cls = classifyConflictDispatch({
+          title: it.title,
+          summary: it.summary,
+          url: it.url,
+          publisher: it.publisher,
+        });
+
+        if (cls.verdict === "non_conflict") {
+          filteredNonConflictCount++;
+          continue;
+        }
+
+        // Separate internal civil unrest / protests / riots cleanly from actual wars & armed conflicts!
+        if (cls.verdict === "civil_unrest") {
+          if (civilUnrestEvents.length < 30) {
+            const unrestNations = cls.nations || [];
+            const baseLat = titleGeo?.lat ?? unrestNations[0]?.lat ?? geo?.lat ?? null;
+            const baseLon = titleGeo?.lon ?? unrestNations[0]?.lon ?? geo?.lon ?? null;
+            const fpKey = titleFingerprint(it.title).slice(0, 28) || String(idx);
+            civilUnrestEvents.push({
+              id: `unrest:${fpKey}`,
+              type: "civil-unrest",
+              intType: "UNREST",
+              eventCategory: "civil_unrest",
+              conflictKind: "civil_unrest",
+              subType: `${it.publisher} · Civil Unrest / Protest (Non-War)`,
+              name: unrestNations[0]?.name || titleGeo?.place || geo?.place || "Internal Unrest",
+              shortName: unrestNations[0]?.name || "Civil Unrest",
+              headline: it.title,
+              summary: it.summary || `${it.publisher} internal unrest report (non-war).`,
+              lat: isValidRealCoord(baseLat, baseLon) ? Number(baseLat.toFixed(5)) : null,
+              lon: isValidRealCoord(baseLat, baseLon) ? Number(baseLon.toFixed(5)) : null,
+              involvedNations: unrestNations,
+              severity: "normal",
+              publishedAt: it.publishedAt || nowMs,
+              url: it.url,
+              provenance: it.publisher,
+              classifierVersion: CONFLICT_CLASSIFIER_VERSION,
+            });
+          }
+          continue;
+        }
+
+        // Verified armed conflict or flashpoint military dispatch
+        const theater = cls.theater || null;
+        const mentionedNations = extractMentionedNations(it.title, 3);
+        const fallbackNations = mentionedNations.length
+          ? mentionedNations
+          : extractMentionedNations(it.summary, 2);
+        const primaryNation = fallbackNations[0] || null;
         if (!theater && !geo && !primaryNation) continue;
 
-        const kindMeta = classifyConflictKind(hay);
-        const baseLat = geo?.lat ?? theater?.lat ?? primaryNation.lat;
-        const baseLon = geo?.lon ?? theater?.lon ?? primaryNation.lon;
+        const baseLat = theater
+          ? (titleGeo && Math.abs(titleGeo.lat - theater.lat) < 12 && Math.abs(titleGeo.lon - theater.lon) < 16
+              ? titleGeo.lat
+              : theater.lat)
+          : titleGeo?.lat ?? primaryNation?.lat ?? geo?.lat;
+        const baseLon = theater
+          ? (titleGeo && Math.abs(titleGeo.lat - theater.lat) < 12 && Math.abs(titleGeo.lon - theater.lon) < 16
+              ? titleGeo.lon
+              : theater.lon)
+          : titleGeo?.lon ?? primaryNation?.lon ?? geo?.lon;
         if (!isValidRealCoord(baseLat, baseLon)) continue;
         const lat = Number(baseLat.toFixed(5));
         const lon = Number(baseLon.toFixed(5));
 
+        // NEVER assign "belligerent" ("Combatant") to unmatched live wire mentions!
         const eventInvolved = theater
           ? theater.involvedNations
-          : mentionedNations.map((n, ni) => ({
+          : fallbackNations.map((n) => ({
               iso: n.iso,
               name: n.name,
-              role: ni < 2 ? "belligerent" : "diplomatic",
-              detail: ni < 2 ? "Mentioned Primary State (Live Wire)" : "Mentioned Regional State (Live Wire)",
+              role: "mentioned",
+              detail: "Reported Location (Live OSINT — Unverified State Role)",
               lat: n.lat,
               lon: n.lon,
             }));
 
-        const dynamicTheaterId = !theater && primaryNation ? `dyn-${primaryNation.code.toLowerCase()}` : null;
+        const fpKey = titleFingerprint(it.title).slice(0, 30) || String(idx);
         const evt = {
-          id: `cwire:${idx}:${titleFingerprint(it.title).slice(0, 18)}`,
+          id: `cwire:${fpKey}`,
           type: "conflict-event",
           intType: "CONFLICT",
-          conflictKind: kindMeta.kind,
-          subType: `${it.publisher} · ${kindMeta.label}`,
-          theaterId: theater?.id || dynamicTheaterId,
-          theaterName: theater?.shortName || (primaryNation ? `${primaryNation.name} Alert` : geo?.place || null),
+          eventCategory: cls.eventCategory,
+          conflictKind: cls.conflictKind,
+          subType: `${it.publisher} · ${cls.label}`,
+          verificationBasis: cls.verificationBasis,
+          classifierVersion: CONFLICT_CLASSIFIER_VERSION,
+          theaterId: theater?.id || null,
+          theaterName: theater?.shortName || (primaryNation ? `${primaryNation.name} Security Alert` : geo?.place || null),
           involvedNations: eventInvolved,
-          name: theater ? `${theater.shortName} · ${kindMeta.label}` : primaryNation?.name || geo.place,
-          shortName: theater?.shortName || primaryNation?.name || geo?.place || "Conflict Alert",
+          name: theater ? `${theater.shortName} · ${cls.label}` : primaryNation?.name || geo.place,
+          shortName: theater?.shortName || primaryNation?.name || geo?.place || "Security Alert",
           headline: it.title,
-          summary: it.summary || `${it.publisher} security dispatch.`,
+          summary: it.summary || `${it.publisher} verified kinetic dispatch.`,
           lat,
           lon,
-          severity: kindMeta.severity,
-          publishedAt: it.publishedAt || Date.now(),
+          severity: cls.severity,
+          publishedAt: it.publishedAt || nowMs,
           url: it.url,
           provenance: it.publisher,
         };
@@ -3725,63 +3991,97 @@ export function createIntelFeeds({
             publisher: it.publisher,
             url: it.url,
             publishedAt: evt.publishedAt,
-            kind: kindMeta.kind,
-            severity: kindMeta.severity,
+            kind: cls.conflictKind,
+            eventCategory: cls.eventCategory,
+            severity: cls.severity,
           });
-        } else if (primaryNation) {
+        } else if (
+          primaryNation &&
+          cls.isKinetic &&
+          cls.eventCategory === "armed_conflict" &&
+          nowMs - evt.publishedAt <= seventyTwoHoursMs
+        ) {
           const bucket = unmatchedByNation.get(primaryNation.iso) || {
             nation: primaryNation,
             coNations: new Map(),
+            publishers: new Set(),
             dispatches: [],
+            eventRefs: [],
           };
-          for (const co of mentionedNations.slice(1)) {
+          for (const co of fallbackNations.slice(1)) {
             bucket.coNations.set(co.iso, co);
           }
+          bucket.publishers.add(it.publisher);
           bucket.dispatches.push({
             title: it.title,
             publisher: it.publisher,
             url: it.url,
             publishedAt: evt.publishedAt,
-            kind: kindMeta.kind,
-            severity: kindMeta.severity,
+            kind: cls.conflictKind,
+            eventCategory: cls.eventCategory,
+            severity: cls.severity,
           });
+          bucket.eventRefs.push(evt);
           unmatchedByNation.set(primaryNation.iso, bucket);
         }
-        if (wireCount >= 115) break;
+        if (wireCount >= 95) break;
       }
 
-      // Auto-synthesize live emerging conflict zones for any nation with 2+ live breaking conflict dispatches!
+      // Strictly gated live emerging armed-crisis zones:
+      // Require >= 3 verified kinetic dispatches AND >= 2 independent publishers AND >= 2 distinct incidents
+      // within 72h, and NEVER label nations "belligerent" ("Combatant") automatically!
       const emergingTheaters = [];
       for (const bucket of unmatchedByNation.values()) {
-        if (bucket.dispatches.length < 2) continue;
+        if (bucket.dispatches.length < 3) continue;
+        if (bucket.publishers.size < 2) continue;
+        if (countDistinctIncidents(bucket.dispatches) < 2) continue;
         const n = bucket.nation;
-        const coList = [...bucket.coNations.values()].slice(0, 3);
+        const coList = [...bucket.coNations.values()].slice(0, 2);
         const involvedNations = [
-          { iso: n.iso, name: n.name, role: "belligerent", lat: n.lat, lon: n.lon },
-          ...coList.map((c) => ({ iso: c.iso, name: c.name, role: "belligerent", lat: c.lat, lon: c.lon })),
+          {
+            iso: n.iso,
+            name: n.name,
+            role: "mentioned",
+            detail: "Reported Kinetic Activity (Live Multi-Wire OSINT — Unverified State Role)",
+            lat: n.lat,
+            lon: n.lon,
+          },
+          ...coList.map((c) => ({
+            iso: c.iso,
+            name: c.name,
+            role: "mentioned",
+            detail: "Co-Mentioned Regional State (Live OSINT — Non-Combatant Attribution)",
+            lat: c.lat,
+            lon: c.lon,
+          })),
         ];
         const dLat = 1.9;
         const dLon = 2.4;
         const dynId = `dyn-${n.code.toLowerCase()}`;
-        const label = coList.length
-          ? `${n.name}–${coList[0].name} Flashpoint`
-          : `${n.name} Security Escalation`;
+        for (const evRef of bucket.eventRefs) {
+          evRef.theaterId = dynId;
+          evRef.theaterName = `${n.name} (Emerging)`;
+        }
         emergingTheaters.push({
           id: dynId,
           isDynamic: true,
-          name: label,
-          shortName: `${n.name} (Live)`,
-          region: "Live Emerging Flashpoint",
-          baseStatus: "active",
-          baseFloor: 52,
-          since: "Live Detected",
+          category: "emerging",
+          name: `${n.name} Kinetic Security Crisis`,
+          shortName: `${n.name} (Emerging)`,
+          region: "Emerging Kinetic Activity",
+          baseStatus: "emerging",
+          baseFloor: 50,
+          since: "Live Multi-Wire Detected",
           lat: n.lat,
           lon: n.lon,
-          belligerents: involvedNations.map((x) => x.name),
-          externalActors: ["Auto-Detected via Live Multi-Wire OSINT"],
+          belligerents: ["Unverified Armed Actors (Live OSINT)"],
+          externalActors: [`Corroborated across ${bucket.publishers.size} independent wires`],
+          actorSources: "Live Multi-Wire OSINT",
           involvedNations,
-          terrainFactor: `Auto-detected real-time security hotspot centered on ${n.name}; click Inspect in 3D Terrain to examine local ridges, flatlands, and rivers.`,
-          summary: bucket.dispatches[0]?.title || `Live security escalation detected across ${bucket.dispatches.length} breaking dispatches.`,
+          terrainFactor: `Multi-wire kinetic activity detected in ${n.name}; click Inspect in 3D Terrain to examine local geography.`,
+          summary:
+            bucket.dispatches[0]?.title ||
+            `Verified multi-incident kinetic activity detected across ${bucket.dispatches.length} dispatches.`,
           sectors: ["defense", "energy", "commodities"],
           chokepointIds: [],
           commodities: ["Regional Risk"],
@@ -3795,23 +4095,27 @@ export function createIntelFeeds({
           dispatches: bucket.dispatches.slice(0, 10),
         });
         dispatchesByTheater[dynId] = bucket.dispatches.slice(0, 10);
-        if (emergingTheaters.length >= 6) break;
+        if (emergingTheaters.length >= 4) break;
       }
 
       const now = Date.now();
       return {
-        status: events.length > 0 ? "live" : "offline",
+        status: events.length > 0 || civilUnrestEvents.length > 0 ? "live" : "offline",
         checkedAt: now,
         events,
+        civilUnrestEvents,
         dispatchesByTheater,
         emergingTheaters,
         wikiStatsByTheater,
         meta: {
+          schemaVersion: CONFLICT_CLASSIFIER_VERSION,
           gdeltCount,
           wireCount,
           activeWires,
           wikiCount: Object.keys(wikiStatsByTheater).length,
           emergingCount: emergingTheaters.length,
+          unrestCount: civilUnrestEvents.length,
+          filteredNonConflictCount,
           totalEvents: events.length,
           updatedAt: now,
         },
@@ -3843,13 +4147,25 @@ export function createIntelFeeds({
           refineries: "disabled",
           mining: "disabled",
           conflicts: "disabled",
+          macroCalendar: "disabled",
         },
         wireCount: 0,
         conflictEvents: [],
+        conflictUnrestEvents: [],
         conflictDispatchesByTheater: {},
         conflictEmergingTheaters: [],
         conflictWikiStats: {},
-        conflictMeta: { gdeltCount: 0, wireCount: 0, activeWires: 0, emergingCount: 0, totalEvents: 0, updatedAt: 0 },
+        conflictMeta: {
+          schemaVersion: CONFLICT_CLASSIFIER_VERSION,
+          gdeltCount: 0,
+          wireCount: 0,
+          activeWires: 0,
+          emergingCount: 0,
+          unrestCount: 0,
+          filteredNonConflictCount: 0,
+          totalEvents: 0,
+          updatedAt: 0,
+        },
         seismicEvents: [],
         earthEvents: [],
         cyberEvents: [],
@@ -3904,7 +4220,10 @@ export function createIntelFeeds({
           corridorsCovered: 0,
         },
         wikidataRefineries: [],
+        refineriesInventoryYear: null,
         climateTraceMines: [],
+        miningInventoryYear: null,
+        macroCalendar: { status: "disabled", verifiedAt: null, dates: {}, liveSources: [] },
         spaceWeather: { status: "disabled", kp: null, scale: "G0", series: [], alerts: [] },
         headlinesByNode: {},
         wireSourcesByNode: {},
@@ -3935,6 +4254,7 @@ export function createIntelFeeds({
       wdRefineries,
       miningRes,
       conflictsRes,
+      macroCalRes,
     ] = await Promise.all([
       usgsSlot.read(opts),
       nasaSlot.read(opts),
@@ -3956,6 +4276,7 @@ export function createIntelFeeds({
       refineriesSlot.read(opts),
       miningSlot.read(opts),
       conflictsSlot.read(opts),
+      macroCalendarSlot.read(opts),
     ]);
 
     const mergedHeadlinesByNode = { ...(osint.headlinesByNode || {}) };
@@ -4007,6 +4328,7 @@ export function createIntelFeeds({
         refineries: wdRefineries.status,
         mining: miningRes.status,
         conflicts: conflictsRes.status,
+        macroCalendar: macroCalRes.status,
       },
       wireCount:
         (osint.wireCount || 0) +
@@ -4015,14 +4337,18 @@ export function createIntelFeeds({
         (marEnergy.status === "live" ? 5 : 0) +
         (conflictsRes.meta?.activeWires || 0),
       conflictEvents: conflictsRes.events || [],
+      conflictUnrestEvents: conflictsRes.civilUnrestEvents || [],
       conflictDispatchesByTheater: conflictsRes.dispatchesByTheater || {},
       conflictEmergingTheaters: conflictsRes.emergingTheaters || [],
       conflictWikiStats: conflictsRes.wikiStatsByTheater || {},
       conflictMeta: conflictsRes.meta || {
+        schemaVersion: CONFLICT_CLASSIFIER_VERSION,
         gdeltCount: 0,
         wireCount: 0,
         activeWires: 0,
         emergingCount: 0,
+        unrestCount: 0,
+        filteredNonConflictCount: 0,
         totalEvents: 0,
         updatedAt: 0,
       },
@@ -4085,7 +4411,15 @@ export function createIntelFeeds({
         corridorsCovered: 0,
       },
       wikidataRefineries: wdRefineries.items || [],
+      refineriesInventoryYear: wdRefineries.inventoryYear || null,
       climateTraceMines: miningRes.items || [],
+      miningInventoryYear: miningRes.inventoryYear || null,
+      macroCalendar: {
+        status: macroCalRes.status || "offline",
+        verifiedAt: macroCalRes.checkedAt || null,
+        dates: macroCalRes.dates || {},
+        liveSources: macroCalRes.liveSources || [],
+      },
       spaceWeather: sw,
       headlinesByNode: mergedHeadlinesByNode,
       wireSourcesByNode: osint.wireSourcesByNode || {},

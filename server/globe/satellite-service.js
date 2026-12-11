@@ -33,9 +33,63 @@ const DEG2RAD = Math.PI / 180;
 const RING_W = 2048;
 const RING_H = 1024;
 const MAX_RING_FRAMES = 12; // 2 hours @ 10-min cadence (~2.8 MB SQLite total)
+const MAX_IMAGE_BYTES = 14 * 1024 * 1024; // Hard OOM guard for 768 MB Docker limit
+const MAX_FIRMS_BYTES = 20 * 1024 * 1024;
 const IR_KEY_PREFIX = "irring:";
 const VIIRS_DAY_PREFIX = "viirs-day:";
 const VIIRS_NIGHT_PREFIX = "viirs-night:";
+
+// Keep libvips pixel cache strictly bounded inside 768 MB production containers
+try {
+  sharp.cache({ memory: 32, files: 0, items: 32 });
+} catch {
+  // Ignore if sharp cache tuning is unavailable
+}
+
+function normalizeViirsDate(rawDate = "", { strict = false } = {}) {
+  const nowMs = Date.now();
+  const todayIso = new Date(nowMs).toISOString().slice(0, 10);
+  const defaultIso = new Date(nowMs - 86_400_000).toISOString().slice(0, 10);
+  const raw = String(rawDate || "").trim();
+  if (!raw || raw === "latest") return defaultIso;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    if (strict) {
+      throw Object.assign(new Error("Invalid satellite observation date"), { statusCode: 400 });
+    }
+    return defaultIso;
+  }
+  const parsed = Date.parse(`${raw}T00:00:00Z`);
+  if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== raw) {
+    if (strict) {
+      throw Object.assign(new Error("Invalid satellite observation date"), { statusCode: 400 });
+    }
+    return defaultIso;
+  }
+  const minMs = nowMs - 365 * 86_400_000;
+  if (parsed > nowMs) return todayIso;
+  if (parsed < minMs) {
+    if (strict) {
+      throw Object.assign(new Error("Satellite observation date outside 365-day window"), {
+        statusCode: 400,
+      });
+    }
+    return defaultIso;
+  }
+  return raw;
+}
+
+async function readResponseBufferCapped(res, maxBytes) {
+  const cl = Number(res.headers.get("content-length") || 0);
+  if (cl > maxBytes) {
+    await res.body?.cancel?.();
+    throw new Error(`Upstream payload exceeds ${maxBytes} bytes`);
+  }
+  const buf = Buffer.from(await res.arrayBuffer());
+  if (buf.length > maxBytes) {
+    throw new Error(`Upstream payload exceeds ${maxBytes} bytes`);
+  }
+  return buf;
+}
 
 const STAC_ALLOWED_HOSTS = new Set([
   "sentinel-cogs.s3.us-west-2.amazonaws.com",
@@ -359,10 +413,12 @@ export function createSatelliteService({
   enabled = true,
 } = {}) {
   const correlateTargets = [
-    ...CONFLICT_THEATERS.map((c) => ({
+    ...CONFLICT_THEATERS.filter(
+      (c) => c.category === "war" || c.category === "armed_conflict" || c.baseStatus === "war" || c.baseStatus === "active",
+    ).map((c) => ({
       id: `conflict:${c.id}`,
       name: c.shortName || c.name,
-      category: "Conflict Theater",
+      category: c.baseStatus === "war" ? "Active War Theater" : "Armed Conflict Zone",
       kind: "conflict-thermal",
       lat: c.lat,
       lon: c.lon,
@@ -429,7 +485,7 @@ export function createSatelliteService({
       totalDetections: 0,
       highConfCount: 0,
       clusterCount: 0,
-      categoryCounts: { conflict: 0, industrial: 0, mine: 0, wildfire: 0 },
+      categoryCounts: { all: 0, conflict: 0, industrial: 0, mine: 0, wildfire: 0 },
       thermalPoints: [],
       thermalHubAlerts: [],
     },
@@ -456,6 +512,8 @@ export function createSatelliteService({
   let ringTimer = null;
   let orbitsTimer = null;
   let firmsTimer = null;
+  let startRingTimer = null;
+  let startFirmsTimer = null;
   let stopped = false;
 
   function loadBlob(key) {
@@ -500,21 +558,23 @@ export function createSatelliteService({
     }
   }
 
-  function pruneOldRingBlobs(keepSlotIds) {
-    if (!db || !keepSlotIds.length) return;
-    const keepKeys = new Set(keepSlotIds.map((id) => `${IR_KEY_PREFIX}${id}`));
+  function pruneOldRingBlobs(keepSlotIds = []) {
+    if (!db) return;
     try {
-      const rows = db
-        .prepare("SELECT key FROM globe_sat_blobs WHERE key LIKE 'irring:%' OR key LIKE 'geocolor:%' OR key = 'lightning:latest'")
-        .all();
       const del = db.prepare("DELETE FROM globe_sat_blobs WHERE key = ?");
-      for (const r of rows) {
-        if (!keepKeys.has(r.key)) {
-          del.run(r.key);
-          blobMemCache.delete(r.key);
+      if (keepSlotIds.length) {
+        const keepKeys = new Set(keepSlotIds.map((id) => `${IR_KEY_PREFIX}${id}`));
+        const rows = db
+          .prepare("SELECT key FROM globe_sat_blobs WHERE key LIKE 'irring:%' OR key LIKE 'geocolor:%' OR key = 'lightning:latest'")
+          .all();
+        for (const r of rows) {
+          if (!keepKeys.has(r.key)) {
+            del.run(r.key);
+            blobMemCache.delete(r.key);
+          }
         }
       }
-      // Keep at most 4 cached VIIRS global daily/night textures
+      // Keep at most 6 cached VIIRS global daily/night textures
       const optRows = db
         .prepare("SELECT key FROM globe_sat_blobs WHERE key LIKE 'viirs-%' ORDER BY updated_at DESC")
         .all();
@@ -573,7 +633,23 @@ export function createSatelliteService({
 
       const savedFirms = snaps.satellites_firms?.data;
       if (savedFirms && Array.isArray(savedFirms.thermalPoints)) {
-        state.firms = { ...savedFirms, status: "live" };
+        const counts = {
+          all: savedFirms.thermalPoints.length,
+          conflict: 0,
+          industrial: 0,
+          mine: 0,
+          wildfire: 0,
+          ...(savedFirms.categoryCounts || {}),
+        };
+        if (!savedFirms.categoryCounts?.all && savedFirms.thermalPoints.length) {
+          counts.all = savedFirms.thermalPoints.length;
+          counts.conflict = savedFirms.thermalPoints.filter((p) => p.kind === "conflict-thermal").length;
+          counts.industrial = savedFirms.thermalPoints.filter((p) => p.kind === "industrial-flare").length;
+          counts.mine = savedFirms.thermalPoints.filter((p) => p.kind === "mine-thermal").length;
+          counts.wildfire =
+            counts.all - counts.conflict - counts.industrial - counts.mine;
+        }
+        state.firms = { ...savedFirms, categoryCounts: counts, status: "live" };
         lastFirmsAt = savedFirms.updatedAt || snaps.satellites_firms.fetchedAt || 0;
       }
     } catch {
@@ -602,9 +678,10 @@ export function createSatelliteService({
     const res = await fetchWithTimeout(url, { timeoutMs });
     const ct = res.headers.get("content-type") || "";
     if (!/image/i.test(ct)) {
+      await res.body?.cancel?.();
       throw new Error("Upstream did not return an image");
     }
-    const buf = Buffer.from(await res.arrayBuffer());
+    const buf = await readResponseBufferCapped(res, MAX_IMAGE_BYTES);
     let pipe = sharp(buf);
     if (resizeW && resizeH) {
       pipe = pipe.resize(resizeW, resizeH, { kernel: sharp.kernel.cubic });
@@ -744,15 +821,12 @@ export function createSatelliteService({
   }
 
   // Unified single-sensor 2K Global Optical (VIIRS NOAA-21 True Color) & Night Lights (VIIRS DNB) — ZERO seams!
-  async function getGlobalOpticalTexture(rawKind, rawDate = "") {
+  async function getGlobalOpticalTexture(rawKind, rawDate = "", { strictDate = false } = {}) {
     const kind = String(rawKind || "").toLowerCase();
     if (!["viirs-day", "viirs-night"].includes(kind)) {
       throw Object.assign(new Error("Invalid global satellite optical layer"), { statusCode: 400 });
     }
-    const defaultDate = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-    const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(rawDate || "").trim())
-      ? String(rawDate).trim()
-      : defaultDate;
+    const safeDate = normalizeViirsDate(rawDate, { strict: strictDate });
     const prefix = kind === "viirs-day" ? VIIRS_DAY_PREFIX : VIIRS_NIGHT_PREFIX;
     const blobKey = `${prefix}${safeDate}`;
 
@@ -783,8 +857,11 @@ export function createSatelliteService({
             const url = `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=${layer}&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=${RING_W}&HEIGHT=${RING_H}&FORMAT=${encodeURIComponent(fmt)}&TIME=${encodeURIComponent(safeDate)}`;
             const res = await fetchWithTimeout(url, { timeoutMs: 14_000 });
             const ct = res.headers.get("content-type") || "";
-            if (!/image/i.test(ct)) continue;
-            const raw = Buffer.from(await res.arrayBuffer());
+            if (!/image/i.test(ct)) {
+              await res.body?.cancel?.();
+              continue;
+            }
+            const raw = await readResponseBufferCapped(res, MAX_IMAGE_BYTES);
             buf = await sharp(raw).webp({ quality: kind === "viirs-day" ? 86 : 84, effort: 3 }).toBuffer();
             break;
           } catch {
@@ -796,6 +873,7 @@ export function createSatelliteService({
         }
         const now = Date.now();
         saveBlob(blobKey, "image/webp", buf, now);
+        pruneOldRingBlobs();
         return { mime: "image/webp", buf, updatedAt: now };
       } finally {
         globalOpticalInFlight.delete(blobKey);
@@ -901,9 +979,15 @@ export function createSatelliteService({
           const reader = res.body.getReader();
           const decoder = new TextDecoder("utf-8");
           let carry = "";
+          let receivedBytes = 0;
           while (true) {
             const { value, done } = await reader.read();
             if (done) break;
+            receivedBytes += value?.byteLength || 0;
+            if (receivedBytes > MAX_FIRMS_BYTES) {
+              await reader.cancel().catch(() => {});
+              break;
+            }
             carry += decoder.decode(value, { stream: true });
             const lines = carry.split(/\r?\n/);
             carry = lines.pop() || "";
@@ -911,7 +995,7 @@ export function createSatelliteService({
           }
           if (carry) acc.ingestLine(carry);
         } else {
-          const text = await res.text();
+          const text = (await res.text()).slice(0, MAX_FIRMS_BYTES);
           for (const line of text.split(/\r?\n/)) acc.ingestLine(line);
         }
 
@@ -997,7 +1081,7 @@ export function createSatelliteService({
   async function getFrameBlob(rawSlot, rawKind, opts = {}) {
     const kind = String(rawKind || "").toLowerCase();
     if (kind === "viirs-day" || kind === "viirs-night") {
-      return getGlobalOpticalTexture(kind, opts.date || rawSlot);
+      return getGlobalOpticalTexture(kind, opts.date || rawSlot, { strictDate: true });
     }
     if (kind !== "ir-clouds") {
       throw Object.assign(new Error("Invalid satellite frame kind"), { statusCode: 400 });
@@ -1057,9 +1141,10 @@ export function createSatelliteService({
       const res = await fetchWithTimeout(entry.url, { timeoutMs: 11_000 });
       const ct = res.headers.get("content-type") || "image/jpeg";
       if (!/image/i.test(ct)) {
+        await res.body?.cancel?.();
         throw Object.assign(new Error("Upstream preview is not an image"), { statusCode: 502 });
       }
-      const raw = Buffer.from(await res.arrayBuffer());
+      const raw = await readResponseBufferCapped(res, MAX_IMAGE_BYTES);
       const buf = await sharp(raw)
         .resize({ width: maxDim, height: maxDim, fit: "inside", withoutEnlargement: true })
         .webp({ quality: isFull ? 88 : 82 })
@@ -1188,25 +1273,44 @@ export function createSatelliteService({
             resolution: kind === "sar" ? "10 m C-Band SAR" : "10 m Multispectral",
             previewUrl: tokens?.previewUrl || null,
             fullPreviewUrl: tokens?.fullPreviewUrl || null,
+            _rawPreviewHref: tokens ? previewHref : null,
           };
         };
 
         return {
           optical: formatScene(bestS2, "optical"),
           sar: formatScene(bestS1, "sar"),
+          opticalCount: s2List.length,
+          sarCount: s1List.length,
           scannedScenes: feats.length,
         };
       } catch {
-        return { optical: null, sar: null, scannedScenes: 0 };
+        return { optical: null, sar: null, opticalCount: 0, sarCount: 0, scannedScenes: 0 };
       }
     });
 
+    // Re-touch STAC preview tokens on cache hits and strip internal href before sending to client
+    const sanitizeScene = (sc) => {
+      if (!sc) return null;
+      if (sc._rawPreviewHref) registerStacPreviewToken(sc._rawPreviewHref);
+      const out = { ...sc };
+      delete out._rawPreviewHref;
+      return out;
+    };
+
+    const optical = sanitizeScene(stacData.optical);
+    const sar = sanitizeScene(stacData.sar);
+
     return {
-      live: Boolean(stacData.optical || stacData.sar || nextOverpasses.length),
+      live: Boolean(optical || sar || nextOverpasses.length),
       lat: rLat,
       lon: rLon,
       region: classifyGlobalRegion(rLat, rLon),
-      ...stacData,
+      optical,
+      sar,
+      opticalCount: stacData.opticalCount || 0,
+      sarCount: stacData.sarCount || 0,
+      scannedScenes: stacData.scannedScenes || 0,
       nearbyThermal,
       nextOverpasses,
     };
@@ -1218,17 +1322,23 @@ export function createSatelliteService({
     hydrateFromStore();
 
     if (!state.frames.length || Date.now() - lastRingAt > 10 * 60_000) {
-      setTimeout(() => {
+      clearTimeout(startRingTimer);
+      startRingTimer = setTimeout(() => {
+        startRingTimer = null;
         if (!stopped) refreshCloudRing({ force: false }).catch(() => {});
-      }, 2200).unref?.();
+      }, 2200);
+      startRingTimer.unref?.();
     }
     if (!orbitsCache.length || Date.now() - lastOrbitsAt > 6 * 3600_000) {
       refreshOrbits({ force: false }).catch(() => {});
     }
     if (!state.firms.thermalPoints.length || Date.now() - lastFirmsAt > 45 * 60_000) {
-      setTimeout(() => {
+      clearTimeout(startFirmsTimer);
+      startFirmsTimer = setTimeout(() => {
+        startFirmsTimer = null;
         if (!stopped) refreshFirms({ force: false }).catch(() => {});
-      }, 3800).unref?.();
+      }, 3800);
+      startFirmsTimer.unref?.();
     }
 
     if (!ringTimer) {
@@ -1253,6 +1363,10 @@ export function createSatelliteService({
 
   function stop() {
     stopped = true;
+    clearTimeout(startRingTimer);
+    clearTimeout(startFirmsTimer);
+    startRingTimer = null;
+    startFirmsTimer = null;
     for (const t of [ringTimer, orbitsTimer, firmsTimer]) {
       if (t) clearInterval(t);
     }

@@ -12,6 +12,7 @@ import {
 import { request } from "../../shared/http.js";
 import { icon } from "../../shared/ui.js";
 import { buildMultiAssetComparison } from "../../domain/globe-simulation.js";
+import { CURATED_SATELLITES } from "../../domain/globe-satellites.js";
 import { createGlobeEngine } from "./engine.js";
 import {
   computeHoverPlacement,
@@ -97,6 +98,8 @@ export function mountGlobe(
   let followSatId = null;
   let lastSatTelemetry = null;
   let satLightbox = null;
+  let satAutoSurface = false;
+  let pendingSatFocusId = null;
   let satPassesDetail = null;
   let satPassesLoading = false;
   let satPassesToken = 0;
@@ -236,7 +239,7 @@ export function mountGlobe(
     <div class="globe-bottom-center" role="toolbar" aria-label="Globe camera, time window, and infrastructure controls">
       <div class="globe-layers-popover" id="globe-layers-popover" aria-hidden="true">
         <div class="globe-layers-head">ADDITIONAL OVERLAYS</div>
-        <button type="button" class="globe-layer-item" data-open-directory="macro"><span class="globe-layer-dot" style="background:#f3cf74"></span><span>Central Banks &amp; Macro Matrix</span><em>G11</em></button>
+        <button type="button" class="globe-layer-item" data-open-directory="macro"><span class="globe-layer-dot" style="background:#f3cf74"></span><span>Central Banks &amp; Macro Matrix</span><em data-macro-matrix-badge>Matrix</em></button>
         <button type="button" class="globe-layer-item" data-toggle-layer="fabs"><span class="globe-layer-dot" style="background:#c696ff"></span><span>Fabs &amp; Critical Minerals</span><em>OFF</em></button>
         <button type="button" class="globe-layer-item" data-toggle-layer="catalysts"><span class="globe-layer-dot" style="background:#ffe17d"></span><span>Macro Catalyst Calendar</span><em>OFF</em></button>
       </div>
@@ -257,12 +260,12 @@ export function mountGlobe(
         <button type="button" class="globe-dock-layer-btn is-satellite" data-toggle-layer="satellites" title="Toggle Orbital GEOINT: seamless 10-min 5-satellite IR cloud motion ring, single-sensor 375m VIIRS daily & Night Lights, 60fps SGP4 orbits, NASA FIRMS thermal anomalies & 10m Copernicus optical/SAR passes"><i></i>Live Sat</button>
         <button type="button" class="globe-dock-layer-btn is-conflicts" data-toggle-layer="conflicts" title="Toggle Global Conflicts intel mode: real-time theaters, sovereign borders, involved nations & live wires"><i></i>Conflicts</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
-        <button type="button" class="globe-dock-layer-btn is-subsea" data-toggle-layer="subsea" title="Toggle live TeleGeography 736 subsea fiber cables & 1,930 landing stations"><i></i>Subsea</button>
-        <button type="button" class="globe-dock-layer-btn is-energy" data-toggle-layer="energy" title="Toggle 33 oil/gas/HVDC pipelines, 117 live GIE sites, grids & energy hubs"><i></i>Energy</button>
-        <button type="button" class="globe-dock-layer-btn is-cloud" data-toggle-layer="cloud" title="Toggle 42 cloud/AI hubs, 1,130 PeeringDB DCs & 634 live PCH IXPs"><i></i>Cloud & AI</button>
-        <button type="button" class="globe-dock-layer-btn is-chokepoint" data-toggle-layer="chokepoints" title="Toggle all 28 IMF PortWatch maritime chokepoints & live daily AIS transits"><i></i>Straits</button>
+        <button type="button" class="globe-dock-layer-btn is-subsea" data-toggle-layer="subsea" title="Toggle live TeleGeography subsea fiber cables & coastal landing stations"><i></i>Subsea</button>
+        <button type="button" class="globe-dock-layer-btn is-energy" data-toggle-layer="energy" title="Toggle strategic oil/gas/HVDC pipelines, live GIE gas sites, EU power grids & energy hubs"><i></i>Energy</button>
+        <button type="button" class="globe-dock-layer-btn is-cloud" data-toggle-layer="cloud" title="Toggle hyperscale cloud/AI regions, live PeeringDB data centers & live PCH IXPs"><i></i>Cloud & AI</button>
+        <button type="button" class="globe-dock-layer-btn is-chokepoint" data-toggle-layer="chokepoints" title="Toggle IMF PortWatch maritime chokepoints & live daily AIS transits"><i></i>Straits</button>
         <button type="button" class="globe-dock-layer-btn is-vessels" data-toggle-layer="vessels" title="Toggle real-time global AIS tankers, LNG carriers & cargo vessels with live wake tracing"><i></i>Vessels</button>
-        <button type="button" class="globe-dock-layer-btn is-refineries" data-toggle-layer="refineries" title="Toggle 300+ global Oil, Gas/LNG, Rare Earths & Critical Metals refineries with Input/Output data"><i></i>Refineries</button>
+        <button type="button" class="globe-dock-layer-btn is-refineries" data-toggle-layer="refineries" title="Toggle global Oil, Gas/LNG, Petrochem, Rare Earths & Critical Metals refineries (Climate TRACE + flagship I/O profiles)"><i></i>Refineries</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
         <button type="button" data-toggle-layers-menu>More</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
@@ -939,14 +942,27 @@ export function mountGlobe(
     }
     if (layers.conflicts) {
       for (const t of overview?.conflictTheaters || []) {
+        const statusLabel =
+          t.status === "war"
+            ? "ACTIVE WAR"
+            : t.status === "active"
+              ? "ARMED CONFLICT"
+              : t.status === "emerging"
+                ? "EMERGING CRISIS"
+                : t.status === "escalated"
+                  ? "ESCALATED FLASHPOINT"
+                  : "FLASHPOINT (NO WAR)";
         list.push({
           id: `conflict:${t.id}`,
           type: "conflict-theater",
-          intType: "CONFLICT",
+          intType:
+            t.status === "war" || t.status === "active" || t.status === "emerging"
+              ? "CONFLICT"
+              : "FLASHPOINT",
           severity: t.severity || "critical",
           name: t.name,
           shortName: t.shortName,
-          subtitle: `${t.status.toUpperCase()} · ${t.region} · Intensity ${t.intensity}/100`,
+          subtitle: `${statusLabel} · ${t.region} · Intensity ${t.intensity}/100`,
           lat: t.lat,
           lon: t.lon,
           highlighted: t.status === "war",
@@ -1282,7 +1298,7 @@ export function mountGlobe(
         layers.weather && Number.isFinite(marker.lat) && Number.isFinite(marker.lon)
           ? engine?.sampleWeatherAt?.(marker.lat, marker.lon)
           : null;
-      hoverCardEl.innerHTML = renderHoverCardContent(marker, { localWeather });
+      hoverCardEl.innerHTML = renderHoverCardContent(marker, { localWeather, overview });
     }
     engine?.setExternalHover(marker.id);
     if (Number.isFinite(marker.screenX) && Number.isFinite(marker.screenY)) {
@@ -1519,6 +1535,7 @@ export function mountGlobe(
             satPlaying,
             satLoading,
             satTelemetry: lastSatTelemetry,
+            followSatId,
             activeDockTab: stockFocused
               ? layers.satellites
                 ? "satellites"
@@ -1603,6 +1620,7 @@ export function mountGlobe(
         weatherPointLoading,
         satPassesDetail,
         satPassesLoading,
+        followSatId,
         countriesGeo: engine?.countriesGeo,
         corridors: overview?.corridors || [],
         stockProfile,
@@ -2147,14 +2165,27 @@ export function mountGlobe(
 
   function syncLiveTileImagerySource() {
     if (!engine?.setImagerySource) return;
-    if (layers.satellites && (satConfig.mode === "viirs-day" || satConfig.mode === "viirs-night")) {
-      // Ensure 3D Earth tile engine is active so zooming in pulls crisp 375m VIIRS tiles
+    if (layers.satellites && satConfig.mode === "viirs-day") {
+      // Auto-upgrade Obsidian -> 3D Earth ONLY for VIIRS True Color so zooming loads 375m daily tiles
       if (surfaceMode === "obsidian") {
         surfaceMode = "physical";
+        satAutoSurface = true;
         engine.setSurfaceMode?.("physical");
       }
-      engine.setImagerySource(satConfig.mode, resolveViirsDateStr(satConfig.viirsDateOffset));
+      engine.setImagerySource("viirs-day", resolveViirsDateStr(satConfig.viirsDateOffset));
+    } else if (layers.satellites && satConfig.mode === "viirs-night") {
+      if (satAutoSurface && surfaceMode === "physical") {
+        surfaceMode = "obsidian";
+        satAutoSurface = false;
+        engine.setSurfaceMode?.("obsidian");
+      }
+      engine.setImagerySource("viirs-night", resolveViirsDateStr(satConfig.viirsDateOffset));
     } else {
+      if (satAutoSurface && surfaceMode === "physical") {
+        surfaceMode = "obsidian";
+        satAutoSurface = false;
+        engine.setSurfaceMode?.("obsidian");
+      }
       engine.setImagerySource("imagery", "");
     }
   }
@@ -2221,6 +2252,13 @@ export function mountGlobe(
       if (orbRes.status === "fulfilled" && orbRes.value) {
         satOrbits = orbRes.value;
         engine?.setSatOrbits?.(satOrbits);
+        if (pendingSatFocusId) {
+          const targetId = pendingSatFocusId;
+          pendingSatFocusId = null;
+          requestAnimationFrame(() => {
+            if (!destroyed) focusMarkerById(targetId);
+          });
+        }
       }
     } catch {
       // Keep last cached satellite state
@@ -2314,8 +2352,11 @@ export function mountGlobe(
       if (destroyed || token !== satPassesToken) return;
       satPassesDetail = data;
       satPassesLoading = false;
-      const fpScene = data?.optical?.bbox ? data.optical : data?.sar?.bbox ? data.sar : null;
-      engine?.setSatStacFootprint?.(fpScene?.bbox || null, fpScene?.kind || "optical");
+      const optBox = data?.optical?.bbox || null;
+      const sarBox = data?.sar?.bbox || null;
+      engine?.setSatStacFootprint?.(
+        optBox || sarBox ? { optical: optBox, sar: sarBox } : null,
+      );
       syncScene();
     } catch {
       if (destroyed || token !== satPassesToken) return;
@@ -2429,6 +2470,71 @@ export function mountGlobe(
       openMarker(existing, openOpts);
       return;
     }
+    // Live Orbital Spacecraft & NASA FIRMS Thermal Anomaly focus (from global search or links)
+    if (String(id || "").startsWith("sat-")) {
+      layers.satellites = true;
+      activeDockTab = "satellites";
+      timelineOpen = false;
+      updateTimeButtons();
+      satConfig.selectedSatId = id;
+      const satList = lastSatTelemetry?.satellites || engine?.getSatTelemetry?.()?.satellites || [];
+      const found = satList.find((s) => s.id === id);
+      if (found) {
+        followSatId = null;
+        engine?.setSatFollow?.(null);
+        openMarker(
+          {
+            id: found.id,
+            type: "satellite",
+            intType: found.role === "sar" ? "MASINT" : "SATELLITE",
+            severity: found.role === "sar" ? "elevated" : "normal",
+            name: found.name,
+            shortName: found.shortName,
+            lat: found.lat,
+            lon: found.lon,
+            data: found,
+          },
+          { preserveZoom: true },
+        );
+        engine?.flyTo(found.lat, found.lon, found.role === "geo" ? 2.55 : 1.9);
+      } else {
+        pendingSatFocusId = id;
+        syncSatPoller();
+      }
+      syncScene();
+      return;
+    }
+    if (String(id || "").startsWith("firms:")) {
+      const allPts = [
+        ...(satSummary?.firms?.thermalHubAlerts || []),
+        ...(satSummary?.firms?.thermalPoints || []),
+      ];
+      const pt = allPts.find((p) => p.id === id);
+      if (pt) {
+        layers.satellites = true;
+        activeDockTab = "satellites";
+        timelineOpen = false;
+        updateTimeButtons();
+        openMarker(
+          {
+            id: pt.id,
+            type: "firms-thermal",
+            intType: "GEOINT",
+            severity: pt.severity || "elevated",
+            name: pt.nearHub
+              ? `Thermal Anomaly · ${pt.nearHub.name}`
+              : `VIIRS 375m Thermal · ${pt.region}`,
+            shortName: pt.nearHub ? `${pt.nearHub.name} · ${pt.maxFrp}MW` : `${pt.maxFrp}MW`,
+            lat: pt.lat,
+            lon: pt.lon,
+            data: pt,
+          },
+          { preserveZoom: true },
+        );
+        if (!preserveZoom) engine?.flyTo(pt.lat, pt.lon, 1.55);
+        return;
+      }
+    }
     // Auto-enable physical infrastructure or catalyst layers when focused from search or telemetry dock
     const wxAlertMatch = (weatherSummary?.alerts || []).find((a) => a.id === id);
     if (wxAlertMatch) {
@@ -2503,7 +2609,7 @@ export function mountGlobe(
         {
           id: conflictEventMatch.id,
           type: "conflict-event",
-          intType: "CONFLICT",
+          intType: conflictEventMatch.eventCategory === "flashpoint_activity" ? "FLASHPOINT" : "CONFLICT",
           severity: conflictEventMatch.severity || "critical",
           name: conflictEventMatch.name,
           lat: conflictEventMatch.lat,
@@ -2939,6 +3045,50 @@ export function mountGlobe(
       layersPopover.classList.toggle("is-open", layersMenuOpen);
       layersPopover.setAttribute("aria-hidden", layersMenuOpen ? "false" : "true");
     }
+    if (overview) {
+      const cbCnt = overview.macroAnalytics?.centralBankMatrix?.length || 0;
+      const macroBadge = root.querySelector("[data-macro-matrix-badge]");
+      if (macroBadge && cbCnt > 0) macroBadge.textContent = `G${cbCnt}`;
+
+      const setTip = (layerKey, text) => {
+        const el = root.querySelector(`.globe-dock-layer-btn[data-toggle-layer="${layerKey}"]`);
+        if (el) el.title = text;
+      };
+      const cablesCnt = overview.subseaMeta?.renderedCount || overview.subseaCables?.length || 0;
+      const lpCnt = overview.subseaMeta?.totalLandingPoints || overview.subseaLandingPoints?.length || 0;
+      setTip(
+        "subsea",
+        overview.subseaMeta?.live
+          ? `Toggle live TeleGeography ${cablesCnt.toLocaleString("en-US")} subsea cables & ${lpCnt.toLocaleString("en-US")} coastal landing stations`
+          : `Toggle subsea fiber layer (static fallback: ${cablesCnt} cables · TeleGeography offline)`,
+      );
+      const pipeCnt = overview.pipelines?.length || 0;
+      const gieCnt = (overview.gieLngTerminals?.length || 0) + (overview.gieStorageFacilities?.length || 0);
+      const hubCnt = overview.energyTerminals?.length || 0;
+      setTip(
+        "energy",
+        `Toggle ${pipeCnt} strategic oil/gas/HVDC pipelines, ${hubCnt} energy hubs & ${gieCnt} live GIE gas sites`,
+      );
+      const cloudCnt = overview.cloudRegions?.length || 0;
+      const dcCnt = overview.dcFacilities?.length || 0;
+      const ixpCnt = overview.topIxps?.length || 0;
+      const dcSrc = overview.peeringMeta?.dcLive ? "live PeeringDB" : "fallback catalog";
+      setTip(
+        "cloud",
+        `Toggle ${cloudCnt} cloud/AI regions, ${dcCnt.toLocaleString("en-US")} DCs (${dcSrc}) & ${ixpCnt.toLocaleString("en-US")} live PCH IXPs`,
+      );
+      const cpCnt = overview.maritimeChokepoints?.length || 0;
+      setTip(
+        "chokepoints",
+        `Toggle ${cpCnt} IMF PortWatch maritime chokepoints & live daily AIS transits`,
+      );
+      const refCnt = overview.refineries?.length || 0;
+      const ctYr = overview.refineriesMeta?.inventoryYear ? ` (${overview.refineriesMeta.inventoryYear})` : "";
+      setTip(
+        "refineries",
+        `Toggle ${refCnt.toLocaleString("en-US")} global Oil, Gas/LNG, Petrochem, REE & Metal refineries (Climate TRACE${ctYr} + curated flagship I/O)`,
+      );
+    }
   }
 
   async function loadHistory(days = historyDays) {
@@ -3096,6 +3246,22 @@ export function mountGlobe(
         intType: "CATALYST",
         status: c.daysAway <= 3 ? "elevated" : "open",
         hay: `${c.title} ${c.shortName} ${c.city} ${c.category}`.toLowerCase(),
+      })),
+      ...CURATED_SATELLITES.map((s) => ({
+        id: s.id,
+        title: s.name,
+        subtitle: `${s.agency} · ${s.sensor} (${s.resolution})`,
+        intType: s.role === "sar" ? "MASINT" : "SATELLITE",
+        status: "open",
+        hay: `${s.name} ${s.shortName} ${s.agency} ${s.sensor} ${s.role} ${s.noradId} satellite orbit`.toLowerCase(),
+      })),
+      ...(satSummary?.firms?.thermalHubAlerts || []).slice(0, 24).map((t) => ({
+        id: t.id,
+        title: t.nearHub ? `Thermal · ${t.nearHub.name}` : `Thermal · ${t.region}`,
+        subtitle: `${t.maxFrp} MW · ${t.count} VIIRS 375m hits · ${t.nearHub?.category || t.region}`,
+        intType: "GEOINT",
+        status: t.severity === "critical" ? "elevated" : "open",
+        hay: `${t.nearHub?.name || ""} ${t.nearHub?.category || ""} ${t.region} ${(t.nearHub?.symbols || []).join(" ")} firms thermal fire`.toLowerCase(),
       })),
     ]
       .filter((item) => ql && item.hay.includes(ql))
@@ -3650,6 +3816,7 @@ export function mountGlobe(
       const next = surfaceModeBtn.dataset.surfaceMode;
       if (next === "obsidian" || next === "terrain" || next === "physical") {
         surfaceMode = next;
+        satAutoSurface = false;
         engine?.setSurfaceMode?.(surfaceMode);
         if (surfaceMode !== "obsidian") {
           if (!layers.weather) {
@@ -3903,6 +4070,8 @@ export function mountGlobe(
           { preserveZoom: true },
         );
         engine?.flyTo(found.lat, found.lon, found.role === "geo" ? 2.55 : 1.9);
+      } else {
+        pendingSatFocusId = satId;
       }
       syncScene();
       return;
@@ -4306,6 +4475,12 @@ export function mountGlobe(
               scheduleHideHover(true);
             }
           },
+          onFollowRelease: () => {
+            if (followSatId) {
+              followSatId = null;
+              syncScene();
+            }
+          },
           onFirstRender: () => {
             requestAnimationFrame(() => revealGlobe());
           },
@@ -4327,6 +4502,14 @@ export function mountGlobe(
         } else if (initialMode === "satellites" || initialMode === "sat") {
           layers.satellites = true;
           activeDockTab = "satellites";
+          const initialSatMode = params?.get("satMode");
+          if (
+            ["clouds", "viirs-day", "thermal", "viirs-night", "orbits"].includes(
+              initialSatMode || "",
+            )
+          ) {
+            satConfig.mode = initialSatMode;
+          }
           syncSatPoller();
         }
         syncScene();

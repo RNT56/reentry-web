@@ -281,6 +281,7 @@ export function buildStockGlobalProfile({
   cyberAlerts = [],
   geointAlerts = [],
   osintByNode = {},
+  liveNodesById = null,
 }) {
   const cleanSymbol = String(symbol || "").trim().toUpperCase();
   const known = KNOWN_STOCK_PROFILES[cleanSymbol] || null;
@@ -310,8 +311,9 @@ export function buildStockGlobalProfile({
   // 1. Structural supply-chain / macro transmission channels
   const baseChannels = known?.channels || SECTOR_TEMPLATES[sector] || SECTOR_TEMPLATES.general;
   for (const ch of baseChannels) {
-    const node = NODE_BY_ID.get(ch.nodeId);
-    if (!node) continue;
+    const baseNode = NODE_BY_ID.get(ch.nodeId);
+    if (!baseNode) continue;
+    const node = liveNodesById?.get?.(ch.nodeId) || baseNode;
     const nodeNews = osintByNode[ch.nodeId] || [];
     exposureMap.set(ch.nodeId, {
       id: ch.nodeId,
@@ -327,8 +329,10 @@ export function buildStockGlobalProfile({
       channel: ch.channel,
       direction: ch.direction,
       provenance: known ? "curated-model" : "sector-model",
-      provenanceLabel: known ? "Structural Footprint" : "Sector Link",
+      provenanceLabel: known ? "Structural Model" : "Sector Model",
+      isStaticModel: true,
       status: node.status,
+      statusSource: node.statusSource || "curated-baseline",
       headlines: [...nodeNews.slice(0, 4)],
       journalRefs: [],
       disclosures: [],
@@ -612,6 +616,7 @@ export function buildPortfolioGlobalConstellation({
   cyberAlerts = [],
   geointAlerts = [],
   osintByNode = {},
+  liveNodesById = null,
 }) {
   if (!Array.isArray(holdings) || holdings.length === 0) {
     return {
@@ -656,12 +661,14 @@ export function buildPortfolioGlobalConstellation({
       cyberAlerts,
       geointAlerts,
       osintByNode,
+      liveNodesById,
     });
 
     const origin = etf ? etf.origin : baseProfile.origin;
     const exposures = etf
       ? etf.channels.map((ch) => {
-          const node = NODE_BY_ID.get(ch.nodeId);
+          const baseNode = NODE_BY_ID.get(ch.nodeId);
+          const node = liveNodesById?.get?.(ch.nodeId) || baseNode;
           return {
             id: ch.nodeId,
             nodeId: ch.nodeId,
@@ -676,8 +683,10 @@ export function buildPortfolioGlobalConstellation({
             channel: ch.channel,
             direction: ch.direction,
             provenance: "etf-basket",
-            provenanceLabel: etf.label,
+            provenanceLabel: `${etf.label} (Est.)`,
+            isStaticModel: true,
             status: node?.status || "open",
+            statusSource: node?.statusSource || "curated-baseline",
             headlines: (osintByNode[ch.nodeId] || []).slice(0, 3),
             journalRefs: [],
             disclosures: [],
@@ -817,10 +826,13 @@ export function buildPortfolioGlobalConstellation({
     .filter((r) => r.pct > 0)
     .sort((a, b) => b.pct - a.pct);
 
+  const usesEtfBenchmarkSplit = enrichedHoldings.some((h) => h.isEtf);
+
   return {
     holdingCount: enrichedHoldings.length,
     totalValueEur: Math.round(totalValueEur),
     regionalWeights,
+    usesEtfBenchmarkSplit,
     holdings: enrichedHoldings.sort((a, b) => b.weightPct - a.weightPct),
     holdingHubs,
     sharedExposures: sharedExposures.slice(0, 10),

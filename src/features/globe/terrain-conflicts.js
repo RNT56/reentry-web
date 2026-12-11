@@ -1665,40 +1665,53 @@ export function createNationHighlighter({
 
     for (const n of clean) {
       const geo = getCountryGeo(n.iso);
-      const role = n.role || "belligerent";
+      // Never default an unknown or unverified role to "belligerent" (combatant)!
+      const role = n.role || "mentioned";
       const isRussiaAid = role === "material_support" && n.side === "russia";
       const fillHex =
         role === "belligerent"
           ? 0xff3b30
-          : role === "deployed"
-            ? 0xff9e38
-            : isRussiaAid
-              ? 0xff7043
-              : role === "material_support"
-                ? 0x4ae0ff
-                : 0xb38cff;
+          : role === "standoff"
+            ? 0xff8c38
+            : role === "deployed"
+              ? 0xff9e38
+              : isRussiaAid
+                ? 0xff7043
+                : role === "material_support"
+                  ? 0x4ae0ff
+                  : role === "mentioned"
+                    ? 0x8fa8c8
+                    : 0xb38cff;
       const borderHex =
         role === "belligerent"
           ? 0xff847b
-          : role === "deployed"
-            ? 0xffc670
-            : isRussiaAid
-              ? 0xffa685
-              : role === "material_support"
-                ? 0x8ef2ff
-                : 0xd4beff;
+          : role === "standoff"
+            ? 0xffbd82
+            : role === "deployed"
+              ? 0xffc670
+              : isRussiaAid
+                ? 0xffa685
+                : role === "material_support"
+                  ? 0x8ef2ff
+                  : role === "mentioned"
+                    ? 0xc0d4ee
+                    : 0xd4beff;
       const fillOp =
         role === "belligerent"
           ? 0.28
-          : role === "deployed"
-            ? 0.21
-            : isRussiaAid
-              ? 0.16
-              : role === "material_support"
-                ? largeCoalition && !n.primary
-                  ? 0.11
-                  : 0.14
-                : 0.10;
+          : role === "standoff"
+            ? 0.19
+            : role === "deployed"
+              ? 0.21
+              : isRussiaAid
+                ? 0.16
+                : role === "material_support"
+                  ? largeCoalition && !n.primary
+                    ? 0.11
+                    : 0.14
+                  : role === "mentioned"
+                    ? 0.11
+                    : 0.10;
 
       if (geo?.fillGeo) {
         const mat = createNationFillMaterial(fillHex, fillOp, overlayUniforms);
@@ -1711,11 +1724,13 @@ export function createNationHighlighter({
         const targetBorderOp =
           role === "belligerent"
             ? 0.96
-            : role === "deployed"
-              ? 0.86
-              : largeCoalition && !n.primary
-                ? 0.56
-                : 0.74;
+            : role === "standoff" || role === "deployed"
+              ? 0.84
+              : role === "mentioned"
+                ? 0.62
+                : largeCoalition && !n.primary
+                  ? 0.56
+                  : 0.74;
         const bMat = createNationBorderMaterial(borderHex, overlayUniforms);
         const lines = new THREE.LineSegments(geo.borderGeo, bMat);
         lines.renderOrder = 6;
@@ -1724,9 +1739,17 @@ export function createNationHighlighter({
       }
 
       // Animated geodesic involvement arc from capital to the hovered conflict zone
-      // (for large global coalitions like Ukraine-Russia, draw arcs for primary hubs to prevent visual clutter)
-      const drawArc = !largeCoalition || n.primary || role === "belligerent" || role === "deployed";
-      if (drawArc && anchor && role !== "diplomatic" && Number.isFinite(n.lat) && Number.isFinite(n.lon)) {
+      // (only for verified combatant/standoff/deployed/aid links — never for unverified "mentioned" locations!)
+      const drawArc =
+        !largeCoalition || n.primary || role === "belligerent" || role === "deployed" || role === "standoff";
+      if (
+        drawArc &&
+        anchor &&
+        role !== "diplomatic" &&
+        role !== "mentioned" &&
+        Number.isFinite(n.lat) &&
+        Number.isFinite(n.lon)
+      ) {
         const a = latLonToVec3(n.lat, n.lon, GLOBE_RADIUS);
         const b = latLonToVec3(anchor.lat, anchor.lon, GLOBE_RADIUS);
         const dist = a.distanceTo(b);
@@ -1786,21 +1809,26 @@ export function createNationHighlighter({
       const pos = latLonToVec3(n.lat, n.lon, GLOBE_RADIUS);
       const proj = projectToScreen(pos, rect);
       if (!proj || proj.facing < 0.18) continue;
-      const isRussiaAid = n.role === "material_support" && n.side === "russia";
+      const role = n.role || "mentioned";
+      const isRussiaAid = role === "material_support" && n.side === "russia";
       const roleTag =
-        n.role === "belligerent"
+        role === "belligerent"
           ? "COMBATANT"
-          : n.role === "deployed"
-            ? "DEPLOYED"
-            : isRussiaAid
-              ? "RU · ARMS / DUAL-USE"
-              : n.role === "material_support"
-                ? "AID · NON-COMBAT"
-                : "DIPLOMATIC";
+          : role === "standoff"
+            ? "STANDOFF"
+            : role === "deployed"
+              ? "DEPLOYED"
+              : isRussiaAid
+                ? "RU · ARMS / DUAL-USE"
+                : role === "material_support"
+                  ? "AID · NON-COMBAT"
+                  : role === "mentioned"
+                    ? "REPORTED AREA"
+                    : "DIPLOMATIC";
       out.push({
         id: `nat:${n.iso}`,
         name: `${n.name} · ${roleTag}`,
-        role: isRussiaAid ? "material_support-ru" : n.role,
+        role: isRussiaAid ? "material_support-ru" : role,
         screenX: proj.screenX,
         screenY: proj.screenY,
       });
@@ -1909,9 +1937,13 @@ export function buildConflicts3D({
     const colorHex =
       t.status === "war"
         ? 0xff3b30
-        : t.status === "active" || t.status === "emerging"
+        : t.status === "active"
           ? 0xff6238
-          : 0xff9f2e;
+          : t.status === "emerging"
+            ? 0xff8a30
+            : 0xf5b041;
+    const zoneSev =
+      t.status === "war" ? "critical" : t.status === "active" ? "elevated" : "normal";
 
     if (Array.isArray(t.polygon) && t.polygon.length >= 3) {
       const center = latLonToVec3(t.lat, t.lon, zoneR);
@@ -1924,7 +1956,7 @@ export function buildConflicts3D({
       }
       const fillGeo = new THREE.BufferGeometry();
       fillGeo.setAttribute("position", new THREE.Float32BufferAttribute(triPos, 3));
-      const fillMat = createHatchedZoneMaterial(colorHex, t.severity, overlayUniforms);
+      const fillMat = createHatchedZoneMaterial(colorHex, zoneSev, overlayUniforms);
       const fillMesh = new THREE.Mesh(fillGeo, fillMat);
       fillMesh.renderOrder = 5;
       conflictsGroup.add(fillMesh);
@@ -2041,15 +2073,17 @@ export function buildConflicts3D({
       if (!Number.isFinite(ev.lat) || !Number.isFinite(ev.lon)) continue;
       const pos = latLonToVec3(ev.lat, ev.lon, evRadius);
       const col =
-        ev.conflictKind === "maritime"
-          ? 0xffa940
-          : ev.conflictKind === "cyber"
-            ? 0x5ce1ff
-            : 0xff493b;
+        ev.eventCategory === "flashpoint_activity" || ev.conflictKind === "military_posture"
+          ? 0xf5b041
+          : ev.conflictKind === "maritime"
+            ? 0xffa940
+            : ev.conflictKind === "cyber"
+              ? 0x5ce1ff
+              : 0xff493b;
       interactivePoints.push({
         id: ev.id,
         type: "conflict-event",
-        intType: "CONFLICT",
+        intType: ev.eventCategory === "flashpoint_activity" ? "FLASHPOINT" : "CONFLICT",
         severity: ev.severity || "critical",
         name: ev.name || ev.theaterName || "Conflict Event",
         shortName: ev.shortName || "Conflict",

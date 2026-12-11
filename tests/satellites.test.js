@@ -20,6 +20,13 @@ import {
   createSatelliteService,
 } from "../server/globe/satellite-service.js";
 import { createGlobeEventStore } from "../server/globe/event-store.js";
+import {
+  renderDetailModal,
+  renderHoverCardContent,
+  renderInfrastructureDirectory,
+  renderLayerTelemetryDock,
+  renderSatLightbox,
+} from "../src/features/globe/hud.js";
 
 const SAMPLE_ISS_OMM = {
   OBJECT_NAME: "ISS (ZARYA)",
@@ -235,8 +242,11 @@ test("satellite HTTP routes enforce strict validation, serve persisted SQLite fr
   assert.equal(viirsRes.statusCode, 200);
   assert.equal(viirsRes.headers["content-type"], "image/webp");
 
-  // Strict input validation, removed Meso route (404), & SSRF guards
+  // Strict input validation, removed Meso route (404), date bounds, & SSRF guards
   assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/frame/bad-slot/ir-clouds" })).statusCode, 400);
+  assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/frame/not-a-date/viirs-day" })).statusCode, 400);
+  assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/frame/2026-02-30/viirs-day" })).statusCode, 400);
+  assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/frame/2020-01-01/viirs-night" })).statusCode, 400);
   assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/frame/latest/unknown" })).statusCode, 400);
   assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/meso/goes19/m1" })).statusCode, 404);
   assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/passes?lat=999&lon=10" })).statusCode, 400);
@@ -371,6 +381,136 @@ test("satelliteService ingests mocked CelesTrak, FIRMS, and Element 84 STAC prev
   assert.equal(fullBlob.mime, "image/webp");
   assert.ok(fullBlob.buf.length > 20);
 
+  // Cached passes hit must never expose internal _rawPreviewHref and must keep preview tokens alive
+  const cachedPasses = await satSvc.getLocationPasses(26.56, 56.25);
+  assert.equal(cachedPasses.optical._rawPreviewHref, undefined);
+  assert.equal(cachedPasses.opticalCount, 1);
+  assert.equal(cachedPasses.sarCount, 1);
+
   satSvc.stop();
   db.close();
+});
+
+test("satellite HUD renderers produce hover cards, SAR radar card, Orbital Intel drawer, follow pill, and 1080px lightbox", () => {
+  const satHover = renderHoverCardContent({
+    id: "sat-s2c",
+    type: "satellite",
+    intType: "SATELLITE",
+    name: "Sentinel-2C",
+    lat: 48.2,
+    lon: 11.5,
+    data: {
+      id: "sat-s2c",
+      noradId: 60989,
+      agency: "ESA Copernicus",
+      sensor: "MSI 10m Multispectral",
+      resolution: "10 m",
+      altKm: 798.4,
+      velKmh: 26850,
+      sunlight: { label: "Daylight" },
+      nextTransition: { label: "Eclipse in 24m" },
+    },
+  });
+  assert.ok(satHover.includes("798.4 km"));
+  assert.ok(satHover.includes("26,850 km/h"));
+  assert.ok(satHover.includes("Orbital Dossier"));
+  assert.ok(satHover.includes("Eclipse in 24m"));
+
+  const thermalHover = renderHoverCardContent({
+    id: "firms:123",
+    type: "firms-thermal",
+    intType: "GEOINT",
+    severity: "critical",
+    name: "Thermal Anomaly · Ras Tanura",
+    lat: 26.64,
+    lon: 50.16,
+    data: {
+      maxFrp: 142.8,
+      totalFrp: 412.0,
+      count: 19,
+      highConfCount: 8,
+      region: "Middle East",
+      latestUtc: "2026-12-11 0815",
+      nearHub: { name: "Ras Tanura", category: "Oil / Gas Refinery", km: 6, symbols: ["XOM"] },
+    },
+  });
+  assert.ok(thermalHover.includes("142.8 MW"));
+  assert.ok(thermalHover.includes("19 VIIRS 375m"));
+  assert.ok(thermalHover.includes("Inspect 10m Pass"));
+  assert.ok(thermalHover.includes('data-select-stock="XOM"'));
+
+  const modalHtml = renderDetailModal({
+    selection: {
+      id: "sat-probe:26.50:56.20",
+      type: "sat-probe",
+      intType: "SATELLITE",
+      name: "Orbital Recon · 26.50°N, 56.20°E",
+      lat: 26.5,
+      lon: 56.2,
+      data: { subType: "On-Demand Reconnaissance Probe" },
+    },
+    satPassesDetail: {
+      optical: {
+        platform: "SENTINEL-2C",
+        kind: "optical",
+        datetime: "2026-12-10T07:15:00Z",
+        cloudCoverPct: 4.2,
+        mgrsTile: "40RCN",
+        sunElevationDeg: 41.3,
+        bbox: [55.8, 26.1, 56.9, 27.0],
+        previewUrl: "/api/globe/sat/stac-preview/0123456789abcdef0123",
+        fullPreviewUrl: "/api/globe/sat/stac-preview/0123456789abcdef0123?size=full",
+      },
+      sar: {
+        platform: "SENTINEL-1C",
+        kind: "sar",
+        datetime: "2026-12-11T02:10:00Z",
+        orbitState: "ascending",
+        relativeOrbit: 88,
+        instrumentMode: "IW",
+        polarizations: ["VV", "VH"],
+        bbox: [55.4, 25.9, 57.1, 27.3],
+        previewUrl: null,
+      },
+      nextOverpasses: [{ shortName: "Sentinel-2C", resolution: "10 m", isDaylight: true, maxElevDeg: 64, etaMin: 22 }],
+      nearbyThermal: [{ id: "firms:77", maxFrp: 88.2, count: 5, distanceKm: 12, latestUtc: "2026-12-11 0900", severity: "elevated" }],
+    },
+  });
+  assert.ok(modalHtml.includes("Optical + SAR Swaths"));
+  assert.ok(modalHtml.includes("1080px ⤢"));
+  assert.ok(modalHtml.includes("<em>ASC</em>"));
+  assert.ok(modalHtml.includes('data-sat-open-thermal="firms:77"'));
+  assert.ok(!modalHtml.includes("youtube"));
+
+  const dockHtml = renderLayerTelemetryDock({
+    layers: { satellites: true },
+    satSummary: { status: "live", frames: [{ slotId: "20261211T1030Z", validUtcIso: "2026-12-11T10:30:00Z" }], orbitsCount: 19, firms: { thermalPoints: [], thermalHubAlerts: [], categoryCounts: { all: 0, conflict: 0, industrial: 0, mine: 0, wildfire: 0 } } },
+    satConfig: { mode: "clouds", showOrbits: true, showSwaths: true, showTerminator: true, showThermal: true, roleFilter: "all", thermalFilter: "all", framePos: 0, viirsDateOffset: 1 },
+    satTelemetry: { totalCount: 19, activeCount: 19, satellites: [{ id: "sat-s2c", name: "Sentinel-2C", shortName: "Sentinel-2C" }] },
+    followSatId: "sat-s2c",
+  });
+  assert.ok(dockHtml.includes("Locked: Sentinel-2C ×"));
+  assert.ok(dockHtml.includes('data-open-directory="satellites"'));
+
+  const dirHtml = renderInfrastructureDirectory({
+    layer: "satellites",
+    subTab: "orbits",
+    overview: { macroIndicators: [] },
+    satSummary: { orbitsCount: 1, firms: { thermalHubAlerts: [], thermalPoints: [] } },
+    satTelemetry: {
+      satellites: [
+        { id: "sat-s1c", name: "Sentinel-1C", shortName: "Sentinel-1C", role: "sar", agency: "ESA", sensor: "C-SAR", resolution: "10 m", altKm: 699, velKmh: 27034, lat: 12, lon: 44, sunlight: { label: "Daylight" } },
+      ],
+    },
+  });
+  assert.ok(dirHtml.includes('data-hover-marker="sat-s1c"'));
+  assert.ok(dirHtml.includes("SAR RADAR"));
+
+  const lbHtml = renderSatLightbox({
+    url: "/api/globe/sat/stac-preview/0123456789abcdef0123?size=full",
+    title: "SENTINEL-2C · 10m Optical",
+    subtitle: "2026-12-10 07:15Z · MGRS 40RCN",
+  });
+  assert.ok(lbHtml.includes("?size=full"));
+  assert.ok(lbHtml.includes("MGRS 40RCN"));
 });

@@ -2100,13 +2100,13 @@ export { GLOBAL_REFINERIES } from "./globe-refineries-catalog.js";
 export { FAB_MINERAL_HUBS } from "./globe-fabs-minerals-catalog.js";
 
 // Official published 2026-2027 G4 Central Bank monetary policy meeting schedules (UTC decision timestamps)
-// Sources: federalreserve.gov (FOMC), ecb.europa.eu (Governing Council), bankofengland.co.uk (MPC), boj.or.jp (MPM)
+// Used as verified baseline fallback when live official calendar fetches (FOMC/ECB/BoE/BoJ/BLS) are offline.
 const OFFICIAL_CB_SCHEDULES = Object.freeze({
   fomc: [
     "2026-01-28T19:00:00Z", "2026-03-18T18:00:00Z", "2026-04-29T18:00:00Z", "2026-06-17T18:00:00Z",
     "2026-07-29T18:00:00Z", "2026-09-16T18:00:00Z", "2026-10-28T18:00:00Z", "2026-12-09T19:00:00Z",
     "2027-01-27T19:00:00Z", "2027-03-17T18:00:00Z", "2027-04-28T18:00:00Z", "2027-06-09T18:00:00Z",
-    "2027-07-28T18:00:00Z", "2027-09-15T18:00:00Z", "2027-11-17T19:00:00Z",
+    "2027-07-28T18:00:00Z", "2027-09-15T18:00:00Z", "2027-11-17T19:00:00Z", "2027-12-15T19:00:00Z",
   ],
   ecb: [
     "2026-02-05T13:15:00Z", "2026-03-19T13:15:00Z", "2026-04-30T12:15:00Z", "2026-06-11T12:15:00Z",
@@ -2128,18 +2128,35 @@ const OFFICIAL_CB_SCHEDULES = Object.freeze({
   ],
 });
 
-// Upcoming global macro catalyst calendar anchored to official published G4 central bank & BLS schedules
-export function buildUpcomingMacroCatalysts(now = Date.now()) {
+// Upcoming global macro catalyst calendar anchored to live official central bank & BLS schedules
+// with transparent fallback provenance (`live-official` -> `official-schedule` -> `estimated-rule`).
+export function buildUpcomingMacroCatalysts(now = Date.now(), liveSchedule = null) {
   const base = new Date(now);
   const year = base.getUTCFullYear();
   const month = base.getUTCMonth();
+  const liveDates = liveSchedule?.dates && typeof liveSchedule.dates === "object" ? liveSchedule.dates : liveSchedule || {};
+  const verifiedAt = liveSchedule?.verifiedAt || null;
 
-  function nextScheduled(isoList, fallbackDay, fallbackHourUtc) {
-    for (const iso of isoList || []) {
-      const ts = Date.parse(iso);
-      if (Number.isFinite(ts) && ts >= now - 6 * 3_600_000) return ts;
+  function pickUpcoming(isoList) {
+    const parsed = [];
+    for (const raw of isoList || []) {
+      const ts = typeof raw === "number" ? raw : Date.parse(raw);
+      if (Number.isFinite(ts) && ts >= now - 6 * 3_600_000) parsed.push(ts);
     }
-    return nextDayOfMonth(fallbackDay, fallbackHourUtc);
+    parsed.sort((a, b) => a - b);
+    return parsed.length ? parsed[0] : null;
+  }
+
+  function resolveScheduled(key, baselineList, fallbackFn) {
+    const liveTs = pickUpcoming(liveDates[key]);
+    if (liveTs !== null) {
+      return { scheduledAt: liveTs, scheduleSource: "live-official", scheduleVerifiedAt: verifiedAt };
+    }
+    const baseTs = pickUpcoming(baselineList);
+    if (baseTs !== null) {
+      return { scheduledAt: baseTs, scheduleSource: "official-schedule", scheduleVerifiedAt: null };
+    }
+    return { scheduledAt: fallbackFn(), scheduleSource: "estimated-rule", scheduleVerifiedAt: null };
   }
 
   function nextDayOfMonth(day, hourUtc = 13) {
@@ -2179,7 +2196,7 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lat: 38.89,
       lon: -77.04,
       city: "Washington DC",
-      scheduledAt: nextScheduled(OFFICIAL_CB_SCHEDULES.fomc, 18, 19),
+      ...resolveScheduled("fomc", OFFICIAL_CB_SCHEDULES.fomc, () => nextDayOfMonth(18, 19)),
       sourceUrl: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
       symbols: ["^TNX", "^VIX", "DX-Y.NYB", "NVDA", "AAPL"],
       summary: "Federal Reserve monetary policy statement, Summary of Economic Projections, and rate guidance.",
@@ -2194,7 +2211,7 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lat: 40.71,
       lon: -74.01,
       city: "New York / BLS",
-      scheduledAt: nextDayOfMonth(12, 13),
+      ...resolveScheduled("cpi", null, () => nextDayOfMonth(12, 13)),
       sourceUrl: "https://www.bls.gov/schedule/news_release/cpi.htm",
       symbols: ["^TNX", "^VIX", "GC=F", "DX-Y.NYB"],
       summary: "Headline & Core US Consumer Price Index driving Treasury yields, USD liquidity, and equity multiples.",
@@ -2209,7 +2226,7 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lat: 40.75,
       lon: -73.98,
       city: "United States",
-      scheduledAt: nextFirstFriday(),
+      ...resolveScheduled("nfp", null, () => nextFirstFriday()),
       sourceUrl: "https://www.bls.gov/schedule/news_release/empsit.htm",
       symbols: ["^TNX", "^VIX", "DX-Y.NYB"],
       summary: "Monthly US labor market report shaping Fed policy expectations and recession odds.",
@@ -2224,7 +2241,7 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lat: 50.11,
       lon: 8.68,
       city: "Frankfurt",
-      scheduledAt: nextScheduled(OFFICIAL_CB_SCHEDULES.ecb, 17, 13),
+      ...resolveScheduled("ecb", OFFICIAL_CB_SCHEDULES.ecb, () => nextDayOfMonth(17, 13)),
       sourceUrl: "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
       symbols: ["EURUSD=X", "^GDAXI", "SAP.DE", "ASML", "RHM.DE"],
       summary: "European Central Bank deposit facility rate decision, monetary corridor, and Eurozone HICP outlook.",
@@ -2239,7 +2256,7 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lat: 35.68,
       lon: 139.77,
       city: "Tokyo",
-      scheduledAt: nextScheduled(OFFICIAL_CB_SCHEDULES.boj, 19, 3),
+      ...resolveScheduled("boj", OFFICIAL_CB_SCHEDULES.boj, () => nextDayOfMonth(19, 3)),
       sourceUrl: "https://www.boj.or.jp/en/mopo/mpmsche_minu/index.htm",
       symbols: ["USDJPY=X", "^N225", "SOXX", "TSM"],
       summary: "BoJ policy rate & JGB yield guidance—key catalyst for JPY carry trade dynamics and global risk appetite.",
@@ -2254,7 +2271,7 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lat: 51.51,
       lon: -0.09,
       city: "London",
-      scheduledAt: nextScheduled(OFFICIAL_CB_SCHEDULES.boe, 19, 12),
+      ...resolveScheduled("boe", OFFICIAL_CB_SCHEDULES.boe, () => nextDayOfMonth(19, 12)),
       sourceUrl: "https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates",
       symbols: ["GBPUSD=X", "^FTSE", "BZ=F", "GC=F"],
       summary: "UK Monetary Policy Committee Bank Rate vote split, gilt market guidance, and sterling outlook.",

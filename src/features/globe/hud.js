@@ -12,7 +12,190 @@ import {
 } from "../../shared/maritime-flags.js";
 import { icon } from "../../shared/ui.js";
 import { renderMiniMapSVG } from "./minimap.js";
-import { formatPassEta } from "../../domain/globe-satellites.js";
+import {
+  CURATED_SATELLITES,
+  formatPassEta,
+} from "../../domain/globe-satellites.js";
+
+export function renderProvenanceChip(kind, label, title = "") {
+  if (!label) return "";
+  return `<span class="globe-prov-chip is-${esc(kind)}"${title ? ` title="${esc(title)}"` : ""}><i></i>${esc(label)}</span>`;
+}
+
+export function resolveEntityProvenance(type, d = {}, overview = null) {
+  if (type === "catalyst") {
+    if (d.scheduleSource === "live-official") {
+      return {
+        kind: "live",
+        label: "OFFICIAL LIVE",
+        title: "Release date fetched live from official central bank / BLS schedule",
+      };
+    }
+    if (d.scheduleSource === "official-schedule") {
+      return {
+        kind: "curated",
+        label: "PUBLISHED SCHED.",
+        title: "Anchored to published official central bank schedule (offline fallback)",
+      };
+    }
+    return {
+      kind: "est",
+      label: "EST. SCHEDULE",
+      title: "Estimated calendar rule (live BLS/CB schedule unavailable)",
+    };
+  }
+  if (type === "pipeline") {
+    if (d.liveAlertCount > 0 || d.liveThermalCount > 0) {
+      return {
+        kind: "hybrid",
+        label: "LIVE + SPEC",
+        title: "Curated pipeline engineering specs enriched with live wire alerts / FIRMS thermal detections",
+      };
+    }
+    return {
+      kind: "curated",
+      label: "CURATED SPEC",
+      title: "Curated physical pipeline route & engineering specification (static reference)",
+    };
+  }
+  if (type === "corridor") {
+    if (d.telemetrySource === "live-imf+intel") {
+      return {
+        kind: "hybrid",
+        label: "LIVE + ROUTE",
+        title: "Curated maritime corridor geometry enriched with live IMF PortWatch chokepoint flow & hazard telemetry",
+      };
+    }
+    return {
+      kind: "curated",
+      label: "CURATED ROUTE",
+      title: "Curated shipping corridor reference distance & transit baseline",
+    };
+  }
+  if (type === "subsea-landing") {
+    return {
+      kind: "curated",
+      label: "CURATED HUB",
+      title: "Curated flagship cable landing hub (click to inspect live TeleGeography cable roster)",
+    };
+  }
+  if (type === "peering-dc") {
+    if (overview?.peeringMeta?.dcLive === false) {
+      return {
+        kind: "fallback",
+        label: "STATIC FALLBACK",
+        title: "PeeringDB live API offline — showing curated flagship colocation fallback catalog",
+      };
+    }
+    return { kind: "live", label: "PEERINGDB LIVE", title: "Live PeeringDB colocation facility record" };
+  }
+  if (type === "tg-cable") {
+    if (overview?.subseaMeta?.live === false) {
+      return {
+        kind: "fallback",
+        label: "STATIC FALLBACK",
+        title: "TeleGeography live feed offline — showing curated fallback subsea cable",
+      };
+    }
+    return { kind: "hybrid", label: "TG LIVE + SPEC", title: "Live TeleGeography cable geometry enriched with published capacity specs" };
+  }
+  if (type === "refinery") {
+    if (d.dataProvenance === "live-climatetrace" || (d.climateTrace && !d.flagship)) {
+      return { kind: "live", label: "CLIMATE TRACE", title: "Live Climate TRACE v6 satellite-verified facility inventory" };
+    }
+    if (d.dataProvenance === "live-wikidata" || (!d.flagship && !d.climateTrace)) {
+      return { kind: "live", label: "WIKIDATA REG.", title: "Live Wikidata operating refinery registry" };
+    }
+    if (d.climateTraceEnriched || d.liveThermalCount > 0) {
+      return { kind: "hybrid", label: "LIVE + REF", title: "Curated flagship I/O profile enriched with live Climate TRACE / NASA FIRMS telemetry" };
+    }
+    return { kind: "curated", label: "CURATED REF", title: "Curated flagship refinery capacity & Input/Output reference profile" };
+  }
+  if (type === "infra-fab") {
+    if (d.climateTrace) {
+      return { kind: "live", label: "CLIMATE TRACE", title: "Live Climate TRACE v6 satellite-verified operating mine" };
+    }
+    if (d.liveThermalCount > 0) {
+      return { kind: "hybrid", label: "LIVE + REF", title: "Curated flagship profile enriched with live NASA FIRMS thermal detection" };
+    }
+    return { kind: "curated", label: "CURATED REF", title: "Curated flagship semiconductor fab / critical mineral reference profile" };
+  }
+  if (type === "infra-cloud") {
+    return {
+      kind: "hybrid",
+      label: "LIVE + EST. GW",
+      title: "Live provider health, PCH IXP throughput & PeeringDB DCs paired with curated estimated regional power capacity",
+    };
+  }
+  if (type === "infra-energy") {
+    if (Number.isFinite(d.storageFillPct) || Number.isFinite(d.gridTotalGw)) {
+      return { kind: "hybrid", label: "LIVE + REF", title: "Curated terminal capacity paired with live EU GIE gas storage & power grid telemetry" };
+    }
+    return { kind: "curated", label: "CURATED REF", title: "Curated global energy hub capacity & strategic role profile" };
+  }
+  if (type === "chokepoint") {
+    if (Number.isFinite(d.avg7dTotal)) {
+      return { kind: "hybrid", label: "IMF LIVE + REF", title: "Live IMF PortWatch AIS transits paired with curated trade-share & bypass reference" };
+    }
+    return { kind: "curated", label: "CURATED REF", title: "Curated chokepoint profile (IMF PortWatch live transit awaiting sync)" };
+  }
+  if (type === "conflict-theater") {
+    if (d.isDynamic) {
+      return { kind: "live", label: "LIVE EMERGING", title: "Dynamically synthesized from live verified security wires" };
+    }
+    return {
+      kind: "hybrid",
+      label: d.liveEventCount > 0 ? "LIVE + BASELINE" : "CURATED THEATER",
+      title: "Live GDELT/wire dispatches & UCDP/ACLED stats layered onto curated theater footprint & actor baseline",
+    };
+  }
+  if (type === "node") {
+    if (d.statusSource === "live-telemetry") {
+      return { kind: "hybrid", label: "LIVE STATUS", title: "Operational status elevated by live IMF/conflict/GEOINT/CYBINT telemetry" };
+    }
+    if (d.liveHeadlines?.length || d.macroMetrics?.length || d.proxyQuotes?.length || d.chokepointTransit?.avg7dTotal != null) {
+      return { kind: "hybrid", label: "LIVE + REF", title: "Live macro, market & wire feeds attached to curated strategic hub profile" };
+    }
+    return { kind: "curated", label: "CURATED HUB", title: "Curated strategic global hub baseline profile" };
+  }
+  if (type === "satellite") {
+    return { kind: "hybrid", label: "SGP4 LIVE + SPEC", title: "Live CelesTrak SGP4 orbital propagation paired with curated sensor specs" };
+  }
+  if (
+    [
+      "vessel",
+      "seismic",
+      "cyber",
+      "earth",
+      "storm",
+      "volcano",
+      "conflict-event",
+      "cloud-incident",
+      "ioda-outage",
+      "ics",
+      "sec-8k",
+      "ixp",
+      "tg-landing",
+      "gie-lng",
+      "gie-storage",
+      "firms-thermal",
+      "weather-probe",
+      "weather-center",
+      "weather-alert",
+      "sat-probe",
+      "osint",
+      "socmint",
+      "central-bank",
+      "policy",
+      "maritime",
+      "energy",
+      "journal",
+    ].includes(type)
+  ) {
+    return { kind: "live", label: "LIVE", title: "Real-time feed or database-backed telemetry" };
+  }
+  return null;
+}
 
 export function renderSparklineSVG(
   values = [],
@@ -109,7 +292,11 @@ export function intMeta(intType, severity = "normal") {
     case "CATALYST":
       return { label: "CATALYST", cls: "is-finint", color: "#ffe17d" };
     case "CONFLICT":
-      return { label: "CONFLICT", cls: "is-critical", color: "#ff4236" };
+      return { label: "ARMED CONFLICT", cls: "is-critical", color: "#ff4236" };
+    case "FLASHPOINT":
+      return { label: "FLASHPOINT", cls: "is-osint", color: "#f5b041" };
+    case "UNREST":
+      return { label: "CIVIL UNREST", cls: "is-socmint", color: "#b38cff" };
     case "WEATHER":
       return { label: "WEATHER INTEL", cls: "is-weather", color: "#38d9ff" };
     case "SATELLITE":
@@ -127,6 +314,35 @@ export function intMeta(intType, severity = "normal") {
     default:
       return { label: "OSINT", cls: "is-osint", color: "#f5a352" };
   }
+}
+
+function formatNationRoleMeta(n = {}) {
+  const role = n.role || "mentioned";
+  const isRuAid = role === "material_support" && n.side === "russia";
+  const cls = isRuAid ? "material_support-ru" : role;
+  const tag =
+    role === "belligerent"
+      ? "Combatant"
+      : role === "standoff"
+        ? "Standoff"
+        : role === "deployed"
+          ? "Deployed"
+          : isRuAid
+            ? "RU · Arms / Dual-Use"
+            : role === "material_support"
+              ? "Aid · Non-Combat"
+              : role === "mentioned"
+                ? "Reported Area"
+                : "Diplomatic";
+  return { role, cls, tag, isRuAid };
+}
+
+function formatConflictStatusBadge(status = "") {
+  if (status === "war") return "ACTIVE WAR";
+  if (status === "active") return "ARMED CONFLICT";
+  if (status === "emerging") return "EMERGING CRISIS";
+  if (status === "escalated") return "ESCALATED FLASHPOINT";
+  return "FLASHPOINT · NO WAR";
 }
 
 function formatPrice(quote) {
@@ -279,10 +495,13 @@ export function renderLeftHUD({
   timeWindow = "ALL",
 }) {
   if (loadingStock) {
+    const wireText = overview?.wireCount
+      ? `${overview.wireCount} live wires`
+      : "live global wires";
     return `<div class="globe-hud-left">
       <div class="globe-hud-kicker">CORRELATING MULTI-INT SIGNALS</div>
       <div class="globe-hud-big">${esc(loadingStock)}</div>
-      <p class="globe-hud-sub">Linking live quote, 1Y history, SEC EDGAR, CISA CYBINT, USGS/NASA GEOINT, 10 live wires & Journal coverage...</p>
+      <p class="globe-hud-sub">Linking live quote, 1Y history, SEC EDGAR, CISA CYBINT, USGS/NASA GEOINT, ${esc(wireText)} & Journal coverage...</p>
     </div>`;
   }
 
@@ -485,6 +704,7 @@ export function renderLeftHUD({
                     `<span><i style="background:${regColors[i % 4]}"></i>${esc(r.region)} <strong>${r.pct}%</strong></span>`,
                 )
                 .join("")}
+              ${pf.usesEtfBenchmarkSplit ? renderProvenanceChip("est", "ETF Est.", "ETF holdings use benchmark regional weight estimates") : ""}
             </div>`
           : ""
       }
@@ -798,7 +1018,7 @@ function renderVesselFlagCallsign(flagRaw, mmsi, callsign = "") {
   }</span>`;
 }
 
-export function renderHoverCardContent(marker, { localWeather = null } = {}) {
+export function renderHoverCardContent(marker, { localWeather = null, overview = null } = {}) {
   const im = intMeta(marker.intType, marker.severity);
   const d = marker.data || {};
   const recency = formatRelativeTime(marker.publishedAt || d.publishedAt);
@@ -1079,10 +1299,10 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
   } else if (marker.type === "infra-cloud") {
     const powerTxt = Number.isFinite(d.powerGw)
       ? d.powerGw >= 1
-        ? `${d.powerGw.toFixed(1)} GW`
-        : `${Math.round(d.powerGw * 1000)} MW`
+        ? `~${d.powerGw.toFixed(1)} GW`
+        : `~${Math.round(d.powerGw * 1000)} MW`
       : d.code || "Cloud";
-    cells.push({ k: "Power", v: powerTxt });
+    cells.push({ k: "Est. Power", v: powerTxt });
     cells.push({
       k: "Health",
       v:
@@ -1095,8 +1315,38 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
     cells.push({ k: "Incidents", v: `${(d.incidents || []).length} live` });
   } else if (marker.type === "catalyst") {
     cells.push({ k: "Countdown", v: d.daysAway === 0 ? "TODAY" : `In ${d.daysAway}d` });
-    cells.push({ k: "Category", v: (d.category || "Macro").slice(0, 14) });
+    cells.push({
+      k: "Schedule",
+      v:
+        d.scheduleSource === "live-official"
+          ? "Official Live"
+          : d.scheduleSource === "official-schedule"
+            ? "Published"
+            : "Est. Rule",
+    });
     cells.push({ k: "Hub", v: (d.city || "Global").slice(0, 14) });
+  } else if (marker.type === "corridor") {
+    cells.push({
+      k: "Status",
+      v:
+        d.liveStatus === "disrupted"
+          ? "DISRUPTED"
+          : d.liveStatus === "elevated"
+            ? "ELEVATED"
+            : "Nominal",
+    });
+    cells.push({
+      k: Number.isFinite(d.liveTransitShips7d) ? "7D Ships" : "Transit",
+      v: Number.isFinite(d.liveTransitShips7d)
+        ? `${d.liveTransitShips7d}/d`
+        : `${d.transitDays || "—"}d ref`,
+    });
+    cells.push({
+      k: Number.isFinite(d.worstDeltaPct) ? "Max Delta" : "Length",
+      v: Number.isFinite(d.worstDeltaPct)
+        ? `${d.worstDeltaPct >= 0 ? "+" : ""}${d.worstDeltaPct}%`
+        : `${(d.lengthKm || 0).toLocaleString("en-US")} km`,
+    });
   } else if (
     marker.type === "osint" ||
     marker.type === "socmint" ||
@@ -1113,6 +1363,7 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
   const stocks = [];
   if (d.symbol) stocks.push(d.symbol);
   if (Array.isArray(d.symbols)) stocks.push(...d.symbols);
+  if (Array.isArray(d.nearHub?.symbols)) stocks.push(...d.nearHub.symbols);
   if (Array.isArray(d.exposedStocks)) {
     stocks.push(...d.exposedStocks.map((s) => s.symbol));
   }
@@ -1178,6 +1429,8 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
       d.liveDcCount ||
       (d.providers && d.providers.length));
 
+  const provBadge = resolveEntityProvenance(marker.type, d, overview);
+
   return `<div class="globe-hover-card-inner" style="--card-accent:${im.color}">
     <div class="globe-hover-rim" aria-hidden="true"></div>
     <div class="globe-hover-glint" aria-hidden="true"></div>
@@ -1186,6 +1439,8 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
       <div class="globe-hover-tag-wrap">
         <span class="globe-hover-led" aria-hidden="true"></span>
         <span class="globe-int-pill ${im.cls}">${esc(im.label)}</span>
+        ${provBadge && provBadge.kind !== "live" ? renderProvenanceChip(provBadge.kind, provBadge.label, provBadge.title) : ""}
+        ${provBadge && provBadge.kind === "live" && (marker.type === "catalyst" || marker.type === "refinery" || marker.type === "infra-fab") ? renderProvenanceChip(provBadge.kind, provBadge.label, provBadge.title) : ""}
         ${
           marker.type === "vessel"
             ? (() => {
@@ -1197,6 +1452,7 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
             : ""
         }
         ${wireCount >= 2 ? `<span class="globe-corrob-pill">${wireCount} WIRES</span>` : ""}
+        ${d.liveThermalCount > 0 ? `<span class="globe-corrob-pill is-thermal" title="Live NASA FIRMS 375m thermal detections within 28 km">${d.liveThermalCount} FIRMS${d.liveMaxFrp ? ` · ${d.liveMaxFrp}MW` : ""}</span>` : ""}
         ${marker.nearbyMarkers?.length ? `<span class="globe-corrob-pill is-stack">+${marker.nearbyMarkers.length} NEARBY</span>` : ""}
       </div>
       <span class="globe-hover-time">${esc(recency || formatCoords(marker.lat, marker.lon))}</span>
@@ -1206,6 +1462,9 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
       <div class="globe-hover-title">${esc(marker.name)}</div>
       ${marker.subtitle ? `<div class="globe-hover-sub">${esc(marker.subtitle)}</div>` : ""}
       ${marker.stockChannel ? `<div class="globe-hover-stock-link">${esc(marker.stockChannel)}</div>` : ""}
+      ${marker.type === "node" && d.statusSource === "live-telemetry" && d.statusReasons?.length ? `<div class="globe-hover-live-reason">LIVE STATUS · ${esc(d.statusReasons[0])}</div>` : ""}
+      ${marker.type === "corridor" && d.activeDisruptions?.length ? `<div class="globe-hover-live-reason">ACTIVE ROUTE ALERT · ${esc(d.activeDisruptions[0].name)}: ${esc(d.activeDisruptions[0].reason)}</div>` : ""}
+      ${marker.type === "pipeline" && d.liveAlerts?.length ? `<div class="globe-hover-live-reason">LIVE WIRE · ${esc(d.liveAlerts[0].title)}</div>` : ""}
     </div>
 
     ${
@@ -1226,6 +1485,26 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
                 `<div class="globe-hover-cell"><span>${esc(c.k)}</span><strong>${esc(c.v)}</strong></div>`,
             )
             .join("")}</div>`
+        : ""
+    }
+
+    ${
+      marker.type === "satellite"
+        ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
+            ${d.agency ? `<div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.agency)} · NORAD ${esc(String(d.noradId || "—"))}</span></div>` : ""}
+            ${d.sensor ? `<div class="globe-spec-line"><strong>Payload</strong><span>${esc(d.sensor)}</span></div>` : ""}
+            <div class="globe-spec-line"><strong>Illumination</strong><span>${esc(d.sunlight?.label || "Orbiting")}${d.nextTransition?.label ? ` · ${esc(d.nextTransition.label)}` : ""}</span></div>
+          </div>`
+        : ""
+    }
+
+    ${
+      marker.type === "firms-thermal"
+        ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
+            <div class="globe-spec-line"><strong>Region</strong><span>${esc(d.region || "Global")} · Total ${esc(String(d.totalFrp ?? d.maxFrp ?? "—"))} MW</span></div>
+            ${d.nearHub ? `<div class="globe-spec-line"><strong>Near Hub</strong><span>${esc(d.nearHub.name)} (${esc(d.nearHub.category)}, ${d.nearHub.km} km)</span></div>` : ""}
+            <div class="globe-spec-line"><strong>Latest Pass</strong><span>${esc(d.latestUtc || "Last 24h")} UTC · ${d.highConfCount || 0} high-conf</span></div>
+          </div>`
         : ""
     }
 
@@ -1262,23 +1541,12 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
       (marker.type === "conflict-theater" || marker.type === "conflict-event") &&
       d.involvedNations?.length
         ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
-            <div class="globe-spec-line"><strong>Involved Nations (${d.involvedNations.length})</strong><span>Highlighted on globe</span></div>
+            <div class="globe-spec-line"><strong>${d.involvedNations.every((n) => (n.role || "mentioned") === "mentioned") ? "Reported Area" : `Involved Nations (${d.involvedNations.length})`}</strong><span>Highlighted on globe</span></div>
             <div class="globe-nations-chips">
               ${d.involvedNations
                 .slice(0, 8)
                 .map((n) => {
-                  const isRuAid = n.role === "material_support" && n.side === "russia";
-                  const cls = isRuAid ? "material_support-ru" : n.role || "belligerent";
-                  const tag =
-                    n.role === "belligerent"
-                      ? "Combatant"
-                      : n.role === "deployed"
-                        ? "Deployed"
-                        : isRuAid
-                          ? "RU · Dual-Use/Arms"
-                          : n.role === "material_support"
-                            ? "Aid · Non-Combat"
-                            : "Diplomatic";
+                  const { cls, tag } = formatNationRoleMeta(n);
                   return `<span class="globe-nation-chip is-${esc(cls)}" title="${esc(n.detail || n.name)}"><i></i><strong>${esc(n.name)}</strong><em>${esc(tag)}</em></span>`;
                 })
                 .join("")}
@@ -1499,7 +1767,7 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
             : `<span class="globe-hover-coord-foot">${esc(d.provenance || d.region || "Multi-INT Signal")}</span>`
         }
       </div>
-      <button type="button" class="globe-hover-open" data-open-hovered>${marker.type === "vessel" ? "Trace Wake" : "Full Dossier"} ${icon("arrowRight")}</button>
+      <button type="button" class="globe-hover-open" data-open-hovered>${marker.type === "vessel" ? "Trace Wake" : marker.type === "satellite" ? "Orbital Dossier" : marker.type === "firms-thermal" ? "Inspect 10m Pass" : "Full Dossier"} ${icon("arrowRight")}</button>
     </div>
   </div>`;
 }
@@ -1691,6 +1959,7 @@ export function renderDetailModal({
   weatherPointLoading = false,
   satPassesDetail = null,
   satPassesLoading = false,
+  followSatId = null,
   countriesGeo,
   corridors = [],
   stockProfile,
@@ -1809,10 +2078,20 @@ export function renderDetailModal({
   } else if (selection.type === "corridor") {
     kpis.push({
       val: `${d.lengthKm.toLocaleString("en-US")} km`,
-      label: "Corridor",
+      label: "Ref. Distance",
     });
-    kpis.push({ val: `${d.transitDays}d`, label: "Transit" });
-    kpis.push({ val: `${d.chokepoints?.length || 0}`, label: "Chokepoints" });
+    kpis.push({
+      val: Number.isFinite(d.liveTransitShips7d)
+        ? `${d.liveTransitShips7d}/d`
+        : `${d.transitDays}d`,
+      label: Number.isFinite(d.liveTransitShips7d) ? "7D Chokepoint Ships" : "Ref. Transit",
+    });
+    kpis.push({
+      val: Number.isFinite(d.worstDeltaPct)
+        ? `${d.worstDeltaPct >= 0 ? "+" : ""}${d.worstDeltaPct}%`
+        : `${d.chokepoints?.length || 0}`,
+      label: Number.isFinite(d.worstDeltaPct) ? "Worst Delta vs Base" : "Chokepoints",
+    });
   } else if (selection.type === "storm") {
     kpis.push({ val: d.windKt ? `${d.windKt} kt` : "Active", label: "Max Winds" });
     kpis.push({ val: d.pressureMb ? `${d.pressureMb} mb` : "—", label: "Pressure" });
@@ -1841,6 +2120,11 @@ export function renderDetailModal({
     kpis.push({ val: d.provenance || "Agency", label: "Authority" });
   } else if (selection.type === "volcano") {
     kpis.push({ val: "Active", label: "Volcano" });
+    kpis.push({
+      val: d.nearestNode ? `${d.nearestNode.km} km` : "Remote",
+      label: d.nearestNode ? d.nearestNode.name : "Proximity",
+    });
+    kpis.push({ val: "USGS/GVP", label: "Source" });
   } else if (selection.type === "conflict-theater") {
     kpis.push({ val: `${d.intensity || 60}/100`, label: "Live Intensity" });
     kpis.push({ val: `${d.recent24hCount ?? 0} / 24h`, label: "Live Velocity" });
@@ -1849,14 +2133,12 @@ export function renderDetailModal({
       label: "Last Dispatch",
     });
   } else if (selection.type === "conflict-event") {
-    kpis.push({ val: String(d.conflictKind || "kinetic").toUpperCase(), label: "Event Class" });
-    kpis.push({ val: d.theaterName || "Global", label: "Theater" });
-    kpis.push({ val: d.provenance || "OSINT", label: "Wire Source" });
     kpis.push({
-      val: d.nearestNode ? `${d.nearestNode.km} km` : "Remote",
-      label: d.nearestNode ? d.nearestNode.name : "Proximity",
+      val: d.eventCategory === "flashpoint_activity" ? "FLASHPOINT" : String(d.conflictKind || "kinetic").toUpperCase(),
+      label: "Event Class",
     });
-    kpis.push({ val: "USGS/GVP", label: "Source" });
+    kpis.push({ val: d.theaterName || "Live Security Alert", label: "Zone" });
+    kpis.push({ val: d.provenance || "OSINT", label: "Wire Source" });
   } else if (selection.type === "chokepoint") {
     kpis.push({
       val: Number.isFinite(d.avg7dTotal) ? `${d.avg7dTotal}/d` : "Live",
@@ -2134,6 +2416,8 @@ export function renderDetailModal({
   ].slice(0, 4);
   const secFilings = stockProfile?.secFilings?.slice(0, 4) || [];
 
+  const modalProv = resolveEntityProvenance(selection.type, d, overview);
+
   return `<aside class="globe-modal${animate ? "" : " is-static"}" role="dialog" style="--card-accent:${im.color}" aria-label="${esc(selection.name || d.name || "Intelligence Dossier")}">
     <div class="globe-hover-rim" aria-hidden="true"></div>
     <div class="globe-modal-map">
@@ -2141,6 +2425,7 @@ export function renderDetailModal({
       <button type="button" class="globe-modal-close" data-close-modal aria-label="Close dossier">${icon("close")}</button>
       <div class="globe-modal-map-badges">
         <span class="globe-int-pill ${im.cls}">${esc(im.label)}</span>
+        ${modalProv ? renderProvenanceChip(modalProv.kind, modalProv.label, modalProv.title) : ""}
         <span class="globe-coord-pill">${esc(formatCoords(lat, lon))}</span>
       </div>
     </div>
@@ -2149,6 +2434,70 @@ export function renderDetailModal({
         <h2>${esc(selection.name || d.name || d.title)}</h2>
       </div>
       <p class="globe-modal-sub">${esc(d.subType || d.connection || d.place || d.region || d.provenance || "")}</p>
+
+      ${
+        selection.type === "node" && d.statusSource === "live-telemetry" && d.statusReasons?.length
+          ? `<div class="globe-live-status-banner is-${esc(d.status || "elevated")}">
+              <div class="globe-live-status-head">
+                <strong>LIVE OPERATIONAL STATUS · ${esc(String(d.status || "elevated").toUpperCase())}</strong>
+                ${renderProvenanceChip("live", "LIVE TELEMETRY")}
+              </div>
+              <ul>${d.statusReasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "corridor"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-head">
+                <div class="globe-hud-section-title">CORRIDOR HEALTH & REFERENCE GEOMETRY</div>
+                ${renderProvenanceChip(
+                  d.telemetrySource === "live-imf+intel" ? "hybrid" : "curated",
+                  d.telemetrySource === "live-imf+intel" ? "LIVE IMF + REF" : "CURATED ROUTE",
+                )}
+              </div>
+              <div class="globe-hover-spec-bar is-dossier">
+                <div class="globe-spec-line"><strong>Live Route Status</strong><span>${esc(String(d.liveStatus || "nominal").toUpperCase())}</span></div>
+                <div class="globe-spec-line"><strong>Reference Transit</strong><span>${d.transitDays} days · ${d.lengthKm.toLocaleString("en-US")} km</span></div>
+                ${Number.isFinite(d.liveTransitShips7d) ? `<div class="globe-spec-line"><strong>Live Chokepoint Flow</strong><span>${d.liveTransitShips7d.toLocaleString("en-US")} ships/day (7d avg)</span></div>` : ""}
+                ${Number.isFinite(d.worstDeltaPct) ? `<div class="globe-spec-line"><strong>Worst Strait Deviation</strong><span>${d.worstDeltaPct >= 0 ? "+" : ""}${d.worstDeltaPct}% vs baseline</span></div>` : ""}
+              </div>
+              ${
+                d.activeDisruptions?.length
+                  ? `<div class="globe-live-status-banner is-elevated" style="margin-top:8px">
+                      <div class="globe-live-status-head"><strong>ACTIVE ROUTE DISRUPTIONS (${d.activeDisruptions.length})</strong></div>
+                      <ul>${d.activeDisruptions.map((x) => `<li><strong>${esc(x.name)}</strong> — ${esc(x.reason)}</li>`).join("")}</ul>
+                    </div>`
+                  : ""
+              }
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "catalyst"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-head">
+                <div class="globe-hud-section-title">MACRO CATALYST SCHEDULE PROVENANCE</div>
+                ${renderProvenanceChip(
+                  d.scheduleSource === "live-official" ? "live" : d.scheduleSource === "official-schedule" ? "curated" : "est",
+                  d.scheduleSource === "live-official" ? "OFFICIAL LIVE" : d.scheduleSource === "official-schedule" ? "PUBLISHED SCHED." : "EST. RULE",
+                )}
+              </div>
+              <div class="globe-hover-spec-bar is-dossier">
+                <div class="globe-spec-line"><strong>Scheduled UTC</strong><span>${d.scheduledAt ? esc(new Date(d.scheduledAt).toISOString().replace("T", " ").slice(0, 16) + "Z") : "—"}</span></div>
+                <div class="globe-spec-line"><strong>Schedule Origin</strong><span>${
+                  d.scheduleSource === "live-official"
+                    ? `Live official calendar${d.scheduleVerifiedAt ? ` (synced ${formatRelativeTime(d.scheduleVerifiedAt)})` : ""}`
+                    : d.scheduleSource === "official-schedule"
+                      ? "Official published central bank calendar (baseline)"
+                      : "Estimated monthly release rule (live BLS/CB fetch offline)"
+                }</span></div>
+              </div>
+            </div>`
+          : ""
+      }
 
       ${
         pfExp
@@ -2274,8 +2623,9 @@ export function renderDetailModal({
                 ${d.subCategory ? `<div class="globe-spec-line"><strong>Classification</strong><span>${esc(d.subCategory)}</span></div>` : ""}
                 ${d.annualThroughput ? `<div class="globe-spec-line"><strong>Annual Throughput</strong><span>${esc(d.annualThroughput)}${Number.isFinite(d.utilizationPct) ? ` · ${d.utilizationPct}% util` : ""}</span></div>` : ""}
                 ${d.co2eMtYr ? `<div class="globe-spec-line"><strong>Satellite CO2e</strong><span>${esc(d.co2eMtYr)}${d.emissionsIntensity ? ` (${esc(d.emissionsIntensity)})` : ""}</span></div>` : ""}
+                ${d.liveThermalCount > 0 ? `<div class="globe-spec-line"><strong>Live NASA FIRMS</strong><span>${d.liveThermalCount} thermal detection${d.liveThermalCount === 1 ? "" : "s"} (24h)${d.liveMaxFrp ? ` · Peak ${d.liveMaxFrp} MW` : ""}</span></div>` : ""}
                 ${d.process ? `<div class="globe-spec-line is-wrap"><strong>Process / NCI</strong><span>${esc(d.process)}</span></div>` : ""}
-                <div class="globe-spec-line"><strong>Data Source</strong><span>${esc(d.climateTraceEnriched ? "Flagship I/O + Climate TRACE v6" : d.source || (d.flagship ? "Curated Flagship Profile" : "Wikidata Global Registry"))}</span></div>
+                <div class="globe-spec-line"><strong>Data Source</strong><span>${esc(d.climateTraceEnriched ? `Curated Flagship I/O + Climate TRACE v6${overview?.refineriesMeta?.inventoryYear ? ` (${overview.refineriesMeta.inventoryYear})` : ""}` : d.source || (d.flagship ? "Curated Flagship Reference Profile" : "Wikidata Global Registry"))}</span></div>
               </div>
               ${
                 d.inputs?.length
@@ -2302,18 +2652,7 @@ export function renderDetailModal({
                 const list = d.involvedNations || [];
                 if (!list.length) return "";
                 const renderRow = (n) => {
-                  const isRuAid = n.role === "material_support" && n.side === "russia";
-                  const cls = isRuAid ? "material_support-ru" : n.role || "belligerent";
-                  const tag =
-                    n.role === "belligerent"
-                      ? "Combatant"
-                      : n.role === "deployed"
-                        ? "Deployed"
-                        : isRuAid
-                          ? "RU · Arms / Dual-Use"
-                          : n.role === "material_support"
-                            ? "Aid · Non-Combat"
-                            : "Diplomatic";
+                  const { cls, tag } = formatNationRoleMeta(n);
                   return `<div class="globe-nation-detail-row is-${esc(cls)}">
                     <span class="globe-nation-chip is-${esc(cls)}"><i></i><strong>${esc(n.name)}</strong><em>${esc(tag)}</em></span>
                     ${n.detail ? `<span class="globe-nation-detail-txt">${esc(n.detail)}</span>` : ""}
@@ -2390,6 +2729,7 @@ export function renderDetailModal({
               }
               <div class="globe-hud-section-title" style="margin-top:10px">REAL-TIME THEATER INTELLIGENCE & TERRAIN PROFILE</div>
               <div class="globe-hover-spec-bar is-dossier">
+                ${Number.isFinite(d.baseIntensityFloor) ? `<div class="globe-spec-line"><strong>Intensity Model</strong><span>Base ${d.baseIntensityFloor} (curated) + Live +${d.liveIntensityBoost || 0} (wires) = ${d.intensity}/100</span></div>` : ""}
                 ${d.belligerents?.length ? `<div class="globe-spec-line is-wrap"><strong>Belligerents</strong><span>${esc(d.belligerents.join(" vs. "))}</span></div>` : ""}
                 ${d.externalActors?.length ? `<div class="globe-spec-line is-wrap"><strong>External Actors</strong><span>${esc(d.externalActors.join(" · "))}</span></div>` : ""}
                 ${d.corroboratingWires ? `<div class="globe-spec-line"><strong>Live Corroboration</strong><span>${d.corroboratingWires} independent security wire${d.corroboratingWires === 1 ? "" : "s"} · ${d.liveEventCount || 0} active reports</span></div>` : ""}
@@ -2457,12 +2797,28 @@ export function renderDetailModal({
       ${
         selection.type === "conflict-event"
           ? `<div class="globe-dossier-block">
-              <div class="globe-hud-section-title">LIVE KINETIC / SECURITY DISPATCH</div>
+              <div class="globe-hud-section-title">${d.eventCategory === "flashpoint_activity" ? "FLASHPOINT MILITARY ACTIVITY (NO OPEN WAR)" : "VERIFIED KINETIC / ARMED CONFLICT DISPATCH"}</div>
               <div class="globe-hover-spec-bar is-dossier">
                 <div class="globe-spec-line"><strong>Wire Source</strong><span>${esc(d.provenance || "OSINT")}</span></div>
-                <div class="globe-spec-line"><strong>Classification</strong><span>${esc(d.subType || d.conflictKind || "Conflict Event")}</span></div>
-                ${d.theaterName ? `<div class="globe-spec-line"><strong>Linked Theater</strong><span>${esc(d.theaterName)}</span></div>` : ""}
+                <div class="globe-spec-line"><strong>Classification</strong><span>${esc(d.subType || d.conflictKind || "Kinetic Event")}</span></div>
+                ${d.verificationBasis ? `<div class="globe-spec-line is-wrap"><strong>Verification</strong><span>${esc(d.verificationBasis)}</span></div>` : ""}
+                ${d.theaterName ? `<div class="globe-spec-line"><strong>Linked Zone</strong><span>${esc(d.theaterName)}</span></div>` : ""}
               </div>
+              ${
+                d.involvedNations?.length
+                  ? `<div class="globe-hud-section-title" style="margin-top:10px">${d.involvedNations.every((n) => (n.role || "mentioned") === "mentioned") ? "REPORTED GEOGRAPHIC AREA (UNVERIFIED STATE ROLE)" : `SOVEREIGN NATIONS INVOLVED (${d.involvedNations.length})`}</div>
+                     <div class="globe-nations-detail-list">${d.involvedNations
+                       .slice(0, 8)
+                       .map((n) => {
+                         const { cls, tag } = formatNationRoleMeta(n);
+                         return `<div class="globe-nation-detail-row is-${esc(cls)}">
+                           <span class="globe-nation-chip is-${esc(cls)}"><i></i><strong>${esc(n.name)}</strong><em>${esc(tag)}</em></span>
+                           ${n.detail ? `<span class="globe-nation-detail-txt">${esc(n.detail)}</span>` : ""}
+                         </div>`;
+                       })
+                       .join("")}</div>`
+                  : ""
+              }
               <div class="globe-conflict-actions">
                 <button type="button" class="globe-conflict-terrain-btn" data-inspect-terrain="${lat},${lon}">Inspect Local Terrain & Rivers ${icon("arrowRight")}</button>
                 ${d.url ? `<a class="globe-conflict-source-link" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open Original Dispatch ${icon("arrowRight")}</a>` : ""}
@@ -2479,8 +2835,9 @@ export function renderDetailModal({
                 ${d.operator ? `<div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.operator)}</span></div>` : ""}
                 ${d.subType ? `<div class="globe-spec-line"><strong>Classification</strong><span>${esc(d.subType)}</span></div>` : ""}
                 ${d.co2eMtYr ? `<div class="globe-spec-line"><strong>Satellite CO2e</strong><span>${esc(d.co2eMtYr)}</span></div>` : ""}
+                ${d.liveThermalCount > 0 ? `<div class="globe-spec-line"><strong>Live NASA FIRMS</strong><span>${d.liveThermalCount} thermal detection${d.liveThermalCount === 1 ? "" : "s"} (24h)${d.liveMaxFrp ? ` · Peak ${d.liveMaxFrp} MW` : ""}</span></div>` : ""}
                 ${d.nodeSpec ? `<div class="globe-spec-line is-wrap"><strong>Process Node / Ore</strong><span>${esc(d.nodeSpec)}</span></div>` : ""}
-                <div class="globe-spec-line"><strong>Data Source</strong><span>${esc(d.source || (d.flagship ? "Curated Flagship Profile" : "Climate TRACE v6"))}</span></div>
+                <div class="globe-spec-line"><strong>Data Source</strong><span>${esc(d.climateTrace ? `Climate TRACE v6${overview?.fabMineralsMeta?.inventoryYear ? ` (${overview.fabMineralsMeta.inventoryYear})` : ""}` : d.source || (d.flagship ? "Curated Flagship Reference Profile" : "Climate TRACE v6"))}</span></div>
               </div>
               ${
                 d.inputs?.length
@@ -2513,13 +2870,30 @@ export function renderDetailModal({
       ${
         selection.type === "pipeline"
           ? `<div class="globe-dossier-block">
-              <div class="globe-hud-section-title">PIPELINE ENGINEERING & OPERATIONS</div>
+              <div class="globe-hud-section-head">
+                <div class="globe-hud-section-title">PIPELINE ENGINEERING & OPERATIONS</div>
+                ${renderProvenanceChip(d.liveAlertCount > 0 || d.liveThermalCount > 0 ? "hybrid" : "curated", d.liveAlertCount > 0 || d.liveThermalCount > 0 ? "LIVE + SPEC" : "CURATED SPEC")}
+              </div>
               <div class="globe-hover-spec-bar is-dossier">
                 ${d.operator ? `<div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.operator)}</span></div>` : ""}
                 ${d.spec ? `<div class="globe-spec-line"><strong>Diameter / Voltage</strong><span>${esc(d.spec)}</span></div>` : ""}
                 ${d.route ? `<div class="globe-spec-line"><strong>Route</strong><span>${esc(d.route)}</span></div>` : ""}
-                ${d.status ? `<div class="globe-spec-line"><strong>Operational Status</strong><span>${esc(d.status)}</span></div>` : ""}
+                ${d.status ? `<div class="globe-spec-line"><strong>Reference Status</strong><span>${esc(d.status)}</span></div>` : ""}
+                ${d.liveThermalCount > 0 ? `<div class="globe-spec-line"><strong>Live NASA FIRMS</strong><span>${d.liveThermalCount} thermal hotspot${d.liveThermalCount === 1 ? "" : "s"} near route (24h)</span></div>` : ""}
               </div>
+              ${
+                d.liveAlerts?.length
+                  ? `<div class="globe-hud-section-title" style="margin-top:10px">LIVE CORRELATED WIRE ALERTS (${d.liveAlerts.length})</div>
+                     <div class="globe-dossier-wires">${d.liveAlerts
+                       .map(
+                         (w) => `<div class="globe-dossier-wire-item">
+                           <span class="globe-wire-src">${esc(w.source || "Wire")}</span>
+                           ${w.url ? `<a href="${esc(w.url)}" target="_blank" rel="noopener noreferrer">${esc(w.title)}</a>` : `<span>${esc(w.title)}</span>`}
+                         </div>`,
+                       )
+                       .join("")}</div>`
+                  : ""
+              }
             </div>`
           : ""
       }
@@ -2768,10 +3142,11 @@ export function renderDetailModal({
                     </div>`
                   : "";
 
+              const cbMatrixCount = overview?.macroAnalytics?.centralBankMatrix?.length || 11;
               return `<div class="globe-dossier-block">
                 <div class="globe-hud-section-head">
                   <div class="globe-hud-section-title">${heading}</div>
-                  <button type="button" class="globe-inline-matrix-btn" data-open-directory="macro">G11 Matrix ${icon("arrowRight")}</button>
+                  <button type="button" class="globe-inline-matrix-btn" data-open-directory="macro">G${cbMatrixCount} Matrix ${icon("arrowRight")}</button>
                 </div>
                 ${stanceBanner}
                 <div class="globe-macro-strip">${ordered
@@ -2964,7 +3339,7 @@ export function renderDetailModal({
                 <div class="globe-spec-line"><strong>Footprint Radius</strong><span>${Number.isFinite(d.footprintRadiusKm) ? `${d.footprintRadiusKm.toLocaleString("en-US")} km` : "—"}</span></div>
               </div>
               <div class="globe-sat-dossier-actions">
-                <button type="button" class="globe-cta-btn is-light" data-sat-follow="${esc(d.id || selection.id)}">Lock Camera to ${esc(d.shortName || selection.name)}</button>
+                <button type="button" class="globe-cta-btn ${followSatId === (d.id || selection.id) ? "is-sat-following" : "is-light"}" data-sat-follow="${esc(d.id || selection.id)}">${followSatId === (d.id || selection.id) ? `Following ${esc(d.shortName || selection.name)} · Release` : `Lock Camera to ${esc(d.shortName || selection.name)}`}</button>
               </div>
             </div>`
           : ""
@@ -3008,13 +3383,18 @@ export function renderDetailModal({
           ? `<div class="globe-dossier-block globe-sat-pass-block">
               <div class="globe-sat-pass-head">
                 <div class="globe-hud-section-title" style="margin:0">ORBITAL GEOINT · 10M OPTICAL & SAR PASSES</div>
-                ${
-                  !satPassesDetail && !satPassesLoading
-                    ? `<button type="button" class="globe-sat-pass-btn" data-load-sat-passes="${lat.toFixed(3)},${lon.toFixed(3)}">Inspect Latest Pass</button>`
-                    : satPassesDetail?.optical?.bbox || satPassesDetail?.sar?.bbox
-                      ? `<span class="globe-sat-swath-badge">3D Swath Plotted</span>`
+                <div class="globe-sat-pass-head-actions">
+                  ${
+                    satPassesDetail?.optical?.bbox || satPassesDetail?.sar?.bbox
+                      ? `<span class="globe-sat-swath-badge">${satPassesDetail?.optical?.bbox && satPassesDetail?.sar?.bbox ? "Optical + SAR Swaths" : "3D Swath Plotted"}</span>`
                       : ""
-                }
+                  }
+                  ${
+                    !satPassesLoading
+                      ? `<button type="button" class="${satPassesDetail ? "globe-sat-rescan-btn" : "globe-sat-pass-btn"}" data-load-sat-passes="${lat.toFixed(3)},${lon.toFixed(3)}" title="Query latest Copernicus Sentinel-2 10m Optical & Sentinel-1 SAR passes">${satPassesDetail ? icon("refresh") : "Inspect Latest Pass"}</button>`
+                      : ""
+                  }
+                </div>
               </div>
               ${
                 satPassesLoading
@@ -3066,7 +3446,7 @@ export function renderDetailModal({
                                       <div class="globe-sat-radar-chips">
                                         ${sc.polarizations?.length ? `<em>${esc(sc.polarizations.join("+"))}</em>` : "<em>VV+VH</em>"}
                                         ${sc.instrumentMode ? `<em>${esc(sc.instrumentMode)}</em>` : ""}
-                                        ${sc.orbitState ? `<em>${esc(sc.orbitState.slice(0, 4).toUpperCase())}</em>` : ""}
+                                        ${sc.orbitState ? `<em>${esc(/^asc/i.test(sc.orbitState) ? "ASC" : /^desc/i.test(sc.orbitState) ? "DESC" : sc.orbitState.slice(0, 4).toUpperCase())}</em>` : ""}
                                         ${sc.relativeOrbit ? `<em>ORB #${esc(String(sc.relativeOrbit))}</em>` : ""}
                                       </div>
                                     </div>
@@ -3104,11 +3484,11 @@ export function renderDetailModal({
                               ${satPassesDetail.nearbyThermal
                                 .slice(0, 3)
                                 .map(
-                                  (t) => `<div class="globe-sat-next-row">
+                                  (t) => `<button type="button" class="globe-sat-next-row is-btn" data-sat-open-thermal="${esc(t.id)}" title="Fly to FIRMS thermal cluster & inspect 10m pass">
                                     <strong>${t.maxFrp} MW · ${t.count} hits</strong>
                                     <span>${t.distanceKm} km away · ${esc(t.latestUtc || "24h")}Z</span>
                                     <em>${esc(t.severity.toUpperCase())}</em>
-                                  </div>`,
+                                  </button>`,
                                 )
                                 .join("")}
                             </div>`
@@ -3295,6 +3675,7 @@ export function renderFeedLedger({
     ["SEC", feeds.sec8k],
     ["OSINT", feeds.osint],
     ["CONF", feeds.conflicts],
+    ["CAL", feeds.macroCalendar],
     ["WX", feeds.weather],
     ["SAT", feeds.satellites],
   ];
@@ -3618,6 +3999,7 @@ export function renderLayerTelemetryDock({
   satPlaying = false,
   satLoading = false,
   satTelemetry = null,
+  followSatId = null,
   activeDockTab = null,
   dockCollapsed = false,
   animate = true,
@@ -3921,7 +4303,11 @@ export function renderLayerTelemetryDock({
 
     const activeRingCount = sat.activeSatellites?.length || 0;
     const firmsHubsCount = sat.firms?.thermalHubAlerts?.length || 0;
-    const totalSatIntel = firmsHubsCount + (satTelemetry?.totalCount || sat.orbitsCount || 19);
+    const trackedOrbitsCount = satTelemetry?.totalCount || sat.orbitsCount || CURATED_SATELLITES.length;
+    const totalSatIntel = firmsHubsCount + trackedOrbitsCount;
+    const followedSat = followSatId
+      ? (satTelemetry?.satellites || []).find((s) => s.id === followSatId) || null
+      : null;
     const metaLine = `${activeRingCount || 5} GEO IR ring · ${satTelemetry?.totalCount || sat.orbitsCount || 0} SGP4 orbits${firmsHubsCount ? ` · ${firmsHubsCount} hub thermals` : ""} · Click globe for 10m Recon`;
 
     strips.push({
@@ -3933,7 +4319,11 @@ export function renderLayerTelemetryDock({
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-satellite">ORBITAL GEOINT · ${sat.status === "live" ? "LIVE" : "SYNC"}</span>
         <strong class="globe-dock-stat" id="globe-sat-valid">${esc(statLabel)}</strong>
-        <span class="globe-dock-meta" title="Click anywhere on Earth for Copernicus 10m Optical & SAR Reconnaissance Probe">${esc(metaLine)}</span>
+        ${
+          followedSat
+            ? `<button type="button" class="globe-sat-follow-pill" data-sat-follow="${esc(followSatId)}" title="Release camera lock on ${esc(followedSat.name)}"><i></i>Locked: ${esc(followedSat.shortName)} ×</button>`
+            : `<span class="globe-dock-meta" title="Click anywhere on Earth for Copernicus 10m Optical & SAR Reconnaissance Probe">${esc(metaLine)}</span>`
+        }
         <button type="button" class="globe-dock-explore-btn is-satellite" data-open-directory="satellites">Orbital Intel (${totalSatIntel}) ${icon("arrowRight")}</button>
       </div>
       <div class="globe-wx-controls-row">
@@ -4009,7 +4399,7 @@ export function renderLayerTelemetryDock({
                   <span class="globe-sat-date-label">CONSTELLATION</span>
                   <div class="globe-wx-steps globe-sat-filter-pills" role="group" aria-label="Satellite constellation filter">
                     ${[
-                      ["all", "All (19)"],
+                      ["all", `All (${trackedOrbitsCount})`],
                       ["optical", "10m Optical"],
                       ["sar", "SAR Radar"],
                       ["geo", "GEO Ring"],
@@ -4032,6 +4422,7 @@ export function renderLayerTelemetryDock({
   if (layers.conflicts) {
     const theaters = overview?.conflictTheaters || [];
     const events = overview?.conflictEvents || [];
+    const unrest = overview?.conflictUnrestEvents || [];
     const cm = overview?.conflictMeta || {};
     const quickTheaters = theaters.slice(0, 8).map((t) => ({
       label: t.shortName,
@@ -4040,23 +4431,26 @@ export function renderLayerTelemetryDock({
       attr: `data-focus-marker="conflict:${esc(t.id)}"`,
     }));
     const updatedAgo = cm.updatedAt ? formatRelativeTime(cm.updatedAt) : "live";
+    const warsCnt = cm.activeWarsCount ?? theaters.filter((t) => t.status === "war").length;
+    const insCnt = cm.armedConflictsCount ?? theaters.filter((t) => t.status === "active").length;
+    const flashCnt = cm.flashpointsCount ?? theaters.filter((t) => t.status === "flashpoint" || t.status === "escalated").length;
     strips.push({
       id: "conflicts",
       label: "Conflicts",
-      badge: `${theaters.length}`,
+      badge: `${warsCnt + insCnt}`,
       cls: "is-conflicts",
       html: `<div class="globe-dock-strip is-conflicts" data-dock-layer="conflicts">
       <div class="globe-dock-strip-head">
-        <span class="globe-dock-badge is-conflicts">GLOBAL CONFLICTS · LIVE</span>
-        <strong class="globe-dock-stat">${theaters.length} zones</strong>
-        <span class="globe-dock-meta">${cm.activeWarsCount || 5} wars${cm.emergingCount ? ` · ${cm.emergingCount} emerging` : ""} · ${events.length} dispatches (${cm.activeWires || 0} wires${cm.wikiCount ? ` + ${cm.wikiCount} UCDP/ACLED` : ""}) · Synced ${esc(updatedAgo)}</span>
+        <span class="globe-dock-badge is-conflicts">ARMED CONFLICTS · VERIFIED</span>
+        <strong class="globe-dock-stat">${warsCnt} active wars</strong>
+        <span class="globe-dock-meta">${insCnt} insurgencies · ${flashCnt} flashpoints (non-war)${cm.emergingCount ? ` · ${cm.emergingCount} emerging` : ""} · ${events.length} kinetic dispatches${unrest.length ? ` · ${unrest.length} civil unrest (separated)` : ""} · Synced ${esc(updatedAgo)}</span>
         <button type="button" class="globe-dock-explore-btn is-conflicts" data-open-directory="conflicts">Explore all ${(theaters.length + events.length).toLocaleString("en-US")} ${icon("arrowRight")}</button>
       </div>
       <div class="globe-pipe-legend">
-        <span class="is-con-war"><i></i>Direct Combatants</span>
-        <span class="is-con-flash"><i></i>Deployed Mission / Forces</span>
+        <span class="is-con-war"><i></i>Active Combatants</span>
+        <span class="is-con-standoff"><i></i>Military Standoff / Deployed</span>
         <span class="is-con-coal"><i></i>Aid / Arms (Non-Combat)</span>
-        <span class="is-con-diplo"><i></i>Mediator / Spillover</span>
+        <span class="is-con-diplo"><i></i>Mediator / Reported Area</span>
       </div>
       ${renderQuickJumpRail(quickTheaters)}
     </div>`,
@@ -4075,7 +4469,7 @@ export function renderLayerTelemetryDock({
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-fabs">FABS & MINERALS</span>
         <strong class="globe-dock-stat">${fm.length.toLocaleString("en-US")}</strong>
-        <span class="globe-dock-meta">${meta.countriesCount || 70}+ countries · ${meta.fabCount || 0} Semi Fabs · ${meta.climateTraceCount || 0} live Climate TRACE mines</span>
+        <span class="globe-dock-meta">${meta.countriesCount || 70}+ countries · ${meta.fabCount || 0} curated fabs · ${meta.climateTraceCount || 0} Climate TRACE${meta.inventoryYear ? ` (${meta.inventoryYear})` : ""} mines</span>
         <button type="button" class="globe-dock-explore-btn is-fabs" data-open-directory="fabs">Explore all ${fm.length.toLocaleString("en-US")} ${icon("arrowRight")}</button>
       </div>
       <div class="globe-pipe-legend">
@@ -4102,7 +4496,7 @@ export function renderLayerTelemetryDock({
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-refineries">REFINERIES</span>
         <strong class="globe-dock-stat">${refs.length.toLocaleString("en-US")}</strong>
-        <span class="globe-dock-meta">${rm.countriesCount || 100}+ countries · ${rm.climateTraceCount || 0} Climate TRACE live · ${rm.flagshipCount || 105} I/O profiles</span>
+        <span class="globe-dock-meta">${rm.countriesCount || 100}+ countries · ${rm.climateTraceCount || 0} Climate TRACE${rm.inventoryYear ? ` (${rm.inventoryYear})` : ""} · ${rm.flagshipCount || 105} curated I/O profiles</span>
         <button type="button" class="globe-dock-explore-btn is-refineries" data-open-directory="refineries">Explore all ${refs.length.toLocaleString("en-US")} ${icon("arrowRight")}</button>
       </div>
       <div class="globe-pipe-legend">
@@ -4209,18 +4603,22 @@ export function renderLayerTelemetryDock({
       pm.totalPeakTbps > 0
         ? `${pm.totalPeakTbps.toFixed(0)} Tbps (${pm.reportingIxpCount || ixpCount} IXPs)`
         : "";
-    const dcText = dcCount > 0 ? `${dcCount} DCs` : "";
+    const dcText =
+      dcCount > 0
+        ? `${dcCount} DCs${pm.dcLive === false ? " (fallback)" : ""}`
+        : "";
 
     strips.push({
       id: "cloud",
       label: "Cloud & AI",
-      badge: `${totalGw.toFixed(0)}GW`,
+      badge: `~${totalGw.toFixed(0)}GW`,
       cls: "is-cloud",
       html: `<div class="globe-dock-strip is-cloud" data-dock-layer="cloud">
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-ai">CLOUD & AI</span>
-        <strong class="globe-dock-stat">${totalGw.toFixed(1)} GW</strong>
-        <span class="globe-dock-meta">${regions.length} hubs · ${aiCount} GW${tbpsText ? ` · ${tbpsText}` : ""}${dcText ? ` · ${dcText}` : ""}</span>
+        <strong class="globe-dock-stat" title="Sum of curated estimated regional power capacity across ${regions.length} Cloud/AI hubs">~${totalGw.toFixed(1)} GW est.</strong>
+        <span class="globe-dock-meta">${regions.length} hubs · ${aiCount} AI superclusters${tbpsText ? ` · ${tbpsText}` : ""}${dcText ? ` · ${dcText}` : ""}</span>
+        ${pm.dcLive === false ? renderProvenanceChip("fallback", "DC FALLBACK", "PeeringDB live API offline — showing curated flagship DC catalog") : ""}
         <button type="button" class="globe-dock-explore-btn is-cloud" data-open-directory="cloud">Explore all ${totalCloudEntities.toLocaleString("en-US")} ${icon("arrowRight")}</button>
       </div>
       <div class="globe-provider-matrix" role="list" aria-label="Live Cloud and AI provider status">
@@ -4326,7 +4724,7 @@ export function renderLayerTelemetryDock({
     const lpTotal = meta.totalLandingPoints || meta.landingsCount || (overview?.subseaLandingPoints || []).length || (overview?.subseaLandings || []).length;
     const totalSubseaEntities = rendered + lpTotal;
     const flagshipPbps = meta.totalFlagshipTbps
-      ? `${(meta.totalFlagshipTbps / 1000).toFixed(1)} Pbps flagship`
+      ? `${(meta.totalFlagshipTbps / 1000).toFixed(1)} Pbps ref`
       : "";
     const iodaCount = (overview?.iodaOutages || []).length;
 
@@ -4340,6 +4738,7 @@ export function renderLayerTelemetryDock({
         <span class="globe-dock-badge is-subsea">SUBSEA FIBER</span>
         <strong class="globe-dock-stat">${rendered}</strong>
         <span class="globe-dock-meta">/ ${catalog} cables · ${lpTotal.toLocaleString("en-US")} landings${flagshipPbps ? ` · ${flagshipPbps}` : ""}</span>
+        ${meta.live === false ? renderProvenanceChip("fallback", "FALLBACK", "TeleGeography live feed offline — showing curated fallback cable set") : ""}
         <button type="button" class="globe-dock-explore-btn is-subsea" data-open-directory="subsea">Explore all ${totalSubseaEntities.toLocaleString("en-US")} ${icon("arrowRight")}</button>
       </div>
       <div class="globe-subsea-status ${iodaCount > 0 ? "is-alert" : "is-ok"}">
@@ -4447,13 +4846,17 @@ function getDirectorySubTabs(layer, overview, weatherSummary = null, satSummary 
   if (layer === "conflicts") {
     const theaters = overview?.conflictTheaters || [];
     const events = overview?.conflictEvents || [];
+    const unrest = overview?.conflictUnrestEvents || [];
     const wars = theaters.filter((t) => t.status === "war").length;
+    const ins = theaters.filter((t) => t.status === "active" || t.status === "emerging").length;
     const flash = theaters.filter((t) => t.status === "flashpoint" || t.status === "escalated").length;
     return [
-      ["theaters", `All Theaters (${theaters.length})`],
+      ["theaters", `All Zones (${theaters.length})`],
       ["wars", `Active Wars (${wars})`],
-      ["flashpoints", `Flashpoints (${flash})`],
-      ["events", `Live Dispatches (${events.length})`],
+      ["insurgencies", `Insurgencies (${ins})`],
+      ["flashpoints", `Flashpoints · Non-War (${flash})`],
+      ["events", `Kinetic Dispatches (${events.length})`],
+      ["unrest", `Unrest & Turmoil · Non-War (${unrest.length})`],
     ];
   }
   if (layer === "refineries") {
@@ -4617,7 +5020,7 @@ function buildDirectoryRows({
                 ? "is-ai"
                 : "is-live";
         rows.push({
-          html: `<button type="button" class="globe-dir-row ${selectedId === s.id ? "is-selected" : ""}" data-sat-jump="${esc(s.id)}">
+          html: `<button type="button" class="globe-dir-row ${selectedId === s.id ? "is-selected" : ""}" data-sat-jump="${esc(s.id)}" data-hover-marker="${esc(s.id)}">
             <div class="globe-dir-row-main">
               <div class="globe-dir-row-title">
                 <strong>${esc(s.name)}</strong>
@@ -4852,10 +5255,11 @@ function buildDirectoryRows({
         });
       }
     } else if (activeTab === "sources") {
+      const cbTotal = overview?.macroAnalytics?.centralBankMatrix?.length || 11;
       const PROVIDER_META = [
-        ["ecb", "ECB Data Portal (SDMX REST)", "Policy corridor (DFR/MRR/MLF), 2026 HICP Headline & Core, AAA Yield Curve, €STR, Euribor, M3, Eurosystem BS, Unemployment", "https://data.ecb.europa.eu/"],
+        ["ecb", "ECB Data Portal (SDMX REST)", "Policy corridor (DFR/MRR/MLF), HICP Headline & Core, AAA Yield Curve, €STR, Euribor, M3, Eurosystem BS, Unemployment", "https://data.ecb.europa.eu/"],
         ["eurostat", "Eurostat Dissemination API", "Eurozone EA20 Quarterly Real GDP YoY (namq_10_gdp)", "https://ec.europa.eu/eurostat/"],
-        ["bis", "Bank for International Settlements (SDMX)", "Daily/Monthly Central Bank Policy Rates (WS_CBPOL) & Monthly CPI YoY (WS_LONG_CPI) across 11 major economies", "https://data.bis.org/"],
+        ["bis", "Bank for International Settlements (SDMX)", `Daily/Monthly Central Bank Policy Rates (WS_CBPOL) & Monthly CPI YoY (WS_LONG_CPI) across ${cbTotal} major economies`, "https://data.bis.org/"],
         ["usOfficial", "US Official Agencies (NY Fed · Treasury · BLS · Fed · BEA · CBOE)", "EFFR, SOFR, Daily Treasury Curve (2Y/10Y/10Y-2Y), BLS CPI & Unemployment, Fed H.4.1/H.6/H.10/SLOOS, BEA Core PCE & Real GDP, CBOE VIX", "https://www.newyorkfed.org/markets/reference-rates"],
         ["ukOfficial", "Bank of England IADB & UK ONS", "BoE Official Bank Rate (IUDBEDR), UK 10Y Gilt Yield (IUDMNPY), UK ONS Monthly CPI YoY (D7G7)", "https://www.bankofengland.co.uk/statistics"],
         ["jpOfficial", "Japan Ministry of Finance", "Daily Japanese Government Bond (JGB) 10Y Benchmark Yield Curve", "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/"],
@@ -4994,7 +5398,34 @@ function buildDirectoryRows({
   }
 
   if (layer === "conflicts") {
-    if (activeTab === "events") {
+    if (activeTab === "unrest") {
+      let evs = [...(overview?.conflictUnrestEvents || [])];
+      if (ql) {
+        evs = evs.filter((e) =>
+          `${e.name || ""} ${e.headline || ""} ${e.provenance || ""} ${e.subType || ""}`
+            .toLowerCase()
+            .includes(ql),
+        );
+      }
+      for (const e of evs) {
+        const inner = `<div class="globe-dir-row-main">
+            <div class="globe-dir-row-title">
+              <strong>${esc(e.headline || e.name)}</strong>
+              <span class="globe-dir-sub-tag is-unrest">NON-WAR · CIVIL UNREST</span>
+            </div>
+            <div class="globe-dir-row-sub">${esc(e.provenance || "OSINT")} · Internal protests, riots, or domestic turmoil (excluded from armed-conflict layer) · ${esc(formatRelativeTime(e.publishedAt) || "Live")}</div>
+          </div>
+          <div class="globe-dir-row-metric">
+            <strong>${esc(e.name || "Domestic")}</strong>
+            <span>${Number.isFinite(e.lat) && Number.isFinite(e.lon) ? esc(formatCoords(e.lat, e.lon)) : "Non-War"}</span>
+          </div>`;
+        rows.push({
+          html: e.url
+            ? `<a class="globe-dir-row" href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">${inner}</a>`
+            : `<div class="globe-dir-row">${inner}</div>`,
+        });
+      }
+    } else if (activeTab === "events") {
       let evs = [...(overview?.conflictEvents || [])];
       if (ql) {
         evs = evs.filter((e) =>
@@ -5004,17 +5435,18 @@ function buildDirectoryRows({
         );
       }
       for (const e of evs) {
+        const isFlashAct = e.eventCategory === "flashpoint_activity";
         rows.push({
           html: `<button type="button" class="globe-dir-row ${selectedId === e.id ? "is-selected" : ""}" data-focus-marker="${esc(e.id)}">
             <div class="globe-dir-row-main">
               <div class="globe-dir-row-title">
                 <strong>${esc(e.headline || e.name)}</strong>
-                <span class="globe-dir-sub-tag is-critical">${esc((e.conflictKind || "WIRE").toUpperCase())}</span>
+                <span class="globe-dir-sub-tag ${isFlashAct ? "is-flashpoint" : "is-critical"}">${esc(isFlashAct ? "FLASHPOINT" : (e.conflictKind || "KINETIC").toUpperCase())}</span>
               </div>
               <div class="globe-dir-row-sub">${esc(e.provenance || "OSINT")}${e.theaterName ? ` · ${esc(e.theaterName)}` : ""} · ${esc(formatRelativeTime(e.publishedAt) || "Live")}</div>
             </div>
             <div class="globe-dir-row-metric">
-              <strong>${esc(e.theaterName || "Live")}</strong>
+              <strong>${esc(e.theaterName || "Verified")}</strong>
               <span>${esc(formatCoords(e.lat, e.lon))}</span>
             </div>
           </button>`,
@@ -5023,6 +5455,8 @@ function buildDirectoryRows({
     } else {
       let items = [...(overview?.conflictTheaters || [])];
       if (activeTab === "wars") items = items.filter((t) => t.status === "war");
+      else if (activeTab === "insurgencies")
+        items = items.filter((t) => t.status === "active" || t.status === "emerging");
       else if (activeTab === "flashpoints")
         items = items.filter((t) => t.status === "flashpoint" || t.status === "escalated");
       if (ql) {
@@ -5035,15 +5469,20 @@ function buildDirectoryRows({
       items.sort((a, b) => (b.intensity || 0) - (a.intensity || 0));
       for (const t of items) {
         const markerId = `conflict:${t.id}`;
-        const tagCls = t.status === "war" ? "is-critical" : "is-oil";
+        const tagCls =
+          t.status === "war"
+            ? "is-critical"
+            : t.status === "active" || t.status === "emerging"
+              ? "is-oil"
+              : "is-flashpoint";
         rows.push({
           html: `<button type="button" class="globe-dir-row ${selectedId === markerId ? "is-selected" : ""}" data-focus-marker="${esc(markerId)}">
             <div class="globe-dir-row-main">
               <div class="globe-dir-row-title">
                 <strong>${esc(t.name)}</strong>
-                <span class="globe-dir-sub-tag ${tagCls}">${esc(t.status.toUpperCase())}</span>
+                <span class="globe-dir-sub-tag ${tagCls}">${esc(formatConflictStatusBadge(t.status))}</span>
               </div>
-              <div class="globe-dir-row-sub">${esc(t.region)} · ${esc(t.belligerents.slice(0, 2).join(" vs "))}${t.liveEventCount ? ` · ${t.liveEventCount} live dispatches` : ""}</div>
+              <div class="globe-dir-row-sub">${esc(t.region)} · ${esc(t.belligerents.slice(0, 2).join(" vs "))}${t.liveEventCount ? ` · ${t.liveEventCount} verified dispatches` : ""}</div>
             </div>
             <div class="globe-dir-row-metric">
               <strong>${t.intensity}/100</strong>
@@ -5741,7 +6180,7 @@ export function renderInfrastructureDirectory({
     (weatherSummary?.pressureCenters?.length || 0);
   const satTotalCount =
     (satSummary?.firms?.thermalHubAlerts?.length || 0) +
-    (satTelemetry?.satellites?.length || satSummary?.orbitsCount || 19);
+    (satTelemetry?.satellites?.length || satSummary?.orbitsCount || CURATED_SATELLITES.length);
 
   const layerSwitchers = [
     ["macro", "Macro & CBs", (overview.macroIndicators || []).length || 52, "is-finint"],
@@ -5791,9 +6230,10 @@ export function renderInfrastructureDirectory({
   const refineryTotalCount = (overview.refineries || []).length;
   const fabTotalCount = (overview.fabMinerals || []).length;
 
+  const cbTotalCount = overview.macroAnalytics?.centralBankMatrix?.length || 11;
   const placeholder =
     layer === "macro"
-      ? "Filter G11 central banks, ECB / Eurozone series, CPI, yields, or primary sources..."
+      ? `Filter G${cbTotalCount} central banks, ECB / Eurozone series, CPI, yields, or primary sources...`
       : layer === "satellites"
       ? "Filter FIRMS thermal hubs, Sentinel/SAR spacecraft, sensors, regions, or tickers..."
       : layer === "weather"
@@ -5843,6 +6283,31 @@ export function renderInfrastructureDirectory({
           ]
         : [];
 
+  const dirProvenance = (() => {
+    if (layer === "energy" && (activeTab === "pipelines" || activeTab === "cn-ru")) {
+      return renderProvenanceChip("curated", "CURATED + LIVE ALERTS", "Curated pipeline & energy hub catalog correlated with live wire & FIRMS alerts");
+    }
+    if (layer === "subsea" && activeTab === "major-cls") {
+      return renderProvenanceChip("curated", "CURATED HUBS", "Curated flagship submarine cable landing hubs");
+    }
+    if (layer === "subsea" && overview?.subseaMeta?.live === false) {
+      return renderProvenanceChip("fallback", "STATIC FALLBACK", "TeleGeography live feed offline — displaying fallback cable list");
+    }
+    if (layer === "cloud" && activeTab === "dcs" && overview?.peeringMeta?.dcLive === false) {
+      return renderProvenanceChip("fallback", "STATIC FALLBACK", "PeeringDB API offline — displaying curated flagship colocation catalog");
+    }
+    if (layer === "cloud" && (activeTab === "hubs" || activeTab === "ai" || activeTab === "cn-ru")) {
+      return renderProvenanceChip("hybrid", "LIVE + EST. GW", "Live PCH IXP & incident health paired with curated estimated regional capacity");
+    }
+    if (layer === "fabs" && (activeTab === "fab" || activeTab === "battery" || activeTab === "ree_uranium")) {
+      return renderProvenanceChip("curated", "CURATED REF", "Curated flagship semiconductor fabs & critical mineral reference profiles");
+    }
+    if (layer === "refineries" && overview?.refineriesMeta?.inventoryYear) {
+      return renderProvenanceChip("hybrid", `CLIMATE TRACE ${overview.refineriesMeta.inventoryYear} + REF`, "Live Climate TRACE satellite inventory paired with curated flagship I/O profiles");
+    }
+    return "";
+  })();
+
   return `<div class="globe-directory-drawer is-${esc(layer)}${animate ? "" : " is-static"}" role="region" aria-label="Exhaustive infrastructure explorer">
     <div class="globe-dir-head">
       <div class="globe-dir-layers" role="tablist" aria-label="Infrastructure layer directory">
@@ -5868,6 +6333,7 @@ export function renderInfrastructureDirectory({
           )
           .join("")}
       </div>
+      ${dirProvenance ? `<div class="globe-dir-prov">${dirProvenance}</div>` : ""}
       ${
         sorts.length
           ? `<div class="globe-dir-sorts" aria-label="Sort chokepoints">

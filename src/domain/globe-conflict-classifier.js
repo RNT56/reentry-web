@@ -1,0 +1,752 @@
+// Institutional Armed-Conflict vs. Civil-Unrest vs. Non-Conflict Classification Engine:
+// - Strictly differentiates verified kinetic warfare / active armed conflicts from:
+//     * Military flashpoints & deterrence standoffs (no open war)
+//     * Internal civil unrest, riots, protests, and political turmoil (non-war)
+//     * Domestic politics, elections, legislative votes, ordinary crime, consumer/postal disputes,
+//       commentary/essays, defense procurement, sports, entertainment, and metaphorical language
+// - Eliminates substring theater-matching bugs via whole-word compiled regexes, title-weighted
+//   scoring, polygon/distance geographic verification, and US-state/homonym disambiguation.
+// - Hardens GDELT 2.0 ingestion with strict CAMEO sub-code allowlists, military actor-type checks,
+//   multi-source corroboration, and source URL domain/slug sanity gates.
+// - Never assigns "belligerent" ("Combatant") to unverified live mentions or peacetime flashpoints.
+
+import {
+  CONFLICT_THEATERS,
+  NATION_BY_CODE,
+  extractMentionedNations,
+} from "./globe-conflicts-catalog.js";
+import { haversineKm, isValidRealCoord } from "./globe-geography.js";
+
+export const CONFLICT_CLASSIFIER_VERSION = 2;
+
+// ── Whole-Word Regex Compiler & Point-in-Polygon Geometry ─────────────────────
+
+function escapeRegex(str) {
+  return String(str).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function compileKeywordRegex(kw) {
+  const clean = String(kw || "").trim();
+  if (!clean) return null;
+  const escaped = escapeRegex(clean).replace(/\s+/g, "[\\s-]+");
+  return new RegExp(`(?<![a-z0-9])${escaped}(?![a-z0-9])`, "i");
+}
+
+const COMPILED_THEATERS = CONFLICT_THEATERS.map((theater) => ({
+  theater,
+  keywordRes: (theater.keywords || [])
+    .map((kw) => ({ kw, re: compileKeywordRegex(kw) }))
+    .filter((entry) => entry.re),
+}));
+
+// Extra contextual theater matchers that require combined tokens (never single ambiguous words)
+const CONTEXTUAL_THEATER_RULES = [
+  {
+    theaterId: "ukraine-russia",
+    weight: 9,
+    re: /\b(russian?\s+(?:missile|drone|airstrike|air\s+strike|strike|attack|shelling|offensive|bombardment|forces|troops|soldiers|occupy)|ukrainian?\s+(?:missile|drone|strike|attack|offensive|forces)|shahed\s+drone|deepstate|cherkasy|chernihiv|donetsk|zaporizhzhia|kharkiv|sumy|dnipro|kryvyi\s+rih|leningrad\s+oblast|rostov|voronezh|bryansk|krasnodar|engels\s+air)\b/i,
+  },
+  {
+    theaterId: "sudan-civil-war",
+    weight: 9,
+    re: /\b(sudan|darfur|khartoum|omdurman|el\s+fasher|kordofan|port\s+sudan)\b[\s\S]{0,90}\b(rsf|saf|rapid\s+support|paramilitary|airstrike|drone|shelling|war)\b|\b(rsf)\b[\s\S]{0,60}\b(sudan|darfur|khartoum|el\s+fasher|hemeti|burhan)\b/i,
+  },
+  {
+    theaterId: "red-sea-yemen",
+    weight: 9,
+    re: /\b(houthi|houthis|ansar\s+allah)\b|\b(riyadh|jazan|kingdom\s+tower|saudi)\b[\s\S]{0,80}\b(houthi|yemen|projectile|missile|drone|coalition)\b/i,
+  },
+  {
+    theaterId: "gaza-levant",
+    weight: 8,
+    re: /\b(idf|hamas|hezbollah|islamic\s+jihad|gaza\s+strip|southern\s+lebanon|blue\s+line|west\s+bank)\b/i,
+  },
+  {
+    theaterId: "taiwan-strait",
+    weight: 8,
+    re: /\b(taiwan\s+strait|median\s+line|pla\s+(?:navy|air\s+force|eastern\s+theater|warplanes|jets|drills|incursion)|people'?s\s+liberation\s+army)\b/i,
+  },
+  {
+    theaterId: "korean-peninsula",
+    weight: 8,
+    re: /\b(north\s+korea|dprk|pyongyang|kim\s+jong)\b[\s\S]{0,80}\b(missile|icbm|ballistic|artillery|dmz|troops|nuclear\s+test|launch)\b/i,
+  },
+  {
+    theaterId: "lake-chad-basin",
+    weight: 9,
+    re: /\b(nigeria|nigerian|borno|plateau\s+state|maiduguri|kaduna|zamfara|katsina)\b[\s\S]{0,80}\b(boko\s+haram|iswap|bandits|gunmen|militants|military\s+offensive|insurgent|abduct|raid|airstrike)\b/i,
+  },
+  {
+    theaterId: "myanmar-civil-war",
+    weight: 9,
+    re: /\b(myanmar|burma|sagaing|rakhine|kachin|shan\s+state|kayah|chin\s+state)\b[\s\S]{0,80}\b(junta|tatmadaw|airstrike|rebel|arakan\s+army|resistance|offensive|pdf|shelling)\b/i,
+  },
+  {
+    theaterId: "eastern-drc",
+    weight: 9,
+    re: /\b(dr\s+congo|drc|congo|kivu|goma|bukavu|ituri)\b[\s\S]{0,80}\b(m23|rebels|fardc|rwanda|rdf|adf|militia|clashes|conflict|offensive)\b/i,
+  },
+];
+
+const THEATER_BY_ID = new Map(CONFLICT_THEATERS.map((t) => [t.id, t]));
+
+export function pointInPolygon(lat, lon, polygon = []) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Array.isArray(polygon) || polygon.length < 3) {
+    return false;
+  }
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const [xi, yi] = polygon[i];
+    const [xj, yj] = polygon[j];
+    const intersect =
+      yi > lat !== yj > lat && lon < ((xj - xi) * (lat - yi)) / (yj - yi || 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+const US_GEORGIA_CONTEXT_RE =
+  /\b(georgia,\s*united\s+states|state\s+of\s+georgia|atlanta|savannah|henry\s+county|clayton\s+county|fulton\s+county|dekalb\s+county|cobb\s+county|gwinnett|georgia\s+supreme\s+court|georgia\s+tech|georgia\s+bulldogs|georgia\s+governor|georgia\s+senat)\b/i;
+
+// ── Non-Conflict Exclusion Signals (Politics, Crime, Consumer, Essays, Metaphor) ─
+
+// Hard non-conflict exclusions: consumer/postal disputes, ordinary crime, courts, celebrity, sports,
+// entertainment, books, holidays, archaeology, weather, defense procurement, podcasts, roundups, and metaphors
+const HARD_NON_CONFLICT_RE =
+  /\b(celebrity|celebrities|box\s+office|netflix|oscars|grammy|emmy|football|soccer|basketball|baseball|hockey|tennis|golf|cricket|rugby|ufc|boxing|nba|nfl|mlb|nhl|fifa|premier\s+league|champions\s+league|chef|recipe|fashion|album|movie|film\s+review|stephen\s+king|books?\s+since|best\s+[\w\s]{0,20}books|ranked|podcast|ep\.\s*\d+|episode\s+\d+|thanksgiving|christmas|halloween|valentine|medieval|unearthed|archaeolog\w*|shoplift\w*|tesco|credit\s+card|burglar\w*|vandalism|noise\s+complaint\w*|late-night\s+bass|stole\s+a\s+\w+|gas\s+station|hit-and-run|hit\s+and\s+run|rape\w*|sexual\s+assault|voyeurism|upskirting|sex\s+offender|sex\s+scandal|domestic\s+assault|domestic\s+violence|probation\s+violation|wrongly\s+convicted|school\s+shooting|notice\s+of\s+claim|attorneys?\s+file|lawsuit|sued\s+for|class\s+action|supreme\s+court|judge-elect|magistrate|parole|execution\s+in\s+(?:texas|florida|alabama|oklahoma|ohio|georgia|missouri)|green\s+card|foreign\s+hiring|labor\s+department|royal\s+fail|royal\s+mail|without\s+post|mail\s+(?:delay|backlog)|postal\s+(?:delay|backlog|service|strike)|post\s+office|parcel\s+delay|letter\s+backlog|bins?\s+uncollected|pothole\w*|council\s+tax|two-way\s+traffic|highway\s+reopen\w*|traffic\s+allowed|climate\s+resilience|wildfires?\s+make\s+way|monsoon|missing\s+(?:mom|person|woman|man|child)|chatgpt|cancer\s+battle|battle\s+with\s+cancer|legal\s+battle|custody\s+battle|court\s+battle|drawn\s+battle|tug-of-war|tug\s+of\s+war|trade\s+war|tariff\s+war|price\s+war|culture\s+war|streaming\s+war|bidding\s+war|postal\s+strike|rail\s+strike|train\s+strike|tube\s+strike|teachers?\s+strike|nurses?\s+strike|doctors?\s+strike|workers?\s+strike|union\s+strike|hunger\s+strike|bus\s+strike|airline\s+strike|strike\s+action\s+by\s+workers|recruitment\s+ban|fossil\s+fuel\s+industry\s+banned|scammers?|opium\s+poppy|world\s+bank\s+cuts|gdp\s+outlook|growth\s+outlook|growth\s+forecast|credit\s+market|startup\s+announces|unveils?\s+mock-?up|mock-?up\s+of|selects?\s+[\w\s]{1,24}\s+for\s+[\w\s]{1,32}\s+(?:project|program|contract)|shipbuilding\s+problem|commercial\s+technology|jungle\s+school\s+trains|memorial\s+for|ban\s+treaty|unemployment\s+system\w*|drug\s+war|world\s+news\s+in\s+brief)\b/i;
+
+// Domestic politics, parliamentary debates, elections, cabinet appointments, legislative bills & opinion/essays
+const POLITICAL_DEBATE_RE =
+  /\b(election\s+win|wins?\s+election|after\s+election|straw\s+poll|opinion\s+poll|ballot|referendum|knesset\s+vote|parliament(?:ary)?\s+vote|senate\s+(?:dems|democrats|republicans|gop|vote|debate|bill|amendment)|house\s+(?:demands|votes|passes|bill|rebuke)|congress\s+(?:votes|debates|passes|really\s+want)|war\s+powers|ndaa|ethics\s+committee|impeach\w*|new\s+pm|first\s+day\s+as\s+pm|replaces\s+\w+\s+as\s+[\w']+\s+prime\s+minister|political\s+campaign|symbolic\s+rebuke|cabinet\s+reshuffle|coalition\s+talks|party\s+congress|lawmakers?\s+debate|diplomatic\s+row|summit\s+talks|denuclearisation\s+goal\s+talks|government\s+shuts?\s+down|congratulate\w*|ungrateful|part\s+(?:i|ii|iii|2|3)\b|aid\s+appeal|gender-based\s+violence\s+surges|oil\s+licenses|halt\s+export|would\s+support\s+joint|open\s+to\s+new\s+[\w-]+\s+attack|prepares\s+to\s+pull\s+troops|changing\s+life\s+in|rejects\s+un\s+push|isn't\s+his\s+fault|once-in-lifetime\s+chance|primary\s+factors\s+in|promise\s+and\s+peril|what\s+surprised\s+us|scorched-earth\s+policy|pushes\s+drone-killer|belies\s+nvidia|20\s+years\s+of|stirs\s+the\s+waters|writing\s+on\s+the\s+wall)\b|^(?:how|why|what|does|do|is|are|can|could|will|should|understanding)\b[\s\S]{8,}\?$/i;
+
+// Internal civil unrest / protests / riots / political turmoil (NON-WAR!)
+const CIVIL_UNREST_RE =
+  /\b(protest|protests|protesters|protestors|demonstration|demonstrations|demonstrators|rally|rallies|riots|riot|rioters|rioting|civil\s+unrest|political\s+unrest|social\s+unrest|mass\s+unrest|turmoil|tear\s+gas|water\s+cannon|riot\s+police|street\s+clashes|anti-government\s+(?:march|rally|protest)|pro-\w+\s+rally|civil\s+disobedience|general\s+strike|walkout|barricades|looting|mob\s+violence|sectarian\s+clashes|communal\s+clashes|extremists?\s+set\s+(?:on\s+)?fire|church\s+set\s+on\s+fire|save\s+our\s+country\s+protest|deadliest\s+riots)\b/i;
+
+// Commentary / defense-business publishers whose essays/procurement articles require explicit kinetic news titles
+const COMMENTARY_OR_TRADE_PUBLISHERS_RE =
+  /\b(war\s+on\s+the\s+rocks|defense\s+one|breaking\s+defense)\b/i;
+
+// Non-news / tabloid / lifestyle / blog domains rejected outright for GDELT
+const BLOCKED_GDELT_DOMAIN_RE =
+  /(^|\.)(pagesix\.com|tmz\.com|collider\.com|kentonline\.co\.uk|worldfishcenter\.org|greanvillepost\.com|eadt\.co\.uk|westword\.com|wcbm\.com|cbs58\.com|cbs4local\.com|fox26houston\.com|ksat\.com|wlwt\.com|wsaz\.com|abc11\.com|933thedrive\.com|news-daily\.com|ladailypost\.com|kashmirlife\.net|aol\.co\.uk|buzzfeed\.com|dailymail\.co\.uk|thesun\.co\.uk|mirror\.co\.uk|express\.co\.uk|people\.com|eonline\.com|usmagazine\.com|variety\.com|hollywoodreporter\.com|screenrant\.com|cbr\.com|ign\.com|kotaku\.com|espn\.com|bleacherreport\.com|skysports\.com|goal\.com|forbes\.com|medium\.com|substack\.com|reddit\.com|youtube\.com|tiktok\.com|instagram\.com|facebook\.com|pinterest\.com|goodreads\.com|imdb\.com|fandom\.com|futurism\.com|just-food\.com)$/i;
+
+const BLOCKED_GDELT_URL_PATH_RE =
+  /\/(celebrity-news|entertainment|lifestyle|sports|sport|movies|film|tv|music|books|gaming|recipes|food|travel|fashion|beauty|horoscope|obituaries|opinion|editorial|commentary|blog|blogs|podcasts|newsletter|newsletter-daily|local-story|local|crime|courts|weather|traffic|business|shopping|deals|reviews)\b/i;
+
+// ── Positive Kinetic Armed-Conflict Signals (Title-Anchored!) ─────────────────
+
+// Tier 1: Unambiguous kinetic military / armed-conflict action in title
+const STRONG_KINETIC_TITLE_RE =
+  /\b(airstrike|airstrikes|air\s+strike|air\s+strikes|missile\s+(?:attack|strike|strikes|barrage|hits?|rocks?|fired|launched|interception)|ballistic\s+missile(?:s)?\s+(?:attack|strike|rock|hit|launch|fired|barrage)|cruise\s+missile|drone\s+(?:attack|attacks|strike|strikes|barrage|hits?)|shahed\s+drone|kamikaze\s+drone|drones?\s+attack|artillery\s+(?:strike|fire|shelling|barrage|duel)|shelling|bombardment|rocket\s+(?:attack|strike|barrage|fire)|mortar\s+(?:attack|fire|shelling)|frontline\s+(?:clash|combat|fighting|offensive|advance)|military\s+offensive|ground\s+offensive|counteroffensive|junta\s+airstrike|anti-ship\s+(?:missile|attack|strike|drone)|warship\s+(?:attacked|struck|hit|sunk)|tanker\s+(?:attacked|struck|hit|seized)|fighter\s+jet\s+(?:downed|shot\s+down|strikes?)|air\s+defen[cs]e\s+(?:deployed|intercepts?|shoots?\s+down)|houthis?\s+(?:attack|attacks|missile|drone|projectile|strike|strikes|hit|hits|fire|launch)|attack(?:s|ed)?\s+houthis|hamas\s+(?:attack|strike|rocket|fighters?|military\s+chief\s+killed)|hezbollah\s+(?:attack|strike|rocket|drone|clashes?)|idf\s+(?:strike|strikes|airstrike|raid|offensive|troops\s+enter)|m23\s+(?:rebels?|offensive|capture|clashes?|attack)|boko\s+haram\s+(?:attack|raid|ambush)|iswap\s+(?:attack|raid|ambush)|al-shabaab\s+(?:attack|bombing|raid|ambush)|rsf\s+(?:attack|shelling|drone|strike|offensive|siege)|suicide\s+bomb(?:ing|er)?|car\s+bomb|roadside\s+bomb|ied\s+(?:blast|attack)|car\s+explosion\s+in\s+central\s+kyiv|gunbattle|firefight|armed\s+clashes?|heavy\s+fighting|cross-border\s+(?:fire|shelling|clashes?|raid)|troops\s+(?:occupy|capture|seize|advance|clash|killed\s+in)|soldiers?\s+(?:killed|wounded|lost)|loses\s+[\d,]+\s+soldiers|russian\s+(?:attack|strike|strikes|forces\s+occupy|occupy|bombard|shelling)|russians?\s+(?:attack|strike|occupy|kill\s+[\w\s]{1,30}\s+in)|ukrainian\s+(?:attack|strike|strikes|drone|forces\s+strike)|air-raid\s+warnings?|campaign\s+assessment|condemns\s+(?:myanmar\s+airstrikes|drone\s+strike)|abduct\s+students\s+in\s+nigeria\s+school\s+raid|kill\s+teacher\s+and\s+abduct\s+students|helicopter\s+was\s+targeted\s+in\s+drone|targeted\s+by\s+drone\s+strike|plant\s+attacked\s+in\s+russia|chemical\s+plant\s+attacked|civilian\s+harm\s+in\s+ukraine|first\s+foreign\s+troops\s+cleared\s+for\s+gaza|yemen'?s\s+renewed\s+war)\b/i;
+
+// Tier 2: Active armed-conflict reporting that requires a verified theater match in title
+const THEATER_ANCHORED_CONFLICT_RE =
+  /\b(ceasefire\s+(?:violat|collapse|breaks?|talks?|truce)|peace\s+plan\s+hangs|hostage(?:s)?\s+(?:rescue|killed|freed|exchange)|siege\s+of|rebels?\s+(?:ask|advance|capture|clash|seize|attack|warn)|insurgents?\s+(?:attack|clash|ambush|seize|kill)|militants?\s+(?:attack|clash|ambush|kill|raid)|militia\s+(?:attack|clash|offensive)|air\s+raid|missile\s+warning|war\s+crimes|front\s+line|crossfire|seafarers\s+caught\s+in\s+the\s+crossfire|fighting\s+escalates|clashes\s+erupt|military\s+operation\s+underway|peacekeepers?\s+(?:attacked|killed|deployed))\b/i;
+
+// Tier 3: Flashpoint / military deterrence activity (non-war military standoff — NEVER labeled active war)
+const FLASHPOINT_MILITARY_RE =
+  /\b(median\s+line|pla\s+(?:drills?|incursion|warplanes?|vessels?|encirclement)|chinese\s+(?:warplanes?|coast\s+guard|warships?)\s+(?:cross|enter|ram|block|harass)|water\s+cannon\s+at\s+[\w\s]{1,24}\s+vessel|north\s+korea\s+(?:fires?|launches?|tests?)\s+(?:ballistic\s+)?missile|icbm\s+(?:test|launch)|tanker\s+seiz(?:ed|ure)|friendly\s+fire|fighter\s+jet\s+downed|electronic\s+warfare\s+into\s+joint\s+ops|military\s+drills?\s+near|border\s+skirmish|line\s+of\s+control\s+(?:fire|clash|violation)|warships?\s+transit\s+taiwan\s+strait)\b/i;
+
+// ── Theater Matching (Whole-Word, Scored, Geographically Verified) ───────────
+
+export function matchConflictTheater(title = "", summary = "", lat = null, lon = null, countryCode = "") {
+  const titleStr = String(title || "");
+  const summaryStr = String(summary || "");
+  const combined = `${titleStr} ${summaryStr}`;
+  const cc = String(countryCode || "").trim().toUpperCase();
+
+  const isUsGeorgia =
+    cc === "US" ||
+    cc === "USA" ||
+    US_GEORGIA_CONTEXT_RE.test(combined) ||
+    (Number.isFinite(lat) && Number.isFinite(lon) && lon < -60 && lat > 24 && lat < 49);
+
+  const scores = new Map();
+  const addScore = (id, pts) => {
+    scores.set(id, (scores.get(id) || 0) + pts);
+  };
+
+  for (const { theater, keywordRes } of COMPILED_THEATERS) {
+    if (theater.id === "south-caucasus" && isUsGeorgia) continue;
+    for (const { re } of keywordRes) {
+      if (re.test(titleStr)) {
+        addScore(theater.id, 10);
+      } else if (summaryStr && re.test(summaryStr)) {
+        addScore(theater.id, 3);
+      }
+    }
+  }
+
+  for (const rule of CONTEXTUAL_THEATER_RULES) {
+    if (rule.re.test(titleStr)) {
+      addScore(rule.theaterId, rule.weight);
+    } else if (summaryStr && rule.re.test(summaryStr)) {
+      addScore(rule.theaterId, Math.ceil(rule.weight * 0.35));
+    }
+  }
+
+  // Rank candidates and enforce geographic sanity when real coordinates are available
+  const ranked = [...scores.entries()]
+    .map(([id, score]) => ({ theater: THEATER_BY_ID.get(id), score }))
+    .filter((entry) => entry.theater && entry.score > 0)
+    .sort((a, b) => b.score - a.score);
+
+  for (const cand of ranked) {
+    const t = cand.theater;
+    // Reject weak summary-only matches when coordinates clearly belong to a distant continent
+    if (Number.isFinite(lat) && Number.isFinite(lon) && isValidRealCoord(lat, lon)) {
+      const distKm = haversineKm({ lat, lon }, { lat: t.lat, lon: t.lon });
+      const inside = pointInPolygon(lat, lon, t.polygon);
+      // Max reasonable strike/operational radius from theater center (covers Riyadh->Yemen ~1100km, Ust-Luga->Ukraine ~1350km)
+      const maxKm = cand.score >= 10 ? 2200 : 1200;
+      if (!inside && distKm > maxKm) continue;
+    }
+    // Require either a title match (>= 8) or multiple corroborating summary signals (>= 6)
+    if (cand.score >= 6) return t;
+  }
+
+  // Tight geographic fallback ONLY inside active war / armed_conflict polygons (never 850km circles over peaceful neighbors!)
+  if (Number.isFinite(lat) && Number.isFinite(lon) && isValidRealCoord(lat, lon)) {
+    for (const t of CONFLICT_THEATERS) {
+      if (t.category !== "war" && t.category !== "armed_conflict") continue;
+      if (pointInPolygon(lat, lon, t.polygon)) return t;
+    }
+    let best = null;
+    let bestKm = 220;
+    for (const t of CONFLICT_THEATERS) {
+      if (t.category !== "war" && t.category !== "armed_conflict") continue;
+      const km = haversineKm({ lat, lon }, { lat: t.lat, lon: t.lon });
+      if (km < bestKm) {
+        bestKm = km;
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  return null;
+}
+
+// ── Event Sub-Kind Classifier (Only called AFTER armed-conflict verification!) ─
+
+export function classifyKineticKind(title = "", summary = "") {
+  const t = String(title || "");
+  const s = `${t} ${summary || ""}`;
+  if (
+    /\b(airstrike|airstrikes|air\s+strike|missile|ballistic|rocket|drone|uav|shahed|bombard|jet\s+downed|fighter\s+jet|glide\s+bomb|hypersonic|air\s+defen[cs]e|air-raid|projectile|overnight\s+[\w\s]{0,16}strike|(?:russian|ukrainian|israeli|houthi)\s+strike|russians?\s+strike|russia\s+strikes)\b/i.test(
+      t,
+    )
+  ) {
+    return { kind: "strike", label: "Air / Missile / Drone Strike", severity: "critical" };
+  }
+  if (
+    /\b(red\s+sea|anti-ship|warship|naval|tanker\s+(?:attack|seiz|struck)|maritime\s+strike|coast\s+guard|port\s+in|ust-luga|seafarers|bab\s+el-mandeb|hormuz)\b/i.test(
+      t,
+    )
+  ) {
+    return { kind: "maritime", label: "Maritime / Naval Combat", severity: "critical" };
+  }
+  if (
+    /\b(boko\s+haram|iswap|al-shabaab|jnim|m23|insurgent|militant|militia|gunmen|school\s+raid|abduct|ambush|suicide\s+bomb|car\s+bomb|car\s+explosion|ied)\b/i.test(
+      t,
+    )
+  ) {
+    return { kind: "insurgency", label: "Insurgent / Militant Attack", severity: "critical" };
+  }
+  if (
+    /\b(shelling|artillery|frontline|front\s+line|combat|ground\s+offensive|military\s+offensive|counteroffensive|occupy|capture|soldiers|troops|rebel|siege|gunbattle|firefight|clashes|campaign\s+assessment|attack\s+on|attacked|russians?\s+attack|russians?\s+kill|houthi\s+attacks?|houthis?\s+hit|attack\s+houthis|russian\s+attack)\b/i.test(
+      t,
+    )
+  ) {
+    return { kind: "ground", label: "Ground Combat / Armed Attack", severity: "critical" };
+  }
+  if (/\b(electronic\s+warfare|jamming|spoofing|starlink\s+found\s+in\s+iranian\s+military)\b/i.test(t)) {
+    return { kind: "cyber", label: "Military EW / Comms", severity: "elevated" };
+  }
+  if (/\b(median\s+line|drills?|deterrence|warplanes|standoff|friendly\s+fire)\b/i.test(s)) {
+    return { kind: "military_posture", label: "Military Posture / Flashpoint", severity: "elevated" };
+  }
+  return { kind: "ceasefire_ops", label: "Armed Conflict Operations", severity: "elevated" };
+}
+
+// ── Main Multi-Stage RSS / News Dispatch Classifier ───────────────────────────
+
+export function classifyConflictDispatch({
+  title = "",
+  summary = "",
+  url = "",
+  publisher = "",
+  lat = null,
+  lon = null,
+} = {}) {
+  const cleanTitle = String(title || "").trim();
+  const cleanSummary = String(summary || "").trim();
+  const cleanUrl = String(url || "").trim();
+  const cleanPub = String(publisher || "").trim();
+  const urlSlug = extractUrlSlugText(cleanUrl);
+
+  if (!cleanTitle) {
+    return { verdict: "non_conflict", reason: "empty_title" };
+  }
+
+  // 0. Always reject multi-country roundups ("World News in Brief: ...") before kinetic check
+  if (/\bworld\s+news\s+in\s+brief\b/i.test(cleanTitle)) {
+    return { verdict: "non_conflict", reason: "multi_topic_roundup" };
+  }
+
+  // 1. Check for unambiguous kinetic warfare headline FIRST (so e.g. "Missile hits Kyiv shopping centre"
+  //    or "Drone attack on Ukrainian snack plant" isn't accidentally dropped by soft political terms)
+  const hasStrongKineticTitle = STRONG_KINETIC_TITLE_RE.test(cleanTitle);
+
+  // 2. Hard Non-Conflict Exclusions (crime, consumer/postal, sports, books, holidays, archaeology,
+  //    metaphorical wars/strikes, defense procurement, podcasts)
+  if (HARD_NON_CONFLICT_RE.test(cleanTitle) || HARD_NON_CONFLICT_RE.test(urlSlug)) {
+    if (!hasStrongKineticTitle) {
+      return { verdict: "non_conflict", reason: "hard_non_conflict_exclusion" };
+    }
+  }
+
+  // 3. Internal Civil Unrest / Protests / Riots / Political Turmoil (HEAVILY SEPARATED from wars!)
+  const isCivilUnrestTitle = CIVIL_UNREST_RE.test(cleanTitle);
+  if (isCivilUnrestTitle && !hasStrongKineticTitle) {
+    // Still drop purely trivial local protests/strikes unless tied to notable geopolitical/national turmoil
+    const mentionsNation = extractMentionedNations(cleanTitle, 3);
+    const hasMajorUnrestSignal =
+      /\b(deadliest\s+riots|riots|rioters|civil\s+unrest|political\s+unrest|mass\s+protest|protest\s+on|rally|demonstrat|tear\s+gas|crackdown|extremists?\s+set\s+(?:on\s+)?fire|church\s+set\s+on\s+fire|turmoil)\b/i.test(
+        cleanTitle,
+      );
+    if (!hasMajorUnrestSignal) {
+      return { verdict: "non_conflict", reason: "minor_domestic_dispute" };
+    }
+    return {
+      verdict: "civil_unrest",
+      reason: "internal_unrest_or_protest",
+      eventCategory: "civil_unrest",
+      conflictKind: "civil_unrest",
+      label: "Civil Unrest / Protest (Non-War)",
+      severity: "normal",
+      theater: null,
+      nations: mentionsNation.map((n) => ({
+        iso: n.iso,
+        name: n.name,
+        role: "mentioned",
+        detail: "Domestic Civil Unrest / Political Turmoil (Non-War)",
+        lat: n.lat,
+        lon: n.lon,
+      })),
+    };
+  }
+
+  // 4. Political debates, elections, parliamentary votes, op-eds, retrospectives, rhetoric
+  if (POLITICAL_DEBATE_RE.test(cleanTitle) && !hasStrongKineticTitle) {
+    return { verdict: "non_conflict", reason: "political_debate_or_commentary" };
+  }
+
+  // 5. Commentary / defense-business feeds must have an explicit active kinetic event in the title
+  if (COMMENTARY_OR_TRADE_PUBLISHERS_RE.test(cleanPub) && !hasStrongKineticTitle) {
+    const isFlashpointMilitary = FLASHPOINT_MILITARY_RE.test(cleanTitle);
+    if (!isFlashpointMilitary) {
+      return { verdict: "non_conflict", reason: "commentary_or_procurement" };
+    }
+  }
+
+  // 6. Match theater using title-weighted, whole-word, geographically sanity-checked matching
+  const theater = matchConflictTheater(cleanTitle, cleanSummary, lat, lon);
+
+  // 7. Flashpoint military activity (non-war military posture / drills / standoff)
+  const isFlashpointMilitary = FLASHPOINT_MILITARY_RE.test(cleanTitle);
+  if (
+    isFlashpointMilitary &&
+    !hasStrongKineticTitle &&
+    theater &&
+    theater.category === "flashpoint"
+  ) {
+    const kindMeta = classifyKineticKind(cleanTitle, cleanSummary);
+    return {
+      verdict: "armed_conflict",
+      eventCategory: "flashpoint_activity",
+      conflictKind: kindMeta.kind === "ceasefire_ops" ? "military_posture" : kindMeta.kind,
+      label: kindMeta.label,
+      severity: "elevated",
+      theater,
+      isKinetic: false,
+      verificationBasis: "Flashpoint Military Activity (No Open War)",
+    };
+  }
+
+  // 8. Positive Armed-Conflict Verification Gate (TITLE-ANCHORED!)
+  if (hasStrongKineticTitle) {
+    const kindMeta = classifyKineticKind(cleanTitle, cleanSummary);
+    const isFlashpoint = theater?.category === "flashpoint";
+    return {
+      verdict: "armed_conflict",
+      eventCategory: isFlashpoint ? "flashpoint_activity" : "armed_conflict",
+      conflictKind: kindMeta.kind,
+      label: kindMeta.label,
+      severity: isFlashpoint ? "elevated" : kindMeta.severity,
+      theater,
+      isKinetic: true,
+      verificationBasis: theater
+        ? `Verified Kinetic Dispatch · ${theater.shortName}`
+        : "Verified Kinetic Security Dispatch (Unassigned Zone)",
+    };
+  }
+
+  // 9. Theater-anchored active conflict operational reporting (e.g. ceasefire violations, rebel warnings,
+  //    active war briefings ONLY when matched to a curated active war or insurgency theater!)
+  if (
+    theater &&
+    (theater.category === "war" || theater.category === "armed_conflict") &&
+    THEATER_ANCHORED_CONFLICT_RE.test(cleanTitle)
+  ) {
+    const kindMeta = classifyKineticKind(cleanTitle, cleanSummary);
+    return {
+      verdict: "armed_conflict",
+      eventCategory: "armed_conflict",
+      conflictKind: kindMeta.kind,
+      label: kindMeta.label,
+      severity: kindMeta.severity,
+      theater,
+      isKinetic: kindMeta.kind === "strike" || kindMeta.kind === "ground" || kindMeta.kind === "maritime" || kindMeta.kind === "insurgency",
+      verificationBasis: `Verified Theater Dispatch · ${theater.shortName}`,
+    };
+  }
+
+  return { verdict: "non_conflict", reason: "no_verified_armed_conflict_signal" };
+}
+
+// ── GDELT 2.0 Strict Multi-Layer Gatekeeper ───────────────────────────────────
+
+// Strict CAMEO event-code allowlist:
+// - DROPS all 17x (administrative fines, bans, arrests, deportations, court orders)
+// - DROPS 151 (police alert), 180/181/182 (street/domestic crime & assault)
+// - ALLOWS only verified kinetic warfare / bombing / aerial / artillery / ceasefire / military mobilization codes
+const GDELT_STRICT_KINETIC_CODES = Object.freeze({
+  "183": { kind: "strike", label: "Bombing / Explosive Attack", severity: "critical", strictMilitary: false },
+  "1831": { kind: "strike", label: "Suicide Bombing", severity: "critical", strictMilitary: false },
+  "1832": { kind: "strike", label: "Vehicle / Car Bombing", severity: "critical", strictMilitary: false },
+  "1833": { kind: "strike", label: "Roadside Bomb / IED", severity: "critical", strictMilitary: false },
+  "1834": { kind: "strike", label: "Location Bombing", severity: "critical", strictMilitary: false },
+  "193": { kind: "ground", label: "Small Arms Combat", severity: "critical", strictMilitary: true },
+  "194": { kind: "ground", label: "Artillery / Tank Combat", severity: "critical", strictMilitary: false },
+  "195": { kind: "strike", label: "Aerial / Missile Weapons", severity: "critical", strictMilitary: false },
+  "1951": { kind: "strike", label: "Precision-Guided Strike", severity: "critical", strictMilitary: false },
+  "1952": { kind: "strike", label: "Drone / UAV Strike", severity: "critical", strictMilitary: false },
+  "196": { kind: "ground", label: "Ceasefire Violation", severity: "critical", strictMilitary: false },
+  "202": { kind: "strike", label: "Mass Killings / Atrocity", severity: "critical", strictMilitary: true },
+  "203": { kind: "strike", label: "Ethnic Cleansing", severity: "critical", strictMilitary: true },
+  "204": { kind: "strike", label: "WMD / Heavy Weapons Use", severity: "critical", strictMilitary: true },
+});
+
+// Gated military force codes: ONLY accepted with explicit military/insurgent actor types AND kinetic URL evidence
+const GDELT_GATED_MILITARY_CODES = Object.freeze({
+  "152": { kind: "military_posture", label: "Military Alert Increase", severity: "elevated", strictMilitary: true },
+  "153": { kind: "military_posture", label: "Armed Forces Mobilization", severity: "elevated", strictMilitary: true },
+  "154": { kind: "military_posture", label: "Military Force Mobilization", severity: "elevated", strictMilitary: true },
+  "190": { kind: "ground", label: "Conventional Military Force", severity: "critical", strictMilitary: true },
+  "191": { kind: "maritime", label: "Military Blockade", severity: "critical", strictMilitary: true },
+  "192": { kind: "ground", label: "Military Territorial Occupation", severity: "critical", strictMilitary: true },
+});
+
+const MILITARY_ACTOR_TYPES = new Set(["MIL", "REB", "INS", "UAF", "SEP"]);
+const NON_MILITARY_DOMESTIC_ACTOR_TYPES = new Set([
+  "COP", // Police
+  "JUD", // Judiciary / Courts / Magistrates
+  "BUS", // Business / Industry
+  "MED", // Media / Press
+  "LAB", // Labor Unions
+  "EDU", // Education / Schools
+  "HLH", // Health / Medical
+  "CRM", // Ordinary Criminals
+  "ENV", // Environmental
+  "MNC", // Multinational Corporations
+  "LEG", // Legislature / Parliament
+  "OPP", // Political Opposition
+]);
+
+const DOMESTIC_ACTOR_NAME_RE =
+  /\b(police|deputies|sheriff|magistrate|judge|court|supreme\s+court|superior\s+court|attorney|lawyer|prosecutor|prison|jail|media|journalist|business|industry|company|union|teacher|student|hospital|neighborhood|bar|restaurant|shop|store|supermarket|tesco|royal\s+mail|post\s+office|politician|senator|congressman|lawmaker|mayor|governor)\b/i;
+
+// FIPS-10-4 (used by GDELT ActionGeo_CountryCode) -> ISO2 mapping for key countries
+const FIPS_TO_ISO2 = Object.freeze({
+  UP: "UA",
+  RS: "RU",
+  BO: "BY",
+  IS: "IL",
+  GZ: "PS",
+  WE: "PS",
+  LE: "LB",
+  SY: "SY",
+  IR: "IR",
+  IZ: "IQ",
+  YM: "YE",
+  SA: "SA",
+  AE: "AE",
+  QA: "QA",
+  BA: "BH",
+  EG: "EG",
+  JO: "JO",
+  TU: "TR",
+  US: "US",
+  CA: "CA",
+  UK: "GB",
+  FR: "FR",
+  GM: "DE",
+  IT: "IT",
+  GR: "GR",
+  NL: "NL",
+  PL: "PL",
+  SW: "SE",
+  DA: "DK",
+  NO: "NO",
+  FI: "FI",
+  EZ: "CZ",
+  SP: "ES",
+  BE: "BE",
+  SU: "SD",
+  OD: "SS",
+  BM: "MM",
+  CH: "CN",
+  TW: "TW",
+  RP: "PH",
+  VM: "VN",
+  JA: "JP",
+  KN: "KP",
+  KS: "KR",
+  IN: "IN",
+  PK: "PK",
+  AF: "AF",
+  CG: "CD",
+  RW: "RW",
+  BY: "BI",
+  UG: "UG",
+  SF: "ZA",
+  TZ: "TZ",
+  MI: "MW",
+  ML: "ML",
+  UV: "BF",
+  NG: "NE",
+  NI: "NG",
+  CD: "TD",
+  CM: "CM",
+  SO: "SO",
+  ET: "ET",
+  KE: "KE",
+  LY: "LY",
+  HA: "HT",
+  MX: "MX",
+  CO: "CO",
+  VE: "VE",
+  EC: "EC",
+  AJ: "AZ",
+  AM: "AM",
+  GG: "GE",
+  RI: "RS",
+  TH: "TH",
+  CB: "KH",
+  MZ: "MZ",
+  AS: "AU",
+});
+
+export function extractUrlSlugText(rawUrl = "") {
+  if (!rawUrl) return "";
+  try {
+    const u = new URL(rawUrl);
+    const decoded = decodeURIComponent(u.pathname || "");
+    return decoded
+      .replace(/\.(html?|php|aspx?|cms|jsp)$/i, "")
+      .replace(/[_/+-]+/g, " ")
+      .replace(/\b\d{4,}\b/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+  } catch {
+    return "";
+  }
+}
+
+function getHostname(rawUrl = "") {
+  try {
+    return new URL(rawUrl).hostname.toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+function collectActorTypes(cols, startIdx, actorCode) {
+  const types = new Set();
+  for (let i = startIdx; i < startIdx + 3; i++) {
+    const v = String(cols[i] || "").trim().toUpperCase();
+    if (v) types.add(v);
+  }
+  const code = String(actorCode || "").trim().toUpperCase();
+  if (code.length >= 6) {
+    for (let off = 3; off + 3 <= code.length; off += 3) {
+      types.add(code.slice(off, off + 3));
+    }
+  }
+  return types;
+}
+
+const GDELT_URL_KINETIC_RE =
+  /\b(airstrike|airstrikes|air\s+strike|missile|missiles|ballistic|drone|drones|shahed|shelling|artillery|bombardment|frontline|ceasefire|offensive|counteroffensive|incursion|air\s+defen[cs]e|rocket|rockets|warship|anti-ship|troops|soldiers|military|army|idf|hamas|hezbollah|houthi|houthis|rsf|junta|tatmadaw|m23|boko\s+haram|iswap|al-shabaab|insurgent|insurgents|militia|militants|rebels|combat|clashes|battlefield|siege|invasion|war|bombing|explosion|killed\s+in\s+strike|fighter\s+jet)\b/i;
+
+export function evaluateGdeltRow(cols = [], { cleanTextFn = (s) => String(s || "").trim(), safeLinkFn = (s) => s || null } = {}) {
+  if (!Array.isArray(cols) || cols.length < 61) return null;
+
+  const eventCode = String(cols[26] || "").trim();
+  const baseCode = String(cols[27] || "").trim();
+  const quadClass = Number(cols[29]);
+  const isRootEvent = Number(cols[25]);
+  const goldstein = Number(cols[30]) || 0;
+  const mentions = Number(cols[31]) || 1;
+  const numSources = Number(cols[32]) || 1;
+  const lat = Number(cols[56]);
+  const lon = Number(cols[57]);
+  const actionCountryFips = String(cols[53] || "").trim().toUpperCase();
+
+  // 1. Strict CAMEO sub-code gate (17x, 151, 180-182, 185, 186 dropped completely!)
+  const strictMeta =
+    GDELT_STRICT_KINETIC_CODES[eventCode] || GDELT_STRICT_KINETIC_CODES[baseCode] || null;
+  const gatedMeta =
+    !strictMeta
+      ? GDELT_GATED_MILITARY_CODES[eventCode] || GDELT_GATED_MILITARY_CODES[baseCode] || null
+      : null;
+  const meta = strictMeta || gatedMeta;
+  if (!meta) return null;
+
+  // 2. Must be Material Conflict (QuadClass === 4) & lead/headline event (IsRootEvent === 1)
+  if (quadClass !== 4) return null;
+  if (isRootEvent !== 1) return null;
+  const maxGoldstein = meta.kind === "military_posture" ? -4.0 : -5.0;
+  if (goldstein > maxGoldstein) return null;
+
+  // 3. Valid real coordinates + verifiable HTTPS source URL (never null/unverifiable!)
+  if (!isValidRealCoord(lat, lon)) return null;
+  const sourceUrl = safeLinkFn(cols[60] || "");
+  if (!sourceUrl) return null;
+
+  // 4. URL Domain & Path Sanity Gate (blocks tabloids, local crime, lifestyle, books, KentOnline, etc.)
+  const host = getHostname(sourceUrl);
+  if (!host || BLOCKED_GDELT_DOMAIN_RE.test(host) || BLOCKED_GDELT_URL_PATH_RE.test(sourceUrl)) {
+    return null;
+  }
+
+  const slugText = extractUrlSlugText(sourceUrl);
+  if (HARD_NON_CONFLICT_RE.test(slugText) || POLITICAL_DEBATE_RE.test(slugText) || CIVIL_UNREST_RE.test(slugText)) {
+    return null;
+  }
+
+  // 5. Actor Type Hygiene (block police/courts/business/media/crime/political actors unless military-involved!)
+  const actor1Types = collectActorTypes(cols, 12, cols[5]);
+  const actor2Types = collectActorTypes(cols, 22, cols[15]);
+  const allTypes = new Set([...actor1Types, ...actor2Types]);
+
+  const hasMilitaryActor = [...allTypes].some((t) => MILITARY_ACTOR_TYPES.has(t));
+  const hasDomesticActor = [...allTypes].some((t) => NON_MILITARY_DOMESTIC_ACTOR_TYPES.has(t));
+
+  const actor1 = cleanTextFn(cols[6] || cols[5] || "", 42);
+  const actor2 = cleanTextFn(cols[16] || cols[15] || "", 42);
+  const place = cleanTextFn(cols[52] || "", 72);
+  if (!place && !actor1) return null;
+
+  if (DOMESTIC_ACTOR_NAME_RE.test(`${actor1} ${actor2}`) && !hasMilitaryActor) {
+    return null;
+  }
+  if (hasDomesticActor && !hasMilitaryActor) {
+    return null;
+  }
+  if (meta.strictMilitary && !hasMilitaryActor) {
+    return null;
+  }
+
+  // 6. Theater match with geographic verification (using FIPS country code & exact lat/lon!)
+  const actionIso2 = FIPS_TO_ISO2[actionCountryFips] || actionCountryFips;
+  const theater = matchConflictTheater(
+    `${slugText} ${place}`,
+    `${actor1} ${actor2}`,
+    lat,
+    lon,
+    actionIso2,
+  );
+  const inActiveWarZone = theater && (theater.category === "war" || theater.category === "armed_conflict");
+
+  // 7. Positive kinetic verification in URL slug & corroboration thresholds:
+  //    GDELT NLP fires false positives constantly; require URL slug kinetic confirmation OR
+  //    multi-source military corroboration inside an active war zone!
+  const slugWords = slugText ? slugText.split(/\s+/).filter((w) => w.length >= 3) : [];
+  const hasKineticSlug = GDELT_URL_KINETIC_RE.test(slugText);
+
+  if (slugWords.length >= 3 && !hasKineticSlug) {
+    // Readable English URL slug has ZERO kinetic/warfare words (e.g. royal-fail-fury-as-delays...) -> REJECT!
+    return null;
+  }
+
+  if (!inActiveWarZone) {
+    // Outside curated active wars/insurgencies: demand strict military actor + multi-source + kinetic slug
+    if (!hasMilitaryActor) return null;
+    if (!hasKineticSlug) return null;
+    if (numSources < 2 && mentions < 5) return null;
+    // Military posture alerts outside active theaters are dropped to prevent peacetime drill noise
+    if (meta.kind === "military_posture" && (!theater || theater.category !== "flashpoint")) {
+      return null;
+    }
+  } else {
+    // Inside curated active war/insurgency zone: still require either kinetic slug or corroborated military event
+    if (!hasKineticSlug && !(hasMilitaryActor && (numSources >= 2 || mentions >= 4))) {
+      return null;
+    }
+  }
+
+  // 8. Sovereign Nation Attribution:
+  //    - Curated theater -> use theater's curated, verified involvedNations
+  //    - Unmatched live GDELT event -> NEVER assign "belligerent" ("Combatant")! Use "mentioned" ("Reported Area")
+  //      anchored strictly to ActionGeo country/place!
+  let involvedNations;
+  if (theater) {
+    involvedNations = theater.involvedNations;
+  } else {
+    const actionNation = actionIso2 ? NATION_BY_CODE[actionIso2] : null;
+    const fallbackNations = actionNation
+      ? [actionNation]
+      : extractMentionedNations(place, 2);
+    involvedNations = fallbackNations.map((n) => ({
+      iso: n.iso,
+      name: n.name,
+      role: "mentioned",
+      detail: "Reported Location (Live GDELT OSINT — Unverified State Role)",
+      lat: n.lat,
+      lon: n.lon,
+    }));
+  }
+
+  const score =
+    (inActiveWarZone ? 45 : theater ? 25 : 0) +
+    (strictMeta ? 30 : 18) +
+    (hasMilitaryActor ? 16 : 0) +
+    (hasKineticSlug ? 14 : 0) +
+    Math.min(20, numSources * 6 + mentions * 2) +
+    Math.abs(Math.min(0, goldstein)) * 2;
+
+  return {
+    id: `gdelt:${cols[0]}`,
+    eventCode,
+    baseCode,
+    rootCode: Number(cols[28]) || 0,
+    meta,
+    eventCategory: theater?.category === "flashpoint" ? "flashpoint_activity" : "armed_conflict",
+    lat: Number(lat.toFixed(5)),
+    lon: Number(lon.toFixed(5)),
+    place: place || theater?.name || "Verified Conflict Zone",
+    actor1,
+    actor2,
+    mentions,
+    numSources,
+    goldstein,
+    url: sourceUrl,
+    theater,
+    involvedNations,
+    score,
+    classifierVersion: CONFLICT_CLASSIFIER_VERSION,
+  };
+}
