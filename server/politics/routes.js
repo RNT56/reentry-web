@@ -23,15 +23,26 @@ export function feedStatus(data) {
   );
 }
 
+const TICKER_ALIASES = new Map([
+  ["FB", "META"],
+  ["META", "FB"],
+  ["SQ", "XYZ"],
+  ["XYZ", "SQ"],
+  ["RTN", "RTX"],
+  ["RTX", "RTN"],
+]);
+
 export function summarizeDisclosures(rows) {
   const members = new Map(),
     assets = new Map(),
     days = new Map();
   let buys = 0,
-    sells = 0;
+    sells = 0,
+    lateFilings = 0;
   for (const r of rows) {
     buys += Number(r.side === "buy");
     sells += Number(r.side === "sell");
+    if (Number.isFinite(r.lag) && r.lag > 45) lateFilings++;
     const p = members.get(r.memberId) || {
       id: r.memberId,
       name: r.member,
@@ -56,11 +67,17 @@ export function summarizeDisclosures(rows) {
         buys: 0,
         sells: 0,
         members: new Set(),
+        buyMembers: new Set(),
+        buyParties: new Set(),
       };
       a.count++;
       a.buys += Number(r.side === "buy");
       a.sells += Number(r.side === "sell");
       a.members.add(r.memberId);
+      if (r.side === "buy") {
+        a.buyMembers.add(r.memberId);
+        if (r.party) a.buyParties.add(r.party);
+      }
       assets.set(r.ticker, a);
     }
     const key = r.filed.slice(0, 7),
@@ -70,10 +87,23 @@ export function summarizeDisclosures(rows) {
   }
   const delays = rows.map((r) => r.lag).sort((a, b) => a - b);
   const middle = Math.floor(delays.length / 2);
+  const bipartisanClusters = [...assets.values()]
+    .filter((a) => a.buyMembers.size >= 3 && a.buyParties.size >= 2)
+    .map((a) => ({
+      symbol: a.symbol,
+      name: a.name,
+      buyers: a.buyMembers.size,
+      parties: [...a.buyParties],
+      buys: a.buys,
+    }))
+    .sort((a, b) => b.buyers - a.buyers || b.buys - a.buys)
+    .slice(0, 8);
   return {
     count: rows.length,
     buys,
     sells,
+    lateFilings,
+    bipartisanClusters,
     people: members.size,
     assets: assets.size,
     medianLag: delays.length
@@ -85,7 +115,14 @@ export function summarizeDisclosures(rows) {
       (a, b) => b.count - a.count || a.name.localeCompare(b.name),
     ),
     tickers: [...assets.values()]
-      .map((a) => ({ ...a, members: a.members.size }))
+      .map((a) => ({
+        symbol: a.symbol,
+        name: a.name,
+        count: a.count,
+        buys: a.buys,
+        sells: a.sells,
+        members: a.members.size,
+      }))
       .sort((a, b) => b.count - a.count || a.symbol.localeCompare(b.symbol)),
     flow: [...days.values()].sort((a, b) => a.date.localeCompare(b.date)),
   };
@@ -120,8 +157,12 @@ export function filterDisclosures(
         r.chamber === query.chamber) &&
       (!query.side || query.side === "all" || r.side === query.side) &&
       (!query.member || r.memberId === query.member) &&
-      (!query.ticker || r.ticker === query.ticker) &&
-      (!symbols || symbols.has(r.ticker)) &&
+      (!query.ticker ||
+        r.ticker === query.ticker ||
+        r.ticker === TICKER_ALIASES.get(query.ticker)) &&
+      (!symbols ||
+        symbols.has(r.ticker) ||
+        symbols.has(TICKER_ALIASES.get(r.ticker))) &&
       (!q ||
         [r.member, r.asset, r.ticker || "", r.state].some((v) =>
           v.toLowerCase().includes(q),

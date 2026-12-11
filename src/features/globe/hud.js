@@ -16,6 +16,10 @@ import {
   CURATED_SATELLITES,
   formatPassEta,
 } from "../../domain/globe-satellites.js";
+import {
+  STARLINK_GATEWAYS,
+  findNearestStarlinkGateways,
+} from "../../domain/globe-starlink.js";
 
 export function renderProvenanceChip(kind, label, title = "") {
   if (!label) return "";
@@ -160,6 +164,21 @@ export function resolveEntityProvenance(type, d = {}, overview = null) {
   }
   if (type === "satellite") {
     return { kind: "hybrid", label: "SGP4 LIVE + SPEC", title: "Live CelesTrak SGP4 orbital propagation paired with curated sensor specs" };
+  }
+  if (type === "starlink") {
+    const src = d.sourceLabel || "CelesTrak SupGP / 18 SDS";
+    return {
+      kind: d.stale ? "fallback" : "live",
+      label: d.stale ? "STARLINK CACHED" : d.isDtc ? "STARLINK · DTC" : "STARLINK SGP4",
+      title: `Live client SGP4 tracking sourced from ${src}`,
+    };
+  }
+  if (type === "starlink-gateway") {
+    return {
+      kind: "hybrid",
+      label: "CURATED + LIVE BEAMS",
+      title: "FCC / ACMA / SUBTEL / Starlink PNI documented ground station paired with live overhead Starlink SGP4 links",
+    };
   }
   if (
     [
@@ -1100,7 +1119,7 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
 
   // Structured key-value telemetry cells
   const cells = [];
-  if (marker.type === "satellite") {
+  if (marker.type === "satellite" || marker.type === "starlink") {
     cells.push({
       k: "Altitude",
       v: Number.isFinite(d.altKm)
@@ -1114,9 +1133,22 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
       v: Number.isFinite(d.velKmh) ? `${d.velKmh.toLocaleString("en-US")} km/h` : "—",
     });
     cells.push({
-      k: "Lighting",
-      v: d.sunlight?.label ? d.sunlight.label.split("/")[0].trim() : "Orbital",
+      k: marker.type === "starlink" ? "Shell" : "Lighting",
+      v:
+        marker.type === "starlink"
+          ? d.isDtc
+            ? `${d.shellLabel || "LEO"} · DTC`
+            : d.isRaising
+              ? "Raising / Train"
+              : d.shellLabel || "Starlink LEO"
+          : d.sunlight?.label
+            ? d.sunlight.label.split("/")[0].trim()
+            : "Orbital",
     });
+  } else if (marker.type === "starlink-gateway") {
+    cells.push({ k: "Station", v: d.kind === "pop" ? "Backbone PoP" : "Ka-Band GW" });
+    cells.push({ k: "Region", v: d.region || "Global" });
+    cells.push({ k: "Registry", v: (d.authority || "Public").slice(0, 14) });
   } else if (marker.type === "firms-thermal") {
     cells.push({ k: "Peak FRP", v: `${d.maxFrp ?? "—"} MW` });
     cells.push({ k: "Hotspots", v: `${d.count || 1} VIIRS 375m` });
@@ -1532,11 +1564,21 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
     }
 
     ${
-      marker.type === "satellite"
+      marker.type === "satellite" || marker.type === "starlink"
         ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
-            ${d.agency ? `<div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.agency)} · NORAD ${esc(String(d.noradId || "—"))}</span></div>` : ""}
+            ${d.agency ? `<div class="globe-spec-line"><strong>${marker.type === "starlink" ? "NORAD / Launch" : "Operator"}</strong><span>${marker.type === "starlink" ? `${esc(String(d.noradId || "—"))}${d.objectId ? ` · ${esc(d.objectId)}` : ""}${d.trainSiblingsCount ? ` (${d.trainSiblingsCount} in train)` : ""}` : `${esc(d.agency)} · NORAD ${esc(String(d.noradId || "—"))}`}</span></div>` : ""}
             ${d.sensor ? `<div class="globe-spec-line"><strong>Payload</strong><span>${esc(d.sensor)}</span></div>` : ""}
-            <div class="globe-spec-line"><strong>Illumination</strong><span>${esc(d.sunlight?.label || "Orbiting")}${d.nextTransition?.label ? ` · ${esc(d.nextTransition.label)}` : ""}</span></div>
+            <div class="globe-spec-line"><strong>Illumination</strong><span>${esc(d.sunlight?.label || "Orbiting")}${d.nextTransition?.label ? ` · ${esc(d.nextTransition.label)}` : d.nearestGateways?.[0] ? ` · GW ${esc(d.nearestGateways[0].shortName)} (${d.nearestGateways[0].distanceKm} km)` : ""}</span></div>
+          </div>`
+        : ""
+    }
+
+    ${
+      marker.type === "starlink-gateway"
+        ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
+            <div class="globe-spec-line"><strong>Facility</strong><span>${d.kind === "pop" ? "Starlink Backbone PoP (PNI)" : "Ka-Band Gateway Earth Station"} · ${esc(d.country || "")}</span></div>
+            <div class="globe-spec-line"><strong>Authority</strong><span>${esc(d.authority || "Public Telecom Registry")}</span></div>
+            ${d.notes ? `<div class="globe-spec-line"><strong>Role</strong><span>${esc(d.notes.slice(0, 96))}</span></div>` : ""}
           </div>`
         : ""
     }
@@ -1810,7 +1852,7 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
             : `<span class="globe-hover-coord-foot">${esc(d.provenance || d.region || "Multi-INT Signal")}</span>`
         }
       </div>
-      <button type="button" class="globe-hover-open" data-open-hovered>${marker.type === "vessel" ? "Trace Wake" : marker.type === "satellite" ? "Orbital Dossier" : marker.type === "firms-thermal" ? "Inspect 10m Pass" : "Full Dossier"} ${icon("arrowRight")}</button>
+      <button type="button" class="globe-hover-open" data-open-hovered>${marker.type === "vessel" ? "Trace Wake" : marker.type === "starlink" ? "Trace Orbit & Train" : marker.type === "starlink-gateway" ? "Trace Overhead Beams" : marker.type === "satellite" ? "Orbital Dossier" : marker.type === "firms-thermal" ? "Inspect 10m Pass" : "Full Dossier"} ${icon("arrowRight")}</button>
     </div>
   </div>`;
 }
@@ -2002,6 +2044,8 @@ export function renderDetailModal({
   weatherPointLoading = false,
   satPassesDetail = null,
   satPassesLoading = false,
+  starlinkTelemetry = null,
+  starlinkCoverage = null,
   followSatId = null,
   countriesGeo,
   corridors = [],
@@ -2049,7 +2093,7 @@ export function renderDetailModal({
   const pfExp = d.portfolioExposure || null;
 
   const kpis = [];
-  if (selection.type === "satellite") {
+  if (selection.type === "satellite" || selection.type === "starlink") {
     kpis.push({
       val: Number.isFinite(d.altKm) ? `${Math.round(d.altKm).toLocaleString("en-US")} km` : "—",
       label: "Orbit Altitude",
@@ -2059,8 +2103,34 @@ export function renderDetailModal({
       label: "Orbital Speed",
     });
     kpis.push({
-      val: d.resolution || d.cadence || "Active",
-      label: d.agency || "Resolution",
+      val:
+        selection.type === "starlink"
+          ? d.isDtc
+            ? "Direct-to-Cell"
+            : d.isRaising
+              ? "Raising / Train"
+              : d.shellLabel || "Starlink"
+          : d.resolution || d.cadence || "Active",
+      label: selection.type === "starlink" ? "Starlink Shell" : d.agency || "Resolution",
+    });
+  } else if (selection.type === "starlink-gateway") {
+    kpis.push({
+      val: d.kind === "pop" ? "Backbone PoP" : "Ka-Band GW",
+      label: "Station Class",
+    });
+    kpis.push({
+      val: Number.isFinite(starlinkCoverage?.totalOverhead)
+        ? `${starlinkCoverage.totalOverhead} overhead`
+        : starlinkTelemetry?.status === "offline"
+          ? "Cooldown"
+          : "Scanning…",
+      label: "Live ≥25° Links",
+    });
+    kpis.push({
+      val: Number.isFinite(starlinkCoverage?.bestElevDeg)
+        ? `${starlinkCoverage.bestElevDeg}° el`
+        : d.country || d.region || "Active",
+      label: "Peak Beam Elev.",
     });
   } else if (selection.type === "firms-thermal") {
     kpis.push({ val: `${d.maxFrp ?? "—"} MW`, label: "Peak FRP" });
@@ -3386,12 +3456,18 @@ export function renderDetailModal({
       }
 
       ${
-        selection.type === "satellite"
+        selection.type === "satellite" || selection.type === "starlink"
           ? `<div class="globe-dossier-block">
-              <div class="globe-hud-section-title">ORBITAL TELEMETRY & SENSOR SUITE</div>
+              <div class="globe-hud-section-title">${selection.type === "starlink" ? "STARLINK ORBITAL TELEMETRY & TRACE" : "ORBITAL TELEMETRY & SENSOR SUITE"}</div>
               <div class="globe-spec-lines">
-                <div class="globe-spec-line"><strong>NORAD Catalog ID</strong><span>${esc(String(d.noradId || "—"))}</span></div>
+                <div class="globe-spec-line"><strong>NORAD Catalog ID</strong><span>${esc(String(d.noradId || "—"))}${d.objectId ? ` · COSPAR ${esc(d.objectId)}` : ""}</span></div>
                 <div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.agency || "Public Agency")}</span></div>
+                ${
+                  selection.type === "starlink"
+                    ? `<div class="globe-spec-line"><strong>Orbital Shell</strong><span>${esc(d.shellFullLabel || d.shellLabel || "LEO")} · ${Number.isFinite(d.incDeg) ? `${d.incDeg.toFixed(2)}° inc` : "LEO"}${Number.isFinite(d.periodMin) ? ` · ${d.periodMin}m period` : ""}</span></div>
+                       <div class="globe-spec-line"><strong>Fleet Status</strong><span>${d.isDtc ? "Direct-to-Cell (LTE/5G)" : d.isRaising ? "Orbit Raising / Launch Train" : d.isOperational ? "Operational Broadband" : "Tracked Active"}${starlinkTelemetry?.focusedTrainCount ? ` · ${starlinkTelemetry.focusedTrainCount} launch siblings (${esc(starlinkTelemetry.focusedLaunchGroup || d.launchGroup || "")})` : ""}</span></div>`
+                    : ""
+                }
                 <div class="globe-spec-line"><strong>Payload</strong><span>${esc(d.sensor || "Earth Observation")}</span></div>
                 <div class="globe-spec-line"><strong>Cadence</strong><span>${esc(d.cadence || "Live")}</span></div>
                 <div class="globe-spec-line"><strong>Solar Illumination</strong><span>${esc(d.sunlight?.label || "Daylight")} (${Number.isFinite(d.sunlight?.solarElevDeg) ? `${d.sunlight.solarElevDeg}°` : "—"})</span></div>
@@ -3400,11 +3476,88 @@ export function renderDetailModal({
                     ? `<div class="globe-spec-line"><strong>Orbital Transition</strong><span>${esc(d.nextTransition.label)}</span></div>`
                     : ""
                 }
-                <div class="globe-spec-line"><strong>Footprint Radius</strong><span>${Number.isFinite(d.footprintRadiusKm) ? `${d.footprintRadiusKm.toLocaleString("en-US")} km` : "—"}</span></div>
+                <div class="globe-spec-line"><strong>Footprint Radius</strong><span>${Number.isFinite(d.footprintRadiusKm) ? `${d.footprintRadiusKm.toLocaleString("en-US")} km${selection.type === "starlink" ? " (25° mask)" : ""}` : "—"}</span></div>
+                ${
+                  selection.type === "starlink" && (starlinkTelemetry?.sourceLabel || d.epoch)
+                    ? `<div class="globe-spec-line"><strong>Ephemeris Feed</strong><span>${esc(starlinkTelemetry?.sourceLabel || "CelesTrak SupGP")}${d.epoch ? ` · ${esc(String(d.epoch).slice(0, 16).replace("T", " "))}Z` : ""}</span></div>`
+                    : ""
+                }
               </div>
+              ${
+                selection.type === "starlink" && d.nearestGateways?.length
+                  ? `<div class="globe-sat-next-list">
+                      <div class="globe-sat-next-title">NEAREST KA-BAND GATEWAYS / POPS IN HORIZON</div>
+                      ${d.nearestGateways
+                        .slice(0, 3)
+                        .map(
+                          (gw) => `<button type="button" class="globe-sat-next-row is-btn is-orbit" data-starlink-gateway="${esc(gw.id)}" title="Show Gateways overlay & trace overhead beams at ${esc(gw.name)}">
+                            <strong>${esc(gw.shortName)}</strong>
+                            <span>${gw.kind === "pop" ? "Backbone PoP" : "Ka-Band Gateway"} · ${esc(gw.authority)}</span>
+                            <em>${gw.distanceKm} km</em>
+                          </button>`,
+                        )
+                        .join("")}
+                    </div>`
+                  : ""
+              }
               <div class="globe-sat-dossier-actions">
                 <button type="button" class="globe-cta-btn ${followSatId === (d.id || selection.id) ? "is-sat-following" : "is-light"}" data-sat-follow="${esc(d.id || selection.id)}">${followSatId === (d.id || selection.id) ? `Following ${esc(d.shortName || selection.name)} · Release` : `Lock Camera to ${esc(d.shortName || selection.name)}`}</button>
               </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "starlink-gateway"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">STARLINK GROUND INFRASTRUCTURE · ${d.kind === "pop" ? "BACKBONE POP" : "KA-BAND GATEWAY"}</div>
+              <div class="globe-spec-lines">
+                <div class="globe-spec-line"><strong>Region / Country</strong><span>${esc(d.region || "Global")} · ${esc(d.country || "—")}</span></div>
+                <div class="globe-spec-line"><strong>Documentation</strong><span>${esc(d.authority || "Curated Registry")}</span></div>
+                ${d.notes ? `<div class="globe-spec-line is-wrap"><strong>Infrastructure Role</strong><span>${esc(d.notes)}</span></div>` : ""}
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        starlinkCoverage &&
+        selection.type !== "satellite" &&
+        selection.type !== "starlink"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">STARLINK LIVE OVERHEAD COVERAGE (≥ 25° EL)</div>
+              <div class="globe-spec-lines">
+                <div class="globe-spec-line"><strong>Overhead Satellites</strong><span>${starlinkCoverage.totalOverhead} active beams${starlinkCoverage.dtcOverhead ? ` · ${starlinkCoverage.dtcOverhead} Direct-to-Cell` : ""}</span></div>
+                ${
+                  Number.isFinite(starlinkCoverage.bestElevDeg)
+                    ? `<div class="globe-spec-line"><strong>Primary Link</strong><span>${esc(starlinkCoverage.links?.[0]?.name || "Starlink")} · ${starlinkCoverage.bestElevDeg}° el · ${starlinkCoverage.links?.[0]?.slantKm || "—"} km slant</span></div>`
+                    : ""
+                }
+                ${(() => {
+                  if (selection.type === "starlink-gateway") return "";
+                  const nearGw = findNearestStarlinkGateways(lat, lon, 2400, 1)[0];
+                  return nearGw
+                    ? `<div class="globe-spec-line"><strong>Nearest Gateway</strong><span>${esc(nearGw.shortName)} (${nearGw.distanceKm} km · ${esc(nearGw.authority)})</span></div>`
+                    : "";
+                })()}
+              </div>
+              ${
+                starlinkCoverage.links?.length
+                  ? `<div class="globe-sat-next-list">
+                      <div class="globe-sat-next-title">ACTIVE OVERHEAD BEAMS (${starlinkCoverage.links.length} PLOTTED)</div>
+                      ${starlinkCoverage.links
+                        .slice(0, 6)
+                        .map(
+                          (lk) => `<button type="button" class="globe-sat-next-row is-btn is-orbit" data-starlink-jump="${esc(lk.id)}" data-hover-marker="${esc(lk.id)}" title="Trace full orbit, launch train & footprint for ${esc(lk.name)}">
+                            <strong>${esc(lk.name)}${lk.isDtc ? " · DTC" : ""}</strong>
+                            <span>${esc(lk.shellLabel)} · ${lk.slantKm} km slant</span>
+                            <em>${lk.elevDeg}° el</em>
+                          </button>`,
+                        )
+                        .join("")}
+                    </div>`
+                  : `<p class="globe-hud-sub" style="margin-top:6px">No Starlink satellites currently above 25° elevation within the active shell filter.</p>`
+              }
             </div>`
           : ""
       }
@@ -3442,6 +3595,7 @@ export function renderDetailModal({
 
       ${
         selection.type !== "satellite" &&
+        selection.type !== "starlink" &&
         Number.isFinite(lat) &&
         Number.isFinite(lon)
           ? `<div class="globe-dossier-block globe-sat-pass-block">
@@ -4068,6 +4222,7 @@ export function renderLayerTelemetryDock({
   satConfig = null,
   satPlaying = false,
   satLoading = false,
+  starlinkLoading = false,
   satTelemetry = null,
   conflictConfig = null,
   followSatId = null,
@@ -4315,11 +4470,33 @@ export function renderLayerTelemetryDock({
       showSwaths: true,
       showTerminator: true,
       showThermal: true,
+      showStarlink: false,
+      starlinkFilter: "all",
+      showStarlinkTrails: true,
+      showStarlinkTrain: true,
+      showStarlinkCone: true,
+      showStarlinkBeams: true,
+      showStarlinkGateways: false,
       roleFilter: "all",
       thermalFilter: "all",
       framePos: 0,
       viirsDateOffset: 1,
     };
+    const slTel = satTelemetry?.starlink || null;
+    const slMeta = sat.starlink || null;
+    const slStats = slTel?.stats || slMeta?.stats || {};
+    const slTotal = slTel?.totalCount || slStats.total || 0;
+    const slActive = slTel?.activeCount || slTotal;
+    const slSourceLabel =
+      slTel?.sourceLabel ||
+      slMeta?.sourceLabel ||
+      (starlinkLoading ? "Syncing SupGP…" : "CelesTrak SupGP");
+    const slUpdatedAt = slTel?.updatedAt || slMeta?.updatedAt || 0;
+    const slAgeHours = slUpdatedAt
+      ? Math.max(0, (Date.now() - slUpdatedAt) / 3600_000)
+      : null;
+    const slIsStale = slAgeHours !== null && slAgeHours > 18;
+
     const frames = sat.frames || [];
     const maxPos = Math.max(0, frames.length - 1);
     const curIdx = Math.min(maxPos, Math.round(cfg.framePos ?? maxPos));
@@ -4332,20 +4509,29 @@ export function renderLayerTelemetryDock({
       wildfire: 0,
     };
 
+    const slStatus = slTotal > 0 ? (slIsStale ? "stale" : "live") : starlinkLoading ? "warming" : slMeta?.status || slTel?.status || "idle";
     const statLabel =
-      cfg.mode === "viirs-day"
-        ? `VIIRS 375m · ${cfg.viirsDateOffset === 0 ? "Today NRT" : cfg.viirsDateOffset === 1 ? "Yesterday" : `-${cfg.viirsDateOffset}d`}`
-        : cfg.mode === "viirs-night"
-          ? "VIIRS Night Lights"
-          : cfg.mode === "thermal"
-            ? `FIRMS ${(sat.firms?.thermalPoints?.length || 0).toLocaleString("en-US")} anomalies`
-            : cfg.mode === "orbits"
-              ? `${satTelemetry?.activeCount || sat.orbitsCount || 0} Live Orbits`
-              : curFrame?.validUtcIso
-                ? `${satPlaying ? "LOOP" : "10m IR"} · ${curFrame.validUtcIso.slice(11, 16)}Z`
-                : satLoading
-                  ? "Syncing 5-Sat Ring…"
-                  : "Syncing Orbits…";
+      cfg.mode === "starlink"
+        ? slTotal > 0
+          ? `${slActive.toLocaleString("en-US")} Starlink${cfg.starlinkFilter && cfg.starlinkFilter !== "all" ? ` / ${slTotal.toLocaleString("en-US")}` : " Live"}`
+          : starlinkLoading
+            ? "Syncing Starlink…"
+            : slStatus === "offline"
+              ? "Feed Cooldown"
+              : "Starlink Ready"
+        : cfg.mode === "viirs-day"
+          ? `VIIRS 375m · ${cfg.viirsDateOffset === 0 ? "Today NRT" : cfg.viirsDateOffset === 1 ? "Yesterday" : `-${cfg.viirsDateOffset}d`}`
+          : cfg.mode === "viirs-night"
+            ? "VIIRS Night Lights"
+            : cfg.mode === "thermal"
+              ? `FIRMS ${(sat.firms?.thermalPoints?.length || 0).toLocaleString("en-US")} anomalies`
+              : cfg.mode === "orbits"
+                ? `${satTelemetry?.activeCount || sat.orbitsCount || 0} Live Orbits`
+                : curFrame?.validUtcIso
+                  ? `${satPlaying ? "LOOP" : "10m IR"} · ${curFrame.validUtcIso.slice(11, 16)}Z`
+                  : satLoading
+                    ? "Syncing 5-Sat Ring…"
+                    : "Syncing Orbits…";
 
     const satModes = [
       ["clouds", "Live Clouds (10m)"],
@@ -4353,49 +4539,88 @@ export function renderLayerTelemetryDock({
       ["thermal", "Thermal / Fires"],
       ["viirs-night", "Night Lights"],
       ["orbits", "Orbits"],
+      ["starlink", "Starlink"],
     ];
 
     const satJumps = [];
-    for (const h of (sat.firms?.thermalHubAlerts || []).slice(0, 3)) {
-      satJumps.push({
-        label: `${h.nearHub?.name || h.region}`.slice(0, 18),
-        metric: `${Math.round(h.maxFrp)}MW`,
-        alert: h.severity === "critical",
-        attr: `data-sat-open-thermal="${esc(h.id)}"`,
-      });
+    if (cfg.mode === "starlink") {
+      satJumps.push(
+        {
+          label: "Direct-to-Cell",
+          metric: slStats.dtc ? `${slStats.dtc}` : "DTC",
+          attr: 'data-starlink-filter="dtc"',
+        },
+        {
+          label: cfg.showStarlinkGateways ? "Gateways ON" : "Gateways",
+          metric: `${STARLINK_GATEWAYS.length} Hubs`,
+          attr: 'data-sat-toggle="showStarlinkGateways"',
+        },
+        { label: "Frankfurt PoP", metric: "DE-CIX", attr: 'data-starlink-gateway="gw-de-fra-pop"' },
+        { label: "Ashburn PoP", metric: "US-East", attr: 'data-starlink-gateway="gw-us-iad-pop"' },
+        { label: "Goonhilly UK", metric: "Ka GW", attr: 'data-starlink-gateway="gw-uk-goonhilly"' },
+        { label: "Tokyo PoP", metric: "APAC", attr: 'data-starlink-gateway="gw-jp-tyo-pop"' },
+        { label: "Tromsø Polar", metric: "97.6°", attr: 'data-starlink-gateway="gw-no-tromso"' },
+      );
+    } else {
+      for (const h of (sat.firms?.thermalHubAlerts || []).slice(0, 3)) {
+        satJumps.push({
+          label: `${h.nearHub?.name || h.region}`.slice(0, 18),
+          metric: `${Math.round(h.maxFrp)}MW`,
+          alert: h.severity === "critical",
+          attr: `data-sat-open-thermal="${esc(h.id)}"`,
+        });
+      }
+      satJumps.push(
+        { label: "Sentinel-2C", metric: "10m Opt", attr: 'data-sat-jump="sat-s2c"' },
+        { label: "Sentinel-1C", metric: "10m SAR", attr: 'data-sat-jump="sat-s1c"' },
+        { label: "NISAR Radar", metric: "L-Band", attr: 'data-sat-jump="sat-nisar"' },
+        { label: "NOAA-21", metric: "375m", attr: 'data-sat-jump="sat-noaa21"' },
+        { label: "MTG-I1 GEO", metric: "10m IR", attr: 'data-sat-jump="sat-mtg1"' },
+      );
     }
-    satJumps.push(
-      { label: "Sentinel-2C", metric: "10m Opt", attr: 'data-sat-jump="sat-s2c"' },
-      { label: "Sentinel-1C", metric: "10m SAR", attr: 'data-sat-jump="sat-s1c"' },
-      { label: "NISAR Radar", metric: "L-Band", attr: 'data-sat-jump="sat-nisar"' },
-      { label: "NOAA-21", metric: "375m", attr: 'data-sat-jump="sat-noaa21"' },
-      { label: "MTG-I1 GEO", metric: "10m IR", attr: 'data-sat-jump="sat-mtg1"' },
-    );
 
     const activeRingCount = sat.activeSatellites?.length || 0;
     const firmsHubsCount = sat.firms?.thermalHubAlerts?.length || 0;
     const trackedOrbitsCount = satTelemetry?.totalCount || sat.orbitsCount || CURATED_SATELLITES.length;
     const totalSatIntel = firmsHubsCount + trackedOrbitsCount;
-    const followedSat = followSatId
+    const followedCurated = followSatId
       ? (satTelemetry?.satellites || []).find((s) => s.id === followSatId) || null
       : null;
-    const metaLine = `${activeRingCount || 5} GEO IR ring · ${satTelemetry?.totalCount || sat.orbitsCount || 0} SGP4 orbits${firmsHubsCount ? ` · ${firmsHubsCount} hub thermals` : ""} · Click globe for 10m Recon`;
+    const followedStarlink =
+      !followedCurated && followSatId && String(followSatId).startsWith("starlink:")
+        ? slTel?.focused?.id === followSatId
+          ? slTel.focused
+          : { id: followSatId, name: followSatId.replace(/^starlink:/, "STARLINK #"), shortName: followSatId.replace(/^starlink:/, "SL-") }
+        : null;
+    const followedSat = followedCurated || followedStarlink;
+
+    const metaLine =
+      cfg.mode === "starlink"
+        ? `${slSourceLabel}${slTel?.meanRmsKm ? ` · ${slTel.meanRmsKm}km RMS` : ""}${slStats.dtc ? ` · ${slStats.dtc} DTC` : ""}${slIsStale ? ` · Cached ${Math.round(slAgeHours)}h` : ""} · Click sat to trace or Earth for ≥25° beams`
+        : `${activeRingCount || 5} GEO IR ring · ${satTelemetry?.totalCount || sat.orbitsCount || 0} SGP4 orbits${firmsHubsCount ? ` · ${firmsHubsCount} hub thermals` : ""} · Click globe for 10m Recon`;
+
+    const starlinkActive = cfg.mode === "starlink" || Boolean(cfg.showStarlink);
 
     strips.push({
       id: "satellites",
       label: "Live Sat",
-      badge: sat.status === "live" ? `${frames.length || 1}F` : "…",
+      badge:
+        cfg.mode === "starlink" && slTotal > 0
+          ? `${(slTotal / 1000).toFixed(1)}k`
+          : sat.status === "live"
+            ? `${frames.length || 1}F`
+            : "…",
       cls: "is-satellite",
       html: `<div class="globe-dock-strip is-satellite" data-dock-layer="satellites">
       <div class="globe-dock-strip-head">
-        <span class="globe-dock-badge is-satellite">ORBITAL GEOINT · ${sat.status === "live" ? "LIVE" : "SYNC"}</span>
+        <span class="globe-dock-badge is-satellite">${cfg.mode === "starlink" ? `STARLINK SGP4 · ${slTotal > 0 ? (slIsStale ? "CACHED" : "LIVE") : slStatus === "offline" ? "COOLDOWN" : "SYNC"}` : `ORBITAL GEOINT · ${sat.status === "live" ? "LIVE" : "SYNC"}`}</span>
         <strong class="globe-dock-stat" id="globe-sat-valid">${esc(statLabel)}</strong>
         ${
           followedSat
             ? `<button type="button" class="globe-sat-follow-pill" data-sat-follow="${esc(followSatId)}" title="Release camera lock on ${esc(followedSat.name)}"><i></i>Locked: ${esc(followedSat.shortName)} ×</button>`
-            : `<span class="globe-dock-meta" title="Click anywhere on Earth for Copernicus 10m Optical & SAR Reconnaissance Probe">${esc(metaLine)}</span>`
+            : `<span class="globe-dock-meta" title="${cfg.mode === "starlink" ? "Click any Starlink satellite to trace full orbit & launch train, or click Earth for live overhead beams" : "Click anywhere on Earth for Copernicus 10m Optical & SAR Reconnaissance Probe"}">${esc(metaLine)}</span>`
         }
-        <button type="button" class="globe-dock-explore-btn is-satellite" data-open-directory="satellites">Orbital Intel (${totalSatIntel}) ${icon("arrowRight")}</button>
+        <button type="button" class="globe-dock-explore-btn is-satellite" data-open-directory="satellites">Orbital Intel (${cfg.mode === "starlink" && slTotal > 0 ? `${(slTotal / 1000).toFixed(1)}k` : totalSatIntel}) ${icon("arrowRight")}</button>
       </div>
       <div class="globe-wx-controls-row">
         <div class="globe-wx-mode-pills is-sat-pills" role="group" aria-label="Satellite imagery mode">
@@ -4407,83 +4632,115 @@ export function renderLayerTelemetryDock({
             .join("")}
         </div>
         <div class="globe-wx-toggles is-sat-toggles" role="group" aria-label="Satellite overlays">
-          <button type="button" class="${cfg.showOrbits ? "is-active" : ""}" data-sat-toggle="showOrbits" title="Toggle live 60fps SGP4 3D orbital ribbons & spacecraft">Orbits</button>
+          ${
+            cfg.mode !== "starlink"
+              ? `<button type="button" class="${starlinkActive ? "is-active" : ""}" data-sat-toggle="showStarlink" title="Combine full ~11k Starlink constellation overlay onto the current surface">Starlink</button>`
+              : ""
+          }
+          <button type="button" class="${cfg.showStarlinkGateways ? "is-active" : ""}" data-sat-toggle="showStarlinkGateways" title="Toggle curated/open global Starlink Gateway Earth Stations & Backbone PoPs (${STARLINK_GATEWAYS.length} hubs)">Gateways</button>
+          <button type="button" class="${cfg.showOrbits ? "is-active" : ""}" data-sat-toggle="showOrbits" title="Toggle live 60fps SGP4 curated EO/SAR/GEO orbits & spacecraft">Orbits</button>
           <button type="button" class="${cfg.showSwaths ? "is-active" : ""}" data-sat-toggle="showSwaths" title="Toggle volumetric sensor scan cones & nadir footprints">Swaths</button>
-          <button type="button" class="${cfg.showTerminator ? "is-active" : ""}" data-sat-toggle="showTerminator" title="Toggle astronomical Day/Night solar terminator">Day/Night</button>
+          <button type="button" class="${cfg.showTerminator ? "is-active" : ""}" data-sat-toggle="showTerminator" title="Toggle astronomical Day/Night solar terminator & eclipse shading">Day/Night</button>
           <button type="button" class="${cfg.showThermal ? "is-active" : ""}" data-sat-toggle="showThermal" title="Toggle NASA FIRMS VIIRS 375m global thermal anomalies">Thermals</button>
         </div>
       </div>
       ${
-        cfg.mode === "clouds"
-          ? `<div class="globe-wx-forecast-row">
-              <button type="button" class="globe-wx-play-btn is-sat-play ${satPlaying ? "is-playing" : ""}" data-sat-play ${frames.length < 2 ? "disabled" : ""} title="Play/Pause seamless 2-hour 5-satellite IR cloud motion loop">${satPlaying ? "❚❚ Pause" : "▶ Play 2h"}</button>
-              <div class="globe-wx-steps" role="group" aria-label="Satellite scan timestamps">
-                ${(frames.length ? frames.slice(-6) : [{ slotId: "live", validUtcIso: "" }])
-                  .map((fr, idx, arr) => {
-                    const realIdx = Math.max(0, frames.length - arr.length + idx);
-                    const lbl = fr.validUtcIso ? fr.validUtcIso.slice(11, 16) + "Z" : "LIVE";
-                    return `<button type="button" class="${curIdx === realIdx ? "is-active" : ""}" data-sat-step="${realIdx}">${esc(lbl)}</button>`;
-                  })
+        cfg.mode === "starlink"
+          ? `<div class="globe-wx-forecast-row globe-starlink-subbar">
+              <span class="globe-sat-date-label">SHELLS</span>
+              <div class="globe-wx-steps globe-sat-filter-pills" role="group" aria-label="Starlink shell filter">
+                ${[
+                  ["all", `All${slTotal ? ` (${(slTotal / 1000).toFixed(1)}k)` : ""}`],
+                  ["dtc", `DTC${slStats.dtc ? ` (${slStats.dtc})` : ""}`],
+                  ["core53", `53° Core${slStats.core53 ? ` (${(slStats.core53 / 1000).toFixed(1)}k)` : ""}`],
+                  ["gen43", `43° Gen2${slStats.gen43 ? ` (${(slStats.gen43 / 1000).toFixed(1)}k)` : ""}`],
+                  ["polar", `70°/Polar${slStats.polar ? ` (${slStats.polar})` : ""}`],
+                  ["low33", `33° Low${slStats.low33 ? ` (${slStats.low33})` : ""}`],
+                  ["raising", `Raising${slStats.raising ? ` (${slStats.raising})` : ""}`],
+                ]
+                  .map(
+                    ([id, lbl]) =>
+                      `<button type="button" class="${(cfg.starlinkFilter || "all") === id ? "is-active" : ""}" data-starlink-filter="${id}">${esc(lbl)}</button>`,
+                  )
                   .join("")}
               </div>
-              <input id="globe-sat-frame-range" class="globe-wx-slider is-sat-slider" type="range" min="0" max="${Math.max(100, maxPos * 100)}" value="${Math.round((cfg.framePos ?? maxPos) * 100)}" ${frames.length < 2 ? "disabled" : ""} aria-label="Scrub live 10-minute IR cloud ring timeline" />
-              <span class="globe-sat-attrib">5-Sat Calibrated IR · NASA GIBS · EUMETSAT · JMA</span>
+              <div class="globe-wx-toggles is-sat-toggles is-starlink-trace-toggles" role="group" aria-label="Starlink trace overlays">
+                <button type="button" class="${cfg.showStarlinkTrails !== false ? "is-active" : ""}" data-sat-toggle="showStarlinkTrails" title="Toggle subtle GPU velocity streaks behind satellites">Streaks</button>
+                <button type="button" class="${cfg.showStarlinkTrain !== false ? "is-active" : ""}" data-sat-toggle="showStarlinkTrain" title="Highlight Falcon 9 launch-train & co-planar siblings on select/hover">Train</button>
+                <button type="button" class="${cfg.showStarlinkCone !== false ? "is-active" : ""}" data-sat-toggle="showStarlinkCone" title="Show 25° service footprint cone for focused Starlink satellite">Cone</button>
+                <button type="button" class="${cfg.showStarlinkBeams !== false ? "is-active" : ""}" data-sat-toggle="showStarlinkBeams" title="Project live ≥25° overhead Starlink beams when clicking Earth or a Gateway">Beams</button>
+              </div>
             </div>`
-          : cfg.mode === "viirs-day" || cfg.mode === "viirs-night"
+          : cfg.mode === "clouds"
             ? `<div class="globe-wx-forecast-row">
-                <span class="globe-sat-date-label">OBSERVATION PASS</span>
-                <div class="globe-wx-steps" role="group" aria-label="VIIRS observation day">
-                  ${[
-                    [0, "Today (NRT)"],
-                    [1, "Yesterday (Full)"],
-                    [3, "-3 Days"],
-                    [7, "-7 Days"],
-                  ]
-                    .map(
-                      ([off, lbl]) =>
-                        `<button type="button" class="${(cfg.viirsDateOffset ?? 1) === off ? "is-active" : ""}" data-sat-viirs-offset="${off}">${esc(lbl)}</button>`,
-                    )
+                <button type="button" class="globe-wx-play-btn is-sat-play ${satPlaying ? "is-playing" : ""}" data-sat-play ${frames.length < 2 ? "disabled" : ""} title="Play/Pause seamless 2-hour 5-satellite IR cloud motion loop">${satPlaying ? "❚❚ Pause" : "▶ Play 2h"}</button>
+                <div class="globe-wx-steps" role="group" aria-label="Satellite scan timestamps">
+                  ${(frames.length ? frames.slice(-6) : [{ slotId: "live", validUtcIso: "" }])
+                    .map((fr, idx, arr) => {
+                      const realIdx = Math.max(0, frames.length - arr.length + idx);
+                      const lbl = fr.validUtcIso ? fr.validUtcIso.slice(11, 16) + "Z" : "LIVE";
+                      return `<button type="button" class="${curIdx === realIdx ? "is-active" : ""}" data-sat-step="${realIdx}">${esc(lbl)}</button>`;
+                    })
                     .join("")}
                 </div>
-                <span class="globe-sat-attrib">Single-sensor NOAA-21 VIIRS · Zoom for 375m tiles</span>
+                <input id="globe-sat-frame-range" class="globe-wx-slider is-sat-slider" type="range" min="0" max="${Math.max(100, maxPos * 100)}" value="${Math.round((cfg.framePos ?? maxPos) * 100)}" ${frames.length < 2 ? "disabled" : ""} aria-label="Scrub live 10-minute IR cloud ring timeline" />
+                <span class="globe-sat-attrib">5-Sat Calibrated IR · NASA GIBS · EUMETSAT · JMA</span>
               </div>`
-            : cfg.mode === "thermal"
+            : cfg.mode === "viirs-day" || cfg.mode === "viirs-night"
               ? `<div class="globe-wx-forecast-row">
-                  <span class="globe-sat-date-label">THERMAL FILTER</span>
-                  <div class="globe-wx-steps globe-sat-filter-pills" role="group" aria-label="Thermal anomaly category filter">
+                  <span class="globe-sat-date-label">OBSERVATION PASS</span>
+                  <div class="globe-wx-steps" role="group" aria-label="VIIRS observation day">
                     ${[
-                      ["all", `All (${catCounts.all || 0})`],
-                      ["conflict", `Conflicts (${catCounts.conflict || 0})`],
-                      ["industrial", `Refineries & LNG (${catCounts.industrial || 0})`],
-                      ["mine", `Mines (${catCounts.mine || 0})`],
-                      ["wildfire", `Wildfires (${catCounts.wildfire || 0})`],
+                      [0, "Today (NRT)"],
+                      [1, "Yesterday (Full)"],
+                      [3, "-3 Days"],
+                      [7, "-7 Days"],
                     ]
                       .map(
-                        ([id, lbl]) =>
-                          `<button type="button" class="${(cfg.thermalFilter || "all") === id ? "is-active" : ""}" data-sat-thermal-filter="${id}">${esc(lbl)}</button>`,
+                        ([off, lbl]) =>
+                          `<button type="button" class="${(cfg.viirsDateOffset ?? 1) === off ? "is-active" : ""}" data-sat-viirs-offset="${off}">${esc(lbl)}</button>`,
                       )
                       .join("")}
                   </div>
-                  <span class="globe-sat-attrib">NASA FIRMS NOAA-20 VIIRS 375m (24h)</span>
+                  <span class="globe-sat-attrib">Single-sensor NOAA-21 VIIRS · Zoom for 375m tiles</span>
                 </div>`
-              : `<div class="globe-wx-forecast-row">
-                  <span class="globe-sat-date-label">CONSTELLATION</span>
-                  <div class="globe-wx-steps globe-sat-filter-pills" role="group" aria-label="Satellite constellation filter">
-                    ${[
-                      ["all", `All (${trackedOrbitsCount})`],
-                      ["optical", "10m Optical"],
-                      ["sar", "SAR Radar"],
-                      ["geo", "GEO Ring"],
-                      ["station", "Stations"],
-                    ]
-                      .map(
-                        ([id, lbl]) =>
-                          `<button type="button" class="${(cfg.roleFilter || "all") === id ? "is-active" : ""}" data-sat-role-filter="${id}">${esc(lbl)}</button>`,
-                      )
-                      .join("")}
-                  </div>
-                  <span class="globe-sat-attrib">CelesTrak SGP4 · 60fps 3D Propagation</span>
-                </div>`
+              : cfg.mode === "thermal"
+                ? `<div class="globe-wx-forecast-row">
+                    <span class="globe-sat-date-label">THERMAL FILTER</span>
+                    <div class="globe-wx-steps globe-sat-filter-pills" role="group" aria-label="Thermal anomaly category filter">
+                      ${[
+                        ["all", `All (${catCounts.all || 0})`],
+                        ["conflict", `Conflicts (${catCounts.conflict || 0})`],
+                        ["industrial", `Refineries & LNG (${catCounts.industrial || 0})`],
+                        ["mine", `Mines (${catCounts.mine || 0})`],
+                        ["wildfire", `Wildfires (${catCounts.wildfire || 0})`],
+                      ]
+                        .map(
+                          ([id, lbl]) =>
+                            `<button type="button" class="${(cfg.thermalFilter || "all") === id ? "is-active" : ""}" data-sat-thermal-filter="${id}">${esc(lbl)}</button>`,
+                        )
+                        .join("")}
+                    </div>
+                    <span class="globe-sat-attrib">NASA FIRMS NOAA-20 VIIRS 375m (24h)</span>
+                  </div>`
+                : `<div class="globe-wx-forecast-row">
+                    <span class="globe-sat-date-label">CONSTELLATION</span>
+                    <div class="globe-wx-steps globe-sat-filter-pills" role="group" aria-label="Satellite constellation filter">
+                      ${[
+                        ["all", `All (${trackedOrbitsCount})`],
+                        ["optical", "10m Optical"],
+                        ["sar", "SAR Radar"],
+                        ["geo", "GEO Ring"],
+                        ["station", "Stations"],
+                      ]
+                        .map(
+                          ([id, lbl]) =>
+                            `<button type="button" class="${(cfg.roleFilter || "all") === id ? "is-active" : ""}" data-sat-role-filter="${id}">${esc(lbl)}</button>`,
+                        )
+                        .join("")}
+                    </div>
+                    <span class="globe-sat-attrib">CelesTrak SGP4 · 60fps 3D Propagation</span>
+                  </div>`
       }
       ${renderQuickJumpRail(satJumps.slice(0, 7))}
     </div>`,
@@ -4912,9 +5169,13 @@ function getDirectorySubTabs(layer, overview, weatherSummary = null, satSummary 
     const hubs = satSummary?.firms?.thermalHubAlerts || [];
     const sats = satTelemetry?.satellites || [];
     const globalPts = satSummary?.firms?.thermalPoints || [];
+    const slCount =
+      satTelemetry?.starlink?.totalCount || satSummary?.starlink?.stats?.total || 0;
     return [
       ["hubs", `Hub Thermals (${hubs.length})`],
       ["orbits", `Active Orbits (${sats.length || satSummary?.orbitsCount || 19})`],
+      ["starlink", `Starlink (${slCount ? slCount.toLocaleString("en-US") : "Sync"})`],
+      ["gateways", `Gateways (${STARLINK_GATEWAYS.length})`],
       ["global", `Global Hotspots (${globalPts.length})`],
     ];
   }
@@ -5076,6 +5337,7 @@ function buildDirectoryRows({
   weatherSummary = null,
   satSummary = null,
   satTelemetry = null,
+  starlinkMatches = null,
   selectedId = null,
 }) {
   const ql = String(query || "").trim().toLowerCase();
@@ -5084,6 +5346,70 @@ function buildDirectoryRows({
   const rows = [];
 
   if (layer === "satellites") {
+    if (activeTab === "starlink") {
+      const slList = Array.isArray(starlinkMatches) ? starlinkMatches : [];
+      for (const s of slList) {
+        const tag = s.isDtc ? "DIRECT-TO-CELL" : s.isRaising ? "RAISING / TRAIN" : s.shellLabel.toUpperCase();
+        const tagCls = s.isDtc ? "is-live" : s.isRaising ? "is-oil" : "is-subsea";
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === s.id ? "is-selected" : ""}" data-starlink-jump="${esc(s.id)}" data-hover-marker="${esc(s.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(s.name)}</strong>
+                <span class="globe-dir-sub-tag ${tagCls}">${esc(tag)}</span>
+              </div>
+              <div class="globe-dir-row-sub">NORAD ${esc(String(s.noradId))}${s.objectId ? ` · Launch ${esc(s.objectId)}` : ""} · ${Number.isFinite(s.incDeg) ? `${s.incDeg.toFixed(1)}° inc` : ""} · ${esc(s.shellFullLabel)}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>~${s.meanAltKm} km</strong>
+                <span>${s.periodMin}m</span>
+              </div>
+              <div class="globe-dir-metric-sub">Trace Orbit</div>
+            </div>
+          </button>`,
+        });
+      }
+      return {
+        totalMatched:
+          !ql && (satTelemetry?.starlink?.totalCount || 0) > rows.length
+            ? satTelemetry.starlink.totalCount
+            : rows.length,
+        rows: rows.slice(0, DIR_ROW_CAP),
+      };
+    }
+
+    if (activeTab === "gateways") {
+      const filtered = STARLINK_GATEWAYS.filter(
+        (g) =>
+          !ql ||
+          `${g.name} ${g.shortName} ${g.region} ${g.country} ${g.authority} ${g.kind} ${g.notes}`
+            .toLowerCase()
+            .includes(ql),
+      );
+      for (const g of filtered) {
+        const isPop = g.kind === "pop";
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === g.id ? "is-selected" : ""}" data-starlink-gateway="${esc(g.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(g.name)}</strong>
+                <span class="globe-dir-sub-tag ${isPop ? "is-live" : "is-oil"}">${isPop ? "BACKBONE POP" : "KA GATEWAY"}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(g.region)} (${esc(g.country)}) · ${esc(g.authority)} · ${esc(g.notes.slice(0, 72))}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>Trace Beams</strong>
+              </div>
+              <div class="globe-dir-metric-sub">${esc(formatCoords(g.lat, g.lon))}</div>
+            </div>
+          </button>`,
+        });
+      }
+      return { totalMatched: rows.length, rows: rows.slice(0, DIR_ROW_CAP) };
+    }
+
     if (activeTab === "orbits") {
       const sats = [...(satTelemetry?.satellites || [])];
       const filtered = sats.filter(
@@ -6265,6 +6591,7 @@ export function renderInfrastructureDirectory({
   weatherSummary = null,
   satSummary = null,
   satTelemetry = null,
+  starlinkMatches = null,
   selectedId = null,
   animate = true,
 } = {}) {
@@ -6334,7 +6661,11 @@ export function renderInfrastructureDirectory({
     layer === "macro"
       ? `Filter G${cbTotalCount} central banks, ECB / Eurozone series, CPI, yields, or primary sources...`
       : layer === "satellites"
-      ? "Filter FIRMS thermal hubs, Sentinel/SAR spacecraft, sensors, regions, or tickers..."
+      ? activeTab === "starlink"
+        ? "Search 11,100+ Starlink IDs, 6-digit NORADs, launch batch (2026-256), DTC, or shell..."
+        : activeTab === "gateways"
+          ? "Filter 66 Starlink Ka-band gateways & PNI PoPs by city, country, region, or authority..."
+          : "Filter FIRMS thermal hubs, Sentinel/SAR spacecraft, sensors, regions, or tickers..."
       : layer === "weather"
       ? "Filter weather-impacted hubs, cyclones, alerts, pressure centers, or tickers..."
       : layer === "conflicts"
@@ -6361,7 +6692,7 @@ export function renderInfrastructureDirectory({
           ["cpi", "Inflation"],
           ["y10", "10Y Yield"],
         ]
-      : layer === "satellites" && activeTab !== "orbits"
+      : layer === "satellites" && !["orbits", "starlink", "gateways"].includes(activeTab)
       ? [
           ["frp", "Peak MW"],
           ["hits", "Detections"],
@@ -6403,6 +6734,22 @@ export function renderInfrastructureDirectory({
     }
     if (layer === "refineries" && overview?.refineriesMeta?.inventoryYear) {
       return renderProvenanceChip("hybrid", `CLIMATE TRACE ${overview.refineriesMeta.inventoryYear} + REF`, "Live Climate TRACE satellite inventory paired with curated flagship I/O profiles");
+    }
+    if (layer === "satellites" && activeTab === "starlink") {
+      const slCnt = satTelemetry?.starlink?.totalCount || satSummary?.starlink?.stats?.total || 0;
+      const slSrc = satTelemetry?.starlink?.source || satSummary?.starlink?.source || "";
+      const srcLabel = satTelemetry?.starlink?.sourceLabel || satSummary?.starlink?.sourceLabel || "CelesTrak SupGP";
+      const stale = Boolean(satSummary?.starlink?.stale);
+      if (slCnt === 0) {
+        return renderProvenanceChip("fallback", "UPSTREAM COOLDOWN", "Waiting for fresh Starlink ephemeris sync");
+      }
+      if (slSrc === "hf-starlink-mirror") {
+        return renderProvenanceChip("hybrid", "DAILY CDN MIRROR · SGP4", `Live client SGP4 propagation sourced from ${srcLabel} while CelesTrak cools down`);
+      }
+      return renderProvenanceChip(stale ? "fallback" : "live", stale ? "STARLINK CACHED" : "SUPGP · SGP4 LIVE", `Live client SGP4 propagation sourced from ${srcLabel}`);
+    }
+    if (layer === "satellites" && activeTab === "gateways") {
+      return renderProvenanceChip("hybrid", "CURATED + LIVE BEAMS", "FCC / ACMA / SUBTEL / Starlink PNI documented gateways paired with live ≥25° overhead Starlink links");
     }
     return "";
   })();
@@ -6456,6 +6803,7 @@ export function renderInfrastructureDirectory({
         weatherSummary,
         satSummary,
         satTelemetry,
+        starlinkMatches,
         selectedId,
       })}
     </div>

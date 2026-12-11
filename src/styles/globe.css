@@ -3054,6 +3054,10 @@ a.globe-evidence-item:hover {
   .globe-loader-bl {
     display: none;
   }
+  .globe-shell.is-mobile-drawer .globe-int-bar {
+    display: flex;
+    flex-wrap: wrap;
+  }
   .globe-hud-left {
     left: 12px;
     bottom: 66px;
@@ -3065,6 +3069,23 @@ a.globe-evidence-item:hover {
   .globe-signal-list,
   .globe-hud-section-title {
     display: none;
+  }
+  .globe-shell.is-mobile-drawer .globe-hud-left {
+    width: min(320px, calc(100vw - 24px));
+    max-height: 58vh;
+    overflow-y: auto;
+    padding: 12px;
+    border-radius: 14px;
+    background: rgba(8, 12, 20, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    z-index: 26;
+  }
+  .globe-shell.is-mobile-drawer .globe-signal-list,
+  .globe-shell.is-mobile-drawer .globe-hud-section-title {
+    display: flex;
+  }
+  .globe-mobile-drawer-btn {
+    display: inline-flex !important;
   }
   .globe-modal {
     top: auto;
@@ -6507,6 +6528,25 @@ a.globe-evidence-item:hover {
   color: #d6fff0;
 }
 
+.globe-pin-label.is-sat-starlink {
+  border-color: rgba(60, 226, 255, 0.62);
+  color: #d8f8ff;
+}
+
+.globe-pin-label.is-sat-gateway {
+  border-color: rgba(255, 224, 116, 0.56);
+  color: #fff3c4;
+}
+
+.globe-starlink-subbar {
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.is-starlink-trace-toggles {
+  margin-left: auto;
+}
+
 .globe-dir-layer-btn.is-satellite.is-active {
   background: rgba(77, 232, 180, 0.18);
   border-color: rgba(77, 232, 180, 0.52);
@@ -7114,4 +7154,250 @@ a.globe-evidence-item:hover {
   align-items: center;
   margin-left: auto;
   flex-shrink: 0;
+}
+
+/* ── 10X Globe Observatory Controls: Compass, Presets, Ruler & Stress-Test Modal ── */
+.globe-compass-btn {
+  min-width: 28px;
+}
+.globe-compass-needle {
+  display: inline-block;
+  font-family: "Geist Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  color: #5ce1ff;
+  transition: transform 80ms linear;
+}
+.globe-mobile-drawer-btn {
+  display: none;
+  font-size: 11px;
+  padding: 0 8px;
+}
+.globe-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 6px 10px 8px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+.globe-preset-chip {
+  font-size: 11px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #dbe6f5;
+  cursor: pointer;
+}
+.globe-preset-chip:hover {
+  background: rgba(92, 225, 255, 0.18);
+  border-color: rgba(92, 225, 255, 0.48);
+  color: #ffffff;
+}
+.globe-ruler-bar {
+  position: absolute;
+  top: 76px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 28;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(9, 13, 22, 0.92);
+  border: 1px solid rgba(92, 225, 255, 0.42);
+  color: #e6f2ff;
+  font-family: "Geist Mono", monospace;
+  font-size: 11.5px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+.globe-ruler-bar[hidden] {
+  display: none;
+}
+.globe-ruler-bar button {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #fff;
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.globe-tools-modal {
+  position: absolute;
+  top: 84px;
+  right: 24px;
+  z-index: 34;
+  width: min(440px, calc(100vw - 32px));
+  max-height: calc(100% - 170px);
+  overflow-y: auto;
+  padding: 16px 18px;
+  border-radius: 16px;
+  background: rgba(9, 13, 22, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #eef3fb;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
+.globe-tools-modal.is-wide {
+  width: min(540px, calc(100vw - 32px));
+}
+.globe-tools-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.globe-tools-head h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.globe-tools-head button {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #eef3fb;
+  border-radius: 8px;
+  padding: 4px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}
+.globe-tools-sub {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: rgba(215, 226, 242, 0.78);
+  line-height: 1.45;
+}
+.globe-stress-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.globe-stress-tab {
+  font-size: 11px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #cbd7e8;
+  cursor: pointer;
+}
+.globe-stress-tab.is-active {
+  background: rgba(255, 92, 122, 0.22);
+  border-color: rgba(255, 92, 122, 0.64);
+  color: #ffffff;
+}
+.globe-stress-kpis {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.globe-stress-kpis > div {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.globe-stress-kpis span {
+  display: block;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: rgba(200, 214, 235, 0.68);
+}
+.globe-stress-kpis strong {
+  display: block;
+  margin-top: 3px;
+  font-family: "Geist Mono", monospace;
+  font-size: 13px;
+}
+.globe-stress-kpis strong.is-critical {
+  color: #ff6b6b;
+}
+.globe-stress-kpis strong.is-elevated {
+  color: #f5b864;
+}
+.globe-stress-kpis strong.is-resilient {
+  color: #4de8b4;
+}
+.globe-stress-macro {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 11.5px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(92, 225, 255, 0.06);
+  border: 1px solid rgba(92, 225, 255, 0.18);
+  margin-bottom: 10px;
+}
+.globe-tool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+.globe-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.globe-tool-row.is-critical {
+  border-color: rgba(255, 92, 122, 0.45);
+}
+.globe-tool-row.is-elevated {
+  border-color: rgba(245, 184, 100, 0.38);
+}
+.globe-tool-row strong {
+  display: block;
+  font-size: 12.5px;
+}
+.globe-tool-row small {
+  display: block;
+  font-size: 11px;
+  color: rgba(205, 218, 238, 0.72);
+}
+.globe-tool-metric {
+  text-align: right;
+  font-family: "Geist Mono", monospace;
+}
+.globe-tool-metric b {
+  display: block;
+  font-size: 12.5px;
+}
+.globe-tool-metric button {
+  margin-top: 4px;
+  font-size: 10.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(92, 225, 255, 0.14);
+  border: 1px solid rgba(92, 225, 255, 0.35);
+  color: #cfefff;
+  cursor: pointer;
+}
+.globe-stress-hedges {
+  font-size: 11.5px;
+  margin-bottom: 8px;
+}
+.globe-stress-hedges code {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(77, 232, 180, 0.12);
+  border: 1px solid rgba(77, 232, 180, 0.32);
+  color: #4de8b4;
+  font-family: "Geist Mono", monospace;
+}
+.globe-tools-disclaimer {
+  margin: 0;
+  font-size: 10.5px;
+  color: rgba(190, 204, 224, 0.62);
 }

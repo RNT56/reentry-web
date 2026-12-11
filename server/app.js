@@ -17,7 +17,7 @@ import rateLimit from "@fastify/rate-limit";
 import serveStatic from "@fastify/static";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { openStore } from "./store.js";
+import { cachePathFor, openCacheStore, openStore } from "./store.js";
 import { registerAuth } from "./identity/auth.js";
 import { registerPortfolioRoutes } from "./portfolio/routes.js";
 import { registerMarketRoutes } from "./market/routes.js";
@@ -48,6 +48,10 @@ export async function createApp(options = {}) {
   const databasePath =
     options.databasePath || process.env.DATABASE_PATH || "data/reentry.sqlite";
   const db = options.db || openStore(databasePath);
+  const ownsCacheDb = !options.cacheDb && !options.db;
+  const cacheDb =
+    options.cacheDb ||
+    (options.db ? options.db : openCacheStore(cachePathFor(databasePath)));
   const app = Fastify({
     logger: options.logger ?? {
       level: "info",
@@ -134,9 +138,15 @@ export async function createApp(options = {}) {
   const market = options.marketService || createMarketService();
   registerMarketRoutes(app, market);
   app.addHook("onClose", async () => {
+    if (ownsCacheDb) cacheDb.close();
     if (!options.db) db.close();
   });
-  registerPlatform(app, db, market, { ...options.platform, controls, origin });
+  registerPlatform(app, db, market, {
+    ...options.platform,
+    cacheDb,
+    controls,
+    origin,
+  });
   registerCalculatorRoutes(app, { origin });
   registerLegalRoutes(
     app,
@@ -227,6 +237,13 @@ export async function createApp(options = {}) {
         )
       )
         reply.header("Cache-Control", "public, max-age=31536000, immutable");
+      else if (
+        filename.startsWith(path.join(root, "data", "terrain") + path.sep)
+      )
+        reply.header(
+          "Cache-Control",
+          "public, max-age=604800, stale-while-revalidate=86400",
+        );
       else if (
         filename.startsWith(path.join(root, "people") + path.sep) ||
         /journal-tide(?:-\d+)?\.webp$/.test(filename)

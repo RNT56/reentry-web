@@ -5,21 +5,24 @@ import { CONFLICT_CLASSIFIER_VERSION } from "../../src/domain/globe-conflict-cla
 
 const RETENTION_MS = 90 * 86_400_000;
 
-export function createGlobeEventStore(db) {
+export function createGlobeEventStore(db, userDb = db) {
   if (!db) {
     return {
       loadFeedSnapshots: () => ({}),
       saveFeedSnapshot: () => {},
       recordEvents: () => {},
       purgeLegacyConflictEvents: () => 0,
+      countHistory: () => 0,
       queryHistory: () => ({ events: [], buckets: [], total: 0 }),
       touchUserVisit: () => ({ previousVisitAt: 0, now: Date.now() }),
     };
   }
 
   let lastPruneAt = 0;
+  let cachedSnapshots = null;
 
   function loadFeedSnapshots() {
+    if (cachedSnapshots) return cachedSnapshots;
     try {
       const rows = db
         .prepare("SELECT slot, payload, fetched_at, status FROM globe_feed_snapshots")
@@ -36,6 +39,7 @@ export function createGlobeEventStore(db) {
           // Skip malformed cached slot
         }
       }
+      cachedSnapshots = out;
       return out;
     } catch {
       return {};
@@ -43,6 +47,9 @@ export function createGlobeEventStore(db) {
   }
 
   function saveFeedSnapshot(slot, data, status = "live", fetchedAt = Date.now()) {
+    if (cachedSnapshots) {
+      cachedSnapshots[slot] = { data, fetchedAt, status };
+    }
     try {
       const payload = JSON.stringify(data);
       db.prepare(
@@ -58,9 +65,22 @@ export function createGlobeEventStore(db) {
     }
   }
 
+  function compactEventPayload(ev) {
+    if (!ev || typeof ev !== "object") return "{}";
+    if (!("involvedNations" in ev) && !("belligerents" in ev) && !("corridorWaypoints" in ev)) {
+      return JSON.stringify(ev);
+    }
+    const copy = { ...ev };
+    delete copy.involvedNations;
+    delete copy.belligerents;
+    delete copy.corridorWaypoints;
+    return JSON.stringify(copy);
+  }
+
   function recordEvents(events = []) {
     if (!Array.isArray(events) || !events.length) return;
     const now = Date.now();
+    let inTx = false;
     try {
       const stmt = db.prepare(
         `INSERT INTO globe_events(id, kind, int_type, severity, title, lat, lon, node_id, symbol, published_at, seen_at, payload)
@@ -71,6 +91,8 @@ export function createGlobeEventStore(db) {
            seen_at=excluded.seen_at,
            payload=excluded.payload`,
       );
+      db.exec("BEGIN IMMEDIATE");
+      inTx = true;
       for (const ev of events) {
         const lat = Number(ev?.lat);
         const lon = Number(ev?.lon);
@@ -94,7 +116,7 @@ export function createGlobeEventStore(db) {
           ev.symbol ? String(ev.symbol).slice(0, 24) : null,
           Number.isFinite(ev.publishedAt) ? ev.publishedAt : now,
           now,
-          JSON.stringify(ev),
+          compactEventPayload(ev),
         );
       }
       if (now - lastPruneAt > 3_600_000) {
@@ -103,8 +125,25 @@ export function createGlobeEventStore(db) {
           now - RETENTION_MS,
         );
       }
+      db.exec("COMMIT");
+      inTx = false;
     } catch {
+      if (inTx) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // Ignore rollback failure
+        }
+      }
       // Keep live ingestion resilient even if SQLite is busy
+    }
+  }
+
+  function countHistory() {
+    try {
+      return db.prepare("SELECT COUNT(*) AS n FROM globe_events").get()?.n || 0;
+    } catch {
+      return 0;
     }
   }
 
@@ -180,15 +219,15 @@ export function createGlobeEventStore(db) {
 
   function touchUserVisit(userId) {
     const now = Date.now();
-    if (!userId) return { previousVisitAt: 0, now };
+    if (!userId || !userDb) return { previousVisitAt: 0, now };
     try {
-      const existing = db
+      const existing = userDb
         .prepare("SELECT last_visit_at FROM globe_user_state WHERE user_id = ?")
         .get(userId);
       const previousVisitAt = existing?.last_visit_at || 0;
       // Only advance last_visit_at if > 5 minutes since last touch so refreshes inside one session preserve "new" badges
       if (!existing || now - previousVisitAt > 5 * 60_000) {
-        db.prepare(
+        userDb.prepare(
           `INSERT INTO globe_user_state(user_id, last_visit_at)
            VALUES(?, ?)
            ON CONFLICT(user_id) DO UPDATE SET last_visit_at = excluded.last_visit_at`,
@@ -230,6 +269,7 @@ export function createGlobeEventStore(db) {
     saveFeedSnapshot,
     recordEvents,
     purgeLegacyConflictEvents,
+    countHistory,
     queryHistory,
     touchUserVisit,
   };

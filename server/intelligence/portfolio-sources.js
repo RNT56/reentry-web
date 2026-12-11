@@ -230,24 +230,61 @@ export function createPortfolioSources({
         .all(cursor);
       for (const owner of owners) sync(owner.user_id);
       cursor = owners.length === 25 ? owners.at(-1).user_id : "";
-      const due = db
+      const hasMonitors = !!db
         .prepare(
-          "SELECT s.user_id,s.symbol,s.name FROM source_refresh_states s JOIN (SELECT user_id,MAX(last_attempt) AS serviced FROM source_refresh_states WHERE in_portfolio=1 GROUP BY user_id) owners ON owners.user_id=s.user_id WHERE s.in_portfolio=1 AND s.next_run<=? AND s.lease_until<=? ORDER BY owners.serviced,s.next_run,s.user_id,s.symbol LIMIT 2",
+          "SELECT 1 FROM sqlite_master WHERE type='table' AND name='source_monitors'",
         )
-        .all(now(), now());
+        .get();
+      if (hasMonitors) {
+        // Ensure actively monitored watchlist/research assets also enter source_refresh_states
+        db.prepare(
+          `INSERT OR IGNORE INTO source_refresh_states(user_id,symbol,name,in_portfolio)
+           SELECT m.user_id,m.symbol,COALESCE(r.name,m.symbol),0
+           FROM source_monitors m
+           LEFT JOIN research_assets r ON r.user_id=m.user_id AND r.symbol=m.symbol
+           WHERE m.enabled=1`,
+        ).run();
+      }
+      const due = hasMonitors
+        ? db
+            .prepare(
+              `SELECT s.user_id,s.symbol,s.name,s.in_portfolio
+               FROM source_refresh_states s
+               LEFT JOIN source_monitors m ON m.user_id=s.user_id AND m.symbol=s.symbol AND m.enabled=1
+               JOIN (
+                 SELECT s2.user_id,MAX(s2.last_attempt) AS serviced
+                 FROM source_refresh_states s2
+                 LEFT JOIN source_monitors m2 ON m2.user_id=s2.user_id AND m2.symbol=s2.symbol AND m2.enabled=1
+                 WHERE s2.in_portfolio=1 OR m2.enabled=1
+                 GROUP BY s2.user_id
+               ) owners ON owners.user_id=s.user_id
+               WHERE (s.in_portfolio=1 OR m.enabled=1) AND s.next_run<=? AND s.lease_until<=?
+               ORDER BY owners.serviced,s.next_run,s.user_id,s.symbol LIMIT 2`,
+            )
+            .all(now(), now())
+        : db
+            .prepare(
+              "SELECT s.user_id,s.symbol,s.name,s.in_portfolio FROM source_refresh_states s JOIN (SELECT user_id,MAX(last_attempt) AS serviced FROM source_refresh_states WHERE in_portfolio=1 GROUP BY user_id) owners ON owners.user_id=s.user_id WHERE s.in_portfolio=1 AND s.next_run<=? AND s.lease_until<=? ORDER BY owners.serviced,s.next_run,s.user_id,s.symbol LIMIT 2",
+            )
+            .all(now(), now());
       await Promise.all(
         due.map((row) => {
-          // Recheck membership immediately before any network request.
-          if (
-            !portfolioAssets(db, row.user_id).some(
-              (a) => a.symbol === row.symbol,
-            )
-          ) {
+          const inPortfolio = portfolioAssets(db, row.user_id).some(
+            (a) => a.symbol === row.symbol,
+          );
+          if (!inPortfolio && row.in_portfolio) {
             db.prepare(
               "UPDATE source_refresh_states SET in_portfolio=0 WHERE user_id=? AND symbol=?",
             ).run(row.user_id, row.symbol);
-            return null;
           }
+          const monitored =
+            hasMonitors &&
+            !!db
+              .prepare(
+                "SELECT 1 FROM source_monitors WHERE user_id=? AND symbol=? AND enabled=1",
+              )
+              .get(row.user_id, row.symbol);
+          if (!inPortfolio && !monitored) return null;
           return collect(row.user_id, { symbol: row.symbol, name: row.name });
         }),
       );

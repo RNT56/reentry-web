@@ -45,8 +45,21 @@ def inspect(container):
     return json.loads(run('docker', 'inspect', container, capture=True))[0]
 
 
-# Session/challenge/throttle rows are ephemeral; every other app table is durable.
-EPHEMERAL_TABLES = {'sessions', 'challenges', 'throttle', 'module_migrations', 'module_compatibility'}
+# Session/challenge/throttle and volatile telemetry/cache tables are ephemeral; every other app table is durable.
+EPHEMERAL_TABLES = {
+    'sessions',
+    'challenges',
+    'throttle',
+    'module_migrations',
+    'module_compatibility',
+    'globe_events',
+    'globe_feed_snapshots',
+    'globe_weather_blobs',
+    'globe_sat_blobs',
+    'macro_series_cache',
+    'political_feed',
+    'political_archives',
+}
 
 
 def preservation_manifest(filename):

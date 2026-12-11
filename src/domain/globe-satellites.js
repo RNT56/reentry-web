@@ -543,7 +543,9 @@ export function predictNextPasses(
     if (!item?.satrec || item.meta?.role === "geo") continue;
     const maxRadiusKm =
       item.meta.role === "station" ? 1350 : Math.max(420, (item.meta.swathKm || 300) * 0.9);
-    const coarseStepMin = 3;
+    // 1-minute coarse step (~450 km ground track) guarantees Sentinel/Landsat/NISAR
+    // overpasses (~840 km diameter) are never skipped, refined to 10s resolution.
+    const coarseStepMin = 1;
     let bestT = null;
     let bestD = Infinity;
     let inWindow = false;
@@ -563,7 +565,7 @@ export function predictNextPasses(
         let refT = bestT;
         let refD = bestD;
         let refPos = null;
-        for (let s = -180; s <= 180; s += 30) {
+        for (let s = -60; s <= 60; s += 10) {
           const ts = bestT + s * 1000;
           if (ts <= nowMs) continue;
           const ps = propagateSatellite(item.satrec, item.meta, ts);
@@ -577,9 +579,16 @@ export function predictNextPasses(
         }
         const finalPos = refPos || propagateSatellite(item.satrec, item.meta, refT);
         const alt = finalPos?.altKm || 600;
+        // Exact spherical-Earth local horizon elevation angle (eliminates +6.4 deg flat-Earth bias)
+        const psi = Math.max(0, refD) / 6371.0088;
+        const rs = 6371.0088 + alt;
+        const elevRad = Math.atan2(
+          Math.cos(psi) - 6371.0088 / rs,
+          Math.max(1e-7, Math.sin(psi)),
+        );
         const maxElevDeg = Math.max(
           5,
-          Math.min(90, Math.round(Math.atan2(alt, Math.max(1, refD)) * RAD2DEG)),
+          Math.min(90, Math.round(elevRad * RAD2DEG)),
         );
         passes.push({
           noradId: item.meta.noradId,

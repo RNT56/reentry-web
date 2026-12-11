@@ -591,6 +591,21 @@ export function extractHydroFromMvt(rawBuf, { source = "openfreemap", z = 6 } = 
         pushLabel(name, "lake", f.geometry[0][0], f.geometry[0][1], ext);
       }
     }
+
+    const sbLineLabels = layersByName.get("water_lines_labels");
+    if (sbLineLabels) {
+      const ext = sbLineLabels.extent || srcExtent;
+      for (const f of sbLineLabels.features) {
+        const name = pickCleanLabelName(f.props);
+        if (!name) continue;
+        if (f.geomType === 1 && f.geometry[0]) {
+          pushLabel(name, "river", f.geometry[0][0], f.geometry[0][1], ext);
+        } else if (f.geomType === 2 && f.geometry[0]) {
+          const m = lineMidpointAndLength(f.geometry[0]);
+          if (m.len > 0) pushLabel(name, "river", m.x, m.y, ext);
+        }
+      }
+    }
   }
 
   return {

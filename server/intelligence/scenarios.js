@@ -71,8 +71,9 @@ export function setView(db, row, asOf = Date.now()) {
     .all(row.id, asOf)
     .map(observation);
   const matches = [];
-  // Fetch the first qualifying quote for each branch rather than truncating away old hits.
-  const branches = JSON.parse(row.branches).map((b) => {
+  const parsedBranches = JSON.parse(row.branches);
+  const triggeredBranches = [];
+  for (const b of parsedBranches) {
     const deadline = row.created_at + b.horizonDays * 86400000;
     const condition = events.find(
       (o) =>
@@ -81,20 +82,28 @@ export function setView(db, row, asOf = Date.now()) {
         o.occurredAt >= row.created_at &&
         o.occurredAt <= Math.min(asOf, deadline),
     );
-    if (condition) {
-      const hit = db
+    triggeredBranches.push({ b, deadline, condition });
+  }
+  // Load all verified prices for this scenario set once instead of running N per-branch SQL queries
+  const verifiedPrices = triggeredBranches.some((t) => t.condition)
+    ? db
         .prepare(
-          "SELECT * FROM scenario_observations WHERE set_id=? AND kind='price' AND verified=1 AND currency=? AND value>=? AND value<=? AND occurred_at>=? AND occurred_at<=? AND recorded_at<=? ORDER BY occurred_at LIMIT 1",
+          "SELECT * FROM scenario_observations WHERE set_id=? AND kind='price' AND verified=1 AND recorded_at<=? ORDER BY occurred_at",
         )
-        .get(
-          row.id,
-          b.currency,
-          b.low,
-          b.high,
-          condition.occurredAt,
-          Math.min(asOf, deadline),
-          asOf,
-        );
+        .all(row.id, asOf)
+    : [];
+  // Fetch the first qualifying quote for each branch rather than truncating away old hits.
+  const branches = triggeredBranches.map(({ b, deadline, condition }) => {
+    if (condition) {
+      const cap = Math.min(asOf, deadline);
+      const hit = verifiedPrices.find(
+        (p) =>
+          p.currency === b.currency &&
+          p.value >= b.low &&
+          p.value <= b.high &&
+          p.occurred_at >= condition.occurredAt &&
+          p.occurred_at <= cap,
+      );
       if (hit) matches.push(observation(hit));
     }
     return {

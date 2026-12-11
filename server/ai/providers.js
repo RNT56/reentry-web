@@ -189,10 +189,12 @@ export function createProviders({ fetcher = fetch } = {}) {
           "Content-Type": "application/json",
           ...(gemini
             ? { "x-goog-api-key": key }
-            : {
-                Authorization: "Bearer " + key,
-                ...(!openai && { "anthropic-version": "2026-10-21" }),
-              }),
+            : openai
+              ? { Authorization: "Bearer " + key }
+              : {
+                  "x-api-key": key,
+                  "anthropic-version": "2026-10-21",
+                }),
         },
         body: JSON.stringify(body),
         signal: AbortSignal.any([

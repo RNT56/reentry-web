@@ -146,6 +146,7 @@ export function installMotion(root = document) {
         record.target.nodeType === Node.TEXT_NODE
           ? record.target.parentElement
           : record.target;
+      if (target?.closest?.(".globe-workspace")) continue;
       const number = target?.closest?.(numberSelector);
       if (number) changed.add(number);
       for (const node of record.addedNodes)

@@ -16,7 +16,7 @@ export function registerGlobeRoutes(app, globe) {
   app.get("/globe", redirectToGlobeHash);
   app.get("/globe/", redirectToGlobeHash);
 
-  app.get("/api/globe/overview", async (req) => {
+  app.get("/api/globe/overview", async (req, reply) => {
     const userId = await optionalUserId(req);
     let force = req.query?.refresh === "1";
     if (force && !userId) {
@@ -24,7 +24,13 @@ export function registerGlobeRoutes(app, globe) {
       if (now - lastPublicRefreshAt < 60_000) force = false;
       else lastPublicRefreshAt = now;
     }
-    return globe.overview(userId, { force });
+    const data = await globe.overview(userId, { force });
+    const etag = `W/"${userId ? "u" : "p"}-${data.refreshedAt || 0}-${data.archiveTotal || 0}-${data.signals?.length || 0}-${data.portfolio?.holdingCount || 0}"`;
+    reply.header("ETag", etag);
+    if (!force && req.headers["if-none-match"] === etag) {
+      return reply.code(304).send();
+    }
+    return data;
   });
 
   app.get("/api/globe/stock/:symbol", async (req) => {
@@ -120,16 +126,17 @@ export function registerGlobeRoutes(app, globe) {
   });
 
   app.get("/api/globe/weather/tex/:cycle/:frame/:kind", tileRateConfig, async (req, reply) => {
+    const kind = String(req.params.kind || "").replace(/\.(png|webp)$/i, "");
     const { buf, mime } = await globe.weatherTexture(
       req.params.cycle,
       req.params.frame,
-      String(req.params.kind || "").replace(/\.(png|webp)$/i, ""),
+      kind,
     );
     reply.header("Content-Type", mime);
     reply.header(
       "Cache-Control",
-      req.params.kind === "sat-ir"
-        ? "public, max-age=1800"
+      kind === "sat-ir"
+        ? "public, max-age=600"
         : "public, max-age=86400, immutable",
     );
     return reply.send(buf);
@@ -166,6 +173,29 @@ export function registerGlobeRoutes(app, globe) {
     return data;
   });
 
+  app.get("/api/globe/sat/starlink", async (req, reply) => {
+    const userId = await optionalUserId(req);
+    const force = req.query?.refresh === "1" && Boolean(userId);
+    const acceptEncoding = String(req.headers["accept-encoding"] || "");
+    const { buf, encoding, etag, meta } = await globe.satStarlink({
+      force,
+      acceptEncoding,
+    });
+    const hasConstellation = (meta?.stats?.total || 0) > 0;
+    if (etag) reply.header("ETag", etag);
+    reply.header("Vary", "Accept-Encoding");
+    reply.header(
+      "Cache-Control",
+      hasConstellation ? "public, max-age=3600, stale-while-revalidate=7200" : "no-store",
+    );
+    if (!force && etag && req.headers["if-none-match"] === etag) {
+      return reply.code(304).send();
+    }
+    reply.header("Content-Type", "application/json; charset=utf-8");
+    if (encoding) reply.header("Content-Encoding", encoding);
+    return reply.send(buf);
+  });
+
   app.get("/api/globe/sat/frame/:slot/:kind", tileRateConfig, async (req, reply) => {
     const kind = String(req.params.kind || "").replace(/\.(png|webp)$/i, "");
     const { buf, mime } = await globe.satFrame(req.params.slot, kind, {
@@ -185,6 +215,29 @@ export function registerGlobeRoutes(app, globe) {
     const data = await globe.satPasses(req.query?.lat, req.query?.lon);
     reply.header("Cache-Control", "public, max-age=1800");
     return data;
+  });
+
+  app.get("/api/globe/layers/aviation", async (req, reply) => {
+    const force = req.query?.refresh === "1";
+    const data = await globe.aviationLayer({ force });
+    reply.header("Cache-Control", "public, max-age=30, stale-while-revalidate=60");
+    return data;
+  });
+
+  app.get("/api/globe/layers/hydro-gauges", async (req, reply) => {
+    const force = req.query?.refresh === "1";
+    const data = await globe.hydroGaugesLayer({ force });
+    reply.header("Cache-Control", "public, max-age=300, stale-while-revalidate=600");
+    return data;
+  });
+
+  app.get("/api/globe/stress-test", async () => ({
+    scenarios: globe.stressScenarios(),
+  }));
+
+  app.get("/api/globe/stress-test/:scenarioId", async (req) => {
+    const userId = await optionalUserId(req);
+    return globe.stressTest(userId, String(req.params.scenarioId || "hormuz-30d"));
   });
 
   app.get("/api/globe/sat/stac-preview/:token", tileRateConfig, async (req, reply) => {

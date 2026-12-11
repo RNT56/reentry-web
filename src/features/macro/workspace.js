@@ -36,7 +36,34 @@ export function macroChartInk(
     endpoint: true,
   };
   if (spark) {
-    const { linePath } = chartInkPaths(points, options);
+    // Decimate long daily histories (up to ~1,500 pts) to <= 96 evenly-sampled
+    // sparkline vertices, preserving first/last and local extrema per bucket.
+    let sparkPoints = points;
+    if (points.length > 96) {
+      const bucketCount = 46;
+      const stride = (points.length - 2) / bucketCount;
+      const sampled = [points[0]];
+      for (let b = 0; b < bucketCount; b++) {
+        const start = 1 + Math.floor(b * stride);
+        const end = Math.min(points.length - 1, 1 + Math.floor((b + 1) * stride));
+        let lo = points[start];
+        let hi = points[start];
+        for (let j = start + 1; j < end; j++) {
+          if (points[j].value < lo.value) lo = points[j];
+          if (points[j].value > hi.value) hi = points[j];
+        }
+        if (lo === hi) sampled.push(lo);
+        else if (lo.date <= hi.date) sampled.push(lo, hi);
+        else sampled.push(hi, lo);
+      }
+      sampled.push(points.at(-1));
+      sparkPoints = sampled;
+    }
+    const sparkOptions = {
+      ...options,
+      x: (i) => (i / (sparkPoints.length - 1 || 1)) * width,
+    };
+    const { linePath } = chartInkPaths(sparkPoints, sparkOptions);
     return {
       low,
       high,
@@ -200,7 +227,7 @@ export function mountMacro(
     const active = activeSeries(),
       points = active.points;
     if (!root.querySelector(".macro-stage-content")) {
-      root.innerHTML = `<header class="macro-heading"><h1>Markets</h1><button class="secondary" type="button" data-macro-refresh>${icon("refresh")} Refresh indicators</button></header><p class="macro-refresh-status" data-macro-status role="status"></p><nav class="macro-filters" aria-label="Market indicator categories">${["All", ...new Set(data.indicators.map((item) => item.group))].map((group) => `<button type="button" data-filter="${esc(group)}" aria-pressed="${filter === group}">${esc(group)}</button>`).join("")}</nav><div class="macro-board"><div class="macro-stage"><div class="macro-stage-tools"><label class="macro-series-picker"><span>Indicator</span><select aria-label="Market indicator"></select></label></div><div class="macro-stage-content"></div></div><section class="macro-indicator-list" aria-label="Indicators in selected category"><h2 data-category-heading></h2><div class="macro-tape"></div></section></div>`;
+      root.innerHTML = `<header class="macro-heading"><h1>Markets</h1><button class="secondary" type="button" data-macro-refresh>${icon("refresh")} Refresh indicators</button></header><p class="macro-refresh-status" data-macro-status role="status"></p><div class="macro-analytics-slot" data-macro-analytics></div><nav class="macro-filters" aria-label="Market indicator categories">${["All", ...new Set(data.indicators.map((item) => item.group))].map((group) => `<button type="button" data-filter="${esc(group)}" aria-pressed="${filter === group}">${esc(group)}</button>`).join("")}</nav><div class="macro-board"><div class="macro-stage"><div class="macro-stage-tools"><label class="macro-series-picker"><span>Indicator</span><select aria-label="Market indicator"></select></label></div><div class="macro-stage-content"></div></div><section class="macro-indicator-list" aria-label="Indicators in selected category"><h2 data-category-heading></h2><div class="macro-tape"></div></section></div>`;
       const stage = root.querySelector(".macro-stage");
       fullscreen = mountChartFullscreen(stage, {
         native: true,
@@ -210,7 +237,34 @@ export function mountMacro(
       });
       stage.querySelector("select").onchange = (event) =>
         chooseSeries(event.target.value);
-      root.querySelector("[data-macro-refresh]").onclick = () => load();
+      root.querySelector("[data-macro-refresh]").onclick = () => load(null, true);
+    }
+    const analyticsSlot = root.querySelector("[data-macro-analytics]");
+    if (analyticsSlot && data.analytics && shownData !== data) {
+      const banks = (data.analytics.centralBanks || []).filter(
+        (b) => Number.isFinite(b.policyRate),
+      );
+      const ecb = data.analytics.ecbPulse || null;
+      const spreads = data.analytics.spreads || {};
+      const fmtRate = (v) =>
+        Number.isFinite(v) ? `${v.toFixed(2)}%` : "—";
+      const fmtReal = (v) =>
+        Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(2)}%` : "—";
+      analyticsSlot.innerHTML = banks.length
+        ? `<details class="macro-cb-deck"><summary>Global Central Bank Matrix (${banks.length} banks)${ecb && Number.isFinite(ecb.depositRate) ? ` · ECB ${ecb.depositRate.toFixed(2)}%` : ""}${Number.isFinite(spreads.usEu10yBps) ? ` · US–EU 10Y ${spreads.usEu10yBps >= 0 ? "+" : ""}${Math.round(spreads.usEu10yBps)} bps` : ""}</summary><div class="macro-cb-grid">${banks
+            .map(
+              (b) => `<div class="macro-cb-card">
+                <div class="macro-cb-head"><strong>${esc(b.shortName || b.bank)}</strong><span class="macro-cb-stance">${esc(b.stance || b.regime || "Policy")}</span></div>
+                <div class="macro-cb-metrics">
+                  <span>Policy <b>${fmtRate(b.policyRate)}</b></span>
+                  <span>CPI <b>${fmtRate(b.cpi)}</b></span>
+                  <span>Real <b>${fmtReal(b.realRate)}</b></span>
+                </div>
+                ${b.nodeId ? `<a class="link" href="#/globe?node=${encodeURIComponent(b.nodeId)}">Globe ${icon("globe")}</a>` : ""}
+              </div>`,
+            )
+            .join("")}</div></details>`
+        : "";
     }
     const indicators = filteredSeries();
     root.querySelector("[data-category-heading]").textContent =
@@ -330,7 +384,7 @@ export function mountMacro(
     render();
     ready();
   }
-  async function load(initial) {
+  async function load(initial, force = false) {
     if (loading) return;
     loading = true;
     updateLoading();
@@ -341,7 +395,7 @@ export function mountMacro(
     requestController = new AbortController();
     try {
       const result = await (initial ||
-        request("/api/macro", "GET", undefined, {
+        request(force ? "/api/macro?refresh=1" : "/api/macro", "GET", undefined, {
           signal: requestController.signal,
         }));
       if (!alive || !root.isConnected) return;

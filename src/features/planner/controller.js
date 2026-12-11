@@ -9,15 +9,21 @@ export function createPlanner(model, services) {
   const { current, record } = services;
   let curveChart = null,
     curveRoot = null,
-    lastResult = null;
+    lastResult = null,
+    curveRaf = 0,
+    pendingCurve = null;
   function destroyFullscreen() {
+    if (curveRaf) cancelAnimationFrame(curveRaf);
+    curveRaf = 0;
+    pendingCurve = null;
     curveChart?.destroy();
     curveChart = null;
     curveRoot = null;
     lastResult = null;
   }
-  function refreshCurve(results, r) {
+  function paintCurve(results, r) {
     const root = results.querySelector(".buyback-curve-chart");
+    if (!root) return;
     if (root !== curveRoot) {
       destroyFullscreen();
       curveRoot = root;
@@ -59,6 +65,20 @@ export function createPlanner(model, services) {
         time: (i * max) / 80,
         price: target(r, (i * max) / 80, model.state.settings.whole).price,
       })),
+    });
+  }
+  function refreshCurve(results, r) {
+    pendingCurve = { results, r };
+    if (curveRaf) return;
+    if (typeof requestAnimationFrame !== "function") {
+      paintCurve(results, r);
+      return;
+    }
+    curveRaf = requestAnimationFrame(() => {
+      curveRaf = 0;
+      const next = pendingCurve;
+      pendingCurve = null;
+      if (next && next.results?.isConnected) paintCurve(next.results, next.r);
     });
   }
   function getResult() {

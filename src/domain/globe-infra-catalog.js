@@ -111,7 +111,7 @@ export const MARITIME_CHOKEPOINT_PROFILES = Object.freeze([
   {
     portid: "chokepoint3",
     id: "cp-bosporus",
-    canonicalNodeId: "ukraine-black-sea",
+    canonicalNodeId: "bosphorus",
     name: "Bosporus & Turkish Straits",
     shortName: "Bosporus",
     region: "Europe / Black Sea",
@@ -171,6 +171,7 @@ export const MARITIME_CHOKEPOINT_PROFILES = Object.freeze([
   {
     portid: "chokepoint7",
     id: "cp-cape-good-hope",
+    canonicalNodeId: "cape-good-hope",
     name: "Cape of Good Hope",
     shortName: "Cape of Good Hope",
     region: "Southern Africa",
@@ -185,6 +186,7 @@ export const MARITIME_CHOKEPOINT_PROFILES = Object.freeze([
   {
     portid: "chokepoint8",
     id: "cp-gibraltar",
+    canonicalNodeId: "gibraltar",
     name: "Strait of Gibraltar",
     shortName: "Gibraltar Strait",
     region: "Europe / North Africa",
@@ -199,6 +201,7 @@ export const MARITIME_CHOKEPOINT_PROFILES = Object.freeze([
   {
     portid: "chokepoint9",
     id: "cp-dover",
+    canonicalNodeId: "english-channel",
     name: "Dover Strait (English Channel)",
     shortName: "Dover Strait",
     region: "Europe",
@@ -270,6 +273,7 @@ export const MARITIME_CHOKEPOINT_PROFILES = Object.freeze([
   {
     portid: "chokepoint14",
     id: "cp-luzon",
+    canonicalNodeId: "luzon-strait",
     name: "Luzon Strait (Bashi Channel)",
     shortName: "Luzon Strait",
     region: "East Asia / Pacific",
@@ -284,6 +288,7 @@ export const MARITIME_CHOKEPOINT_PROFILES = Object.freeze([
   {
     portid: "chokepoint15",
     id: "cp-lombok",
+    canonicalNodeId: "lombok-strait",
     name: "Lombok Strait",
     shortName: "Lombok Strait",
     region: "Southeast Asia",

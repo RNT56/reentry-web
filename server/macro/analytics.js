@@ -103,7 +103,7 @@ export const CENTRAL_BANK_PROFILES = Object.freeze([
     coreCpiId: null,
     yield10yId: null,
     yield2yId: null,
-    fxSymbol: "EURUSD=X",
+    fxSymbol: "USDCHF=X",
     targetPct: 1.0,
   },
   {

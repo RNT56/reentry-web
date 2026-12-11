@@ -529,3 +529,51 @@
 .macro-source-details[open] > summary .icon {
   transform: rotate(-90deg);
 }
+
+/* 10X Global Central Bank Policy Matrix Deck */
+.macro-cb-deck {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
+  background: var(--surface, rgba(255, 255, 255, 0.02));
+}
+.macro-cb-deck > summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.macro-cb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+  gap: 8px;
+  margin-top: 10px;
+}
+.macro-cb-card {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+  background: var(--canvas, transparent);
+}
+.macro-cb-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.macro-cb-stance {
+  font-size: 10.5px;
+  opacity: 0.78;
+}
+.macro-cb-metrics {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  margin-bottom: 4px;
+}
+.macro-cb-metrics b {
+  display: block;
+  font-family: "Geist Mono", monospace;
+}

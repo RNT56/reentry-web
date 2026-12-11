@@ -448,6 +448,12 @@ export function mountChartFullscreen(
       mode === "popover" ? "chart-fs-popover" : "chart-fs-fallback",
     );
     if (mode === "fallback") fallbackAncestors();
+    observer?.observe(doc.body, { childList: true, subtree: true });
+    if (toast)
+      toastObserver?.observe(toast, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
     refresh();
     exit.focus({ preventScroll: true });
     onChange(true);
@@ -463,6 +469,8 @@ export function mountChartFullscreen(
     generation++;
     if (frame) win.cancelAnimationFrame(frame);
     frame = 0;
+    observer?.disconnect();
+    toastObserver?.disconnect();
     if (activeCharts.get(doc) === controller) activeCharts.delete(doc);
     if (mode === "popover") {
       try {
@@ -614,14 +622,9 @@ export function mountChartFullscreen(
         }
       })
     : null;
-  observer?.observe(doc.body, { childList: true, subtree: true });
   const toast = doc.getElementById?.("toast");
   const toastObserver =
     toast && win.MutationObserver ? new win.MutationObserver(schedule) : null;
-  toastObserver?.observe(toast, {
-    attributes: true,
-    attributeFilter: ["class"],
-  });
   button.addEventListener("click", toggle);
   exit.addEventListener("click", toggle);
   root.addEventListener("toggle", schedule);

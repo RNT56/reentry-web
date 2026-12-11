@@ -31,6 +31,16 @@ const css = Object.fromEntries(
   ]),
 );
 css.legal = "public/legal.css";
+const routeCss = {
+  globe: "src/styles/globe.css",
+  politics: "src/styles/route-politics.css",
+  markets: "src/styles/macro.css",
+  owner: "src/styles/admin.css",
+  studio: "src/styles/route-studio.css",
+};
+for (const [name, src] of Object.entries(routeCss)) {
+  css["route-" + name] = src;
+}
 const { app, workspace, ...publicPages } = js;
 const views = Object.fromEntries(
   Object.entries(routeEntries).map(([name, entry]) => [
@@ -104,11 +114,14 @@ const shared = new Set(entries["workspace.js"].imports);
 const routes = {};
 for (const name of Object.keys(routeEntries)) {
   const entry = entries["view-" + name + ".js"];
+  const styleEntry = entries["route-" + name + ".css"];
   routes[name] = [
     entry.url,
     ...entry.imports.filter((file) => !shared.has(file)),
+    ...(styleEntry ? [styleEntry.url] : []),
   ];
   delete entries["view-" + name + ".js"];
+  delete entries["route-" + name + ".css"];
 }
 const themeScript = theme.outputFiles[0].text.trim();
 await writeFile(outdir + "/theme-init.js", themeScript);

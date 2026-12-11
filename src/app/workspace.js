@@ -14,6 +14,7 @@ import { mountReorder } from "../shared/reorder.js";
 import { installControls } from "../shared/controls.js";
 import { installArticleMedia } from "../shared/article-media-runtime.js";
 import { installTooltips } from "../shared/tooltips.js";
+import { installCommandPalette } from "../shared/command-palette.js";
 import { prepareDestination, loadRoute } from "./route-modules.js";
 import { createSaveQueue } from "../shared/save-queue.js";
 import {
@@ -61,6 +62,10 @@ export function startWorkspace(boot) {
   installTooltips();
   installMotion();
   const model = createWorkspaceModel();
+  installCommandPalette({
+    getModel: () => model,
+    onNavigate: (href) => go(href),
+  });
   const current = () =>
     model.state.holdings.find((h) => h.id === model.selected) ||
     model.state.holdings[0];
@@ -904,7 +909,12 @@ export function startWorkspace(boot) {
           secondary = mountAdmin($("#owner-workspace"), {
             initialPage,
             onStudio: () => go("#/studio"),
-            navigate: () => go("#/settings?section=ai"),
+            navigate: (page, _symbol, params) => {
+              if (page === "explore") go("#/explore");
+              else if (page === "settings" && params?.section)
+                go(`#/settings?section=${encodeURIComponent(params.section)}`);
+              else go("#/settings?section=ai");
+            },
             ready,
           });
       } else if (model.page === "settings") {
@@ -1151,31 +1161,52 @@ export function startWorkspace(boot) {
           .map((h) => h.symbol),
       ),
     ];
-    let next = 0;
-    await Promise.all(
-      Array.from({ length: Math.min(4, symbols.length) }, async () => {
-        while (next < symbols.length) {
-          const symbol = symbols[next++];
-          if (!valid()) return;
-          try {
-            const data = await request(
-              "/api/quote?symbol=" + encodeURIComponent(symbol),
-            );
-            if (valid()) {
-              model.quotes[symbol] = data;
-              refreshReadouts();
+    if (symbols.length > 0 && valid()) {
+      try {
+        const batch = await request(
+          "/api/quotes?symbols=" +
+            encodeURIComponent(symbols.slice(0, 40).join(",")),
+        );
+        if (valid() && batch?.quotes && typeof batch.quotes === "object") {
+          for (const sym of symbols.slice(0, 40)) {
+            const q = batch.quotes[sym.toUpperCase()] ?? batch.quotes[sym];
+            if (q && Number.isFinite(q.price)) {
+              model.quotes[sym] = q;
+            } else if (!model.quotes[sym]) {
+              model.quotes[sym] = { error: "Quote unavailable." };
             }
-          } catch (error) {
-            if (valid())
-              model.quotes[symbol] = {
-                ...model.quotes[symbol],
-                error: error.message,
-              };
-            if (valid()) refreshReadouts();
           }
+          refreshReadouts();
         }
-      }),
-    );
+      } catch {
+        // Fallback to bounded individual fetches if batch request fails
+        let next = 0;
+        await Promise.all(
+          Array.from({ length: Math.min(4, symbols.length) }, async () => {
+            while (next < symbols.length) {
+              const symbol = symbols[next++];
+              if (!valid()) return;
+              try {
+                const data = await request(
+                  "/api/quote?symbol=" + encodeURIComponent(symbol),
+                );
+                if (valid()) {
+                  model.quotes[symbol] = data;
+                  refreshReadouts();
+                }
+              } catch (error) {
+                if (valid())
+                  model.quotes[symbol] = {
+                    ...model.quotes[symbol],
+                    error: error.message,
+                  };
+                if (valid()) refreshReadouts();
+              }
+            }
+          }),
+        );
+      }
+    }
     if (epoch !== refreshEpoch) return;
     model.busy = false;
     quoteBusy();

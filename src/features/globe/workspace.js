@@ -11,8 +11,14 @@ import {
 } from "../../shared/globe-skeleton.js";
 import { request } from "../../shared/http.js";
 import { icon } from "../../shared/ui.js";
-import { buildMultiAssetComparison } from "../../domain/globe-simulation.js";
+import { buildMultiAssetComparison } from "../../domain/globe-comparison.js";
+import { haversineKm } from "../../domain/globe-geography.js";
+import { STRESS_TEST_SCENARIOS } from "../../domain/globe-stress-test.js";
 import { CURATED_SATELLITES } from "../../domain/globe-satellites.js";
+import {
+  STARLINK_GATEWAYS,
+  STARLINK_GATEWAY_BY_ID,
+} from "../../domain/globe-starlink.js";
 import { createGlobeEngine } from "./engine.js";
 import {
   computeHoverPlacement,
@@ -92,6 +98,11 @@ export function mountGlobe(
   let satLoading = false;
   let satPollTimer = null;
   let satFollowUpTimer = null;
+  let starlinkPayload = null;
+  let starlinkLoading = false;
+  let starlinkLoadedAt = 0;
+  let starlinkFollowUpTimer = null;
+  let savedNonStarlinkToggles = null;
   let satPlaying = false;
   let satPlayRaf = 0;
   let satPlayLastTs = 0;
@@ -104,16 +115,25 @@ export function mountGlobe(
   let satPassesLoading = false;
   let satPassesToken = 0;
   const satConfig = {
-    mode: "clouds", // "clouds" | "viirs-day" | "thermal" | "viirs-night" | "orbits"
+    mode: "clouds", // "clouds" | "viirs-day" | "thermal" | "viirs-night" | "orbits" | "starlink"
     showOrbits: true,
     showSwaths: true,
     showTerminator: true,
     showThermal: true,
+    showStarlink: false,
+    starlinkFilter: "all", // "all" | "dtc" | "core53" | "gen43" | "polar" | "low33" | "raising"
+    showStarlinkTrails: true,
+    showStarlinkTrain: true,
+    showStarlinkCone: true,
+    showStarlinkBeams: true,
+    showStarlinkGateways: false,
     roleFilter: "all", // "all" | "optical" | "sar" | "geo" | "station"
     thermalFilter: "all", // "all" | "conflict" | "industrial" | "mine" | "wildfire"
     framePos: 0,
     viirsDateOffset: 1, // 1 = yesterday (full global), 0 = today (NRT swath)
     selectedSatId: "sat-s2c",
+    selectedStarlinkId: null,
+    selectedGatewayId: null,
   };
   let weatherSummary = null;
   let weatherLoading = false;
@@ -191,6 +211,235 @@ export function mountGlobe(
   let searchResults = null;
   let searchTimer = null;
 
+  let solarLighting = false;
+  let rulerActive = false;
+  let rulerPoints = [];
+  let lastPointerLatLon = null;
+  let mobileDrawerOpen = false;
+  let aviationEnabled = false;
+  let aviationPollTimer = null;
+
+  function renderRulerBar() {
+    const bar = root.querySelector("#globe-ruler-bar");
+    if (!bar) return;
+    if (!rulerActive) {
+      bar.hidden = true;
+      bar.innerHTML = "";
+      return;
+    }
+    let totalKm = 0;
+    for (let i = 0; i < rulerPoints.length - 1; i++) {
+      totalKm += haversineKm(rulerPoints[i], rulerPoints[i + 1]);
+    }
+    const nm = totalKm / 1.852;
+    const flightHr = totalKm / 870;
+    const seaDays = (nm * 1.18) / (14 * 24);
+    bar.hidden = false;
+    bar.innerHTML =
+      rulerPoints.length < 2
+        ? `<span class="globe-ruler-hint">Ruler active · Click ${rulerPoints.length === 0 ? "two points" : "a second point"} on the globe to measure distance &amp; transit</span><button type="button" data-ruler-clear>Clear</button>`
+        : `<span><strong>${Math.round(totalKm).toLocaleString()} km</strong> · ${Math.round(nm).toLocaleString()} nm · Flight ${flightHr.toFixed(1)}h · 14kn Sea ~${seaDays.toFixed(1)}d</span><button type="button" data-ruler-clear>Clear</button>`;
+  }
+
+  function applyPreset(preset) {
+    if (preset === "portfolio") {
+      layers.chokepoints = true;
+      layers.energy = false;
+      layers.vessels = false;
+      layers.conflicts = true;
+      layers.subsea = false;
+      layers.weather = false;
+      layers.satellites = false;
+      layers.cloud = false;
+      layers.refineries = false;
+      layers.fabs = false;
+    } else if (preset === "energy") {
+      layers.energy = true;
+      layers.chokepoints = true;
+      layers.vessels = true;
+      layers.refineries = true;
+      layers.conflicts = false;
+      layers.subsea = false;
+      layers.cloud = false;
+      layers.fabs = false;
+      syncVesselPoller();
+    } else if (preset === "warroom") {
+      layers.conflicts = true;
+      layers.chokepoints = true;
+      layers.vessels = true;
+      layers.weather = false;
+      layers.subsea = false;
+      layers.energy = false;
+      layers.cloud = false;
+      if (!aviationEnabled) toggleAviationLayer();
+      syncVesselPoller();
+    } else if (preset === "tech") {
+      layers.subsea = true;
+      layers.cloud = true;
+      layers.fabs = true;
+      layers.chokepoints = true;
+      layers.energy = false;
+      layers.vessels = false;
+      layers.conflicts = false;
+      layers.refineries = false;
+    } else if (preset === "orbit") {
+      layers.weather = true;
+      layers.satellites = true;
+      activeDockTab = "satellites";
+      syncWeatherPoller();
+      syncSatPoller();
+    }
+    updateLayerControls();
+    syncScene();
+  }
+
+  async function refreshAviation() {
+    if (!aviationEnabled || destroyed) return;
+    try {
+      const data = await request("/api/globe/layers/aviation");
+      if (destroyed || !aviationEnabled) return;
+      engine?.setAviation?.(data?.aircraft || []);
+      const badge = root.querySelector("[data-aviation-badge]");
+      if (badge) badge.textContent = data?.count ? `${data.count} LIVE` : "ON";
+    } catch {
+      const badge = root.querySelector("[data-aviation-badge]");
+      if (badge) badge.textContent = "ERR";
+    }
+  }
+
+  function toggleAviationLayer() {
+    aviationEnabled = !aviationEnabled;
+    clearInterval(aviationPollTimer);
+    aviationPollTimer = null;
+    const badge = root.querySelector("[data-aviation-badge]");
+    if (!aviationEnabled) {
+      engine?.setAviation?.([]);
+      if (badge) badge.textContent = "OFF";
+      return;
+    }
+    if (badge) badge.textContent = "…";
+    refreshAviation();
+    aviationPollTimer = setInterval(() => {
+      if (!document.hidden && !destroyed && aviationEnabled) refreshAviation();
+    }, 45_000);
+  }
+
+  async function openHydroGaugesModal() {
+    const slot = root.querySelector("#globe-tools-modal-slot");
+    if (!slot) return;
+    slot.innerHTML = `<div class="globe-tools-modal" role="dialog" aria-label="River and canal hydro gauges"><div class="globe-tools-head"><h3>Live River &amp; Barge Hydro Gauges</h3><button type="button" data-close-tools-modal aria-label="Close">×</button></div><p class="globe-tools-sub">Querying Pegelonline WSV (Rhine Kaub) &amp; USGS NWIS (Mississippi)…</p></div>`;
+    try {
+      const data = await request("/api/globe/layers/hydro-gauges");
+      if (destroyed) return;
+      const rows = (data?.gauges || [])
+        .map(
+          (g) => `<div class="globe-tool-row is-${esc(g.status || "normal")}">
+            <div>
+              <strong>${esc(g.shortName || g.name)}</strong>
+              <small>${esc(g.thresholdNote || "")} · ${esc(g.provenance || "")}</small>
+            </div>
+            <div class="globe-tool-metric">
+              <b>${esc(String(g.value))} ${esc(g.unit)}</b>
+              <button type="button" data-stress-fly="${g.lat},${g.lon},1.45">Locate</button>
+            </div>
+          </div>`,
+        )
+        .join("");
+      slot.innerHTML = `<div class="globe-tools-modal" role="dialog" aria-label="River and canal hydro gauges">
+        <div class="globe-tools-head"><h3>Live River &amp; Barge Hydro Gauges</h3><button type="button" data-close-tools-modal aria-label="Close">×</button></div>
+        <p class="globe-tools-sub">Official real-time hydrological water levels governing industrial &amp; grain barge logistics.</p>
+        <div class="globe-tool-list">${rows || '<p class="globe-tools-sub">Hydrological gauges are currently unreachable.</p>'}</div>
+      </div>`;
+    } catch {
+      slot.innerHTML = `<div class="globe-tools-modal" role="dialog"><div class="globe-tools-head"><h3>Live River &amp; Barge Hydro Gauges</h3><button type="button" data-close-tools-modal aria-label="Close">×</button></div><p class="globe-tools-sub">Unable to load live gauges right now.</p></div>`;
+    }
+  }
+
+  async function openStressTestModal(scenarioId = "hormuz-30d") {
+    const slot = root.querySelector("#globe-tools-modal-slot");
+    if (!slot) return;
+    const tabs = STRESS_TEST_SCENARIOS.map(
+      (s) => `<button type="button" class="globe-stress-tab ${s.id === scenarioId ? "is-active" : ""}" data-stress-scenario="${esc(s.id)}">${esc(s.shortTitle)}</button>`,
+    ).join("");
+    slot.innerHTML = `<div class="globe-tools-modal is-wide" role="dialog" aria-label="Portfolio Supply-Chain Stress Test"><div class="globe-tools-head"><h3>Supply-Chain &amp; Geopolitical Stress Test</h3><button type="button" data-close-tools-modal aria-label="Close">×</button></div><div class="globe-stress-tabs">${tabs}</div><p class="globe-tools-sub">Computing corridor &amp; sector sensitivity bands…</p></div>`;
+    try {
+      const res = await request(`/api/globe/stress-test/${encodeURIComponent(scenarioId)}`);
+      if (destroyed) return;
+      const sc = res.scenario;
+      const imp = res.portfolioImpact || {};
+      const fmtEur = (n) => `${n >= 0 ? "+" : ""}€${Math.round(n).toLocaleString()}`;
+      const fmtPct = (n) => `${n >= 0 ? "+" : ""}${Number(n || 0).toFixed(1)}%`;
+      const holdingRows = (res.impactedHoldings || [])
+        .map(
+          (h) => `<div class="globe-tool-row is-${h.direction === "tailwind" ? "normal" : "elevated"}">
+            <div>
+              <strong>${esc(h.symbol)} <small>(${h.weightPct}%)</small></strong>
+              <small>${esc(h.name)}${h.directCorridorHit ? " · Direct corridor linkage" : " · Sector transmission"}</small>
+            </div>
+            <div class="globe-tool-metric">
+              <b>${fmtPct(h.basePct)} (${fmtEur(h.baseImpactEur)})</b>
+              <small>Band: ${fmtPct(h.lowPct)} to ${fmtPct(h.stressPct)}</small>
+            </div>
+          </div>`,
+        )
+        .join("");
+      slot.innerHTML = `<div class="globe-tools-modal is-wide" role="dialog" aria-label="Portfolio Supply-Chain Stress Test">
+        <div class="globe-tools-head">
+          <h3>${esc(sc.title)}</h3>
+          <div>
+            <button type="button" class="globe-stress-fly" data-stress-fly="${sc.center.lat},${sc.center.lon},${sc.center.distance}">Fly to Theater</button>
+            <button type="button" data-close-tools-modal aria-label="Close">×</button>
+          </div>
+        </div>
+        <div class="globe-stress-tabs">${tabs}</div>
+        <div class="globe-stress-kpis">
+          <div><span>Exposed Weight</span><strong>${res.exposedWeightPct}%</strong></div>
+          <div><span>SPOF Score</span><strong class="is-${esc(res.spofRating)}">${res.spofScore}/100</strong></div>
+          <div><span>Base Impact</span><strong>${res.hasPortfolio ? `${fmtPct(imp.basePct)} (${fmtEur(imp.baseEur)})` : "Sign in for EUR"}</strong></div>
+          <div><span>Stress Band</span><strong>${res.hasPortfolio ? `${fmtPct(imp.lowPct)} / ${fmtPct(imp.stressPct)}` : esc(sc.macroShocks?.brentUsdDelta || "")}</strong></div>
+        </div>
+        <div class="globe-stress-macro">
+          <span><b>Oil:</b> ${esc(sc.macroShocks?.brentUsdDelta || "—")}</span>
+          <span><b>Gas:</b> ${esc(sc.macroShocks?.euGasPct || "—")}</span>
+          <span><b>Freight:</b> ${esc(sc.macroShocks?.freightPct || "—")}</span>
+          ${sc.rerouteDeltaDays ? `<span><b>Reroute:</b> +${sc.rerouteDeltaDays}d transit</span>` : ""}
+        </div>
+        <p class="globe-tools-sub">${esc(sc.rerouteNote || "")}</p>
+        <div class="globe-tool-list">${holdingRows || '<p class="globe-tools-sub">Add portfolio holdings to quantify EUR stress bands. Illustrative macro &amp; hedge signals are shown above.</p>'}</div>
+        <div class="globe-stress-hedges"><span>Illustrative Hedge Basket:</span> ${(res.hedgeCandidates || []).map((sym) => `<code>${esc(sym)}</code>`).join(" ")}</div>
+        <p class="globe-tools-disclaimer">${esc(res.disclaimer || "")}</p>
+      </div>`;
+    } catch {
+      slot.innerHTML = `<div class="globe-tools-modal" role="dialog"><div class="globe-tools-head"><h3>Supply-Chain Stress Test</h3><button type="button" data-close-tools-modal aria-label="Close">×</button></div><p class="globe-tools-sub">Unable to run stress test right now.</p></div>`;
+    }
+  }
+
+  async function copyExactPermalink() {
+    const cam = engine?.getCameraState?.();
+    const qs = new URLSearchParams();
+    if (cam) {
+      qs.set("lat", String(cam.lat));
+      qs.set("lon", String(cam.lon));
+      qs.set("d", String(cam.distance));
+    }
+    if (surfaceMode !== "obsidian") qs.set("ground", surfaceMode);
+    if (solarLighting) qs.set("solar", "1");
+    if (stockProfile?.symbol) qs.set("symbol", stockProfile.symbol);
+    const url = `${location.origin}/#/globe?${qs.toString()}`;
+    try {
+      await navigator.clipboard?.writeText(url);
+      const badge = root.querySelector("[data-permalink-badge]");
+      if (badge) {
+        badge.textContent = "Copied!";
+        setTimeout(() => {
+          if (!destroyed && badge.isConnected) badge.textContent = "Link";
+        }, 1800);
+      }
+    } catch {
+      location.hash = `#/globe?${qs.toString()}`;
+    }
+  }
+
   // Preserve any pre-mounted orbital skeleton node so its CSS animations keep running with zero stutter
   const preservedLoader = root.querySelector("#globe-loader");
   if (preservedLoader) preservedLoader.remove();
@@ -239,19 +488,37 @@ export function mountGlobe(
     <div id="globe-layer-dock-slot"></div>
     <div id="globe-directory-slot"></div>
     <div id="globe-sat-lightbox-slot"></div>
+    <div id="globe-tools-modal-slot"></div>
+    <div class="globe-ruler-bar" id="globe-ruler-bar" hidden></div>
 
     <div class="globe-bottom-center" role="toolbar" aria-label="Globe camera, time window, and infrastructure controls">
       <div class="globe-layers-popover" id="globe-layers-popover" aria-hidden="true">
-        <div class="globe-layers-head">ADDITIONAL OVERLAYS</div>
+        <div class="globe-layers-head">OBSERVATORY PRESETS</div>
+        <div class="globe-preset-row">
+          <button type="button" class="globe-preset-chip" data-preset="portfolio">Portfolio</button>
+          <button type="button" class="globe-preset-chip" data-preset="energy">Energy</button>
+          <button type="button" class="globe-preset-chip" data-preset="warroom">War Room</button>
+          <button type="button" class="globe-preset-chip" data-preset="tech">Tech</button>
+          <button type="button" class="globe-preset-chip" data-preset="orbit">Orbit</button>
+        </div>
+        <div class="globe-layers-head">ADDITIONAL OVERLAYS &amp; TOOLS</div>
         <button type="button" class="globe-layer-item" data-open-directory="macro"><span class="globe-layer-dot" style="background:#f3cf74"></span><span>Central Banks &amp; Macro Matrix</span><em data-macro-matrix-badge>Matrix</em></button>
         <button type="button" class="globe-layer-item" data-toggle-layer="fabs"><span class="globe-layer-dot" style="background:#c696ff"></span><span>Fabs &amp; Critical Minerals</span><em>OFF</em></button>
         <button type="button" class="globe-layer-item" data-toggle-layer="catalysts"><span class="globe-layer-dot" style="background:#ffe17d"></span><span>Macro Catalyst Calendar</span><em>OFF</em></button>
+        <button type="button" class="globe-layer-item" data-toggle-aviation><span class="globe-layer-dot" style="background:#ff7b42"></span><span>Live Military / VIP Aviation (ADS-B)</span><em data-aviation-badge>OFF</em></button>
+        <button type="button" class="globe-layer-item" data-open-hydro-gauges><span class="globe-layer-dot" style="background:#4de8b4"></span><span>River &amp; Canal Hydro Gauges</span><em>Live</em></button>
+        <button type="button" class="globe-layer-item" data-open-stress-test><span class="globe-layer-dot" style="background:#ff5c7a"></span><span>Portfolio Supply-Chain Stress Test</span><em>Sim</em></button>
+        <button type="button" class="globe-layer-item" data-copy-permalink><span class="globe-layer-dot" style="background:#5ce1ff"></span><span>Copy Exact View Permalink</span><em data-permalink-badge>Link</em></button>
       </div>
       <div class="globe-control-pill">
-        <button type="button" data-zoom="0.34" title="Zoom out" aria-label="Zoom out">${icon("minus")}</button>
-        <button type="button" data-zoom="-0.34" title="Zoom in" aria-label="Zoom in">${icon("plus")}</button>
+        <button type="button" data-zoom="0.34" title="Zoom out (-)" aria-label="Zoom out">${icon("minus")}</button>
+        <button type="button" data-zoom="-0.34" title="Zoom in (+)" aria-label="Zoom in">${icon("plus")}</button>
         <button type="button" data-reset-cam title="Reset view" aria-label="Reset view">${icon("refresh")}</button>
+        <button type="button" data-compass-reset class="globe-compass-btn" title="Compass North / Reset tilt (N)" aria-label="Reset North and tilt"><span class="globe-compass-needle" id="globe-compass-needle">N</span></button>
+        <button type="button" data-toggle-solar title="Toggle Live Solar Day/Night Terminator" aria-label="Toggle Live Solar Day/Night">☀</button>
+        <button type="button" data-toggle-ruler title="Measure Great-Circle & Maritime Reroute Distance" aria-label="Measure distance">⌖</button>
         <button type="button" data-toggle-orbit class="is-active" title="Toggle auto-orbit" aria-label="Toggle auto-orbit">${icon("compass")}</button>
+        <button type="button" data-mobile-drawer class="globe-mobile-drawer-btn" title="Toggle Intel Feed" aria-label="Toggle Intel Feed">Feed</button>
       </div>
       <div class="globe-ground-pill" role="group" aria-label="Ground surface display mode">
         <span class="globe-ground-label">GROUND</span>
@@ -324,6 +591,11 @@ export function mountGlobe(
   setLoaderStage("Syncing Multi-INT feeds & world atlas…", 42);
 
   const stageEl = root.querySelector("#globe-stage");
+  stageEl?.addEventListener("pointerdown", (ev) => {
+    if (rulerActive) {
+      lastPointerLatLon = engine?.pickGlobeLatLon?.(ev.clientX, ev.clientY) || null;
+    }
+  });
   const labelsEl = root.querySelector("#globe-labels");
   const wxProbeEl = root.querySelector("#globe-wx-probe");
   const leaderSvg = root.querySelector("#globe-leader-svg");
@@ -1516,6 +1788,12 @@ export function mountGlobe(
       ...satConfig,
       viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
     });
+    if (layers.satellites && engine?.getStarlinkTelemetry) {
+      const freshSlTel = engine.getStarlinkTelemetry();
+      if (freshSlTel) {
+        lastSatTelemetry = { ...(lastSatTelemetry || {}), starlink: freshSlTel };
+      }
+    }
     syncLiveTileImagerySource();
     renderSatLightboxSlot();
 
@@ -1584,6 +1862,7 @@ export function mountGlobe(
             satConfig,
             satPlaying,
             satLoading,
+            starlinkLoading,
             satTelemetry: lastSatTelemetry,
             conflictConfig,
             followSatId,
@@ -1608,6 +1887,10 @@ export function mountGlobe(
         activeDirectory === "macro")
     ) {
       clearTimeout(directoryCloseTimer);
+      const starlinkMatches =
+        activeDirectory === "satellites" && (dirSubTab === "starlink" || (!dirSubTab && satConfig.mode === "starlink"))
+          ? engine?.searchStarlinks?.(dirQuery, { limit: 120, filter: "all" }) || []
+          : null;
       const frameKey = `${activeDirectory}|${dirSubTab}|${dirSort}`;
       const existingList = directorySlot.querySelector("#globe-dir-list");
       if (existingList && frameKey === lastDirFrameKey) {
@@ -1621,6 +1904,7 @@ export function mountGlobe(
           weatherSummary,
           satSummary,
           satTelemetry: lastSatTelemetry,
+          starlinkMatches,
           selectedId: selection?.id || null,
         });
         existingList.scrollTop = prevScroll;
@@ -1635,6 +1919,7 @@ export function mountGlobe(
           weatherSummary,
           satSummary,
           satTelemetry: lastSatTelemetry,
+          starlinkMatches,
           selectedId: selection?.id || null,
           animate: !lastDirMounted,
         });
@@ -1663,6 +1948,16 @@ export function mountGlobe(
       const prevBodyScroll = sameModal
         ? existingModal.querySelector(".globe-modal-body")?.scrollTop || 0
         : 0;
+      const slTel = engine?.getStarlinkTelemetry?.() || lastSatTelemetry?.starlink || null;
+      const slCov =
+        layers.satellites &&
+        (satConfig.mode === "starlink" || satConfig.showStarlink || satConfig.showStarlinkGateways) &&
+        slTel?.groundCoverage &&
+        Number.isFinite(selection.lat) &&
+        Math.abs(slTel.groundCoverage.lat - selection.lat) < 0.05 &&
+        Math.abs(slTel.groundCoverage.lon - selection.lon) < 0.05
+          ? slTel.groundCoverage
+          : null;
       modalSlot.innerHTML = renderDetailModal({
         selection,
         entityDetail,
@@ -1671,6 +1966,8 @@ export function mountGlobe(
         weatherPointLoading,
         satPassesDetail,
         satPassesLoading,
+        starlinkTelemetry: slTel,
+        starlinkCoverage: slCov,
         followSatId,
         countriesGeo: engine?.countriesGeo,
         corridors: overview?.corridors || [],
@@ -1712,7 +2009,12 @@ export function mountGlobe(
     terrainTelemetry = null,
     satLabels = [],
     satTelemetry = null,
+    headingDeg = 0,
   }) {
+    const needle = root.querySelector("#globe-compass-needle");
+    if (needle) {
+      needle.style.transform = `rotate(${(-headingDeg).toFixed(1)}deg)`;
+    }
     if (satTelemetry) {
       lastSatTelemetry = satTelemetry;
     }
@@ -2034,23 +2336,69 @@ export function mountGlobe(
     engine?.setSatStacFootprint?.(null);
     if (marker.type === "satellite") {
       satConfig.selectedSatId = marker.id;
+      satConfig.selectedStarlinkId = null;
+      satConfig.selectedGatewayId = null;
+      engine?.setStarlinkGroundTarget?.(null);
       engine?.setSatConfig?.({
         enabled: layers.satellites,
         ...satConfig,
         viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
+    } else if (marker.type === "starlink") {
+      satConfig.selectedStarlinkId = marker.id;
+      satConfig.selectedGatewayId = null;
+      engine?.setStarlinkGroundTarget?.(null);
+      engine?.setSatConfig?.({
+        enabled: layers.satellites,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
+    } else if (marker.type === "starlink-gateway") {
+      satConfig.selectedGatewayId = marker.id;
+      satConfig.selectedStarlinkId = null;
+      satConfig.showStarlinkGateways = true;
+      engine?.setSatConfig?.({
+        enabled: layers.satellites,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
+      if (starlinkPayload?.tuples?.length) {
+        engine?.setStarlinkGroundTarget?.({
+          lat: marker.lat,
+          lon: marker.lon,
+          label: marker.name,
+          gatewayId: marker.id,
+        });
+      } else {
+        loadStarlinkData({ force: false });
+      }
+    } else if (
+      layers.satellites &&
+      (satConfig.mode === "starlink" || satConfig.showStarlink) &&
+      satConfig.showStarlinkBeams &&
+      Number.isFinite(marker.lat) &&
+      Number.isFinite(marker.lon)
+    ) {
+      satConfig.selectedStarlinkId = null;
+      satConfig.selectedGatewayId = null;
+      engine?.setStarlinkGroundTarget?.({
+        lat: marker.lat,
+        lon: marker.lon,
+        label: marker.name,
       });
     }
     if (marker.type !== "vessel") engine?.setVesselTrack?.([]);
     engine?.flyTo(
       marker.lat,
       marker.lon,
-      preserveZoom ? null : marker.type === "vessel" ? 1.72 : 2.42,
+      preserveZoom ? null : marker.type === "vessel" ? 1.72 : marker.type === "starlink" ? 1.88 : 2.42,
     );
     syncScene();
     hydrateEntityDetail(selection);
     if (
       layers.satellites &&
       marker.type !== "satellite" &&
+      marker.type !== "starlink" &&
       Number.isFinite(marker.lat) &&
       Number.isFinite(marker.lon)
     ) {
@@ -2249,20 +2597,33 @@ export function mountGlobe(
   function openSatReconProbe({ lat, lon }) {
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
     const coordLabel = `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"}, ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? "E" : "W"}`;
+    const isStarlinkActive =
+      satConfig.mode === "starlink" || satConfig.showStarlink || satConfig.showStarlinkGateways;
     scheduleHideHover(true);
     autoOrbit = false;
     engine?.setAutoOrbit(false);
     updateOrbitBtn();
+    satConfig.selectedStarlinkId = null;
+    satConfig.selectedGatewayId = null;
+    if (isStarlinkActive && satConfig.showStarlinkBeams) {
+      engine?.setStarlinkGroundTarget?.({ lat, lon, label: coordLabel });
+    } else {
+      engine?.setStarlinkGroundTarget?.(null);
+    }
     selection = {
       id: `sat-probe:${lat.toFixed(2)}:${lon.toFixed(2)}`,
       type: "sat-probe",
       intType: "SATELLITE",
       severity: "normal",
-      name: `Orbital Recon · ${coordLabel}`,
+      name: isStarlinkActive
+        ? `Starlink Overhead & Recon · ${coordLabel}`
+        : `Orbital Recon · ${coordLabel}`,
       lat,
       lon,
       data: {
-        subType: "On-Demand Copernicus 10m Optical & SAR Reconnaissance Probe",
+        subType: isStarlinkActive
+          ? "Live ≥25° Starlink Overhead Beams + Copernicus 10m Recon Probe"
+          : "On-Demand Copernicus 10m Optical & SAR Reconnaissance Probe",
       },
     };
     entityDetail = null;
@@ -2274,6 +2635,59 @@ export function mountGlobe(
     engine?.setSatStacFootprint?.(null);
     syncScene();
     hydrateSatPasses(lat, lon);
+  }
+
+  async function loadStarlinkData({ force = false } = {}) {
+    if (starlinkLoading && !force) return;
+    if (
+      !force &&
+      starlinkPayload?.tuples?.length > 0 &&
+      Date.now() - starlinkLoadedAt < 3 * 3600_000
+    ) {
+      return;
+    }
+    starlinkLoading = true;
+    syncScene();
+    try {
+      const data = await request(
+        force ? "/api/globe/sat/starlink?refresh=1" : "/api/globe/sat/starlink",
+      );
+      if (destroyed) return;
+      if (data && Array.isArray(data.tuples)) {
+        starlinkPayload = data;
+        if (data.tuples.length > 0) {
+          starlinkLoadedAt = Date.now();
+          engine?.setStarlinkPayload?.(data);
+          // Recompute overhead beams if a gateway or ground probe is currently open
+          if (
+            selection &&
+            (selection.type === "starlink-gateway" || selection.type === "sat-probe") &&
+            Number.isFinite(selection.lat) &&
+            Number.isFinite(selection.lon)
+          ) {
+            engine?.setStarlinkGroundTarget?.({
+              lat: selection.lat,
+              lon: selection.lon,
+              label: selection.name,
+              gatewayId: selection.type === "starlink-gateway" ? selection.id : null,
+            });
+          }
+          clearTimeout(starlinkFollowUpTimer);
+        } else if (data.status === "warming" && layers.satellites) {
+          clearTimeout(starlinkFollowUpTimer);
+          starlinkFollowUpTimer = setTimeout(() => {
+            if (!destroyed && layers.satellites) loadStarlinkData({ force: false });
+          }, 7000);
+        }
+      }
+    } catch {
+      // Keep last cached client constellation
+    } finally {
+      if (!destroyed) {
+        starlinkLoading = false;
+        syncScene();
+      }
+    }
   }
 
   async function loadSatData({ force = false } = {}) {
@@ -2311,6 +2725,13 @@ export function mountGlobe(
           });
         }
       }
+      if (
+        satConfig.mode === "starlink" ||
+        satConfig.showStarlink ||
+        satConfig.showStarlinkGateways
+      ) {
+        loadStarlinkData({ force: false });
+      }
     } catch {
       // Keep last cached satellite state
     } finally {
@@ -2325,9 +2746,13 @@ export function mountGlobe(
     clearInterval(satPollTimer);
     satPollTimer = null;
     if (!layers.satellites) {
+      clearTimeout(starlinkFollowUpTimer);
       stopSatPlayback();
       followSatId = null;
+      satConfig.selectedStarlinkId = null;
+      satConfig.selectedGatewayId = null;
       engine?.setSatFollow?.(null);
+      engine?.setStarlinkGroundTarget?.(null);
       if (satLightbox) {
         satLightbox = null;
         renderSatLightboxSlot();
@@ -2519,6 +2944,80 @@ export function mountGlobe(
     const existing = markerById.get(id);
     if (existing) {
       openMarker(existing, openOpts);
+      return;
+    }
+    if (String(id || "").startsWith("starlink:")) {
+      layers.satellites = true;
+      activeDockTab = "satellites";
+      timelineOpen = false;
+      updateTimeButtons();
+      if (satConfig.mode !== "starlink" && !satConfig.showStarlink) {
+        satConfig.mode = "starlink";
+        savedNonStarlinkToggles = {
+          showOrbits: satConfig.showOrbits,
+          showThermal: satConfig.showThermal,
+        };
+        satConfig.showOrbits = false;
+        satConfig.showThermal = false;
+      }
+      satConfig.selectedStarlinkId = id;
+      satConfig.selectedGatewayId = null;
+      const posInfo = engine?.getSatPosition?.(id);
+      if (posInfo?.state) {
+        openMarker(
+          {
+            id: posInfo.state.id,
+            type: "starlink",
+            intType: "SATELLITE",
+            severity: posInfo.state.isDtc ? "elevated" : "normal",
+            name: posInfo.state.name,
+            shortName: posInfo.state.shortName,
+            lat: posInfo.state.lat,
+            lon: posInfo.state.lon,
+            data: posInfo.state,
+          },
+          openOpts,
+        );
+        if (!preserveZoom) engine?.flyTo(posInfo.state.lat, posInfo.state.lon, 1.88);
+      } else {
+        loadStarlinkData({ force: false });
+      }
+      syncSatPoller();
+      syncScene();
+      return;
+    }
+    if (String(id || "").startsWith("gw-")) {
+      const gw = STARLINK_GATEWAY_BY_ID.get(id);
+      if (gw) {
+        layers.satellites = true;
+        activeDockTab = "satellites";
+        timelineOpen = false;
+        updateTimeButtons();
+        if (satConfig.mode !== "starlink" && !satConfig.showStarlink) {
+          satConfig.showStarlink = true;
+        }
+        satConfig.showStarlinkGateways = true;
+        satConfig.showStarlinkBeams = true;
+        satConfig.selectedGatewayId = gw.id;
+        satConfig.selectedStarlinkId = null;
+        openMarker(
+          {
+            id: gw.id,
+            type: "starlink-gateway",
+            intType: "SATELLITE",
+            severity: "normal",
+            name: gw.name,
+            shortName: gw.shortName,
+            lat: gw.lat,
+            lon: gw.lon,
+            data: gw,
+          },
+          openOpts,
+        );
+        if (!preserveZoom) engine?.flyTo(gw.lat, gw.lon, 1.92);
+        syncSatPoller();
+        syncScene();
+      }
       return;
     }
     // Live Orbital Spacecraft & NASA FIRMS Thermal Anomaly focus (from global search or links)
@@ -3306,6 +3805,24 @@ export function mountGlobe(
         status: "open",
         hay: `${s.name} ${s.shortName} ${s.agency} ${s.sensor} ${s.role} ${s.noradId} satellite orbit`.toLowerCase(),
       })),
+      ...STARLINK_GATEWAYS.map((gw) => ({
+        id: gw.id,
+        title: gw.name,
+        subtitle: `Starlink ${gw.kind === "pop" ? "Backbone PoP" : "Ka-Band Gateway"} · ${gw.region} (${gw.authority})`,
+        intType: "SATELLITE",
+        status: "open",
+        hay: `starlink gateway pop ${gw.name} ${gw.shortName} ${gw.region} ${gw.country} ${gw.authority}`.toLowerCase(),
+      })),
+      ...(ql && engine?.searchStarlinks
+        ? engine.searchStarlinks(ql, { limit: 4 }).map((sl) => ({
+            id: sl.id,
+            title: sl.name,
+            subtitle: `NORAD ${sl.noradId} · ${sl.shellLabel}${sl.isDtc ? " · Direct-to-Cell" : ""} (~${sl.meanAltKm} km)`,
+            intType: "SATELLITE",
+            status: sl.isDtc ? "elevated" : "open",
+            hay: `starlink ${sl.name} ${sl.noradId} ${sl.objectId} ${sl.shellLabel} ${sl.isDtc ? "dtc" : ""}`.toLowerCase(),
+          }))
+        : []),
       ...(satSummary?.firms?.thermalHubAlerts || []).slice(0, 24).map((t) => ({
         id: t.id,
         title: t.nearHub ? `Thermal · ${t.nearHub.name}` : `Thermal · ${t.region}`,
@@ -3468,6 +3985,14 @@ export function mountGlobe(
     clearTimeout(dossierCloseTimer);
     engine?.setVesselTrack?.([]);
     engine?.setSatStacFootprint?.(null);
+    engine?.setStarlinkGroundTarget?.(null);
+    satConfig.selectedStarlinkId = null;
+    satConfig.selectedGatewayId = null;
+    engine?.setSatConfig?.({
+      enabled: layers.satellites,
+      ...satConfig,
+      viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+    });
     const modalEl = modalSlot.querySelector(".globe-modal");
     if (!modalEl) {
       selection = null;
@@ -3476,6 +4001,7 @@ export function mountGlobe(
       entityLoading = false;
       engine?.setVesselTrack?.([]);
       engine?.setSatStacFootprint?.(null);
+      engine?.setStarlinkGroundTarget?.(null);
       syncScene();
       return;
     }
@@ -3794,11 +4320,14 @@ export function mountGlobe(
         layersMenuOpen = false;
         updateTimeButtons();
         if (activeDirectory !== targetLayer) {
-          dirSubTab = "";
+          dirSubTab = targetLayer === "satellites" && satConfig.mode === "starlink" ? "starlink" : "";
           dirQuery = "";
           dirSort = "";
         }
         activeDirectory = targetLayer;
+        if (targetLayer === "satellites" && (dirSubTab === "starlink" || dirSubTab === "gateways")) {
+          loadStarlinkData({ force: false });
+        }
         scheduleHideHover(true);
         syncScene();
       }
@@ -3811,6 +4340,9 @@ export function mountGlobe(
     const dirTabBtn = e.target.closest("[data-dir-tab]");
     if (dirTabBtn) {
       dirSubTab = dirTabBtn.dataset.dirTab;
+      if (activeDirectory === "satellites" && (dirSubTab === "starlink" || dirSubTab === "gateways")) {
+        loadStarlinkData({ force: false });
+      }
       syncScene();
       return;
     }
@@ -3976,7 +4508,25 @@ export function mountGlobe(
     const satModeBtn = e.target.closest("[data-sat-mode]");
     if (satModeBtn) {
       stopSatPlayback();
-      satConfig.mode = satModeBtn.dataset.satMode || "clouds";
+      const prevMode = satConfig.mode;
+      const nextMode = satModeBtn.dataset.satMode || "clouds";
+      satConfig.mode = nextMode;
+      // Cleanly focus Starlink mode by hiding curated EO/FIRMS noise unless the user turns them back on,
+      // while preserving full mode/overlay combinability when switching back or toggling overlays explicitly.
+      if (nextMode === "starlink" && prevMode !== "starlink") {
+        savedNonStarlinkToggles = {
+          showOrbits: satConfig.showOrbits,
+          showThermal: satConfig.showThermal,
+        };
+        satConfig.showOrbits = false;
+        satConfig.showThermal = false;
+        loadStarlinkData({ force: false });
+      } else if (prevMode === "starlink" && nextMode !== "starlink" && savedNonStarlinkToggles) {
+        satConfig.showOrbits = savedNonStarlinkToggles.showOrbits;
+        satConfig.showThermal =
+          nextMode === "thermal" ? true : savedNonStarlinkToggles.showThermal;
+        savedNonStarlinkToggles = null;
+      }
       engine?.setSatConfig?.({
         enabled: layers.satellites,
         ...satConfig,
@@ -3990,11 +4540,122 @@ export function mountGlobe(
       const k = satToggleBtn.dataset.satToggle;
       if (k in satConfig) {
         satConfig[k] = !satConfig[k];
+        if (
+          (k === "showStarlink" || k === "showStarlinkGateways") &&
+          satConfig[k] &&
+          !starlinkPayload?.tuples?.length
+        ) {
+          loadStarlinkData({ force: false });
+        }
+        if (k === "showStarlinkBeams" && !satConfig.showStarlinkBeams) {
+          engine?.setStarlinkGroundTarget?.(null);
+        }
         engine?.setSatConfig?.({
           enabled: layers.satellites,
           ...satConfig,
           viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
         });
+        syncScene();
+      }
+      return;
+    }
+    const starlinkFilterBtn = e.target.closest("[data-starlink-filter]");
+    if (starlinkFilterBtn) {
+      const nextFilter = starlinkFilterBtn.dataset.starlinkFilter || "all";
+      satConfig.starlinkFilter =
+        satConfig.starlinkFilter === nextFilter && nextFilter !== "all" ? "all" : nextFilter;
+      engine?.setSatConfig?.({
+        enabled: layers.satellites,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
+      syncScene();
+      return;
+    }
+    const starlinkJumpBtn = e.target.closest("[data-starlink-jump]");
+    if (starlinkJumpBtn) {
+      const slId = starlinkJumpBtn.dataset.starlinkJump;
+      if (!layers.satellites) {
+        layers.satellites = true;
+        activeDockTab = "satellites";
+        syncSatPoller();
+      }
+      if (satConfig.mode !== "starlink" && !satConfig.showStarlink) {
+        satConfig.showStarlink = true;
+      }
+      satConfig.selectedStarlinkId = slId;
+      satConfig.selectedGatewayId = null;
+      activeDirectory = null;
+      engine?.setSatConfig?.({
+        enabled: true,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
+      const posInfo = engine?.getSatPosition?.(slId);
+      if (posInfo?.state) {
+        followSatId = null;
+        engine?.setSatFollow?.(null);
+        openMarker(
+          {
+            id: posInfo.state.id,
+            type: "starlink",
+            intType: "SATELLITE",
+            severity: posInfo.state.isDtc ? "elevated" : "normal",
+            name: posInfo.state.name,
+            shortName: posInfo.state.shortName,
+            lat: posInfo.state.lat,
+            lon: posInfo.state.lon,
+            data: posInfo.state,
+          },
+          { preserveZoom: true },
+        );
+        engine?.flyTo(posInfo.state.lat, posInfo.state.lon, 1.88);
+      } else {
+        loadStarlinkData({ force: false });
+      }
+      syncScene();
+      return;
+    }
+    const starlinkGwBtn = e.target.closest("[data-starlink-gateway]");
+    if (starlinkGwBtn) {
+      const gwId = starlinkGwBtn.dataset.starlinkGateway;
+      const gw = STARLINK_GATEWAY_BY_ID.get(gwId);
+      if (gw) {
+        if (!layers.satellites) {
+          layers.satellites = true;
+          activeDockTab = "satellites";
+          syncSatPoller();
+        }
+        if (satConfig.mode !== "starlink" && !satConfig.showStarlink) {
+          satConfig.showStarlink = true;
+        }
+        satConfig.showStarlinkGateways = true;
+        satConfig.showStarlinkBeams = true;
+        satConfig.selectedGatewayId = gw.id;
+        satConfig.selectedStarlinkId = null;
+        activeDirectory = null;
+        followSatId = null;
+        engine?.setSatFollow?.(null);
+        engine?.setSatConfig?.({
+          enabled: true,
+          ...satConfig,
+          viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+        });
+        openMarker(
+          {
+            id: gw.id,
+            type: "starlink-gateway",
+            intType: "SATELLITE",
+            severity: "normal",
+            name: gw.name,
+            shortName: gw.shortName,
+            lat: gw.lat,
+            lon: gw.lon,
+            data: gw,
+          },
+          { preserveZoom: true },
+        );
+        engine?.flyTo(gw.lat, gw.lon, 1.92);
         syncScene();
       }
       return;
@@ -4088,7 +4749,11 @@ export function mountGlobe(
         syncSatPoller();
       }
       followSatId = followSatId === targetSat ? null : targetSat;
-      satConfig.selectedSatId = targetSat;
+      if (String(targetSat).startsWith("starlink:")) {
+        satConfig.selectedStarlinkId = targetSat;
+      } else {
+        satConfig.selectedSatId = targetSat;
+      }
       autoOrbit = false;
       engine?.setAutoOrbit(false);
       updateOrbitBtn();
@@ -4257,6 +4922,83 @@ export function mountGlobe(
       engine?.resetView();
       return;
     }
+    if (e.target.closest("[data-compass-reset]")) {
+      engine?.resetOrientation?.();
+      return;
+    }
+    if (e.target.closest("[data-toggle-solar]")) {
+      solarLighting = !solarLighting;
+      engine?.setLightingMode?.(solarLighting ? "solar" : "eclipse");
+      e.target.closest("[data-toggle-solar]").classList.toggle("is-active", solarLighting);
+      return;
+    }
+    if (e.target.closest("[data-toggle-ruler]")) {
+      rulerActive = !rulerActive;
+      if (!rulerActive) {
+        rulerPoints = [];
+        engine?.setRulerPoints?.([]);
+      }
+      e.target.closest("[data-toggle-ruler]").classList.toggle("is-active", rulerActive);
+      renderRulerBar();
+      return;
+    }
+    if (e.target.closest("[data-ruler-clear]")) {
+      rulerPoints = [];
+      engine?.setRulerPoints?.([]);
+      renderRulerBar();
+      return;
+    }
+    if (e.target.closest("[data-mobile-drawer]")) {
+      mobileDrawerOpen = !mobileDrawerOpen;
+      shellEl.classList.toggle("is-mobile-drawer", mobileDrawerOpen);
+      e.target.closest("[data-mobile-drawer]").classList.toggle("is-active", mobileDrawerOpen);
+      return;
+    }
+    const presetBtn = e.target.closest("[data-preset]");
+    if (presetBtn) {
+      applyPreset(presetBtn.dataset.preset);
+      layersMenuOpen = false;
+      updateLayerControls();
+      return;
+    }
+    if (e.target.closest("[data-toggle-aviation]")) {
+      toggleAviationLayer();
+      return;
+    }
+    if (e.target.closest("[data-open-hydro-gauges]")) {
+      layersMenuOpen = false;
+      updateLayerControls();
+      openHydroGaugesModal();
+      return;
+    }
+    if (e.target.closest("[data-open-stress-test]")) {
+      layersMenuOpen = false;
+      updateLayerControls();
+      openStressTestModal("hormuz-30d");
+      return;
+    }
+    const stressScenarioBtn = e.target.closest("[data-stress-scenario]");
+    if (stressScenarioBtn) {
+      openStressTestModal(stressScenarioBtn.dataset.stressScenario);
+      return;
+    }
+    const stressFlyBtn = e.target.closest("[data-stress-fly]");
+    if (stressFlyBtn) {
+      const [la, lo, d] = stressFlyBtn.dataset.stressFly.split(",").map(Number);
+      if (Number.isFinite(la) && Number.isFinite(lo)) {
+        engine?.flyTo(la, lo, Number.isFinite(d) ? d : 1.9, { allowZoomOut: true });
+      }
+      return;
+    }
+    if (e.target.closest("[data-close-tools-modal]")) {
+      const slot = root.querySelector("#globe-tools-modal-slot");
+      if (slot) slot.innerHTML = "";
+      return;
+    }
+    if (e.target.closest("[data-copy-permalink]")) {
+      copyExactPermalink();
+      return;
+    }
     if (e.target.closest("[data-toggle-orbit]")) {
       autoOrbit = !autoOrbit;
       engine?.setAutoOrbit(autoOrbit);
@@ -4383,6 +5125,40 @@ export function mountGlobe(
         });
         syncScene();
       }
+    } else if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+      const active = document.activeElement;
+      const tag = active?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || active?.isContentEditable) {
+        return;
+      }
+      if (e.key === "ArrowUp" || e.key === "w" || e.key === "W") {
+        e.preventDefault();
+        engine?.panBy?.(6, 0);
+      } else if (e.key === "ArrowDown" || e.key === "s" || e.key === "S") {
+        e.preventDefault();
+        engine?.panBy?.(-6, 0);
+      } else if (e.key === "ArrowLeft" || e.key === "a" || e.key === "A") {
+        e.preventDefault();
+        engine?.panBy?.(0, -8);
+      } else if (e.key === "ArrowRight" || e.key === "d" || e.key === "D") {
+        e.preventDefault();
+        engine?.panBy?.(0, 8);
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        engine?.zoomBy?.(-0.28);
+      } else if (e.key === "-" || e.key === "_") {
+        e.preventDefault();
+        engine?.zoomBy?.(0.28);
+      } else if (e.key === "q" || e.key === "Q") {
+        e.preventDefault();
+        engine?.rotateHeading?.(-15);
+      } else if (e.key === "e" || e.key === "E") {
+        e.preventDefault();
+        engine?.rotateHeading?.(15);
+      } else if (e.key === "n" || e.key === "N") {
+        e.preventDefault();
+        engine?.resetOrientation?.();
+      }
     }
   }
 
@@ -4458,6 +5234,11 @@ export function mountGlobe(
       dirQuery = e.target.value;
       const listEl = directorySlot.querySelector("#globe-dir-list");
       if (listEl && activeDirectory) {
+        const starlinkMatches =
+          activeDirectory === "satellites" &&
+          (dirSubTab === "starlink" || (!dirSubTab && satConfig.mode === "starlink"))
+            ? engine?.searchStarlinks?.(dirQuery, { limit: 120, filter: "all" }) || []
+            : null;
         listEl.innerHTML = renderInfrastructureDirectoryList({
           layer: activeDirectory,
           subTab: dirSubTab,
@@ -4467,6 +5248,7 @@ export function mountGlobe(
           weatherSummary,
           satSummary,
           satTelemetry: lastSatTelemetry,
+          starlinkMatches,
           selectedId: selection?.id || null,
         });
         listEl.scrollTop = 0;
@@ -4520,6 +5302,12 @@ export function mountGlobe(
           onSelect: (marker) => openMarker(marker, { preserveZoom: true }),
           onSurfaceHover: handleSurfaceHover,
           onSurfaceClick: (surf) => {
+            if (rulerActive && surf) {
+              rulerPoints = [...rulerPoints.slice(-5), { lat: surf.lat, lon: surf.lon }];
+              engine?.setRulerPoints?.(rulerPoints);
+              renderRulerBar();
+              return;
+            }
             if (layers.weather && surf) {
               openWeatherProbe({ lat: surf.lat, lon: surf.lon, dist: null, weather: surf.weather });
             } else if (layers.satellites && surf) {
@@ -4537,6 +5325,12 @@ export function mountGlobe(
             }
           },
           onEmptyClick: () => {
+            if (rulerActive && lastPointerLatLon) {
+              rulerPoints = [...rulerPoints.slice(-5), lastPointerLatLon];
+              engine?.setRulerPoints?.(rulerPoints);
+              renderRulerBar();
+              return;
+            }
             if (activeHoverMarker && !hoverCardLocked) {
               scheduleHideHover(true);
             }
@@ -4557,9 +5351,25 @@ export function mountGlobe(
         const initialNode = params?.get("node");
         const initialMode = params?.get("mode");
         const initialGround = params?.get("ground");
+        const initialPreset = params?.get("preset");
+        const initialSolar = params?.get("solar");
+        const initialLat = Number(params?.get("lat"));
+        const initialLon = Number(params?.get("lon"));
+        const initialDist = Number(params?.get("d"));
+        if (initialSolar === "1") {
+          solarLighting = true;
+          engine?.setLightingMode?.("solar");
+          root.querySelector("[data-toggle-solar]")?.classList.add("is-active");
+        }
+        if (initialPreset) {
+          applyPreset(initialPreset);
+        }
         if (initialGround === "terrain" || initialGround === "physical" || initialGround === "obsidian") {
           surfaceMode = initialGround;
           engine?.setSurfaceMode?.(surfaceMode);
+        }
+        if (Number.isFinite(initialLat) && Number.isFinite(initialLon) && Math.abs(initialLat) <= 85 && Math.abs(initialLon) <= 180) {
+          engine?.flyTo?.(initialLat, initialLon, Number.isFinite(initialDist) && initialDist >= 1.02 ? initialDist : 2.1, { allowZoomOut: true });
         }
         if (initialMode === "weather") {
           layers.weather = true;
@@ -4570,11 +5380,16 @@ export function mountGlobe(
           activeDockTab = "satellites";
           const initialSatMode = params?.get("satMode");
           if (
-            ["clouds", "viirs-day", "thermal", "viirs-night", "orbits"].includes(
+            ["clouds", "viirs-day", "thermal", "viirs-night", "orbits", "starlink"].includes(
               initialSatMode || "",
             )
           ) {
             satConfig.mode = initialSatMode;
+            if (initialSatMode === "starlink") {
+              savedNonStarlinkToggles = { showOrbits: true, showThermal: true };
+              satConfig.showOrbits = false;
+              satConfig.showThermal = false;
+            }
           }
           syncSatPoller();
         }
@@ -4637,12 +5452,14 @@ export function mountGlobe(
       clearTimeout(revealSafetyTimer);
       clearTimeout(loaderCleanupTimer);
       clearInterval(autoRefreshTimer);
+      clearInterval(aviationPollTimer);
       clearInterval(vesselPollTimer);
       clearInterval(weatherPollTimer);
       clearTimeout(weatherFollowUpTimer);
       stopWeatherPlayback();
       clearInterval(satPollTimer);
       clearTimeout(satFollowUpTimer);
+      clearTimeout(starlinkFollowUpTimer);
       stopSatPlayback();
       labelNodes.clear();
       root.removeEventListener("click", onRootClick);

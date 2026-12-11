@@ -60,7 +60,26 @@ export function registerChartAnalysisRoutes(
       ? { ...row, usage: row.usage ? JSON.parse(row.usage) : null }
       : null;
   }
-  function jobView(row, user, detail = false) {
+  function ledgersForJobs(jobIds, user) {
+    const map = new Map();
+    if (!jobIds.length) return map;
+    const placeholders = jobIds.map(() => "?").join(",");
+    const rows = db
+      .prepare(
+        `SELECT job_id,state,reserved,cost,usage,request_id,response_model,created_at,settled_at
+         FROM ai_ledger WHERE user_id=? AND job_id IN (${placeholders})`,
+      )
+      .all(user, ...jobIds);
+    for (const row of rows) {
+      const { job_id: jobId, ...rest } = row;
+      map.set(jobId, {
+        ...rest,
+        usage: rest.usage ? JSON.parse(rest.usage) : null,
+      });
+    }
+    return map;
+  }
+  function jobView(row, user, detail = false, ledgerMap = null) {
     const input = JSON.parse(row.input),
       chart = input.chart,
       result = row.result ? JSON.parse(row.result) : null;
@@ -77,7 +96,7 @@ export function registerChartAnalysisRoutes(
       currency: chart?.currency,
       snapshotHash: chart?.hash,
       setId: result?.setId || null,
-      ledger: ledger(row.id, user),
+      ledger: ledgerMap ? (ledgerMap.get(row.id) ?? null) : ledger(row.id, user),
       ...(detail
         ? { result, snapshot: chart, budget: configuration(user) }
         : {}),
@@ -86,13 +105,17 @@ export function registerChartAnalysisRoutes(
   app.get("/api/chart-analysis", auth, async (req) => {
     const user = req.auth.user_id,
       asset = symbol(req.query.symbol);
+    const rows = db
+      .prepare(
+        "SELECT * FROM ai_jobs WHERE user_id=? AND kind='chart-analysis' AND symbol=? ORDER BY created_at DESC,id DESC LIMIT 12",
+      )
+      .all(user, asset);
+    const ledgerMap = ledgersForJobs(
+      rows.map((r) => r.id),
+      user,
+    );
     return {
-      jobs: db
-        .prepare(
-          "SELECT * FROM ai_jobs WHERE user_id=? AND kind='chart-analysis' AND symbol=? ORDER BY created_at DESC,id DESC LIMIT 12",
-        )
-        .all(user, asset)
-        .map((row) => jobView(row, user)),
+      jobs: rows.map((row) => jobView(row, user, false, ledgerMap)),
       configuration: configuration(user),
     };
   });

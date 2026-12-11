@@ -540,6 +540,8 @@ function createEarthMaterial(colorMap, oceanMask) {
       uSurfaceMode: { value: 0.0 }, // 0 = obsidian, 1 = tactical terrain, 2 = physical 3D earth
       uZoomFactor: { value: 0.0 },
       uTime: { value: 0 },
+      uLightingMode: { value: 0.0 }, // 0 = Obsidian Eclipse, 1 = Live Solar Day/Night
+      uRealSunDir: { value: new THREE.Vector3(0.7, 0.25, 0.65).normalize() },
       uSunDir: { value: new THREE.Vector3(0.42, 0.80, -0.42).normalize() },
       uCoolFillDir: { value: new THREE.Vector3(-0.72, -0.42, 0.55).normalize() },
     },
@@ -569,6 +571,8 @@ function createEarthMaterial(colorMap, oceanMask) {
       uniform float uSurfaceMode;
       uniform float uZoomFactor;
       uniform float uTime;
+      uniform float uLightingMode;
+      uniform vec3 uRealSunDir;
       uniform vec3 uSunDir;
       uniform vec3 uCoolFillDir;
       varying vec2 vUv;
@@ -743,8 +747,28 @@ function createEarthMaterial(colorMap, oceanMask) {
         limbCol = mix(limbCol, diamond, crest);
 
         vec3 hdr = col;
-        hdr += limbCol * grazingScatter * (0.16 + 0.96 * solarArc);
-        hdr += mix(champagne, diamond, crest) * razorRefraction * (0.28 + 2.05 * solarArc);
+        if (uLightingMode > 0.5) {
+          // Physical Live Solar Day/Night Terminator + Rayleigh/Mie twilight + night-side urban glow
+          vec3 RS = normalize(uRealSunDir);
+          float solarDot = dot(N, RS);
+          float dayMask = smoothstep(-0.10, 0.16, solarDot);
+          float nightMask = 1.0 - dayMask;
+          float twilight = exp(-pow((solarDot + 0.015) / 0.075, 2.0));
+          float sunGlint = isOcean * dayMask * pow(max(0.0, dot(reflect(-RS, N), V)), 42.0);
+          float cityMask = smoothstep(0.15, 0.40, base.r - base.b * 0.55) * isLand;
+          float twinkle = 0.92 + 0.12 * sin(uTime * 1.4 + vUv.x * 190.0 + vUv.y * 95.0);
+          vec3 dayTint = mix(vec3(0.95, 0.98, 1.04), vec3(1.16, 1.12, 1.04), smoothstep(0.0, 0.75, solarDot));
+          vec3 nightCol = hdr * vec3(0.24, 0.30, 0.44) + vec3(1.0, 0.72, 0.36) * cityMask * 0.62 * twinkle;
+          hdr = mix(nightCol, hdr * dayTint, dayMask);
+          hdr += vec3(1.0, 0.44, 0.16) * twilight * mix(0.26, 0.18, isOcean);
+          hdr += vec3(1.0, 0.92, 0.78) * sunGlint * 0.42;
+          // Atmospheric Rayleigh blue scatter along sunlit horizon limb
+          float rayleigh = pow(1.0 - ndotv, 4.4) * smoothstep(-0.18, 0.45, solarDot);
+          hdr += vec3(0.24, 0.56, 1.0) * rayleigh * 0.85;
+        } else {
+          hdr += limbCol * grazingScatter * (0.16 + 0.96 * solarArc);
+          hdr += mix(champagne, diamond, crest) * razorRefraction * (0.28 + 2.05 * solarArc);
+        }
 
         vec3 toneMapped = mix(hdr, acesFilm(hdr * 1.14), smoothstep(0.22, 1.15, max(hdr.r, max(hdr.g, hdr.b))));
         // Sub-pixel IGN dithering eliminates 8-bit gradient banding on dark OLED screens
@@ -1679,14 +1703,23 @@ export function createGlobeEngine(
     lat: 22 * DEG2RAD,
     lon: 34 * DEG2RAD,
     distance: 3.28,
+    pitch: 0,
+    heading: 0,
     velLat: 0,
     velLon: 0,
     targetLat: 22 * DEG2RAD,
     targetLon: 34 * DEG2RAD,
     targetDistance: 3.28,
+    targetPitch: 0,
+    targetHeading: 0,
     flying: false,
     autoOrbit: !reducedMotion,
   };
+  let lastInteractionMs = performance.now();
+  let lastRenderMs = 0;
+  function markActive() {
+    lastInteractionMs = performance.now();
+  }
 
   const countriesGeo = topology
     ? topoFeature(topology, topology.objects.countries)
@@ -1781,6 +1814,8 @@ export function createGlobeEngine(
   const conflictsGroup = new THREE.Group();
   const stockArcsGroup = new THREE.Group();
   const previewArcsGroup = new THREE.Group();
+  const rulerGroup = new THREE.Group();
+  const aviationGroup = new THREE.Group();
   const markersGroup = new THREE.Group();
   scene.add(corridorsGroup);
   scene.add(subseaGroup);
@@ -1790,6 +1825,8 @@ export function createGlobeEngine(
   scene.add(vesselTrackGroup);
   scene.add(stormsGroup);
   scene.add(conflictsGroup);
+  scene.add(rulerGroup);
+  scene.add(aviationGroup);
   scene.add(stockArcsGroup);
   scene.add(previewArcsGroup);
   scene.add(markersGroup);
@@ -1861,32 +1898,48 @@ export function createGlobeEngine(
       camera.updateProjectionMatrix();
     }
 
-    // Target-centered oblique 3D camera (Google Earth style):
-    // Keeps (camState.lat, camState.lon) DEAD CENTER while pulling the camera slightly south
-    // at up to 34 deg oblique tilt so mountain ranges rise in dramatic 3D silhouette!
+    // Target-centered 6-DOF oblique 3D camera:
+    // Auto-tilts smoothly up to 34 deg in 3D Topo/Earth close zoom, while supporting
+    // manual Shift+drag / Right-drag / 2-finger tilt (up to 68 deg) and free azimuth heading!
     const closeT =
       terrainTiltEnabled && terrainSystem.getMode() !== "obsidian"
         ? THREE.MathUtils.clamp((1.28 - camState.distance) / 0.24, 0, 1)
         : 0;
+    const autoTiltRad = Math.pow(closeT, 1.15) * (34 * DEG2RAD);
+    const tiltRad = Math.max(autoTiltRad, THREE.MathUtils.clamp(camState.pitch, 0, 68 * DEG2RAD));
+    const headingRad = camState.heading || 0;
 
     const worldUp = new THREE.Vector3(0, 1, 0);
     const eastVec = new THREE.Vector3().crossVectors(worldUp, targetNormal).normalize();
     const northVec = new THREE.Vector3().crossVectors(targetNormal, eastVec).normalize();
 
-    if (closeT > 0.005) {
-      const tiltRad = Math.pow(closeT, 1.15) * (34 * DEG2RAD);
-      const centerSurfaceR = terrainSystem.getSurfaceRadiusAtLatLon(
-        camState.lat / DEG2RAD,
-        camState.lon / DEG2RAD,
-      );
+    if (tiltRad > 0.004 || Math.abs(headingRad) > 0.002) {
+      const cosH = Math.cos(headingRad);
+      const sinH = Math.sin(headingRad);
+      const fwdVec = northVec
+        .clone()
+        .multiplyScalar(cosH)
+        .addScaledVector(eastVec, sinH)
+        .normalize();
+      const centerSurfaceR =
+        closeT > 0.005 || tiltRad > 0.004
+          ? terrainSystem.getSurfaceRadiusAtLatLon(
+              camState.lat / DEG2RAD,
+              camState.lon / DEG2RAD,
+            )
+          : GLOBE_RADIUS;
       const surfaceTarget = targetNormal.clone().multiplyScalar(centerSurfaceR);
-      // Place camera at distance `alt` from surfaceTarget, tilted southward by `tiltRad`
       const camPos = surfaceTarget
         .clone()
         .addScaledVector(targetNormal, alt * Math.cos(tiltRad))
-        .addScaledVector(northVec, -alt * Math.sin(tiltRad));
+        .addScaledVector(fwdVec, -alt * Math.sin(tiltRad));
       camera.position.copy(camPos);
-      camera.up.copy(targetNormal);
+      // Smoothly blend camera.up from rotated north (at nadir) to surface normal (when tilted)
+      const upBlend = THREE.MathUtils.clamp(tiltRad / (10 * DEG2RAD), 0, 1);
+      camera.up
+        .copy(fwdVec)
+        .lerp(targetNormal, upBlend)
+        .normalize();
       camera.lookAt(surfaceTarget);
     } else {
       camera.position.copy(targetNormal.clone().multiplyScalar(camState.distance));
@@ -2529,6 +2582,159 @@ export function createGlobeEngine(
     vesselTrackAnimatedLines.push(line.material);
   }
 
+  let lightingMode = "eclipse";
+  let lastSolarUpdateMs = 0;
+
+  function computeLiveSubsolarVec3(nowMs = Date.now()) {
+    const d = new Date(nowMs);
+    const startOfYear = Date.UTC(d.getUTCFullYear(), 0, 0);
+    const dayOfYear = (nowMs - startOfYear) / 86_400_000;
+    const declDeg = -23.44 * Math.cos((2 * Math.PI * (dayOfYear + 10)) / 365.25);
+    const utcHours =
+      d.getUTCHours() + d.getUTCMinutes() / 60 + d.getUTCSeconds() / 3600;
+    let subLon = (12 - utcHours) * 15;
+    while (subLon > 180) subLon -= 360;
+    while (subLon < -180) subLon += 360;
+    return latLonToVec3(declDeg, subLon, 1.0).normalize();
+  }
+
+  function setLightingMode(next = "eclipse") {
+    lightingMode = next === "solar" ? "solar" : "eclipse";
+    markActive();
+    earthMaterial.uniforms.uLightingMode.value = lightingMode === "solar" ? 1.0 : 0.0;
+    earthMaterial.uniforms.uRealSunDir.value.copy(computeLiveSubsolarVec3());
+    lastSolarUpdateMs = performance.now();
+  }
+
+  function setRulerPoints(pts = []) {
+    markActive();
+    clearGroup(rulerGroup);
+    if (!Array.isArray(pts) || !pts.length) return;
+    const dotMat = new THREE.MeshBasicMaterial({
+      color: 0x5ce1ff,
+      depthTest: false,
+      transparent: true,
+      opacity: 0.95,
+    });
+    const dotGeo = new THREE.SphereGeometry(0.009, 12, 12);
+    for (const p of pts) {
+      if (!isValidRealCoord(p?.lat, p?.lon)) continue;
+      const dot = new THREE.Mesh(dotGeo, dotMat);
+      dot.position.copy(latLonToVec3(p.lat, p.lon, GLOBE_RADIUS + 0.01));
+      dot.renderOrder = 22;
+      rulerGroup.add(dot);
+    }
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i];
+      const b = pts[i + 1];
+      if (!isValidRealCoord(a?.lat, a?.lon) || !isValidRealCoord(b?.lat, b?.lon)) continue;
+      const { pts: arcPts, progress } = buildArcPoints(a.lat, a.lon, b.lat, b.lon, 0.032, 80);
+      const line = makeAnimatedLine(arcPts, progress, {
+        color: 0x5ce1ff,
+        pulseColor: 0xffffff,
+        opacity: 0.92,
+        speed: 0.28,
+      });
+      line.renderOrder = 21;
+      rulerGroup.add(line);
+    }
+  }
+
+  let aviationInteractivePts = [];
+  function setAviation(aircraft = []) {
+    markActive();
+    clearGroup(aviationGroup);
+    aviationInteractivePts = [];
+    if (!Array.isArray(aircraft) || !aircraft.length) return;
+    const positions = new Float32Array(aircraft.length * 3);
+    const colors = new Float32Array(aircraft.length * 3);
+    const vecPositions = new Float32Array(aircraft.length * 6);
+    let count = 0;
+    for (const ac of aircraft) {
+      if (!isValidRealCoord(ac?.lat, ac?.lon)) continue;
+      const altKm = Math.max(0, Math.min(20, (Number(ac.altFt) || 28000) * 0.0003048));
+      const r = GLOBE_RADIUS + 0.012 + (altKm / 6371) * 8.0;
+      const pos = latLonToVec3(ac.lat, ac.lon, r);
+      positions[count * 3] = pos.x;
+      positions[count * 3 + 1] = pos.y;
+      positions[count * 3 + 2] = pos.z;
+      const col = new THREE.Color(ac.category === "military" ? 0xff7b42 : 0x5ce1ff);
+      colors[count * 3] = col.r;
+      colors[count * 3 + 1] = col.g;
+      colors[count * 3 + 2] = col.b;
+
+      const hdg = Number.isFinite(ac.track) ? ac.track : 0;
+      const bow = advanceVesselSpherical(ac.lat, ac.lon, hdg, Math.max(200, Number(ac.gsKt) || 400), 180);
+      const bowPos = latLonToVec3(bow.lat, bow.lon, r);
+      vecPositions[count * 6] = pos.x;
+      vecPositions[count * 6 + 1] = pos.y;
+      vecPositions[count * 6 + 2] = pos.z;
+      vecPositions[count * 6 + 3] = bowPos.x;
+      vecPositions[count * 6 + 4] = bowPos.y;
+      vecPositions[count * 6 + 5] = bowPos.z;
+
+      aviationInteractivePts.push({
+        id: ac.id,
+        type: "aircraft",
+        intType: "GEOINT",
+        severity: ac.category === "military" ? "elevated" : "normal",
+        name: ac.callsign || ac.hex || "Aircraft",
+        shortName: ac.callsign || ac.hex || "ADSB",
+        subtitle: `${ac.aircraftType || "MIL"} · ${Math.round(ac.altFt || 0).toLocaleString()} ft · ${Math.round(ac.gsKt || 0)} kt`,
+        lat: ac.lat,
+        lon: ac.lon,
+        data: ac,
+        pos,
+        norm: pos.clone().normalize(),
+        priority: 1,
+      });
+      count++;
+    }
+    if (!count) return;
+    const ptGeo = new THREE.BufferGeometry();
+    ptGeo.setAttribute("position", new THREE.BufferAttribute(positions.subarray(0, count * 3), 3));
+    ptGeo.setAttribute("color", new THREE.BufferAttribute(colors.subarray(0, count * 3), 3));
+    const ptMat = new THREE.PointsMaterial({
+      size: 5.5,
+      sizeAttenuation: false,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+    });
+    const ptCloud = new THREE.Points(ptGeo, ptMat);
+    ptCloud.renderOrder = 14;
+    aviationGroup.add(ptCloud);
+
+    const lineGeo = new THREE.BufferGeometry();
+    lineGeo.setAttribute("position", new THREE.BufferAttribute(vecPositions.subarray(0, count * 6), 3));
+    const lineMat = new THREE.LineBasicMaterial({
+      color: 0xff9b66,
+      transparent: true,
+      opacity: 0.52,
+      depthWrite: false,
+    });
+    const lines = new THREE.LineSegments(lineGeo, lineMat);
+    lines.renderOrder = 13;
+    aviationGroup.add(lines);
+  }
+
+  function setSelectedId(nextId = null) {
+    selectedId = nextId || null;
+    markActive();
+  }
+
+  function getCameraState() {
+    return {
+      lat: Number((camState.lat / DEG2RAD).toFixed(4)),
+      lon: Number((((((camState.lon / DEG2RAD) + 180) % 360) + 360) % 360 - 180).toFixed(4)),
+      distance: Number(camState.distance.toFixed(3)),
+      pitchDeg: Number((camState.pitch / DEG2RAD).toFixed(1)),
+      headingDeg: Number((camState.heading / DEG2RAD).toFixed(1)),
+      lightingMode,
+    };
+  }
+
   function setPreviewArcs(arcs = []) {
     clearGroup(previewArcsGroup);
     previewAnimatedLines.length = 0;
@@ -2880,7 +3086,10 @@ export function createGlobeEngine(
           targetLon: v.lon,
           glideStartMs: 0,
           glideDurationMs: 0,
-          fixTimeMs: nowMs,
+          fixTimeMs:
+            Number.isFinite(Number(v.seenAt)) && Number(v.seenAt) > 0 && Number(v.seenAt) <= nowMs
+              ? Math.max(nowMs - 90_000, Number(v.seenAt))
+              : nowMs,
           sog: Number(v.sog) || 0,
           cog: Number.isFinite(v.cog) ? v.cog : null,
           heading: Number.isFinite(v.heading) ? v.heading : null,
@@ -3493,7 +3702,10 @@ export function createGlobeEngine(
       } else {
         entry.baseLat = tLat;
         entry.baseLon = tLon;
-        entry.fixTimeMs = nowMs;
+        entry.fixTimeMs =
+          Number.isFinite(Number(v.seenAt)) && Number(v.seenAt) > 0 && Number(v.seenAt) <= nowMs
+            ? Math.max(nowMs - 90_000, Number(v.seenAt))
+            : nowMs;
       }
 
       if (kinematicsChanged) {
@@ -3531,6 +3743,7 @@ export function createGlobeEngine(
   }
 
   function flyTo(lat, lon, distance = null, { allowZoomOut = false } = {}) {
+    markActive();
     camState.targetLat = THREE.MathUtils.clamp(lat * DEG2RAD, -1.32, 1.32);
     const target = lon * DEG2RAD;
     const diff = ((target - camState.lon + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
@@ -3546,6 +3759,7 @@ export function createGlobeEngine(
   }
 
   function zoomBy(delta) {
+    markActive();
     camState.flying = false;
     // Scale zoom step smoothly by altitude above globe surface so deep terrain zoom feels surgical
     const alt = Math.max(0.05, camState.distance - 1.0);
@@ -3558,12 +3772,14 @@ export function createGlobeEngine(
   }
 
   function setSurfaceMode(nextMode) {
+    markActive();
     terrainSystem.setMode(nextMode);
   }
 
   let borderModeTarget = 0.0;
 
   function setBorderMode(nextBorderMode) {
+    markActive();
     borderModeTarget =
       nextBorderMode === "conflicts"
         ? 2.0
@@ -3576,14 +3792,18 @@ export function createGlobeEngine(
   }
 
   function setHighlightedNations(nations = [], anchor = null) {
+    markActive();
     nationHighlighter.setHighlighted(nations, anchor);
   }
 
   function setTerrainTilt(enabled) {
+    markActive();
     terrainTiltEnabled = Boolean(enabled);
   }
 
   function resetView() {
+    camState.targetPitch = 0;
+    camState.targetHeading = 0;
     flyTo(22, 34, 3.28, { allowZoomOut: true });
   }
 
@@ -3594,7 +3814,9 @@ export function createGlobeEngine(
   function setExternalHover(id) {
     externalHoverId = id || null;
     satelliteSystem.setHoveredSatId(
-      typeof id === "string" && id.startsWith("sat-") ? id : null,
+      typeof id === "string" && (id.startsWith("sat-") || id.startsWith("starlink:"))
+        ? id
+        : null,
     );
   }
 
@@ -3627,8 +3849,20 @@ export function createGlobeEngine(
     return { dSq: (px - cx) ** 2 + (py - cy) ** 2, t };
   }
 
+  let cachedCanvasRect = null;
+  function refreshCanvasRect() {
+    cachedCanvasRect = renderer.domElement.getBoundingClientRect();
+    return cachedCanvasRect;
+  }
+  function getCanvasRect() {
+    if (!cachedCanvasRect || cachedCanvasRect.width < 1 || cachedCanvasRect.height < 1) {
+      return refreshCanvasRect();
+    }
+    return cachedCanvasRect;
+  }
+
   function pickAt(clientX, clientY) {
-    const rect = renderer.domElement.getBoundingClientRect();
+    const rect = getCanvasRect();
     if (!rect.width || !rect.height) return null;
 
     // Priority 0: 3D Orbital Spacecraft & FIRMS Thermal Anomalies when Live Sat mode is active
@@ -3638,7 +3872,21 @@ export function createGlobeEngine(
         if (satHit.kind === "satellite") {
           const sp = satelliteSystem.getSatPosition(satHit.id);
           if (sp?.worldPos) hoveredPosMap.set(satHit.id, sp.worldPos.clone());
-          hoveredColorMap.set(satHit.id, satHit.data?.role === "sar" ? 0xff9d42 : satHit.data?.role === "geo" ? 0x9e7cff : 0x4de8b4);
+          hoveredColorMap.set(
+            satHit.id,
+            satHit.type === "starlink"
+              ? satHit.data?.isDtc
+                ? 0x34f5c5
+                : 0x3ce2ff
+              : satHit.data?.role === "sar"
+                ? 0xff9d42
+                : satHit.data?.role === "geo"
+                  ? 0x9e7cff
+                  : 0x4de8b4,
+          );
+        } else if (satHit.kind === "starlink-gateway") {
+          hoveredPosMap.set(satHit.id, latLonToVec3(satHit.lat, satHit.lon, GLOBE_RADIUS * 1.0042));
+          hoveredColorMap.set(satHit.id, satHit.data?.kind === "pop" ? 0x4de8b4 : 0xffe074);
         } else if (satHit.kind === "thermal") {
           hoveredPosMap.set(satHit.id, latLonToVec3(satHit.lat, satHit.lon, GLOBE_RADIUS * 1.0035));
           hoveredColorMap.set(satHit.id, satHit.severity === "critical" ? 0xff493b : 0xff8a30);
@@ -3720,6 +3968,25 @@ export function createGlobeEngine(
             best = cand;
           }
         }
+      }
+    }
+
+    // 2b. Evaluate Live ADS-B Aviation layer when active
+    for (const pt of aviationInteractivePts) {
+      if (computeHorizonVisibility(pt.pos, camera.position, GLOBE_RADIUS) < 0.05) continue;
+      tmp.copy(pt.pos).project(camera);
+      if (tmp.z < -1 || tmp.z > 1) continue;
+      const sx = ((tmp.x + 1) / 2) * rect.width;
+      const sy = ((-tmp.y + 1) / 2) * rect.height;
+      const dSq = (sx - px) * (sx - px) + (sy - py) * (sy - py);
+      if (dSq <= 16.0 * 16.0 && dSq < bestScore) {
+        bestScore = dSq;
+        best = {
+          ...pt,
+          screenX: sx,
+          screenY: sy,
+          colorHex: pt.data?.category === "military" ? 0xff7b42 : 0x5ce1ff,
+        };
       }
     }
 
@@ -3810,12 +4077,19 @@ export function createGlobeEngine(
     return null;
   }
 
+  const activePointers = new Map();
+  let dragMode = "pan"; // "pan" | "orbit"
+  let prevPinchDist = 0;
+  let prevPinchAngle = 0;
+  let prevPinchMidY = 0;
+  let suppressContextMenu = false;
+  let hoverPickRaf = 0;
+  let pendingHoverCoords = null;
+
   function onPointerDown(e) {
-    if (e.button !== 0) return;
-    dragging = true;
-    movedDist = 0;
-    lastX = e.clientX;
-    lastY = e.clientY;
+    if (e.pointerType === "mouse" && e.button !== 0 && e.button !== 2) return;
+    markActive();
+    activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     camState.flying = false;
     if (followSatId) {
       followSatId = null;
@@ -3824,7 +4098,35 @@ export function createGlobeEngine(
     camState.velLat = 0;
     camState.velLon = 0;
     renderer.domElement.setPointerCapture?.(e.pointerId);
+
+    if (activePointers.size === 2) {
+      dragging = true;
+      movedDist = 999; // Never trigger click after a 2-finger gesture
+      const [p1, p2] = [...activePointers.values()];
+      prevPinchDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      prevPinchAngle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+      prevPinchMidY = (p1.y + p2.y) * 0.5;
+      if (hoveredId) {
+        hoveredId = null;
+        onHover?.(null, { immediate: true });
+      }
+      return;
+    }
+
+    dragging = true;
+    dragMode = e.button === 2 || e.shiftKey ? "orbit" : "pan";
+    suppressContextMenu = e.button === 2;
+    movedDist = 0;
+    lastX = e.clientX;
+    lastY = e.clientY;
     onCanvasPointerDown?.();
+  }
+
+  function onContextMenu(e) {
+    if (suppressContextMenu || dragMode === "orbit") {
+      e.preventDefault();
+      suppressContextMenu = false;
+    }
   }
 
   const raycaster = new THREE.Raycaster();
@@ -3834,7 +4136,7 @@ export function createGlobeEngine(
   const hitPt = new THREE.Vector3();
 
   function pickGlobeLatLon(clientX, clientY) {
-    const rect = renderer.domElement.getBoundingClientRect();
+    const rect = getCanvasRect();
     if (rect.width < 1 || rect.height < 1) return null;
     ndcVec.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     ndcVec.y = -((clientY - rect.top) / rect.height) * 2 + 1;
@@ -3857,30 +4159,12 @@ export function createGlobeEngine(
     return { lat, lon, screenX: clientX - rect.left, screenY: clientY - rect.top };
   }
 
-  function onPointerMove(e) {
-    if (dragging) {
-      const dx = e.clientX - lastX;
-      const dy = e.clientY - lastY;
-      movedDist += Math.hypot(dx, dy);
-      lastX = e.clientX;
-      lastY = e.clientY;
-      const altScale = Math.max(0.06, camState.distance - 1.0);
-      const sens = Math.min(0.0042, 0.0022 * altScale);
-      camState.lon -= dx * sens;
-      camState.lat += dy * sens;
-      camState.velLon = -dx * sens * 0.45;
-      camState.velLat = dy * sens * 0.45;
-      camState.targetLon = camState.lon;
-      camState.targetLat = camState.lat;
-      if (hoveredId) {
-        hoveredId = null;
-        onHover?.(null, { immediate: true });
-      }
-      if (weatherSystem.isActive()) onSurfaceHover?.(null);
-      return;
-    }
-
-    const hit = pickAt(e.clientX, e.clientY);
+  function runCoalescedHoverPick() {
+    hoverPickRaf = 0;
+    if (dragging || !pendingHoverCoords) return;
+    const { x, y } = pendingHoverCoords;
+    pendingHoverCoords = null;
+    const hit = pickAt(x, y);
     const nextId = hit?.id || null;
     if (nextId !== hoveredId) {
       hoveredId = nextId;
@@ -3888,7 +4172,7 @@ export function createGlobeEngine(
       onHover?.(hit, { immediate: false });
     }
     if (!hit && (weatherSystem.isActive() || satelliteSystem.isActive())) {
-      const surf = pickGlobeLatLon(e.clientX, e.clientY);
+      const surf = pickGlobeLatLon(x, y);
       if (surf) {
         renderer.domElement.style.cursor = "crosshair";
         if (weatherSystem.isActive()) {
@@ -3907,11 +4191,105 @@ export function createGlobeEngine(
     }
   }
 
+  function onPointerMove(e) {
+    markActive();
+    if (activePointers.has(e.pointerId)) {
+      activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (activePointers.size >= 2) {
+      const [p1, p2] = [...activePointers.values()];
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const angle = Math.atan2(p2.y - p1.y, p2.x - p1.x);
+      const midY = (p1.y + p2.y) * 0.5;
+      if (prevPinchDist > 12 && dist > 12) {
+        const ratio = prevPinchDist / dist;
+        const alt = Math.max(0.018, camState.targetDistance - GLOBE_RADIUS);
+        const nextAlt = alt * Math.pow(ratio, 1.05);
+        camState.targetDistance = THREE.MathUtils.clamp(
+          GLOBE_RADIUS + nextAlt,
+          MIN_CAM_DIST,
+          MAX_CAM_DIST,
+        );
+      }
+      let dAngle = angle - prevPinchAngle;
+      if (dAngle > Math.PI) dAngle -= Math.PI * 2;
+      if (dAngle < -Math.PI) dAngle += Math.PI * 2;
+      if (Math.abs(dAngle) < 0.35) {
+        camState.targetHeading -= dAngle * 0.9;
+      }
+      const dMidY = midY - prevPinchMidY;
+      if (Math.abs(dMidY) > 0.5 && Math.abs(dMidY) < 40) {
+        camState.targetPitch = THREE.MathUtils.clamp(
+          camState.targetPitch - dMidY * 0.0055,
+          0,
+          68 * DEG2RAD,
+        );
+      }
+      prevPinchDist = dist;
+      prevPinchAngle = angle;
+      prevPinchMidY = midY;
+      return;
+    }
+
+    if (dragging) {
+      const dx = e.clientX - lastX;
+      const dy = e.clientY - lastY;
+      movedDist += Math.hypot(dx, dy);
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (dragMode === "orbit") {
+        camState.targetHeading += dx * 0.0055;
+        camState.targetPitch = THREE.MathUtils.clamp(
+          camState.targetPitch - dy * 0.0055,
+          0,
+          68 * DEG2RAD,
+        );
+      } else {
+        const altScale = Math.max(0.06, camState.distance - 1.0);
+        const sens = Math.min(0.0042, 0.0022 * altScale);
+        // Rotate pan vector by current heading so drag always matches screen orientation
+        const cosH = Math.cos(camState.heading || 0);
+        const sinH = Math.sin(camState.heading || 0);
+        const dLon = (-dx * cosH + dy * sinH) * sens;
+        const dLat = (dy * cosH + dx * sinH) * sens;
+        camState.lon += dLon;
+        camState.lat += dLat;
+        camState.velLon = dLon * 0.45;
+        camState.velLat = dLat * 0.45;
+        camState.targetLon = camState.lon;
+        camState.targetLat = camState.lat;
+      }
+      if (hoveredId) {
+        hoveredId = null;
+        onHover?.(null, { immediate: true });
+      }
+      if (weatherSystem.isActive()) onSurfaceHover?.(null);
+      return;
+    }
+
+    pendingHoverCoords = { x: e.clientX, y: e.clientY };
+    if (!hoverPickRaf) {
+      hoverPickRaf = requestAnimationFrame(runCoalescedHoverPick);
+    }
+  }
+
   function onPointerUp(e) {
-    if (!dragging) return;
-    dragging = false;
+    activePointers.delete(e.pointerId);
     renderer.domElement.releasePointerCapture?.(e.pointerId);
-    if (movedDist < 6) {
+    if (activePointers.size === 1) {
+      const [rem] = [...activePointers.values()];
+      lastX = rem.x;
+      lastY = rem.y;
+      prevPinchDist = 0;
+      return;
+    }
+    if (!dragging) return;
+    const wasPan = dragMode === "pan";
+    dragging = false;
+    dragMode = "pan";
+    prevPinchDist = 0;
+    if (wasPan && movedDist < 6) {
       const hit = pickAt(e.clientX, e.clientY);
       if (hit) {
         onSelect?.(hit);
@@ -3932,7 +4310,14 @@ export function createGlobeEngine(
   }
 
   function onPointerLeave() {
+    if (activePointers.size > 0) return;
     dragging = false;
+    dragMode = "pan";
+    pendingHoverCoords = null;
+    if (hoverPickRaf) {
+      cancelAnimationFrame(hoverPickRaf);
+      hoverPickRaf = 0;
+    }
     if (hoveredId) {
       hoveredId = null;
       satelliteSystem.setHoveredSatId(null);
@@ -3943,6 +4328,7 @@ export function createGlobeEngine(
 
   function onWheel(e) {
     e.preventDefault();
+    markActive();
     camState.flying = false;
     const alt = Math.max(0.045, camState.targetDistance - 1.0);
     const step = Math.sign(e.deltaY) * Math.min(0.16, Math.max(0.018, alt * 0.22));
@@ -3953,10 +4339,13 @@ export function createGlobeEngine(
     );
   }
 
+  renderer.domElement.style.touchAction = "none";
   renderer.domElement.addEventListener("pointerdown", onPointerDown);
   renderer.domElement.addEventListener("pointermove", onPointerMove);
   renderer.domElement.addEventListener("pointerup", onPointerUp);
+  renderer.domElement.addEventListener("pointercancel", onPointerUp);
   renderer.domElement.addEventListener("pointerleave", onPointerLeave);
+  renderer.domElement.addEventListener("contextmenu", onContextMenu);
   renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
 
   function resize() {
@@ -3966,7 +4355,13 @@ export function createGlobeEngine(
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setSize(w, h, false);
+    refreshCanvasRect();
   }
+  const onViewportShift = () => {
+    cachedCanvasRect = null;
+  };
+  window.addEventListener("scroll", onViewportShift, { passive: true });
+  window.addEventListener("resize", onViewportShift, { passive: true });
 
   resize();
   const resizeObserver = new ResizeObserver(resize);
@@ -3989,9 +4384,36 @@ export function createGlobeEngine(
     rafId = requestAnimationFrame(tick);
     if (hidden) return;
 
+    const nowMs = performance.now();
+    const settled =
+      firstRenderFired &&
+      !dragging &&
+      !camState.flying &&
+      !camState.autoOrbit &&
+      !followSatId &&
+      Math.abs(camState.velLat) < 1e-5 &&
+      Math.abs(camState.velLon) < 1e-5 &&
+      Math.abs(camState.targetDistance - camState.distance) < 1e-4 &&
+      Math.abs(camState.targetPitch - camState.pitch) < 1e-4 &&
+      Math.abs(camState.targetHeading - camState.heading) < 1e-4 &&
+      !weatherSystem.isActive() &&
+      !satelliteSystem.isActive() &&
+      !(liveFleetState && nowMs < liveFleetState.glidingUntilMs) &&
+      nowMs - lastInteractionMs > 2500;
+    if (settled && nowMs - lastRenderMs < 66) return;
+    lastRenderMs = nowMs;
+
+    if (lightingMode === "solar" && nowMs - lastSolarUpdateMs > 5000) {
+      earthMaterial.uniforms.uRealSunDir.value.copy(computeLiveSubsolarVec3());
+      lastSolarUpdateMs = nowMs;
+    }
+
     const dt = Math.min(clock.getDelta(), 0.05);
     const elapsed = clock.elapsedTime;
     const activeHoverId = hoveredId || externalHoverId;
+    const orientEase = 1 - Math.exp(-10 * dt);
+    camState.pitch += (camState.targetPitch - camState.pitch) * orientEase;
+    camState.heading += (camState.targetHeading - camState.heading) * orientEase;
 
     if (followSatId && satelliteSystem.isActive() && !dragging) {
       const satPos = satelliteSystem.getSatPosition(followSatId);
@@ -4148,7 +4570,7 @@ export function createGlobeEngine(
     }
 
     if (onFrame) {
-      const rect = renderer.domElement.getBoundingClientRect();
+      const rect = getCanvasRect();
       const labels = [];
       for (const m of markerDataList) {
         if (!m.pinLabel && m.id !== selectedId && m.id !== activeHoverId) continue;
@@ -4171,7 +4593,13 @@ export function createGlobeEngine(
       let hoveredPos = null;
       if (activeHoverId) {
         const beaconEntry = beaconEntries.get(activeHoverId);
-        const rawVec3 = beaconEntry?.position || hoveredPosMap.get(activeHoverId) || null;
+        const liveOrbPos =
+          !beaconEntry &&
+          typeof activeHoverId === "string" &&
+          (activeHoverId.startsWith("sat-") || activeHoverId.startsWith("starlink:"))
+            ? satelliteSystem.getSatPosition(activeHoverId)?.worldPos || null
+            : null;
+        const rawVec3 = beaconEntry?.position || liveOrbPos || hoveredPosMap.get(activeHoverId) || null;
         if (rawVec3) {
           const isOrbital = !beaconEntry && rawVec3.length() > GLOBE_RADIUS + 0.02;
           const proj = projectToScreen(rawVec3, rect, {
@@ -4207,6 +4635,11 @@ export function createGlobeEngine(
         terrainTelemetry,
         satLabels,
         satTelemetry,
+        headingDeg: (camState.heading || 0) / DEG2RAD,
+        pitchDeg: (camState.pitch || 0) / DEG2RAD,
+        camLat: camState.lat / DEG2RAD,
+        camLon: ((((camState.lon / DEG2RAD) + 180) % 360) + 360) % 360 - 180,
+        camDist: camState.distance,
       });
     }
   }
@@ -4218,6 +4651,12 @@ export function createGlobeEngine(
     isFallback: false,
     countriesGeo,
     setData,
+    setSelectedId,
+    setLightingMode,
+    setRulerPoints,
+    setAviation,
+    getCameraState,
+    pickGlobeLatLon,
     updateVesselsLive,
     setPreviewArcs,
     setVesselTrack,
@@ -4230,6 +4669,11 @@ export function createGlobeEngine(
     sampleWeatherAt: (lat, lon, kind) => weatherSystem.sampleAt(lat, lon, kind),
     setSatSummary: (sum) => satelliteSystem.setSummary(sum),
     setSatOrbits: (orb) => satelliteSystem.setOrbits(orb),
+    setStarlinkPayload: (payload) => satelliteSystem.setStarlinkPayload(payload),
+    setStarlinkGroundTarget: (target) => satelliteSystem.setStarlinkGroundTarget(target),
+    searchStarlinks: (q, opts) => satelliteSystem.searchStarlinks(q, opts),
+    getStarlinkTelemetry: () => satelliteSystem.getStarlinkTelemetry(),
+    getSatPosition: (satId) => satelliteSystem.getSatPosition(satId),
     setSatConfig: (cfg) => satelliteSystem.setConfig(cfg),
     setSatFollow: (satId, dist = 1.82) => {
       followSatId = satId || null;
@@ -4249,17 +4693,44 @@ export function createGlobeEngine(
     predictSatPasses: (lat, lon) => satelliteSystem.predictPassesAt(lat, lon),
     flyTo,
     zoomBy,
+    panBy: (dLatDeg, dLonDeg) => {
+      markActive();
+      camState.flying = false;
+      const altScale = Math.max(0.15, (camState.distance - 1.0) * 0.7);
+      const cosH = Math.cos(camState.heading || 0);
+      const sinH = Math.sin(camState.heading || 0);
+      const dLat = (dLatDeg * cosH - dLonDeg * sinH) * DEG2RAD * altScale;
+      const dLon = (dLonDeg * cosH + dLatDeg * sinH) * DEG2RAD * altScale;
+      camState.lat = THREE.MathUtils.clamp(camState.lat + dLat, -1.35, 1.35);
+      camState.lon += dLon;
+      camState.targetLat = camState.lat;
+      camState.targetLon = camState.lon;
+    },
+    rotateHeading: (deltaDeg) => {
+      markActive();
+      camState.targetHeading += deltaDeg * DEG2RAD;
+    },
+    resetOrientation: () => {
+      markActive();
+      camState.targetPitch = 0;
+      camState.targetHeading = 0;
+    },
     resetView,
     setAutoOrbit,
     setExternalHover,
     destroy() {
       cancelAnimationFrame(rafId);
+      if (hoverPickRaf) cancelAnimationFrame(hoverPickRaf);
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("scroll", onViewportShift);
+      window.removeEventListener("resize", onViewportShift);
       resizeObserver.disconnect();
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       renderer.domElement.removeEventListener("pointermove", onPointerMove);
       renderer.domElement.removeEventListener("pointerup", onPointerUp);
+      renderer.domElement.removeEventListener("pointercancel", onPointerUp);
       renderer.domElement.removeEventListener("pointerleave", onPointerLeave);
+      renderer.domElement.removeEventListener("contextmenu", onContextMenu);
       renderer.domElement.removeEventListener("wheel", onWheel);
       clearGroup(corridorsGroup);
       clearGroup(subseaGroup);
@@ -4271,6 +4742,8 @@ export function createGlobeEngine(
       clearGroup(conflictsGroup);
       clearGroup(stockArcsGroup);
       clearGroup(previewArcsGroup);
+      clearGroup(rulerGroup);
+      clearGroup(aviationGroup);
       clearGroup(markersGroup);
       terrainSystem.dispose();
       weatherSystem.destroy();

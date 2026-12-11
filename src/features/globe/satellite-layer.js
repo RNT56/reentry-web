@@ -17,6 +17,7 @@ import {
   predictNextPasses,
   propagateSatellite,
 } from "../../domain/globe-satellites.js";
+import { createStarlinkLayer } from "./starlink-layer.js";
 
 function createBlankTexture(rgba = [0, 0, 0, 0]) {
   const data = new Uint8Array(rgba);
@@ -430,6 +431,14 @@ export function createSatelliteSystem({
   const firmsGroup = new THREE.Group();
   satGroup.add(orbitsLineGroup, swathGroup, stacFootprintGroup, firmsGroup, spacecraftGroup);
 
+  const starlinkLayer = createStarlinkLayer({
+    parentGroup: satGroup,
+    latLonToVec3,
+    GLOBE_RADIUS,
+    reducedMotion,
+    overlayUniforms,
+  });
+
   const roleTextures = {
     optical: buildSpacecraftSpriteTexture(ROLE_META.optical.color, false),
     sar: buildSpacecraftSpriteTexture(ROLE_META.sar.color, false),
@@ -439,16 +448,25 @@ export function createSatelliteSystem({
 
   let config = {
     enabled: false,
-    mode: "clouds", // "clouds" | "viirs-day" | "thermal" | "viirs-night" | "orbits"
+    mode: "clouds", // "clouds" | "viirs-day" | "thermal" | "viirs-night" | "orbits" | "starlink"
     roleFilter: "all", // "all" | "optical" | "sar" | "geo" | "station"
     thermalFilter: "all", // "all" | "conflict-thermal" | "industrial-flare" | "mine-thermal" | "wildfire"
     showOrbits: true,
     showSwaths: true,
     showTerminator: true,
     showThermal: true,
+    showStarlink: false,
+    starlinkFilter: "all", // "all" | "dtc" | "core53" | "gen43" | "polar" | "low33" | "raising"
+    showStarlinkTrails: true,
+    showStarlinkTrain: true,
+    showStarlinkCone: true,
+    showStarlinkBeams: true,
+    showStarlinkGateways: false,
     framePos: 0,
     viirsDate: "",
     selectedSatId: "sat-s2c",
+    selectedStarlinkId: null,
+    selectedGatewayId: null,
     hoveredSatId: null,
   };
 
@@ -796,6 +814,9 @@ export function createSatelliteSystem({
     const next = satId || null;
     if (config.hoveredSatId === next) return;
     config.hoveredSatId = next;
+    starlinkLayer.setHoveredId(
+      typeof next === "string" && next.startsWith("starlink:") ? next : null,
+    );
     lastTrackBuildAt = 0;
   }
 
@@ -805,6 +826,18 @@ export function createSatelliteSystem({
     config = { ...config, ...next };
     irCloudMat.uniforms.uShowTerminator.value = config.showTerminator ? 1.0 : 0.0;
     viirsMat.uniforms.uShowTerminator.value = config.showTerminator ? 1.0 : 0.0;
+    starlinkLayer.setConfig({
+      visible: Boolean(config.enabled && (config.mode === "starlink" || config.showStarlink)),
+      filter: config.starlinkFilter || "all",
+      showTrails: config.showStarlinkTrails !== false,
+      showTrain: config.showStarlinkTrain !== false,
+      showCone: config.showStarlinkCone !== false,
+      showBeams: config.showStarlinkBeams !== false,
+      showGateways: Boolean(config.showStarlinkGateways),
+      showTerminator: config.showTerminator !== false,
+      selectedId: config.selectedStarlinkId || null,
+      selectedGatewayId: config.selectedGatewayId || null,
+    });
     if (config.thermalFilter !== prevThermalFilter) {
       rebuildFirmsCloud();
     }
@@ -1038,12 +1071,22 @@ export function createSatelliteSystem({
     firmsMat.uniforms.uOpacity.value = currentFirmsOpacity * currentOpacity;
     if (!reducedMotion) firmsMat.uniforms.uTime.value = elapsed;
 
-    // 4. 60fps SGP4 Constellation Propagation
+    // 4. 60fps SGP4 Curated Constellation Propagation
     const nowMs = Date.now();
     const showSpacecraft = config.enabled && (config.showOrbits || config.mode === "orbits");
     spacecraftGroup.visible = showSpacecraft && currentOpacity > 0.01;
     orbitsLineGroup.visible = config.enabled && config.showOrbits && currentOpacity > 0.01;
-    swathGroup.visible = config.enabled && config.showSwaths && currentOpacity > 0.01;
+    swathGroup.visible =
+      config.enabled && config.showSwaths && showSpacecraft && currentOpacity > 0.01;
+
+    // 4b. GPU-Batched 60fps Starlink Constellation, Trails, Traces, Overhead Beams & Gateways
+    starlinkLayer.update({
+      dt,
+      elapsed,
+      closeZoom,
+      sunVec,
+      parentOpacity: currentOpacity,
+    });
 
     const zoomScale = THREE.MathUtils.clamp((camDist - 0.85) / 2.2, 0.34, 1.12);
     const satStates = [];
@@ -1098,6 +1141,7 @@ export function createSatelliteSystem({
       satellites: satStates,
       activeCount: satStates.filter((s) => roleMatches(s)).length,
       totalCount: satStates.length,
+      starlink: starlinkLayer.getTelemetry(),
     };
   }
 
@@ -1134,6 +1178,10 @@ export function createSatelliteSystem({
       }
     }
 
+    if (!best && (config.mode === "starlink" || config.showStarlink)) {
+      best = starlinkLayer.pickAtScreen(clientX, clientY, rect, projectToScreen);
+    }
+
     if (!best && firmsGroup.visible && firmsPointsData.length) {
       let bestThermalD = 14;
       for (const p of firmsPointsData) {
@@ -1166,38 +1214,46 @@ export function createSatelliteSystem({
   }
 
   function getProjectedLabels(rect, projectToScreen) {
-    if (!config.enabled || currentOpacity < 0.3 || !spacecraftGroup.visible) return [];
+    if (!config.enabled || currentOpacity < 0.3) return [];
     const out = [];
-    for (const item of compiledSats) {
-      if (!item.lastState || !roleMatches(item.meta)) continue;
-      const isKey =
-        item.meta.id === config.selectedSatId ||
-        item.meta.id === config.hoveredSatId ||
-        config.roleFilter !== "all" ||
-        config.mode === "orbits" ||
-        item.meta.role === "sar" ||
-        item.meta.id === "sat-s2c" ||
-        item.meta.id === "sat-noaa21" ||
-        item.meta.id === "sat-iss";
-      if (!isKey) continue;
-      const proj = projectToScreen(item.worldPos, rect, { alreadyLifted: true });
-      if (!proj || proj.facing < 0.12) continue;
-      out.push({
-        id: item.meta.id,
-        shortName: item.meta.shortName,
-        role: item.meta.role,
-        sunlight: item.lastState.sunlight?.phase || "daylight",
-        altKm: Math.round(item.lastState.altKm),
-        screenX: proj.screenX,
-        screenY: proj.screenY,
-        isSelected: item.meta.id === config.selectedSatId,
-      });
-      if (out.length >= 9) break;
+    if (spacecraftGroup.visible) {
+      for (const item of compiledSats) {
+        if (!item.lastState || !roleMatches(item.meta)) continue;
+        const isKey =
+          item.meta.id === config.selectedSatId ||
+          item.meta.id === config.hoveredSatId ||
+          config.roleFilter !== "all" ||
+          config.mode === "orbits" ||
+          item.meta.role === "sar" ||
+          item.meta.id === "sat-s2c" ||
+          item.meta.id === "sat-noaa21" ||
+          item.meta.id === "sat-iss";
+        if (!isKey) continue;
+        const proj = projectToScreen(item.worldPos, rect, { alreadyLifted: true });
+        if (!proj || proj.facing < 0.12) continue;
+        out.push({
+          id: item.meta.id,
+          shortName: item.meta.shortName,
+          role: item.meta.role,
+          sunlight: item.lastState.sunlight?.phase || "daylight",
+          altKm: Math.round(item.lastState.altKm),
+          screenX: proj.screenX,
+          screenY: proj.screenY,
+          isSelected: item.meta.id === config.selectedSatId,
+        });
+        if (out.length >= 9) break;
+      }
+    }
+    if (config.mode === "starlink" || config.showStarlink) {
+      out.push(...starlinkLayer.getProjectedLabels(rect, projectToScreen));
     }
     return out;
   }
 
   function getSatPosition(satId) {
+    if (typeof satId === "string" && (satId.startsWith("starlink:") || satId.startsWith("gw-"))) {
+      return starlinkLayer.getStarlinkPosition(satId);
+    }
     const item = compiledSats.find((s) => s.meta.id === satId);
     if (!item?.lastState) return null;
     return {
@@ -1240,12 +1296,17 @@ export function createSatelliteSystem({
     irCloudMat.dispose();
     viirsGeo.dispose();
     viirsMat.dispose();
+    starlinkLayer.destroy();
     scene.remove(satGroup);
   }
 
   return {
     setSummary,
     setOrbits,
+    setStarlinkPayload: (payload) => starlinkLayer.setPayload(payload),
+    setStarlinkGroundTarget: (target) => starlinkLayer.setGroundTarget(target),
+    searchStarlinks: (q, opts) => starlinkLayer.searchStarlinks(q, opts),
+    getStarlinkTelemetry: () => starlinkLayer.getTelemetry(),
     setConfig,
     setHoveredSatId,
     setStacFootprint,

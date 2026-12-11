@@ -1104,7 +1104,13 @@ export function createWeatherService({
   let stopped = false;
 
   function loadPersistedBlob(key) {
-    if (blobMemCache.has(key)) return blobMemCache.get(key);
+    if (blobMemCache.has(key)) {
+      const hit = blobMemCache.get(key);
+      // Refresh LRU insertion order
+      blobMemCache.delete(key);
+      blobMemCache.set(key, hit);
+      return hit;
+    }
     if (!db) return null;
     try {
       const row = db
@@ -1113,6 +1119,11 @@ export function createWeatherService({
       if (!row?.bytes) return null;
       const val = { mime: row.mime, buf: Buffer.from(row.bytes), updatedAt: row.updated_at };
       blobMemCache.set(key, val);
+      while (blobMemCache.size > 18) {
+        const oldest = blobMemCache.keys().next().value;
+        if (!oldest) break;
+        blobMemCache.delete(oldest);
+      }
       return val;
     } catch {
       return null;
@@ -1498,7 +1509,11 @@ export function createWeatherService({
         { headers: { Range: `bytes=${e._offset}-${e._offset + e._length - 1}` }, timeoutMs: 12_000 },
         1,
       );
-      const tmpFile = path.join(os.tmpdir(), `ecmwf-${w.key}-${Date.now()}.grib2`);
+      // Stage on persistent volume directory when available so 32 MB /tmp tmpfs is never exhausted
+      const stageDir = process.env.DATABASE_PATH
+        ? path.dirname(path.resolve(process.env.DATABASE_PATH))
+        : os.tmpdir();
+      const tmpFile = path.join(stageDir, `.ecmwf-${w.key}-${Date.now()}.grib2`);
       await writeFile(tmpFile, Buffer.from(await r.arrayBuffer()));
       try {
         const { stdout } = await execFileAsync("grib_get_data", ["-F", "%.2f", tmpFile], {

@@ -121,15 +121,21 @@ export function compareStrategies(
     }),
   );
   for (let i = training; i < points.length; i++) {
-    const p = points[i],
-      past = points.slice(0, i),
-      fit = powerLaw(past),
+    const p = points[i];
+    const isScheduled = scheduled.has(i);
+    let past = null;
+    let fit = null;
+    let wave = null;
+    if (isScheduled) {
+      past = points.slice(0, i);
+      fit = powerLaw(past);
       wave = waveSetup(past);
+    }
     states.forEach((s, j) => {
       const signal =
         j === 0
           ? i === training
-          : scheduled.has(i) &&
+          : isScheduled &&
             (j === 1 ||
               (j === 2 && fit && past.at(-1).price < fit.fair) ||
               (j === 3 && wave.active));

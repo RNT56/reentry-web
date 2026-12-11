@@ -153,8 +153,31 @@ export function createPoliticalReturns({ db, market, now = Date.now }) {
           .digest("hex"),
         cached = db
           .prepare("SELECT * FROM political_return_estimates WHERE member=?")
-          .get(person.id),
-        result = unpack(cached);
+          .get(person.id);
+      // Fast-path unchanged 2.5s browser polls BEFORE running gunzipSync + JSON.parse
+      const cachedRevision = cached
+        ? `${cached.updated_at}.${cached.fingerprint}`
+        : null;
+      const activeJob = jobs.get(person.id);
+      if (
+        cached &&
+        !activeJob &&
+        knownRevision &&
+        cachedRevision === knownRevision &&
+        cached.fingerprint === fingerprint &&
+        cached.next_check > clock() &&
+        clock() - cached.updated_at <= POLITICAL_CHECK_INTERVAL
+      ) {
+        return {
+          status: cached.failed ? "partial" : "ready",
+          progress: null,
+          result: null,
+          revision: cachedRevision,
+          updatedAt: cached.updated_at || null,
+          nextCheckAt: cached.next_check || null,
+        };
+      }
+      const result = unpack(cached);
       // A failed run's retry deadline applies even if the prior good fingerprint
       // is older; otherwise every browser poll would start another failed job.
       const deferredFailure =

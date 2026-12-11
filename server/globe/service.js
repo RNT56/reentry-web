@@ -6,6 +6,11 @@ import { createIntelFeeds } from "./intel-feeds.js";
 import { createGlobeEventStore } from "./event-store.js";
 import { createWeatherService } from "./weather-service.js";
 import { createSatelliteService } from "./satellite-service.js";
+import { createLiveModalities } from "./live-modalities.js";
+import {
+  STRESS_TEST_SCENARIOS,
+  runPortfolioStressTest,
+} from "../../src/domain/globe-stress-test.js";
 import { CURATED_SATELLITES } from "../../src/domain/globe-satellites.js";
 import { extractHydroFromMvt } from "./mvt-hydro.js";
 import { buildMacroAnalytics } from "../macro/analytics.js";
@@ -109,6 +114,7 @@ const BENCHMARK_SPEC_BY_KEY = new Map(BENCHMARK_SYMBOLS.map((b) => [b.key, b]));
 
 export function createGlobeService({
   db,
+  cacheDb = db,
   market,
   macro,
   politics,
@@ -116,15 +122,15 @@ export function createGlobeService({
   fetcher = fetch,
   enableLiveFeeds = true,
 } = {}) {
-  const eventStore = createGlobeEventStore(db);
+  const eventStore = createGlobeEventStore(cacheDb, db);
   const weatherService = createWeatherService({
-    db,
+    db: cacheDb,
     eventStore,
     fetcher,
     enabled: enableLiveFeeds,
   });
   const satelliteService = createSatelliteService({
-    db,
+    db: cacheDb,
     eventStore,
     fetcher,
     enabled: enableLiveFeeds,
@@ -134,11 +140,58 @@ export function createGlobeService({
     enabled: enableLiveFeeds,
     eventStore,
   });
+  const liveModalities = createLiveModalities({
+    fetcher,
+    enabled: enableLiveFeeds,
+  });
   const stockCache = createRequestCache({ ttl: 3 * 60 * 1000, limit: 60 });
   const entityCache = createRequestCache({ ttl: 12 * 60 * 60 * 1000, limit: 250 });
   const vesselTrackCache = createRequestCache({ ttl: 90 * 1000, limit: 120 });
-  const terrainTileCache = createRequestCache({ ttl: 24 * 60 * 60 * 1000, limit: 640 });
-  const hydroTileCache = createRequestCache({ ttl: 24 * 60 * 60 * 1000, limit: 800 });
+  const terrainTileCache = createRequestCache({ ttl: 24 * 60 * 60 * 1000, limit: 640, maxPending: 192 });
+  const hydroTileCache = createRequestCache({ ttl: 24 * 60 * 60 * 1000, limit: 800, maxPending: 192 });
+  let cachedRefineriesMemo = null;
+  let cachedFabsMemo = null;
+
+  function buildSpatialGrid(items, cellDeg = 1.0) {
+    const grid = new Map();
+    const keyOf = (r, c) => `${r}:${c}`;
+    for (const item of items) {
+      const r = Math.floor(item.lat / cellDeg);
+      const c = Math.floor(item.lon / cellDeg);
+      const k = keyOf(r, c);
+      let bucket = grid.get(k);
+      if (!bucket) {
+        bucket = [];
+        grid.set(k, bucket);
+      }
+      bucket.push(item);
+    }
+    return {
+      add(item) {
+        const r = Math.floor(item.lat / cellDeg);
+        const c = Math.floor(item.lon / cellDeg);
+        const k = keyOf(r, c);
+        let bucket = grid.get(k);
+        if (!bucket) {
+          bucket = [];
+          grid.set(k, bucket);
+        }
+        bucket.push(item);
+      },
+      nearby(lat, lon) {
+        const r0 = Math.floor(lat / cellDeg);
+        const c0 = Math.floor(lon / cellDeg);
+        const out = [];
+        for (let dr = -1; dr <= 1; dr++) {
+          for (let dc = -1; dc <= 1; dc++) {
+            const b = grid.get(keyOf(r0 + dr, c0 + dc));
+            if (b) out.push(...b);
+          }
+        }
+        return out;
+      },
+    };
+  }
 
   let ofmTileTemplate = null;
   let ofmTemplateFetchedAt = 0;
@@ -1199,115 +1252,172 @@ export function createGlobeService({
       return { liveThermalCount: count, liveMaxFrp: maxFrp > 0 ? Math.round(maxFrp) : null };
     };
 
-    // Merge 105 Authoritative Flagship Refineries with live Climate TRACE v6 + Wikidata oil registry!
-    // Enrich flagship refineries with live satellite throughput/utilization/CO2e (18 km) & live FIRMS thermals (28 km).
+    // Merge 105 Authoritative Flagship Refineries with live Climate TRACE v6 + Wikidata oil registry
+    // using O(N) 1° spatial grid deduplication + reference memoization (eliminates ~940k haversine calls/req).
     const liveRefItems = intel.wikidataRefineries || [];
-    const ctOilList = liveRefItems.filter((r) => r.climateTrace && r.category === "oil");
-    const enrichedFlagships = GLOBAL_REFINERIES.map((fl) => {
-      const thermal = firmsThermalPoints.length ? findNearbyThermal(fl.lat, fl.lon, 28) : { liveThermalCount: 0, liveMaxFrp: null };
-      if (fl.category !== "oil") {
+    let refineries;
+    let refineriesMeta;
+    if (
+      cachedRefineriesMemo &&
+      cachedRefineriesMemo.liveRefItems === liveRefItems &&
+      cachedRefineriesMemo.firmsThermalPoints === firmsThermalPoints &&
+      cachedRefineriesMemo.inventoryYear === (intel.refineriesInventoryYear || null)
+    ) {
+      refineries = cachedRefineriesMemo.refineries;
+      refineriesMeta = cachedRefineriesMemo.refineriesMeta;
+    } else {
+      const ctOilGrid = buildSpatialGrid(
+        liveRefItems.filter((r) => r.climateTrace && r.category === "oil"),
+        0.5,
+      );
+      const enrichedFlagships = GLOBAL_REFINERIES.map((fl) => {
+        const thermal = firmsThermalPoints.length
+          ? findNearbyThermal(fl.lat, fl.lon, 28)
+          : { liveThermalCount: 0, liveMaxFrp: null };
+        if (fl.category !== "oil") {
+          return {
+            ...fl,
+            ...thermal,
+            dataProvenance: thermal.liveThermalCount > 0 ? "curated+firms" : "curated-flagship",
+          };
+        }
+        let match = null;
+        let matchDist = Infinity;
+        for (const ct of ctOilGrid.nearby(fl.lat, fl.lon)) {
+          const d = haversineKm({ lat: fl.lat, lon: fl.lon }, { lat: ct.lat, lon: ct.lon });
+          if (d < 18 && d < matchDist) {
+            match = ct;
+            matchDist = d;
+          }
+        }
+        if (!match) {
+          return {
+            ...fl,
+            ...thermal,
+            dataProvenance: thermal.liveThermalCount > 0 ? "curated+firms" : "curated-flagship",
+          };
+        }
+        const adoptExactSatelliteCentroid =
+          matchDist <= 8 && isValidRealCoord(match.lat, match.lon);
         return {
           ...fl,
           ...thermal,
-          dataProvenance: thermal.liveThermalCount > 0 ? "curated+firms" : "curated-flagship",
+          lat: adoptExactSatelliteCentroid ? match.lat : fl.lat,
+          lon: adoptExactSatelliteCentroid ? match.lon : fl.lon,
+          annualThroughput: match.annualThroughput || "",
+          utilizationPct: match.utilizationPct ?? null,
+          co2eMtYr: match.co2eMtYr || "",
+          emissionsIntensity: match.emissionsIntensity || "",
+          climateTraceEnriched: true,
+          dataProvenance: "curated+climatetrace",
         };
-      }
-      let match = null;
-      let matchDist = Infinity;
-      for (const ct of ctOilList) {
-        const d = haversineKm({ lat: fl.lat, lon: fl.lon }, { lat: ct.lat, lon: ct.lon });
-        if (d < 18 && d < matchDist) {
-          match = ct;
-          matchDist = d;
+      });
+
+      const acceptedRefs = [...enrichedFlagships];
+      const refGrid = buildSpatialGrid(acceptedRefs, 0.5);
+      for (const item of liveRefItems) {
+        const threshKm = item.climateTrace ? 10 : 16;
+        const dup = refGrid
+          .nearby(item.lat, item.lon)
+          .some(
+            (ex) =>
+              (ex.category === item.category || (!item.climateTrace && ex.category === "oil")) &&
+              haversineKm({ lat: ex.lat, lon: ex.lon }, { lat: item.lat, lon: item.lon }) < threshKm,
+          );
+        if (!dup) {
+          const entry = {
+            ...item,
+            dataProvenance: item.climateTrace ? "live-climatetrace" : "live-wikidata",
+          };
+          acceptedRefs.push(entry);
+          refGrid.add(entry);
         }
       }
-      if (!match) {
+      refineries = acceptedRefs;
+      refineriesMeta = {
+        totalCount: refineries.length,
+        flagshipCount: GLOBAL_REFINERIES.length,
+        oilCount: refineries.filter((r) => r.category === "oil").length,
+        gasCount: refineries.filter((r) => r.category === "gas").length,
+        petrochemCount: refineries.filter((r) => r.category === "petrochem").length,
+        reeCount: refineries.filter((r) => r.category === "ree").length,
+        metalsCount: refineries.filter((r) => r.category === "metals").length,
+        climateTraceCount: refineries.filter((r) => r.climateTrace || r.climateTraceEnriched).length,
+        inventoryYear: intel.refineriesInventoryYear || null,
+        countriesCount: new Set(refineries.map((r) => r.country).filter(Boolean)).size,
+      };
+      cachedRefineriesMemo = {
+        liveRefItems,
+        firmsThermalPoints,
+        inventoryYear: intel.refineriesInventoryYear || null,
+        refineries,
+        refineriesMeta,
+      };
+    }
+
+    // Merge Exhaustive Flagship Semiconductor Fabs & Critical Minerals with live Climate TRACE v6 mines
+    // using O(N) spatial grid deduplication + reference memoization.
+    const liveMines = intel.climateTraceMines || [];
+    let fabMinerals;
+    let fabMineralsMeta;
+    if (
+      cachedFabsMemo &&
+      cachedFabsMemo.liveMines === liveMines &&
+      cachedFabsMemo.firmsThermalPoints === firmsThermalPoints &&
+      cachedFabsMemo.inventoryYear === (intel.miningInventoryYear || null)
+    ) {
+      fabMinerals = cachedFabsMemo.fabMinerals;
+      fabMineralsMeta = cachedFabsMemo.fabMineralsMeta;
+    } else {
+      const acceptedFabsMinerals = FAB_MINERAL_HUBS.map((fl) => {
+        const thermal = firmsThermalPoints.length
+          ? findNearbyThermal(fl.lat, fl.lon, 28)
+          : { liveThermalCount: 0, liveMaxFrp: null };
         return {
           ...fl,
           ...thermal,
           dataProvenance: thermal.liveThermalCount > 0 ? "curated+firms" : "curated-flagship",
         };
+      });
+      const fabGrid = buildSpatialGrid(acceptedFabsMinerals, 0.5);
+      for (const mine of liveMines) {
+        const dup = fabGrid
+          .nearby(mine.lat, mine.lon)
+          .some(
+            (ex) =>
+              ex.category === mine.category &&
+              haversineKm({ lat: ex.lat, lon: ex.lon }, { lat: mine.lat, lon: mine.lon }) < 10,
+          );
+        if (!dup) {
+          const entry = {
+            ...mine,
+            dataProvenance: "live-climatetrace",
+          };
+          acceptedFabsMinerals.push(entry);
+          fabGrid.add(entry);
+        }
       }
-      const adoptExactSatelliteCentroid =
-        matchDist <= 8 && isValidRealCoord(match.lat, match.lon);
-      return {
-        ...fl,
-        ...thermal,
-        lat: adoptExactSatelliteCentroid ? match.lat : fl.lat,
-        lon: adoptExactSatelliteCentroid ? match.lon : fl.lon,
-        annualThroughput: match.annualThroughput || "",
-        utilizationPct: match.utilizationPct ?? null,
-        co2eMtYr: match.co2eMtYr || "",
-        emissionsIntensity: match.emissionsIntensity || "",
-        climateTraceEnriched: true,
-        dataProvenance: "curated+climatetrace",
+      fabMinerals = acceptedFabsMinerals;
+      fabMineralsMeta = {
+        totalCount: fabMinerals.length,
+        flagshipCount: FAB_MINERAL_HUBS.length,
+        fabCount: fabMinerals.filter((f) => f.category === "fab").length,
+        batteryCount: fabMinerals.filter((f) => f.category === "battery").length,
+        reeUraniumCount: fabMinerals.filter((f) => f.category === "ree_uranium").length,
+        copperCount: fabMinerals.filter((f) => f.category === "copper").length,
+        bauxiteIronCount: fabMinerals.filter((f) => f.category === "bauxite_iron").length,
+        climateTraceCount: fabMinerals.filter((f) => f.climateTrace).length,
+        inventoryYear: intel.miningInventoryYear || null,
+        countriesCount: new Set(fabMinerals.map((f) => f.country).filter(Boolean)).size,
       };
-    });
-
-    const acceptedRefs = [...enrichedFlagships];
-    for (const item of liveRefItems) {
-      const threshKm = item.climateTrace ? 10 : 16;
-      const dup = acceptedRefs.some(
-        (ex) =>
-          (ex.category === item.category || (!item.climateTrace && ex.category === "oil")) &&
-          haversineKm({ lat: ex.lat, lon: ex.lon }, { lat: item.lat, lon: item.lon }) < threshKm,
-      );
-      if (!dup) {
-        acceptedRefs.push({
-          ...item,
-          dataProvenance: item.climateTrace ? "live-climatetrace" : "live-wikidata",
-        });
-      }
-    }
-    const refineries = acceptedRefs;
-    const refineriesMeta = {
-      totalCount: refineries.length,
-      flagshipCount: GLOBAL_REFINERIES.length,
-      oilCount: refineries.filter((r) => r.category === "oil").length,
-      gasCount: refineries.filter((r) => r.category === "gas").length,
-      petrochemCount: refineries.filter((r) => r.category === "petrochem").length,
-      reeCount: refineries.filter((r) => r.category === "ree").length,
-      metalsCount: refineries.filter((r) => r.category === "metals").length,
-      climateTraceCount: refineries.filter((r) => r.climateTrace || r.climateTraceEnriched).length,
-      inventoryYear: intel.refineriesInventoryYear || null,
-      countriesCount: new Set(refineries.map((r) => r.country).filter(Boolean)).size,
-    };
-
-    // Merge Exhaustive Flagship Semiconductor Fabs & Critical Minerals with live Climate TRACE v6 mines
-    const acceptedFabsMinerals = FAB_MINERAL_HUBS.map((fl) => {
-      const thermal = firmsThermalPoints.length ? findNearbyThermal(fl.lat, fl.lon, 28) : { liveThermalCount: 0, liveMaxFrp: null };
-      return {
-        ...fl,
-        ...thermal,
-        dataProvenance: thermal.liveThermalCount > 0 ? "curated+firms" : "curated-flagship",
+      cachedFabsMemo = {
+        liveMines,
+        firmsThermalPoints,
+        inventoryYear: intel.miningInventoryYear || null,
+        fabMinerals,
+        fabMineralsMeta,
       };
-    });
-    for (const mine of intel.climateTraceMines || []) {
-      const dup = acceptedFabsMinerals.some(
-        (ex) =>
-          ex.category === mine.category &&
-          haversineKm({ lat: ex.lat, lon: ex.lon }, { lat: mine.lat, lon: mine.lon }) < 10,
-      );
-      if (!dup) {
-        acceptedFabsMinerals.push({
-          ...mine,
-          dataProvenance: "live-climatetrace",
-        });
-      }
     }
-    const fabMinerals = acceptedFabsMinerals;
-    const fabMineralsMeta = {
-      totalCount: fabMinerals.length,
-      flagshipCount: FAB_MINERAL_HUBS.length,
-      fabCount: fabMinerals.filter((f) => f.category === "fab").length,
-      batteryCount: fabMinerals.filter((f) => f.category === "battery").length,
-      reeUraniumCount: fabMinerals.filter((f) => f.category === "ree_uranium").length,
-      copperCount: fabMinerals.filter((f) => f.category === "copper").length,
-      bauxiteIronCount: fabMinerals.filter((f) => f.category === "bauxite_iron").length,
-      climateTraceCount: fabMinerals.filter((f) => f.climateTrace).length,
-      inventoryYear: intel.miningInventoryYear || null,
-      countriesCount: new Set(fabMinerals.map((f) => f.country).filter(Boolean)).size,
-    };
 
     // Live-enrich Shipping Corridors with IMF PortWatch chokepoint telemetry + active conflicts & cyclones
     const liveCorridors = GLOBE_CORRIDORS.map((c) => {
@@ -1429,10 +1539,12 @@ export function createGlobeService({
             (s) => s.publishedAt && s.publishedAt > visit.previousVisitAt,
           ).length
         : 0;
-    const historyMeta = eventStore.queryHistory({
-      sinceMs: Date.now() - 90 * 86_400_000,
-      limit: 20,
-    });
+    const archiveTotal = eventStore.countHistory
+      ? eventStore.countHistory()
+      : eventStore.queryHistory({
+          sinceMs: Date.now() - 90 * 86_400_000,
+          limit: 20,
+        }).total;
 
     return {
       authenticated: Boolean(userId),
@@ -1443,7 +1555,7 @@ export function createGlobeService({
         previousVisitAt: visit.previousVisitAt,
         newSinceLastVisit,
       },
-      archiveTotal: historyMeta.total,
+      archiveTotal,
       nodes,
       corridors: liveCorridors,
       subseaCables,
@@ -2374,6 +2486,10 @@ export function createGlobeService({
     return satelliteService.getOrbits({ force });
   }
 
+  async function satStarlink(opts = {}) {
+    return satelliteService.getStarlink(opts);
+  }
+
   async function satFrame(slotId, kind, opts) {
     return satelliteService.getFrameBlob(slotId, kind, opts);
   }
@@ -2567,6 +2683,23 @@ export function createGlobeService({
     });
   }
 
+  async function aviationLayer({ force = false } = {}) {
+    return liveModalities.fetchAviation({ force });
+  }
+
+  async function hydroGaugesLayer({ force = false } = {}) {
+    return liveModalities.fetchHydroGauges({ force });
+  }
+
+  async function stressTest(userId, scenarioId = "hormuz-30d") {
+    const data = await overview(userId, { force: false });
+    return runPortfolioStressTest(scenarioId, data?.portfolio || null);
+  }
+
+  function stressScenarios() {
+    return STRESS_TEST_SCENARIOS;
+  }
+
   return {
     overview,
     stockFocus,
@@ -2574,11 +2707,16 @@ export function createGlobeService({
     history,
     entityDetail,
     vessels,
+    aviationLayer,
+    hydroGaugesLayer,
+    stressTest,
+    stressScenarios,
     weatherSummary,
     weatherTexture,
     weatherPoint,
     satSummary,
     satOrbits,
+    satStarlink,
     satFrame,
     satPasses,
     satStacPreview,

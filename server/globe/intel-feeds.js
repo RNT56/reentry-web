@@ -10,6 +10,7 @@
 
 import { inflateRawSync } from "node:zlib";
 import { safeURL } from "../platform/util.js";
+import { resolveVesselFlag } from "../../src/shared/maritime-flags.js";
 import {
   COUNTRY_COORDS,
   geocodeHeadlineText,
@@ -281,15 +282,19 @@ const AIS_GLOBAL_ZONES = [
   { id: "aegean-black", name: "Aegean / Bosporus / Black Sea", region: "Russia / Black Sea", bbox: "36,23,45,34", cap: 95 },
   { id: "east-med", name: "Eastern Med / Cyprus / Levant", region: "Europe / Med", bbox: "31,25,38,36", cap: 70 },
   { id: "suez-redsea", name: "Suez / North Red Sea", region: "Middle East", bbox: "24,31,33,39", cap: 65 },
+  { id: "bab-el-mandeb", name: "Bab el-Mandeb / Gulf of Aden", region: "Middle East", bbox: "10,41,18,51", cap: 85 },
   { id: "baltic-full", name: "Baltic Sea / Danish Straits", region: "Russia / Baltic", bbox: "54,10,63,21", cap: 100 },
+  { id: "kerch-azov", name: "Kerch Strait / NE Black Sea", region: "Russia / Black Sea", bbox: "41,33,47,42", cap: 60 },
   { id: "norway-sea", name: "Norwegian Sea / North Cape", region: "Russia / Arctic", bbox: "61,2,71,12", cap: 75 },
   { id: "barents-arctic", name: "Barents Sea / Arctic Route", region: "Russia / Arctic", bbox: "68,12,75,26", cap: 65 },
   { id: "persian-gulf", name: "Persian Gulf / Gulf of Oman", region: "Middle East", bbox: "20,50,29,61", cap: 75 },
   { id: "arabian-india", name: "Arabian Sea / West India", region: "Indo-Pacific", bbox: "10,66,20,76", cap: 60 },
   { id: "malacca-java", name: "Malacca / Singapore / Java Sea", region: "China / Indo-Pacific", bbox: "-4,98,6,108", cap: 115 },
+  { id: "lombok-makassar", name: "Lombok / Sunda / Makassar Straits", region: "China / Indo-Pacific", bbox: "-11,105,-1,119", cap: 80 },
   { id: "scs-luzon", name: "South China Sea / Luzon Strait", region: "China / Indo-Pacific", bbox: "12,118,22,128", cap: 80 },
   { id: "taiwan-ecs", name: "Taiwan / HK / East China Sea", region: "China / Indo-Pacific", bbox: "20,114,30,124", cap: 110 },
   { id: "yellow-korea", name: "Yellow Sea / Korea Strait", region: "China / Indo-Pacific", bbox: "30,122,40,132", cap: 90 },
+  { id: "bohai-dalian", name: "Bohai Sea / Dalian / Tianjin", region: "China / Indo-Pacific", bbox: "36,117,42,125", cap: 75 },
   { id: "japan-pac", name: "Japan Pacific / Tokyo / Osaka", region: "China / Indo-Pacific", bbox: "31,132,41,142", cap: 95 },
   { id: "us-east", name: "US East Coast / Atlantic", region: "Americas", bbox: "32,-80,42,-70", cap: 75 },
   { id: "florida-se", name: "Florida Strait / Bahamas", region: "Americas", bbox: "22,-84,32,-74", cap: 70 },
@@ -297,6 +302,7 @@ const AIS_GLOBAL_ZONES = [
   { id: "carib-panama", name: "Caribbean / Panama Canal", region: "Americas", bbox: "8,-82,18,-72", cap: 80 },
   { id: "us-west", name: "US West Coast / California", region: "Americas", bbox: "30,-126,40,-116", cap: 75 },
   { id: "bc-alaska", name: "North Pacific / BC / Seattle", region: "Americas", bbox: "45,-132,55,-122", cap: 70 },
+  { id: "bering-strait", name: "Bering Strait / Aleutian Gate", region: "Americas / Arctic", bbox: "58,-175,67,-163", cap: 35 },
   { id: "brazil-atl", name: "Brazil / South Atlantic", region: "Americas", bbox: "-28,-48,-18,-38", cap: 85 },
   { id: "argentina-atl", name: "Rio de la Plata / Argentina", region: "Americas", bbox: "-40,-62,-30,-52", cap: 60 },
   { id: "chile-pac", name: "Chile / Southeast Pacific", region: "Americas", bbox: "-36,-78,-26,-68", cap: 35 },
@@ -673,6 +679,7 @@ export function createIntelFeeds({
     fetcher,
   });
   let bgTimer = null;
+  let lastRecordedKey = "";
   const cachedSnapshots = enabled && eventStore ? eventStore.loadFeedSnapshots() : {};
   // Discard legacy pre-v3 conflict snapshots in memory without mutating SQLite during startup
   // (keeps production autodeploy canary database-preservation checks 100% clean!)
@@ -1014,9 +1021,8 @@ export function createIntelFeeds({
             headlinesByNode[geo.nodeId].push(enriched);
           }
           if (geoDispatches.length < 24 && isValidRealCoord(geo.lat, geo.lon)) {
-            const idx = geoDispatches.length;
             geoDispatches.push({
-              id: `osint:${idx}:${geo.nodeId}`,
+              id: `osint:${fp.slice(0, 28)}:${geo.nodeId}`,
               intType: "OSINT",
               subType: `${item.publisher} · Live Wire`,
               name: item.title,
@@ -1083,7 +1089,7 @@ export function createIntelFeeds({
           headlinesByNode[nodeId] ||= [];
           if (headlinesByNode[nodeId].length < 10) {
             headlinesByNode[nodeId].push({
-              title: entry.title,
+              title: entry.headline,
               url: entry.url,
               publisher: "HN Tech Pulse",
               publishedAt: entry.publishedAt,
@@ -1526,11 +1532,11 @@ export function createIntelFeeds({
 
       if (nucRes.status === "fulfilled") {
         const parsed = parseRssItems(nucRes.value, "World Nuclear News", 2);
-        for (const [idx, it] of parsed.slice(0, 6).entries()) {
+        for (const it of parsed.slice(0, 6)) {
           const geo = geocodeHeadlineText(it.title) || geocodeHeadlineText(it.summary);
-          const nodeId = geo?.nodeId || "russia-pacific-kozmino";
+          const nodeId = geo?.nodeId || "eu-sanctions-brussels";
           const entry = {
-            id: `wnn:${idx}:${titleFingerprint(it.title).slice(0, 26)}`,
+            id: `wnn:${titleFingerprint(it.title).slice(0, 28)}`,
             type: "energy",
             intType: "FININT",
             subType: "World Nuclear News",
@@ -2952,7 +2958,7 @@ export function createIntelFeeds({
             imo: m.imo && Number(m.imo) > 100000 ? String(m.imo) : "",
             name: name || `MMSI ${mmsi}`,
             callsign: cleanText(m.callSign || "", 16),
-            flag: mmsi.startsWith("273") ? "RU" : mmsi.startsWith("230") ? "FI" : "",
+            flag: resolveVesselFlag("", mmsi)?.code || "",
             shipType: Number(m.shipType) || 0,
             vesselClass: vClass,
             lat: Number(lat.toFixed(5)),
@@ -4498,22 +4504,38 @@ export function createIntelFeeds({
       }
     }
 
-    eventStore?.recordEvents?.([
-      ...(usgs.items || []),
-      ...(nasa.items || []),
-      ...(cisa.items || []),
-      ...(osint.events || []),
-      ...(cb.items || []),
-      ...(policy.items || []),
-      ...(marEnergy.items || []),
-      ...(hazards.storms || []),
-      ...(hazards.volcanoes || []),
-      ...(infraCyber.cloudIncidents || []),
-      ...(infraCyber.icsEvents || []),
-      ...(infraCyber.iodaOutages || []),
-      ...(sec8k.items || []),
-      ...(conflictsRes.events || []).slice(0, 60),
-    ]);
+    const recordKey = [
+      usgs.checkedAt || 0,
+      nasa.checkedAt || 0,
+      cisa.checkedAt || 0,
+      osint.checkedAt || 0,
+      cb.checkedAt || 0,
+      policy.checkedAt || 0,
+      marEnergy.checkedAt || 0,
+      hazards.checkedAt || 0,
+      infraCyber.checkedAt || 0,
+      sec8k.checkedAt || 0,
+      conflictsRes.checkedAt || 0,
+    ].join(":");
+    if (recordKey !== lastRecordedKey) {
+      lastRecordedKey = recordKey;
+      eventStore?.recordEvents?.([
+        ...(usgs.items || []),
+        ...(nasa.items || []),
+        ...(cisa.items || []),
+        ...(osint.events || []),
+        ...(cb.items || []),
+        ...(policy.items || []),
+        ...(marEnergy.items || []),
+        ...(hazards.storms || []),
+        ...(hazards.volcanoes || []),
+        ...(infraCyber.cloudIncidents || []),
+        ...(infraCyber.icsEvents || []),
+        ...(infraCyber.iodaOutages || []),
+        ...(sec8k.items || []),
+        ...(conflictsRes.events || []).slice(0, 60),
+      ]);
+    }
 
     return {
       status: {
@@ -4634,6 +4656,7 @@ export function createIntelFeeds({
       wireSourcesByNode: osint.wireSourcesByNode || {},
       latestDispatches: osint.latest || [],
       checkedAt: Math.max(
+        0,
         usgs.checkedAt || 0,
         nasa.checkedAt || 0,
         cisa.checkedAt || 0,
@@ -4644,7 +4667,6 @@ export function createIntelFeeds({
         hazards.checkedAt || 0,
         infraCyber.checkedAt || 0,
         sec8k.checkedAt || 0,
-        Date.now(),
       ),
     };
   }

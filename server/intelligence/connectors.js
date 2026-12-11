@@ -299,7 +299,64 @@ export function createConnectors({
       label: "FRED",
       collect: async () => (await macro.getMacroEvidence()).slice(0, 5),
     });
+  let globeRef = null;
+  definitions.push({
+    id: "globe",
+    label: "Geospatial intelligence",
+    get configured() {
+      return Boolean(globeRef);
+    },
+    collect: async (asset) => {
+      if (!globeRef?.stockFocus) return [];
+      const focus = await globeRef.stockFocus(null, asset.symbol, asset.name || "");
+      const signals = (focus?.matchedSignals || []).slice(0, 6);
+      const exposures = (focus?.profile?.exposures || []).slice(0, 5);
+      const out = [];
+      if (exposures.length) {
+        out.push(
+          source(
+            "geospatial",
+            `${asset.symbol} · Global physical & corridor exposure`,
+            null,
+            JSON.stringify({
+              symbol: asset.symbol,
+              sector: focus?.profile?.sector || null,
+              exposures: exposures.map((e) => ({
+                nodeId: e.nodeId,
+                name: e.name,
+                direction: e.direction,
+                weight: e.weight,
+                channel: e.channel,
+              })),
+            }),
+          ),
+        );
+      }
+      for (const s of signals) {
+        out.push(
+          source(
+            "geospatial",
+            String(s.headline || s.name || "Global signal").slice(0, 200),
+            s.url || null,
+            JSON.stringify({
+              id: s.id,
+              intType: s.intType || "OSINT",
+              severity: s.severity || "normal",
+              nodeId: s.nodeId || null,
+              summary: s.summary || "",
+              provenance: s.provenance || "Globe",
+            }),
+            Number.isFinite(s.publishedAt) ? s.publishedAt : Date.now(),
+          ),
+        );
+      }
+      return out;
+    },
+  });
   return {
+    setGlobe(service) {
+      globeRef = service || null;
+    },
     status: () =>
       definitions.map((d) => ({
         id: d.id,

@@ -12,6 +12,7 @@ import crypto from "node:crypto";
 import sharp from "sharp";
 import { createRequestCache } from "../market/cache.js";
 import { classifyGlobalRegion, decodeBand13Ir } from "./weather-service.js";
+import { createStarlinkService } from "./starlink-service.js";
 import { haversineKm } from "../../src/domain/globe-geography.js";
 import {
   CURATED_BY_NORAD,
@@ -505,6 +506,7 @@ export function createSatelliteService({
   let ringInFlight = null;
   let backfillRunning = false;
   let orbitsInFlight = null;
+  let orbitsBackoffUntil = 0;
   let firmsInFlight = null;
   let lastRingAt = 0;
   let lastOrbitsAt = 0;
@@ -515,6 +517,13 @@ export function createSatelliteService({
   let startRingTimer = null;
   let startFirmsTimer = null;
   let stopped = false;
+
+  const starlinkService = createStarlinkService({
+    db,
+    eventStore,
+    fetcher,
+    enabled,
+  });
 
   function loadBlob(key) {
     if (blobMemCache.has(key)) return blobMemCache.get(key);
@@ -887,12 +896,20 @@ export function createSatelliteService({
   async function refreshOrbits({ force = false } = {}) {
     if (!enabled || stopped) return orbitsCache;
     if (orbitsInFlight) return orbitsInFlight;
-    if (!force && orbitsCache.length > 0 && Date.now() - lastOrbitsAt < 5.5 * 3600_000) {
+    const nowMs = Date.now();
+    // Hard anti-ban guard for CelesTrak: never re-query within 2.5h when orbits are already populated,
+    // and respect rate-limit backoff windows across both curated & Starlink feeds.
+    if (orbitsBackoffUntil > nowMs) return orbitsCache;
+    if (orbitsCache.length > 0 && nowMs - lastOrbitsAt < 2.5 * 3600_000) {
+      return orbitsCache;
+    }
+    if (!force && orbitsCache.length > 0 && nowMs - lastOrbitsAt < 5.5 * 3600_000) {
       return orbitsCache;
     }
     orbitsInFlight = (async () => {
       try {
         const groups = ["stations", "weather", "resource"];
+        let hitRateLimit = false;
         const settled = await Promise.allSettled(
           groups.map(async (grp) => {
             const res = await fetchWithTimeout(
@@ -905,6 +922,10 @@ export function createSatelliteService({
 
         const byNorad = new Map();
         for (const r of settled) {
+          if (r.status === "rejected" && /HTTP (403|429)\b/.test(String(r.reason?.message || ""))) {
+            hitRateLimit = true;
+            continue;
+          }
           if (r.status !== "fulfilled" || !Array.isArray(r.value)) continue;
           for (const omm of r.value) {
             const id = Number(omm?.NORAD_CAT_ID);
@@ -913,10 +934,13 @@ export function createSatelliteService({
             }
           }
         }
+        if (hitRateLimit) {
+          orbitsBackoffUntil = Date.now() + 2.5 * 3600_000;
+        }
 
         const criticalIds = [25544, 60133, 54743, 60989, 62261, 65053];
         const missingCritical = criticalIds.filter((id) => !byNorad.has(id));
-        if (missingCritical.length > 0 && missingCritical.length <= 4) {
+        if (!hitRateLimit && missingCritical.length > 0 && missingCritical.length <= 4) {
           const extras = await Promise.allSettled(
             missingCritical.map(async (catnr) => {
               const r = await fetchWithTimeout(
@@ -1023,7 +1047,7 @@ export function createSatelliteService({
   }
 
   async function summary({ force = false } = {}) {
-    if (!enabled) return state;
+    if (!enabled) return { ...state, starlink: starlinkService.peek() };
     if (!lastRingAt && !state.frames.length) hydrateFromStore();
 
     const tasks = [];
@@ -1059,7 +1083,16 @@ export function createSatelliteService({
         ? Math.max(0, Math.round((now - Date.parse(latestFrame.validUtcIso)) / 60_000))
         : null,
       framesReady: state.frames.length,
+      starlink: starlinkService.peek(),
     };
+  }
+
+  async function getStarlink(opts = {}) {
+    return starlinkService.getConstellationPayload(opts);
+  }
+
+  async function refreshStarlink(opts = {}) {
+    return starlinkService.refresh(opts);
   }
 
   async function getOrbits({ force = false } = {}) {
@@ -1359,10 +1392,12 @@ export function createSatelliteService({
       }, 45 * 60_000);
       firmsTimer.unref?.();
     }
+    starlinkService.start();
   }
 
   function stop() {
     stopped = true;
+    starlinkService.stop();
     clearTimeout(startRingTimer);
     clearTimeout(startFirmsTimer);
     startRingTimer = null;
@@ -1378,6 +1413,8 @@ export function createSatelliteService({
   return {
     summary,
     getOrbits,
+    getStarlink,
+    refreshStarlink,
     getFrameBlob,
     getGlobalOpticalTexture,
     getLocationPasses,
@@ -1385,7 +1422,7 @@ export function createSatelliteService({
     refreshCloudRing,
     refreshOrbits,
     refreshFirms,
-    peek: () => state,
+    peek: () => ({ ...state, starlink: starlinkService.peek() }),
     start,
     stop,
   };

@@ -1,0 +1,358 @@
+/* Holographic orbital loader skeleton rendered on frame 0 before globe.css arrives. */
+
+.globe-loader {
+  position: absolute;
+  inset: 0;
+  z-index: 35;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(
+    ellipse at 52% 44%,
+    rgba(88, 24, 15, 0.16) 0%,
+    rgba(4, 5, 8, 1) 66%
+  );
+  color: #eef1f7;
+  pointer-events: auto;
+  transition:
+    opacity 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.globe-loader::after {
+  display: none;
+}
+
+.globe-loader.is-leaving {
+  opacity: 0;
+  transform: scale(1.032);
+  pointer-events: none;
+}
+
+.globe-loader-ambient {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 38% 36%, rgba(92, 225, 255, 0.06), transparent 44%),
+    radial-gradient(circle at 64% 62%, rgba(245, 163, 82, 0.055), transparent 46%);
+  pointer-events: none;
+}
+
+.globe-loader-core {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 20px;
+  z-index: 2;
+}
+
+.globe-loader-halo {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: clamp(320px, min(62vh, 58vw), 560px);
+  height: clamp(320px, min(62vh, 58vw), 560px);
+  transform: translate(-50%, -56%);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle,
+    rgba(255, 186, 118, 0.15) 36%,
+    rgba(92, 225, 255, 0.09) 52%,
+    rgba(232, 82, 42, 0.06) 62%,
+    transparent 74%
+  );
+  animation: globeHaloPulse 3.6s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.globe-loader-sphere {
+  position: relative;
+  width: clamp(256px, min(50vh, 46vw), 456px);
+  height: clamp(256px, min(50vh, 46vw), 456px);
+  border-radius: 50%;
+  filter: drop-shadow(0 28px 64px rgba(0, 0, 0, 0.72));
+}
+
+.globe-loader-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.globe-loader-orbit {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: globeOrbitSpin 38s linear infinite;
+}
+
+.globe-loader-orbit-rev {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: globeOrbitSpinRev 26s linear infinite;
+}
+
+.globe-loader-sweep {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: globeMeridianSweep 4.8s ease-in-out infinite;
+}
+
+.globe-loader-arc {
+  animation: globeArcFlow 3.2s linear infinite;
+}
+
+.globe-loader-arc.is-alt {
+  animation-duration: 3.8s;
+  animation-direction: reverse;
+}
+
+.globe-loader-beacon {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: globeBeaconPulse 2.4s ease-in-out var(--bd, 0s) infinite;
+}
+
+.globe-loader-sheen {
+  position: absolute;
+  inset: 9%;
+  border-radius: 50%;
+  background: linear-gradient(
+    118deg,
+    transparent 26%,
+    rgba(210, 232, 255, 0.09) 48%,
+    rgba(255, 210, 162, 0.06) 54%,
+    transparent 72%
+  );
+  background-size: 230% 100%;
+  animation: globeSkelShimmer 2.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.globe-loader-caption {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 220px;
+}
+
+.globe-loader-status-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(12, 16, 26, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.globe-loader-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #4de8b4;
+  box-shadow: 0 0 10px rgba(77, 232, 180, 0.9);
+  animation: globeBeaconPulse 1.6s ease-in-out infinite;
+}
+
+.globe-loader-text {
+  font-family: "Geist Mono", monospace;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: rgba(224, 232, 246, 0.86);
+}
+
+.globe-loader-progress {
+  width: 196px;
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.globe-loader-progress-fill {
+  display: block;
+  width: var(--gl-pct, 24%);
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #4de8b4 0%, #5ce1ff 55%, #f5a352 100%);
+  box-shadow: 0 0 12px rgba(92, 225, 255, 0.65);
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.globe-loader-hud {
+  position: absolute;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.globe-loader-tl {
+  top: 20px;
+  left: 24px;
+}
+
+.globe-loader-tr {
+  top: 20px;
+  right: 24px;
+  width: 392px;
+  align-items: flex-end;
+}
+
+.globe-loader-bl {
+  left: 24px;
+  bottom: 24px;
+  width: 248px;
+}
+
+.globe-loader-bc {
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.globe-loader-br {
+  right: 24px;
+  bottom: 24px;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.globe-skel-bar,
+.globe-skel-pill,
+.globe-skel-search,
+.globe-skel-row,
+.globe-skel-dock-pill {
+  display: block;
+  background: linear-gradient(
+    102deg,
+    rgba(255, 255, 255, 0.045) 20%,
+    rgba(198, 220, 255, 0.11) 48%,
+    rgba(255, 255, 255, 0.045) 76%
+  );
+  background-size: 240% 100%;
+  animation: globeSkelShimmer 2.1s ease-in-out infinite;
+}
+
+.globe-skel-bar {
+  width: var(--sw, 160px);
+  height: var(--sh, 12px);
+  border-radius: 6px;
+}
+
+.globe-skel-bar.is-soft {
+  opacity: 0.7;
+}
+
+.globe-skel-pills {
+  display: flex;
+  gap: 5px;
+  margin-top: 2px;
+}
+
+.globe-skel-pills.is-end {
+  justify-content: flex-end;
+}
+
+.globe-skel-pill {
+  width: var(--sw, 48px);
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.globe-skel-search {
+  width: 100%;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.globe-skel-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin-top: 8px;
+}
+
+.globe-skel-row {
+  width: var(--sw, 100%);
+  height: 34px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.globe-skel-dock-pill {
+  width: var(--sw, 120px);
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+@keyframes globeOrbitSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes globeOrbitSpinRev {
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes globeMeridianSweep {
+  0%,
+  100% {
+    transform: scaleX(0.28);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scaleX(1.65);
+    opacity: 0.92;
+  }
+}
+
+@keyframes globeArcFlow {
+  to {
+    stroke-dashoffset: -40;
+  }
+}
+
+@keyframes globeHaloPulse {
+  0%,
+  100% {
+    opacity: 0.78;
+    transform: translate(-50%, -56%) scale(0.98);
+  }
+  50% {
+    opacity: 1;
+    transform: translate(-50%, -56%) scale(1.03);
+  }
+}
+
+@keyframes globeBeaconPulse {
+  0%,
+  100% {
+    opacity: 0.42;
+    transform: scale(0.84);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.24);
+  }
+}
+
+@keyframes globeSkelShimmer {
+  0% {
+    background-position: 120% 0;
+  }
+  100% {
+    background-position: -120% 0;
+  }
+}

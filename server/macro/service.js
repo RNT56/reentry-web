@@ -189,6 +189,7 @@ function finalizeIndicator(definition, rawEntry, fetchedAt) {
 }
 
 export function createMacroService({
+  db = null,
   fetcher = fetch,
   now = Date.now,
   ttl = 300000,
@@ -196,6 +197,60 @@ export function createMacroService({
 } = {}) {
   const cache = createRequestCache({ ttl, limit: 2, maxPending: 2, now });
   const lastGood = new Map();
+  let lastSnapshot = null;
+  let forceInFlight = null;
+
+  if (db) {
+    try {
+      db.exec(`CREATE TABLE IF NOT EXISTS macro_series_cache(
+        id TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL
+      );`);
+      const rows = db
+        .prepare("SELECT id, payload FROM macro_series_cache")
+        .all();
+      for (const r of rows) {
+        try {
+          const parsed = JSON.parse(r.payload);
+          if (parsed?.id && parsed?.latest) lastGood.set(r.id, parsed);
+        } catch {
+          // Ignore corrupted cache entry
+        }
+      }
+    } catch {
+      // Non-fatal cache init miss (e.g., read-only test DB)
+    }
+  }
+
+  function persistSeries(rows, fetchedAt) {
+    if (!db || !rows?.length) return;
+    let inTx = false;
+    try {
+      const stmt = db.prepare(
+        `INSERT INTO macro_series_cache(id, payload, fetched_at)
+         VALUES(?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET payload=excluded.payload, fetched_at=excluded.fetched_at`,
+      );
+      db.exec("BEGIN IMMEDIATE");
+      inTx = true;
+      for (const r of rows) {
+        if (r?.id && r?.latest) {
+          stmt.run(r.id, JSON.stringify(r), r.fetchedAt || fetchedAt);
+        }
+      }
+      db.exec("COMMIT");
+      inTx = false;
+    } catch {
+      if (inTx) {
+        try {
+          db.exec("ROLLBACK");
+        } catch {
+          // Ignore rollback failure
+        }
+      }
+    }
+  }
 
   async function collectFredOnly() {
     const fetchedAt = now();
@@ -304,7 +359,7 @@ export function createMacroService({
       }
       if (id === "JP10Y") return jpRes[id] || null;
       if (id === "EUGDP") return eurostatRes[id] || null;
-      if (id === "NFCI") return fredPrimaryRes[id] || usRes.OFRFSI || null;
+      if (id === "NFCI") return fredPrimaryRes[id] || null;
       return (
         ecbRes[id] ||
         eurostatRes[id] ||
@@ -413,7 +468,8 @@ export function createMacroService({
     }
 
     const totalLive = rows.filter((r) => r.latest).length;
-    return {
+    persistSeries(rows, fetchedAt);
+    const result = {
       fetchedAt,
       provider: "ECB · BIS · US Official · FRED",
       availableCount: totalLive,
@@ -422,9 +478,21 @@ export function createMacroService({
       providerHealth,
       analytics: buildMacroAnalytics(byId),
     };
+    lastSnapshot = result;
+    return result;
   }
 
-  async function snapshot() {
+  async function snapshot({ force = false } = {}) {
+    if (force) {
+      if (!forceInFlight) {
+        forceInFlight = (mode === "fred" ? collectFredOnly() : collectMultiSource()).finally(
+          () => {
+            forceInFlight = null;
+          },
+        );
+      }
+      return forceInFlight;
+    }
     return cache("snapshot", async () =>
       mode === "fred" ? collectFredOnly() : collectMultiSource(),
     );
@@ -432,6 +500,7 @@ export function createMacroService({
 
   return {
     snapshot,
+    peek: () => lastSnapshot,
     async getMacroEvidence() {
       const data = await snapshot();
       return data.indicators

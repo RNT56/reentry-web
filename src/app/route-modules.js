@@ -3,12 +3,31 @@ import { routeEntries } from "./route-entries.js";
 
 let routes;
 const hinted = new Set();
+const loadedStyles = new Map();
+function ensureStylesheet(href) {
+  if (loadedStyles.has(href)) return loadedStyles.get(href);
+  const promise = new Promise((resolve) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    link.onload = resolve;
+    link.onerror = resolve;
+    document.head.append(link);
+  });
+  loadedStyles.set(href, promise);
+  return promise;
+}
 export function loadRoute(key) {
   routes ||= JSON.parse(
     document.getElementById("app").dataset.routeAssets || "{}",
   );
   const [entry, ...imports] = routes[key] || [routeEntries[key]];
+  const stylePromises = [];
   for (const href of imports) {
+    if (href.endsWith(".css")) {
+      stylePromises.push(ensureStylesheet(href));
+      continue;
+    }
     if (hinted.has(href)) continue;
     hinted.add(href);
     const link = document.createElement("link");
@@ -16,7 +35,10 @@ export function loadRoute(key) {
     link.href = href;
     document.head.append(link);
   }
-  return import(entry);
+  const modPromise = import(entry);
+  return stylePromises.length
+    ? Promise.all([modPromise, ...stylePromises]).then(([mod]) => mod)
+    : modPromise;
 }
 export function prepareDestination(hash, user) {
   const { page } = parseRoute(hash);

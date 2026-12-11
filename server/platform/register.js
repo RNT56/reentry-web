@@ -36,7 +36,8 @@ export function registerPlatform(app, db, market, options = {}) {
       options.authorName || process.env.AUTHOR_PUBLIC_NAME || "RNT",
     ).slice(0, 80);
   app.decorate("isWorkspaceAuthor", isAuthor);
-  const macro = options.macro || createMacroService();
+  const cacheDb = options.cacheDb || db;
+  const macro = options.macro || createMacroService({ db: cacheDb });
   const politics =
     options.politics ||
     createPoliticalIntelligence({
@@ -103,6 +104,7 @@ export function registerPlatform(app, db, market, options = {}) {
     options.globe ||
     createGlobeService({
       db,
+      cacheDb,
       market,
       macro,
       politics,
@@ -110,6 +112,7 @@ export function registerPlatform(app, db, market, options = {}) {
       enableLiveFeeds:
         options.enableLiveFeeds ?? options.enableLiveGdelt ?? true,
     });
+  connectors.setGlobe?.(globe);
   registerGlobeRoutes(app, globe);
   const notifyPublicChange = registerIndexNow(app, {
     origin: options.origin,
