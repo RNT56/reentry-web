@@ -1248,7 +1248,6 @@ export function createGlobeEngine(
   const previewAnimatedLines = [];
   const vesselTrackAnimatedLines = [];
   const beaconEntries = new Map();
-  const hitTargets = [];
   const interactivePoints = [];
   const interactivePipelines = [];
   const hoveredPosMap = new Map();
@@ -1258,8 +1257,6 @@ export function createGlobeEngine(
   let selectedId = null;
 
   const beaconPlaneGeo = new THREE.PlaneGeometry(1, 1);
-  const hitGeo = new THREE.SphereGeometry(0.036, 12, 12);
-  const hitMat = new THREE.MeshBasicMaterial({ visible: false });
   const hoverReticleMat = createBeaconMaterial({
     color: 0x38e4ff,
     pulsing: true,
@@ -1355,14 +1352,10 @@ export function createGlobeEngine(
   function clearGroup(group) {
     while (group.children.length > 0) {
       const child = group.children.pop();
-      if (
-        child.geometry &&
-        child.geometry !== beaconPlaneGeo &&
-        child.geometry !== hitGeo
-      ) {
+      if (child.geometry && child.geometry !== beaconPlaneGeo) {
         child.geometry.dispose();
       }
-      if (child.material && child.material !== hitMat) {
+      if (child.material) {
         child.material.dispose();
       }
     }
@@ -1802,7 +1795,6 @@ export function createGlobeEngine(
     clearGroup(markersGroup);
     animatedLines.length = 0;
     beaconEntries.clear();
-    hitTargets.length = 0;
     interactivePoints.length = 0;
     interactivePipelines.length = 0;
     hoveredPosMap.clear();
@@ -2223,20 +2215,20 @@ export function createGlobeEngine(
               : 0;
 
       const baseSize = isOrigin
-        ? 0.088
+        ? 0.072
         : isPortfolio
-          ? 0.068 + weightBoost
+          ? 0.056 + weightBoost * 0.78
           : m.intType === "AI"
-            ? 0.064 + weightBoost
+            ? 0.052 + weightBoost * 0.72
             : m.intType === "CLOUD"
-              ? 0.050 + weightBoost * 0.7
+              ? 0.042 + weightBoost * 0.5
               : isSelected
-                ? 0.078
+                ? 0.060
                 : m.severity === "critical"
-                  ? 0.068
+                  ? 0.052
                   : m.liveEvent
-                    ? 0.052
-                    : 0.056;
+                    ? 0.040
+                    : 0.044;
 
       const pos = latLonToVec3(m.lat, m.lon, GLOBE_RADIUS * 1.005);
       const normal = pos.clone().normalize();
@@ -2262,15 +2254,12 @@ export function createGlobeEngine(
         mesh,
         material: mat,
         position: pos,
+        normal,
         baseSize,
+        colorHex: hexColor,
+        isLarge: isOrigin || isPortfolio || m.intType === "AI",
         highlight: isSelected ? 1 : 0,
       });
-
-      const hit = new THREE.Mesh(hitGeo, hitMat);
-      hit.position.copy(pos);
-      hit.userData = { marker: m };
-      markersGroup.add(hit);
-      hitTargets.push(hit);
     }
   }
 
@@ -2501,8 +2490,6 @@ export function createGlobeEngine(
     externalHoverId = id || null;
   }
 
-  const raycaster = new THREE.Raycaster();
-  const pointerNdc = new THREE.Vector2();
   let dragging = false;
   let movedDist = 0;
   let lastX = 0;
@@ -2536,64 +2523,103 @@ export function createGlobeEngine(
     if (!rect.width || !rect.height) return null;
     const px = clientX - rect.left;
     const py = clientY - rect.top;
-    pointerNdc.x = (px / rect.width) * 2 - 1;
-    pointerNdc.y = -(py / rect.height) * 2 + 1;
-    raycaster.setFromCamera(pointerNdc, camera);
-    const hits = raycaster.intersectObjects(hitTargets, false);
-    for (const h of hits) {
-      const proj = projectToScreen(h.object.position, rect);
-      if (proj) {
-        return {
-          ...h.object.userData.marker,
-          screenX: proj.screenX,
-          screenY: proj.screenY,
+    const camDir = camera.position.clone().normalize();
+    const tmp = new THREE.Vector3();
+
+    // Unified Precision Closest-Center Screen-Space Picking across ALL beacons & point clouds:
+    // Smaller PoIs (refineries, vessels, IXPs, DCs, events, landings) are NEVER occluded by large neighboring PoIs!
+    let best = null;
+    let bestScore = Infinity;
+    const nearbyCandidates = [];
+    const stackRadiusSq = 24.0 * 24.0;
+
+    // 1. Evaluate all GLSL Optical Beacons (hotspots, live events, cloud/energy hubs, chokepoints, portfolio)
+    for (const [id, entry] of beaconEntries) {
+      if (entry.normal.dot(camDir) < 0.10) continue;
+      tmp.copy(entry.position).project(camera);
+      const sx = ((tmp.x + 1) / 2) * rect.width;
+      const sy = ((-tmp.y + 1) / 2) * rect.height;
+      const dx = sx - px;
+      const dy = sy - py;
+      const dSq = dx * dx + dy * dy;
+      const hitMaxSq = entry.isLarge ? 18.0 * 18.0 : 15.0 * 15.0;
+      if (dSq <= stackRadiusSq) {
+        const cand = {
+          ...entry.marker,
+          screenX: sx,
+          screenY: sy,
+          pos: entry.position,
+          colorHex: entry.colorHex,
         };
+        nearbyCandidates.push({ cand, dSq });
+        if (dSq <= hitMaxSq) {
+          // Pure closest-center wins; tiny tie-break only when two markers are literally stacked (< 5px apart)
+          const stickyBonus = id === hoveredId && dSq <= 144 ? -14 : 0;
+          const microTie = dSq < 25 ? (entry.isLarge ? 0 : 2) : 0;
+          const score = dSq + stickyBonus + microTie;
+          if (score < bestScore) {
+            bestScore = score;
+            best = cand;
+          }
+        }
       }
     }
 
-    // Priority 2: Fast screen-space pick over exhaustive GPU point constellations (vessels, landings, DCs, IXPs, GIE sites)
-    const camDir = camera.position.clone().normalize();
-    const tmp = new THREE.Vector3();
-    if (interactivePoints.length) {
-      let best = null;
-      let bestScore = Infinity;
-      const maxR = 20.0;
-      const maxRSq = maxR * maxR;
-      const laneMatches = [];
-      for (let i = 0; i < interactivePoints.length; i++) {
-        const pt = interactivePoints[i];
-        if (pt.norm.dot(camDir) < 0.08) continue;
-        tmp.copy(pt.pos).project(camera);
-        const sx = ((tmp.x + 1) / 2) * rect.width;
-        const sy = ((-tmp.y + 1) / 2) * rect.height;
-        const dx = sx - px;
-        const dy = sy - py;
-        const dSq = dx * dx + dy * dy;
-        if (dSq <= maxRSq) {
-          if (pt.type === "vessel") {
-            laneMatches.push({ pt, dSq, sx, sy });
-          }
-          // Sticky hysteresis keeps the currently hovered vessel locked until cursor clearly moves to a neighbor
-          const stickyBonus = pt.id === hoveredId && dSq <= 256 ? -32 : 0;
-          const score = dSq + (pt.priority || 1) * 4 + stickyBonus;
+    // 2. Evaluate all GPU Point Constellations (refineries, vessels, IXPs, PeeringDB DCs, landings, GIE sites)
+    for (let i = 0; i < interactivePoints.length; i++) {
+      const pt = interactivePoints[i];
+      if (pt.norm.dot(camDir) < 0.08) continue;
+      tmp.copy(pt.pos).project(camera);
+      const sx = ((tmp.x + 1) / 2) * rect.width;
+      const sy = ((-tmp.y + 1) / 2) * rect.height;
+      const dx = sx - px;
+      const dy = sy - py;
+      const dSq = dx * dx + dy * dy;
+      if (dSq <= stackRadiusSq) {
+        const cand = {
+          ...pt,
+          screenX: sx,
+          screenY: sy,
+          colorHex: colorForIntType(pt.intType, pt.severity),
+        };
+        nearbyCandidates.push({ cand, dSq });
+        if (dSq <= 16.0 * 16.0) {
+          const stickyBonus = pt.id === hoveredId && dSq <= 144 ? -14 : 0;
+          const microTie = dSq < 25 ? (pt.priority || 1) * 2 + 1 : 0;
+          const score = dSq + stickyBonus + microTie;
           if (score < bestScore) {
             bestScore = score;
-            best = { ...pt, screenX: sx, screenY: sy };
+            best = cand;
           }
         }
       }
-      if (best) {
-        if (best.type === "vessel" && laneMatches.length > 1) {
-          laneMatches.sort((a, b) => a.dSq - b.dSq);
-          best.nearbyVessels = laneMatches
-            .filter((m) => m.pt.id !== best.id)
-            .slice(0, 5)
-            .map((m) => m.pt.data);
+    }
+
+    if (best) {
+      if (nearbyCandidates.length > 1) {
+        nearbyCandidates.sort((a, b) => a.dSq - b.dSq);
+        const seenStack = new Set([best.id]);
+        const stack = [];
+        for (const item of nearbyCandidates) {
+          const c = item.cand;
+          if (!c?.id || seenStack.has(c.id)) continue;
+          seenStack.add(c.id);
+          stack.push(c);
+          if (c.pos) {
+            hoveredPosMap.set(c.id, c.pos);
+            hoveredColorMap.set(c.id, c.colorHex || colorForIntType(c.intType, c.severity));
+          }
+          if (stack.length >= 6) break;
         }
-        hoveredPosMap.set(best.id, best.pos);
-        hoveredColorMap.set(best.id, colorForIntType(best.intType, best.severity));
-        return best;
+        if (stack.length) {
+          best.nearbyMarkers = stack;
+        }
       }
+      if (best.pos) {
+        hoveredPosMap.set(best.id, best.pos);
+        hoveredColorMap.set(best.id, best.colorHex || colorForIntType(best.intType, best.severity));
+      }
+      return best;
     }
 
     // Priority 3: Interactive 3D Pipeline & HVDC Interconnector Polyline Picking
@@ -2808,13 +2834,14 @@ export function createGlobeEngine(
 
     stepLiveFleetKinematics(Date.now());
 
-    const zoomComp = THREE.MathUtils.clamp(camState.distance / 3.0, 0.40, 1.15);
+    // Zoom-adaptive de-congestion: beacons smoothly tighten as you zoom into dense hubs like Europe!
+    const zoomComp = THREE.MathUtils.clamp((camState.distance - 0.85) / 2.25, 0.24, 1.06);
     for (const [id, entry] of beaconEntries) {
       if (!reducedMotion) entry.material.uniforms.uTime.value = elapsed;
       const targetH = id === activeHoverId || id === selectedId ? 1 : 0;
       entry.highlight += (targetH - entry.highlight) * (1 - Math.exp(-12 * dt));
       entry.material.uniforms.uHighlight.value = entry.highlight;
-      const scale = entry.baseSize * zoomComp * (1 + entry.highlight * 0.44);
+      const scale = entry.baseSize * zoomComp * (1 + entry.highlight * 0.42);
       entry.mesh.scale.setScalar(scale);
     }
 
@@ -2930,8 +2957,6 @@ export function createGlobeEngine(
       stars.material.dispose();
       beaconPlaneGeo.dispose();
       hoverReticleMat.dispose();
-      hitGeo.dispose();
-      hitMat.dispose();
       renderer.dispose();
       renderer.domElement.remove();
     },

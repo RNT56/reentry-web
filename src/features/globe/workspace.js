@@ -119,6 +119,7 @@ export function mountGlobe(
 
   // Interactive pointer-safe hover card state with dot-to-dot liquid glide
   let activeHoverMarker = null;
+  let hoveredStackById = new Map();
   let hoverCardLocked = false;
   let hoverLeaveTimer = null;
   let glideTimer = null;
@@ -1045,6 +1046,9 @@ export function mountGlobe(
 
     if (switched) {
       activeHoverMarker = marker;
+      hoveredStackById = new Map(
+        (marker.nearbyMarkers || []).map((nm) => [nm.id, nm]),
+      );
       // Enable smooth liquid glide ONLY for the 190ms dot-to-dot transition, then lock 1:1 to 60fps
       clearTimeout(glideTimer);
       hoverCardEl.classList.toggle("is-gliding", wasVisible);
@@ -2379,6 +2383,17 @@ export function mountGlobe(
     }
     if (e.target.closest("[data-open-hovered]") && activeHoverMarker) {
       openMarker(activeHoverMarker);
+      return;
+    }
+    const stackedBtn = e.target.closest("[data-open-stacked]");
+    if (stackedBtn) {
+      const sid = stackedBtn.dataset.openStacked;
+      const target = hoveredStackById.get(sid);
+      if (target) {
+        openMarker(target);
+      } else if (sid) {
+        focusMarkerById(sid);
+      }
       return;
     }
     const modeBtn = e.target.closest("[data-view-mode]");
