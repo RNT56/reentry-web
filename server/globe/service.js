@@ -2016,20 +2016,16 @@ export function createGlobeService({
     return satelliteService.getOrbits({ force });
   }
 
-  async function satFrame(slotId, kind) {
-    return satelliteService.getFrameBlob(slotId, kind);
-  }
-
-  async function satMeso(sat, sector) {
-    return satelliteService.getMesoSector(sat, sector);
+  async function satFrame(slotId, kind, opts) {
+    return satelliteService.getFrameBlob(slotId, kind, opts);
   }
 
   async function satPasses(lat, lon) {
     return satelliteService.getLocationPasses(lat, lon);
   }
 
-  async function satStacPreview(token) {
-    return satelliteService.getStacPreview(token);
+  async function satStacPreview(token, opts) {
+    return satelliteService.getStacPreview(token, opts);
   }
 
   async function terrainTile(rawLayer, rawZ, rawX, rawY, opts = {}) {
@@ -2237,7 +2233,6 @@ export function createGlobeService({
     satSummary,
     satOrbits,
     satFrame,
-    satMeso,
     satPasses,
     satStacPreview,
     terrainTile,

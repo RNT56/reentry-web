@@ -1,10 +1,9 @@
-// Live 3D Orbital Satellite & Global GeoColor Stream Layer for Three.js Globe:
-// - 2K 5-Satellite Live GeoColor Spherical Shell with GPU smooth crossfade across 2-hour 10m loops
-// - Real-time astronomical Day/Night Solar Terminator + 5-min EUMETSAT MTG-I1 Space Lightning overlay
-// - 60fps Client-Side SGP4 Orbital Constellation (ISS, Tiangong, GOES-19/18, MTG-I1, Meteosat-9,
-//   Himawari-9, NOAA-21/20, Sentinel-2A/B/C, Sentinel-1A/C, Landsat-8/9, NISAR)
-// - 3D Orbital Track Ribbons, Nadir Geostationary Beams, Sensor Swath / Camera FOV Cones
-// - GPU-Pulsing NASA FIRMS VIIRS 375m Thermal & Fire Anomaly Cloud
+// 10x Institutional 3D Orbital GEOINT & Live Satellite Visualization Layer for Three.js Globe:
+// - Seamless 10-Min 5-Satellite Calibrated IR Volumetric Cloud Layer (zero seams, 2h GPU crossfade loop)
+// - Seamless Single-Sensor 2K NASA VIIRS True Color (375m daily) & VIIRS Day/Night Band (gold night lights)
+// - 60fps Client-Side SGP4 Constellation with Role Filters, Gradient-Fading 3D Orbit Ribbons & Volumetric Swath Cones
+// - Pinpoint NASA FIRMS VIIRS 375m Thermal Embers with Category Filtering (Conflicts, Refineries, Mines, Wildfires)
+// - 3D Copernicus STAC Scene Footprint Bounding Box for Inspected 10m Sentinel Optical / SAR Passes
 
 import * as THREE from "three";
 import { OVERLAY_DEM_LIFT_GLSL, OVERLAY_HORIZON_GLSL } from "./terrain-conflicts.js";
@@ -60,22 +59,136 @@ function defaultOverlayUniforms() {
   };
 }
 
-// 2K Live Global GeoColor + Day/Night Terminator + 5-Min MTG Lightning Fragment Shader
-function createGeoColorMaterial(blankTex, overlayUniforms) {
+// 1. Volumetric 10-Min 5-Satellite Calibrated IR Cloud-Top Shader (ZERO seams, 100% transparent clear skies!)
+function createIrCloudMaterial(blankTex, overlayUniforms) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uFrameA: { value: blankTex },
       uFrameB: { value: blankTex },
-      uLightning: { value: blankTex },
       uBlend: { value: 0.0 },
       uOpacity: { value: 0.0 },
-      uHasGeoColor: { value: 0.0 },
-      uHasLightning: { value: 0.0 },
-      uShowLightning: { value: 1.0 },
+      uHasFrames: { value: 0.0 },
       uShowTerminator: { value: 1.0 },
-      uTileDim: { value: 0.0 }, // dims GeoColor gently when high-res 375m VIIRS zoom tiles take over
+      uCloseZoom: { value: 0.0 },
       uRealSunDir: { value: new THREE.Vector3(0.0, 0.0, 1.0) },
-      uTime: { value: 0.0 },
+      uSunDir: { value: new THREE.Vector3(0.42, 0.80, -0.42).normalize() },
+      ...(overlayUniforms || defaultOverlayUniforms()),
+    },
+    vertexShader: `
+      ${OVERLAY_DEM_LIFT_GLSL}
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDirWorld;
+      void main() {
+        vUv = uv;
+        vec3 lifted = mix(position, liftByTerrainDem(position), 0.65);
+        vec4 wp = modelMatrix * vec4(lifted, 1.0);
+        vWorldPos = wp.xyz;
+        vNormalWorld = normalize(wp.xyz);
+        vViewDirWorld = normalize(cameraPosition - wp.xyz);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uFrameA;
+      uniform sampler2D uFrameB;
+      uniform float uBlend;
+      uniform float uOpacity;
+      uniform float uHasFrames;
+      uniform float uShowTerminator;
+      uniform float uCloseZoom;
+      uniform vec3 uRealSunDir;
+      uniform vec3 uSunDir;
+
+      varying vec2 vUv;
+      varying vec3 vWorldPos;
+      varying vec3 vNormalWorld;
+      varying vec3 vViewDirWorld;
+
+      ${OVERLAY_HORIZON_GLSL}
+
+      vec3 sampleIr(vec2 uv) {
+        vec2 cUv = vec2(fract(uv.x), clamp(uv.y, 0.002, 0.998));
+        vec3 a = texture2D(uFrameA, cUv).rgb;
+        if (uBlend <= 0.001) return a;
+        vec3 b = texture2D(uFrameB, cUv).rgb;
+        return mix(a, b, uBlend);
+      }
+
+      void main() {
+        if (uOpacity <= 0.005 || uHasFrames < 0.5) discard;
+        float vis = earthHorizonVisibility(vWorldPos);
+        if (vis < 0.01) discard;
+
+        vec3 N = normalize(vNormalWorld);
+        vec3 V = normalize(vViewDirWorld);
+        float ndotv = clamp(dot(N, V), 0.0, 1.0);
+        if (ndotv < 0.015) discard;
+
+        vec3 c = sampleIr(vUv);
+        float cov = smoothstep(0.08, 0.45, c.g);
+        float density = smoothstep(0.22, 0.86, c.r) * cov;
+        if (density < 0.03) discard;
+
+        // Subtle cloud-top normal relief from spatial gradient for crisp 3D depth
+        vec2 texel = vec2(1.0 / 2048.0, 1.0 / 1024.0);
+        float dL = smoothstep(0.22, 0.86, sampleIr(vUv - vec2(texel.x, 0.0)).r);
+        float dR = smoothstep(0.22, 0.86, sampleIr(vUv + vec2(texel.x, 0.0)).r);
+        float dD = smoothstep(0.22, 0.86, sampleIr(vUv - vec2(0.0, texel.y)).r);
+        float dU = smoothstep(0.22, 0.86, sampleIr(vUv + vec2(0.0, texel.y)).r);
+
+        vec3 up = vec3(0.0, 1.0, 0.0);
+        vec3 east = normalize(cross(up, N) + vec3(0.0001, 0.0, 0.0));
+        vec3 north = normalize(cross(N, east));
+        float anvil = clamp(max(c.b, smoothstep(0.68, 0.94, c.r)), 0.0, 1.0);
+        vec3 cN = normalize(N - east * (dR - dL) * 2.6 - north * (dU - dD) * 2.6);
+
+        vec3 S = normalize(uShowTerminator > 0.5 ? uRealSunDir : uSunDir);
+        float sunLit = clamp(dot(cN, S) * 0.54 + 0.46, 0.0, 1.0);
+
+        // Luminous pearl-silver cloud decks + crisp glacial-cyan deep storm anvils
+        vec3 lowDeck = mix(vec3(0.42, 0.54, 0.70), vec3(0.86, 0.92, 0.98), sunLit);
+        vec3 highDeck = mix(vec3(0.76, 0.86, 0.96), vec3(0.98, 0.99, 1.0), sunLit);
+        vec3 stormAnvil = mix(vec3(0.46, 0.86, 1.0), vec3(0.86, 0.97, 1.0), sunLit);
+
+        vec3 col = mix(lowDeck, highDeck, smoothstep(0.32, 0.78, c.r));
+        col = mix(col, stormAnvil, anvil * 0.62);
+
+        if (uShowTerminator > 0.5) {
+          float sunDot = dot(N, normalize(uRealSunDir));
+          float nightSide = smoothstep(0.06, -0.22, sunDot);
+          float dusk = exp(-pow((sunDot + 0.015) / 0.075, 2.0));
+          col = mix(col, col * vec3(0.46, 0.58, 0.82), nightSide * 0.58);
+          col += vec3(1.0, 0.56, 0.24) * dusk * 0.34 * density;
+        }
+
+        float rim = pow(1.0 - ndotv, 3.6);
+        col += vec3(0.24, 0.64, 0.96) * rim * 0.42;
+
+        float zoomSoft = mix(1.0, 0.58, uCloseZoom);
+        float limbFade = smoothstep(0.015, 0.16, ndotv);
+        float alpha = pow(density, 1.06) * 0.86 * zoomSoft * limbFade * vis * uOpacity;
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 0.90));
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+    depthTest: false,
+  });
+}
+
+// 2. Unified Single-Sensor 2K NASA VIIRS Optical (True Color) & Night Lights (DNB Gold Radiance) Shader
+function createViirsGlobalMaterial(blankTex, overlayUniforms) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uMap: { value: blankTex },
+      uOpacity: { value: 0.0 },
+      uHasMap: { value: 0.0 },
+      uIsNightDnb: { value: 0.0 },
+      uShowTerminator: { value: 1.0 },
+      uTileDim: { value: 0.0 },
+      uRealSunDir: { value: new THREE.Vector3(0.0, 0.0, 1.0) },
       ...(overlayUniforms || defaultOverlayUniforms()),
     },
     vertexShader: `
@@ -95,18 +208,13 @@ function createGeoColorMaterial(blankTex, overlayUniforms) {
       }
     `,
     fragmentShader: `
-      uniform sampler2D uFrameA;
-      uniform sampler2D uFrameB;
-      uniform sampler2D uLightning;
-      uniform float uBlend;
+      uniform sampler2D uMap;
       uniform float uOpacity;
-      uniform float uHasGeoColor;
-      uniform float uHasLightning;
-      uniform float uShowLightning;
+      uniform float uHasMap;
+      uniform float uIsNightDnb;
       uniform float uShowTerminator;
       uniform float uTileDim;
       uniform vec3 uRealSunDir;
-      uniform float uTime;
 
       varying vec2 vUv;
       varying vec3 vWorldPos;
@@ -116,7 +224,7 @@ function createGeoColorMaterial(blankTex, overlayUniforms) {
       ${OVERLAY_HORIZON_GLSL}
 
       void main() {
-        if (uOpacity <= 0.005) discard;
+        if (uOpacity <= 0.005 || uHasMap < 0.5) discard;
         float vis = earthHorizonVisibility(vWorldPos);
         if (vis < 0.01) discard;
 
@@ -125,48 +233,42 @@ function createGeoColorMaterial(blankTex, overlayUniforms) {
         float ndotv = clamp(dot(N, V), 0.0, 1.0);
         if (ndotv < 0.01) discard;
 
-        vec3 col = vec3(0.0);
-        float alpha = 0.0;
+        vec4 tex = texture2D(uMap, vUv);
 
-        if (uHasGeoColor > 0.5) {
-          vec3 a = texture2D(uFrameA, vUv).rgb;
-          vec3 b = texture2D(uFrameB, vUv).rgb;
-          col = uBlend > 0.001 ? mix(a, b, uBlend) : a;
-
-          // Preserve crisp orbital curvature & subtle atmospheric limb refraction
-          float volume = mix(0.84, 1.06, pow(ndotv, 0.42));
-          col *= volume;
-
-          if (uShowTerminator > 0.5) {
-            float sunDot = dot(N, normalize(uRealSunDir));
-            float duskBand = exp(-pow((sunDot + 0.01) / 0.065, 2.0));
-            float nightTint = smoothstep(0.04, -0.22, sunDot);
-            col = mix(col, col * vec3(0.76, 0.84, 1.08), nightTint * 0.35);
-            col += vec3(1.0, 0.52, 0.20) * duskBand * 0.24;
-          }
-
-          // Grazing sapphire atmosphere rim
-          float rim = pow(1.0 - ndotv, 4.4);
-          col += vec3(0.18, 0.46, 0.88) * rim * 0.42;
-
-          alpha = (1.0 - uTileDim * 0.78) * 0.94 * uOpacity * vis;
+        if (uIsNightDnb > 0.5) {
+          // VIIRS Day/Night Band: render crisp golden city grids & oil/gas flaring over dark Earth
+          float lum = max(tex.r, max(tex.g, tex.b)) * tex.a;
+          float cityGlow = smoothstep(0.24, 0.92, lum);
+          float softBg = smoothstep(0.08, 0.42, lum) * 0.24;
+          vec3 goldCore = mix(vec3(0.95, 0.58, 0.16), vec3(1.0, 0.93, 0.72), pow(cityGlow, 1.25));
+          vec3 moonTint = vec3(0.14, 0.24, 0.44) * softBg;
+          vec3 col = moonTint + goldCore * pow(cityGlow, 1.1) * 1.25;
+          float alpha = clamp((softBg * 0.65 + cityGlow * 0.94) * (1.0 - uTileDim * 0.65) * uOpacity * vis, 0.0, 0.95);
+          if (alpha <= 0.01) discard;
+          gl_FragColor = vec4(clamp(col, 0.0, 1.0), alpha);
+          return;
         }
 
-        // Overlay 5-min EUMETSAT MTG-I1 Space Lightning flashes (strict alpha gate prevents white background leak!)
-        if (uHasLightning > 0.5 && uShowLightning > 0.5) {
-          vec4 lt = texture2D(uLightning, vUv);
-          float flashStrength = lt.a;
-          if (flashStrength > 0.18) {
-            float shimmer = 0.72 + 0.28 * sin(uTime * 7.5 + vUv.x * 240.0 + vUv.y * 120.0);
-            vec3 boltCol = mix(vec3(0.32, 0.88, 1.0), vec3(1.0, 0.96, 0.72), smoothstep(0.35, 0.88, flashStrength));
-            float ltAlpha = clamp(flashStrength * shimmer * 0.92 * uOpacity * vis, 0.0, 0.95);
-            col = mix(col, boltCol, ltAlpha);
-            alpha = max(alpha, ltAlpha);
-          }
-        }
+        // Single-sensor NASA VIIRS NOAA-21 True Color (zero multi-agency color seams!)
+        float lumSum = tex.r + tex.g + tex.b;
+        // Skip unpassed black swaths on "Today NRT" gracefully so base 3D Earth shows seamlessly underneath!
+        float validSwath = smoothstep(0.02, 0.08, lumSum);
+        if (validSwath < 0.02) discard;
 
+        vec3 col = tex.rgb * mix(0.84, 1.06, pow(ndotv, 0.42));
+        if (uShowTerminator > 0.5) {
+          float sunDot = dot(N, normalize(uRealSunDir));
+          float duskBand = exp(-pow((sunDot + 0.01) / 0.065, 2.0));
+          float nightTint = smoothstep(0.04, -0.22, sunDot);
+          col = mix(col, col * vec3(0.55, 0.65, 0.88), nightTint * 0.48);
+          col += vec3(1.0, 0.52, 0.20) * duskBand * 0.22;
+        }
+        float rim = pow(1.0 - ndotv, 4.4);
+        col += vec3(0.18, 0.48, 0.88) * rim * 0.36;
+
+        float alpha = validSwath * (1.0 - uTileDim * 0.88) * 0.95 * uOpacity * vis;
         if (alpha <= 0.008) discard;
-        gl_FragColor = vec4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 0.96));
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 0.95));
       }
     `,
     transparent: true,
@@ -175,7 +277,7 @@ function createGeoColorMaterial(blankTex, overlayUniforms) {
   });
 }
 
-// GPU-Pulsing NASA FIRMS 375m Thermal & Fire Anomaly Cloud
+// 3. Crisp Pinpoint NASA FIRMS 375m Thermal & Fire Anomaly Cloud Shader
 function createFirmsPointMaterial(overlayUniforms) {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -188,21 +290,24 @@ function createFirmsPointMaterial(overlayUniforms) {
       ${OVERLAY_DEM_LIFT_GLSL}
       attribute float aSize;
       attribute float aPhase;
+      attribute float aRing;
       attribute vec3 aColor;
       uniform float uTime;
       uniform float uPixelRatio;
       varying vec3 vColor;
       varying vec3 vWorldPos;
       varying float vPulse;
+      varying float vRing;
       void main() {
         vColor = aColor;
-        vPulse = 0.72 + 0.28 * sin(uTime * 3.4 + aPhase);
+        vRing = aRing;
+        vPulse = 0.78 + 0.22 * sin(uTime * 3.2 + aPhase);
         vec3 lifted = liftByTerrainDem(position);
         vec4 wp = modelMatrix * vec4(lifted, 1.0);
         vWorldPos = wp.xyz;
         vec4 mv = viewMatrix * wp;
-        float distScale = clamp(1.65 / max(0.42, -mv.z), 0.62, 1.38);
-        gl_PointSize = aSize * uPixelRatio * distScale * (0.92 + 0.14 * vPulse);
+        float distScale = clamp(1.55 / max(0.45, -mv.z), 0.58, 1.32);
+        gl_PointSize = aSize * uPixelRatio * distScale * (0.94 + 0.10 * vPulse);
         gl_Position = projectionMatrix * mv;
       }
     `,
@@ -211,6 +316,7 @@ function createFirmsPointMaterial(overlayUniforms) {
       varying vec3 vColor;
       varying vec3 vWorldPos;
       varying float vPulse;
+      varying float vRing;
       ${OVERLAY_HORIZON_GLSL}
       void main() {
         if (uOpacity <= 0.01) discard;
@@ -219,10 +325,11 @@ function createFirmsPointMaterial(overlayUniforms) {
         vec2 p = gl_PointCoord - vec2(0.5);
         float d = length(p);
         if (d > 0.5) discard;
-        float core = exp(-d * d * 32.0);
-        float halo = exp(-d * d * 9.5) * 0.44;
-        vec3 col = mix(vColor, vec3(1.0, 0.95, 0.78), core * 0.65);
-        float alpha = clamp((core + halo) * vPulse * uOpacity * vis * 0.88, 0.0, 0.92);
+        float core = exp(-d * d * 42.0);
+        float halo = exp(-d * d * 12.0) * 0.36;
+        float shockRing = vRing * exp(-pow((d - 0.36) / 0.055, 2.0)) * 0.55;
+        vec3 col = mix(vColor, vec3(1.0, 0.96, 0.84), core * 0.72);
+        float alpha = clamp((core + halo + shockRing) * vPulse * uOpacity * vis * 0.92, 0.0, 0.94);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -233,7 +340,7 @@ function createFirmsPointMaterial(overlayUniforms) {
   });
 }
 
-// Glowing 3D Spacecraft Sprite Texture (procedural crisp diamond/crosshair reticle)
+// Precision Mission-Control Spacecraft Reticle Sprite (crisp diamond core + solar wings)
 function buildSpacecraftSpriteTexture(hexColor, isFlagship = false) {
   const size = 96;
   const c = document.createElement("canvas");
@@ -243,33 +350,39 @@ function buildSpacecraftSpriteTexture(hexColor, isFlagship = false) {
   const cx = size / 2;
   const cy = size / 2;
 
-  const grad = ctx.createRadialGradient(cx, cy, 2, cx, cy, cx * 0.92);
+  const grad = ctx.createRadialGradient(cx, cy, 1.5, cx, cy, cx * 0.72);
   grad.addColorStop(0, "#ffffff");
-  grad.addColorStop(0.22, hexColor);
-  grad.addColorStop(0.55, `${hexColor}55`);
+  grad.addColorStop(0.24, hexColor);
+  grad.addColorStop(0.52, `${hexColor}44`);
   grad.addColorStop(1, "rgba(0,0,0,0)");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle solar-panel wings + orbital ring for instant spacecraft silhouette recognition
+  // Sleek diamond spacecraft chassis
+  const r = isFlagship ? 10 : 7.5;
   ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = isFlagship ? 2.4 : 1.7;
+  ctx.lineWidth = isFlagship ? 2.1 : 1.6;
   ctx.beginPath();
-  ctx.arc(cx, cy, isFlagship ? 15 : 10, 0, Math.PI * 2);
+  ctx.moveTo(cx, cy - r);
+  ctx.lineTo(cx + r, cy);
+  ctx.lineTo(cx, cy + r);
+  ctx.lineTo(cx - r, cy);
+  ctx.closePath();
   ctx.stroke();
 
+  // Dual solar array wings
   ctx.strokeStyle = hexColor;
-  ctx.lineWidth = isFlagship ? 3.2 : 2.2;
+  ctx.lineWidth = isFlagship ? 2.8 : 2.1;
   ctx.beginPath();
-  ctx.moveTo(cx - (isFlagship ? 30 : 20), cy);
-  ctx.lineTo(cx - (isFlagship ? 16 : 11), cy);
-  ctx.moveTo(cx + (isFlagship ? 16 : 11), cy);
-  ctx.lineTo(cx + (isFlagship ? 30 : 20), cy);
+  ctx.moveTo(cx - (isFlagship ? 28 : 21), cy);
+  ctx.lineTo(cx - r - 2, cy);
+  ctx.moveTo(cx + r + 2, cy);
+  ctx.lineTo(cx + (isFlagship ? 28 : 21), cy);
   ctx.stroke();
 
   ctx.fillStyle = "#ffffff";
   ctx.beginPath();
-  ctx.arc(cx, cy, isFlagship ? 4.8 : 3.4, 0, Math.PI * 2);
+  ctx.arc(cx, cy, isFlagship ? 3.5 : 2.6, 0, Math.PI * 2);
   ctx.fill();
 
   const tex = new THREE.CanvasTexture(c);
@@ -291,64 +404,70 @@ export function createSatelliteSystem({
 
   const blankTex = createBlankTexture([0, 0, 0, 0]);
 
-  // 1. Live GeoColor + Lightning 2K Spherical Shell
-  const geoColorGeo = new THREE.SphereGeometry(GLOBE_RADIUS * 1.0016, 96, 64);
-  const geoColorMat = createGeoColorMaterial(blankTex, overlayUniforms);
-  const geoColorMesh = new THREE.Mesh(geoColorGeo, geoColorMat);
-  geoColorMesh.renderOrder = 2;
-  satGroup.add(geoColorMesh);
+  // 1. Live 10m Calibrated IR Volumetric Cloud Shell (floats above Earth at R=1.0032!)
+  const irCloudGeo = new THREE.SphereGeometry(GLOBE_RADIUS * 1.0032, 96, 64);
+  const irCloudMat = createIrCloudMaterial(blankTex, overlayUniforms);
+  const irCloudMesh = new THREE.Mesh(irCloudGeo, irCloudMat);
+  irCloudMesh.renderOrder = 4;
+  satGroup.add(irCloudMesh);
 
-  // 2. Dynamic Groups for 3D Orbits, Spacecraft, Swaths, GEO Nadir Beams, and FIRMS Thermal Cloud
+  // 2. Unified Single-Sensor 2K VIIRS Optical / Night DNB Shell (draped cleanly at R=1.0014!)
+  const viirsGeo = new THREE.SphereGeometry(GLOBE_RADIUS * 1.0014, 96, 64);
+  const viirsMat = createViirsGlobalMaterial(blankTex, overlayUniforms);
+  const viirsMesh = new THREE.Mesh(viirsGeo, viirsMat);
+  viirsMesh.renderOrder = 2;
+  satGroup.add(viirsMesh);
+
+  // 3. Dynamic 3D Groups
   const spacecraftGroup = new THREE.Group();
   const orbitsLineGroup = new THREE.Group();
   const swathGroup = new THREE.Group();
+  const stacFootprintGroup = new THREE.Group();
   const firmsGroup = new THREE.Group();
-  satGroup.add(orbitsLineGroup, swathGroup, firmsGroup, spacecraftGroup);
+  satGroup.add(orbitsLineGroup, swathGroup, stacFootprintGroup, firmsGroup, spacecraftGroup);
 
-  // Sprite textures cached by role
   const roleTextures = {
-    video: buildSpacecraftSpriteTexture(ROLE_META.video.color, true),
-    geo: buildSpacecraftSpriteTexture(ROLE_META.geo.color, false),
     optical: buildSpacecraftSpriteTexture(ROLE_META.optical.color, false),
     sar: buildSpacecraftSpriteTexture(ROLE_META.sar.color, false),
+    geo: buildSpacecraftSpriteTexture(ROLE_META.geo.color, false),
+    station: buildSpacecraftSpriteTexture(ROLE_META.station.color, true),
   };
 
   let config = {
     enabled: false,
-    mode: "geocolor", // "geocolor" | "viirs-day" | "thermal" | "viirs-night" | "orbits"
+    mode: "clouds", // "clouds" | "viirs-day" | "thermal" | "viirs-night" | "orbits"
+    roleFilter: "all", // "all" | "optical" | "sar" | "geo" | "station"
+    thermalFilter: "all", // "all" | "conflict-thermal" | "industrial-flare" | "mine-thermal" | "wildfire"
     showOrbits: true,
     showSwaths: true,
     showTerminator: true,
-    showLightning: true,
     showThermal: true,
-    framePos: 0, // 0..(frames.length-1) floating point for smooth GPU loop crossfade
-    selectedSatId: "sat-iss",
+    framePos: 0,
+    viirsDate: "",
+    selectedSatId: "sat-s2c",
     hoveredSatId: null,
   };
 
   let summary = null;
-  let frameTextures = new Map(); // slotId -> THREE.Texture
+  let frameTextures = new Map();
   let loadingSlots = new Set();
-  let lightningTex = null;
-  let loadedLightningUrl = null;
+  let viirsTexCache = new Map(); // "viirs-day:YYYY-MM-DD" -> THREE.Texture
+  let viirsLoadingKeys = new Set();
   let currentOpacity = 0;
   let currentFirmsOpacity = 0;
 
-  let compiledSats = []; // [{ meta, satrec, sprite, worldPos, lastState, nadirLine }]
+  let compiledSats = [];
   let lastTrackBuildAt = 0;
-  let lastTrackSatId = null;
-  let lastIssTransitionAt = 0;
-  let cachedIssTransition = null;
+  let lastTrackSig = "";
   let lastTelemetry = {
-    iss: null,
     satellites: [],
     activeCount: 0,
   };
 
-  // FIRMS Thermal Cloud state
   let firmsMesh = null;
   let firmsMat = createFirmsPointMaterial(overlayUniforms);
-  let firmsPointsData = []; // [{ ...pt, pos: THREE.Vector3 }]
+  let allFirmsPoints = [];
+  let firmsPointsData = [];
 
   function clearGroup(group) {
     while (group.children.length) {
@@ -364,19 +483,18 @@ export function createSatelliteSystem({
 
   function orbitalRadiusFor(meta, altKm) {
     if (meta.role === "geo") return GLOBE_RADIUS * 1.54;
-    const clampedAlt = Math.max(280, Math.min(2400, Number(altKm) || 420));
-    return GLOBE_RADIUS + 0.045 + (clampedAlt / 6371) * 0.58;
+    const clampedAlt = Math.max(280, Math.min(2400, Number(altKm) || 550));
+    return GLOBE_RADIUS + 0.045 + (clampedAlt / 6371) * 0.56;
   }
 
   function ensureFrameTexture(frame) {
     if (!frame?.slotId || !frame?.url) return;
     if (frameTextures.has(frame.slotId) || loadingSlots.has(frame.slotId)) return;
     loadingSlots.add(frame.slotId);
-    loadTextureUrl(frame.url, { srgb: true }).then((tex) => {
+    loadTextureUrl(frame.url, { srgb: false }).then((tex) => {
       loadingSlots.delete(frame.slotId);
       if (!tex) return;
       frameTextures.set(frame.slotId, tex);
-      // Prune textures outside active summary window
       const validIds = new Set((summary?.frames || []).map((f) => f.slotId));
       for (const [k, oldTex] of frameTextures) {
         if (!validIds.has(k)) {
@@ -387,53 +505,80 @@ export function createSatelliteSystem({
     });
   }
 
-  function ensureLightningTexture(url) {
-    if (!url || url === loadedLightningUrl) return;
-    loadedLightningUrl = url;
+  function ensureViirsTexture(kind, dateStr) {
+    const safeDate =
+      /^\d{4}-\d{2}-\d{2}$/.test(String(dateStr || ""))
+        ? dateStr
+        : new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const key = `${kind}:${safeDate}`;
+    if (viirsTexCache.has(key) || viirsLoadingKeys.has(key)) return viirsTexCache.get(key) || null;
+    viirsLoadingKeys.add(key);
+    const url = `/api/globe/sat/frame/${encodeURIComponent(safeDate)}/${encodeURIComponent(kind)}`;
     loadTextureUrl(url, { srgb: true }).then((tex) => {
+      viirsLoadingKeys.delete(key);
       if (!tex) return;
-      lightningTex?.dispose?.();
-      lightningTex = tex;
-      geoColorMat.uniforms.uLightning.value = tex;
-      geoColorMat.uniforms.uHasLightning.value = 1.0;
+      viirsTexCache.set(key, tex);
+      if (viirsTexCache.size > 6) {
+        const oldest = viirsTexCache.keys().next().value;
+        if (oldest) {
+          viirsTexCache.get(oldest)?.dispose?.();
+          viirsTexCache.delete(oldest);
+        }
+      }
     });
+    return null;
   }
 
-  function rebuildFirmsCloud(points = []) {
+  function rebuildFirmsCloud() {
     if (firmsMesh) {
       firmsGroup.remove(firmsMesh);
       firmsMesh.geometry.dispose();
       firmsMesh = null;
     }
     firmsPointsData = [];
-    if (!Array.isArray(points) || !points.length) return;
+    const filtered =
+      config.thermalFilter === "all"
+        ? allFirmsPoints
+        : allFirmsPoints.filter((p) => p.kind === config.thermalFilter);
+    if (!filtered.length) return;
 
-    const count = points.length;
+    const count = filtered.length;
     const pos = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
     const phases = new Float32Array(count);
+    const rings = new Float32Array(count);
     const colors = new Float32Array(count * 3);
     const tmpCol = new THREE.Color();
 
     for (let i = 0; i < count; i++) {
-      const p = points[i];
-      const v = latLonToVec3(p.lat, p.lon, GLOBE_RADIUS * 1.0035);
+      const p = filtered[i];
+      const v = latLonToVec3(p.lat, p.lon, GLOBE_RADIUS * 1.0036);
       pos[i * 3] = v.x;
       pos[i * 3 + 1] = v.y;
       pos[i * 3 + 2] = v.z;
 
       const isConflict = p.kind === "conflict-thermal";
-      const isIndustrial = p.kind === "industrial-flare" || p.kind === "mine-thermal";
+      const isIndustrial = p.kind === "industrial-flare";
+      const isMine = p.kind === "mine-thermal";
       tmpCol.setHex(
-        isConflict ? 0xff3b2f : isIndustrial ? 0xffb84d : p.severity === "critical" ? 0xff5a26 : 0xff8a30,
+        isConflict
+          ? 0xff3b2f
+          : isIndustrial
+            ? 0xffc452
+            : isMine
+              ? 0xd67aff
+              : p.severity === "critical"
+                ? 0xff5a26
+                : 0xff8a30,
       );
       colors[i * 3] = tmpCol.r;
       colors[i * 3 + 1] = tmpCol.g;
       colors[i * 3 + 2] = tmpCol.b;
 
-      const baseSz = isConflict ? 7.8 : isIndustrial ? 6.2 : 4.8;
-      sizes[i] = baseSz + Math.min(5.2, Math.log1p(p.maxFrp || 5) * 1.05);
+      const baseSz = isConflict ? 7.8 : isIndustrial || isMine ? 6.4 : 4.8;
+      sizes[i] = baseSz + Math.min(5.0, Math.log1p(p.maxFrp || 5) * 1.0);
       phases[i] = (i * 1.618) % 6.283;
+      rings[i] = p.nearHub && p.severity !== "normal" ? 1.0 : 0.0;
       firmsPointsData.push({ ...p, pos: v });
     }
 
@@ -441,6 +586,7 @@ export function createSatelliteSystem({
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
     geo.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
     geo.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+    geo.setAttribute("aRing", new THREE.BufferAttribute(rings, 1));
     geo.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
     firmsMesh = new THREE.Points(geo, firmsMat);
     firmsMesh.renderOrder = 8;
@@ -448,30 +594,59 @@ export function createSatelliteSystem({
     firmsGroup.add(firmsMesh);
   }
 
+  // Draw crisp 3D bounding polygon on Earth for an inspected Copernicus Sentinel-2 / Sentinel-1 STAC pass
+  function setStacFootprint(bbox = null, kind = "optical") {
+    clearGroup(stacFootprintGroup);
+    if (!Array.isArray(bbox) || bbox.length < 4) return;
+    const [west, south, east, north] = bbox.map(Number);
+    if (![west, south, east, north].every(Number.isFinite)) return;
+    const steps = 16;
+    const pts = [];
+    const pushEdge = (la0, lo0, la1, lo1) => {
+      for (let i = 0; i < steps; i++) {
+        const t = i / steps;
+        pts.push(
+          latLonToVec3(la0 + (la1 - la0) * t, lo0 + (lo1 - lo0) * t, GLOBE_RADIUS * 1.0042),
+        );
+      }
+    };
+    pushEdge(north, west, north, east);
+    pushEdge(north, east, south, east);
+    pushEdge(south, east, south, west);
+    pushEdge(south, west, north, west);
+    pts.push(pts[0].clone());
+
+    const colHex = kind === "sar" ? 0xff9d42 : 0x4de8b4;
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const mat = new THREE.LineBasicMaterial({
+      color: colHex,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+    });
+    const line = new THREE.Line(geo, mat);
+    line.renderOrder = 12;
+    stacFootprintGroup.add(line);
+  }
+
   function setSummary(nextSummary) {
     summary = nextSummary || null;
     if (!summary) return;
     const frames = summary.frames || [];
     if (frames.length) {
-      // Load newest + neighboring frames immediately, rest lazily
       const latestIdx = frames.length - 1;
       ensureFrameTexture(frames[latestIdx]);
       if (latestIdx > 0) ensureFrameTexture(frames[latestIdx - 1]);
-      for (let i = 0; i < latestIdx - 1; i++) {
-        ensureFrameTexture(frames[i]);
-      }
-    }
-    if (summary.hasLightning && summary.lightningUrl) {
-      ensureLightningTexture(summary.lightningUrl);
+      for (let i = 0; i < latestIdx - 1; i++) ensureFrameTexture(frames[i]);
     }
     if (Array.isArray(summary.firms?.thermalPoints)) {
-      rebuildFirmsCloud(summary.firms.thermalPoints);
+      allFirmsPoints = summary.firms.thermalPoints;
+      rebuildFirmsCloud();
     }
   }
 
   function setOrbits(orbitsPayload) {
     const entries = Array.isArray(orbitsPayload?.entries) ? orbitsPayload.entries : [];
-    // Dispose previous sprites
     while (spacecraftGroup.children.length) {
       const ch = spacecraftGroup.children.pop();
       if (ch.type === "Sprite") ch.material?.dispose?.();
@@ -495,7 +670,7 @@ export function createSatelliteSystem({
         blending: THREE.AdditiveBlending,
       });
       const sprite = new THREE.Sprite(mat);
-      const baseScale = meta.hasLiveVideo ? 0.088 : meta.role === "geo" ? 0.068 : 0.056;
+      const baseScale = meta.role === "station" ? 0.072 : meta.role === "geo" ? 0.062 : 0.056;
       sprite.scale.setScalar(baseScale);
       sprite.renderOrder = 14;
       sprite.userData = { satId: meta.id, noradId: meta.noradId };
@@ -510,7 +685,7 @@ export function createSatelliteSystem({
         const lMat = new THREE.LineBasicMaterial({
           color: 0x9e7cff,
           transparent: true,
-          opacity: 0.24,
+          opacity: 0.22,
           depthWrite: false,
         });
         nadirLine = new THREE.Line(lGeo, lMat);
@@ -527,15 +702,32 @@ export function createSatelliteSystem({
         worldPos: new THREE.Vector3(),
         surfacePos: new THREE.Vector3(),
         lastState: null,
+        transitionCacheAt: 0,
+        transitionCache: null,
       });
     }
     lastTrackBuildAt = 0;
   }
 
   function setConfig(next = {}) {
+    const prevThermalFilter = config.thermalFilter;
+    const prevRoleFilter = config.roleFilter;
     config = { ...config, ...next };
-    geoColorMat.uniforms.uShowTerminator.value = config.showTerminator ? 1.0 : 0.0;
-    geoColorMat.uniforms.uShowLightning.value = config.showLightning ? 1.0 : 0.0;
+    irCloudMat.uniforms.uShowTerminator.value = config.showTerminator ? 1.0 : 0.0;
+    viirsMat.uniforms.uShowTerminator.value = config.showTerminator ? 1.0 : 0.0;
+    if (config.thermalFilter !== prevThermalFilter) {
+      rebuildFirmsCloud();
+    }
+    if (config.roleFilter !== prevRoleFilter) {
+      lastTrackBuildAt = 0;
+    }
+    if (config.enabled && (config.mode === "viirs-day" || config.mode === "viirs-night")) {
+      ensureViirsTexture(config.mode, config.viirsDate);
+    }
+  }
+
+  function roleMatches(meta) {
+    return config.roleFilter === "all" || meta.role === config.roleFilter;
   }
 
   function rebuildOrbitTrackAndSwath(nowMs) {
@@ -543,51 +735,76 @@ export function createSatelliteSystem({
     clearGroup(swathGroup);
     if (!compiledSats.length) return;
 
-    const focusId = config.hoveredSatId || config.selectedSatId || "sat-iss";
+    const focusId = config.hoveredSatId || config.selectedSatId || "sat-s2c";
+    const visibleLeo = compiledSats.filter((s) => s.meta.role !== "geo" && roleMatches(s.meta));
+    const focused =
+      compiledSats.find((s) => s.meta.id === focusId && roleMatches(s.meta)) ||
+      visibleLeo[0] ||
+      null;
+
+    // Show gradient-fading 3D trajectory for focused satellite + up to 2 companion LEO sentinels in Orbits mode
     const targets = [];
-    const issItem = compiledSats.find((s) => s.meta.id === "sat-iss");
-    if (issItem) targets.push({ item: issItem, isPrimary: focusId === "sat-iss" });
-    const focused = compiledSats.find((s) => s.meta.id === focusId);
-    if (focused && focused !== issItem) {
-      targets.push({ item: focused, isPrimary: true });
+    if (focused) targets.push({ item: focused, isPrimary: true });
+    if (config.mode === "orbits" || config.roleFilter !== "all") {
+      for (const s of visibleLeo) {
+        if (s === focused) continue;
+        targets.push({ item: s, isPrimary: false });
+        if (targets.length >= 4) break;
+      }
+    } else {
+      const partner = visibleLeo.find((s) => s !== focused && s.meta.role === "sar");
+      if (partner) targets.push({ item: partner, isPrimary: false });
     }
 
     for (const { item, isPrimary } of targets) {
       if (config.showOrbits && item.meta.role !== "geo") {
         const trackPts = computeOrbitTrack(item.satrec, nowMs, {
-          periodMin: item.meta.periodMin || 95,
+          periodMin: item.meta.periodMin || 98,
           steps: 108,
         });
         if (trackPts.length >= 2) {
-          const vecs = trackPts.map(([la, lo, al]) =>
-            latLonToVec3(la, lo, orbitalRadiusFor(item.meta, al)),
-          );
+          const baseCol = new THREE.Color(item.meta.colorHex || "#38d9ff");
+          const vecs = [];
+          const colArr = [];
+          for (let i = 0; i < trackPts.length; i++) {
+            const [la, lo, al, prog] = trackPts[i];
+            vecs.push(latLonToVec3(la, lo, orbitalRadiusFor(item.meta, al)));
+            // Bright leading orbital arc ahead of spacecraft (prog >= 0.25), soft fading trail behind
+            const weight =
+              prog < 0.25
+                ? 0.14 + (prog / 0.25) * 0.58
+                : Math.max(0.18, 1.0 - ((prog - 0.25) / 0.75) * 0.72);
+            const mult = isPrimary ? weight : weight * 0.45;
+            colArr.push(baseCol.r * mult, baseCol.g * mult, baseCol.b * mult);
+          }
           const geo = new THREE.BufferGeometry().setFromPoints(vecs);
-          const col = new THREE.Color(item.meta.colorHex || "#4de8b4");
+          geo.setAttribute("color", new THREE.Float32BufferAttribute(colArr, 3));
           const mat = new THREE.LineBasicMaterial({
-            color: col,
+            vertexColors: true,
             transparent: true,
-            opacity: isPrimary ? 0.72 : 0.36,
+            opacity: isPrimary ? 0.88 : 0.44,
             depthWrite: false,
+            blending: THREE.AdditiveBlending,
           });
           const line = new THREE.Line(geo, mat);
           line.renderOrder = 9;
           orbitsLineGroup.add(line);
 
-          // Subtle ground-track projection directly on Earth surface
-          const gVecs = trackPts.map(([la, lo]) =>
-            latLonToVec3(la, lo, GLOBE_RADIUS * 1.003),
-          );
-          const gGeo = new THREE.BufferGeometry().setFromPoints(gVecs);
-          const gMat = new THREE.LineBasicMaterial({
-            color: col,
-            transparent: true,
-            opacity: isPrimary ? 0.28 : 0.14,
-            depthWrite: false,
-          });
-          const gLine = new THREE.Line(gGeo, gMat);
-          gLine.renderOrder = 6;
-          orbitsLineGroup.add(gLine);
+          if (isPrimary) {
+            const gVecs = trackPts.map(([la, lo]) =>
+              latLonToVec3(la, lo, GLOBE_RADIUS * 1.0032),
+            );
+            const gGeo = new THREE.BufferGeometry().setFromPoints(gVecs);
+            const gMat = new THREE.LineBasicMaterial({
+              color: baseCol,
+              transparent: true,
+              opacity: 0.26,
+              depthWrite: false,
+            });
+            const gLine = new THREE.Line(gGeo, gMat);
+            gLine.renderOrder = 6;
+            orbitsLineGroup.add(gLine);
+          }
         }
       }
 
@@ -595,35 +812,65 @@ export function createSatelliteSystem({
         const st = item.lastState;
         const ring = computeFootprintRing(st.lat, st.lon, st.footprintRadiusKm, 56);
         const rVecs = ring.map(([la, lo]) => latLonToVec3(la, lo, GLOBE_RADIUS * 1.0038));
-        const col = new THREE.Color(item.meta.colorHex || "#4de8b4");
+        const col = new THREE.Color(item.meta.colorHex || "#38d9ff");
 
-        // Ground footprint perimeter circle
         const rGeo = new THREE.BufferGeometry().setFromPoints(rVecs);
         const rMat = new THREE.LineBasicMaterial({
           color: col,
           transparent: true,
-          opacity: isPrimary ? 0.68 : 0.34,
+          opacity: isPrimary ? 0.78 : 0.34,
           depthWrite: false,
         });
         const rLine = new THREE.Line(rGeo, rMat);
         rLine.renderOrder = 10;
         swathGroup.add(rLine);
 
-        // Translucent 3D sensor field-of-view cone ribs from spacecraft down to Earth footprint
-        const conePts = [];
-        for (let i = 0; i < rVecs.length - 1; i += 7) {
-          conePts.push(item.worldPos.clone(), rVecs[i]);
+        if (isPrimary) {
+          // Translucent volumetric sensor scan cone connecting spacecraft to Earth footprint
+          const fanVerts = [];
+          for (let i = 0; i < rVecs.length - 1; i++) {
+            fanVerts.push(
+              item.worldPos.x,
+              item.worldPos.y,
+              item.worldPos.z,
+              rVecs[i].x,
+              rVecs[i].y,
+              rVecs[i].z,
+              rVecs[i + 1].x,
+              rVecs[i + 1].y,
+              rVecs[i + 1].z,
+            );
+          }
+          const fanGeo = new THREE.BufferGeometry();
+          fanGeo.setAttribute("position", new THREE.Float32BufferAttribute(fanVerts, 3));
+          const fanMat = new THREE.MeshBasicMaterial({
+            color: col,
+            transparent: true,
+            opacity: 0.08,
+            side: THREE.DoubleSide,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending,
+          });
+          const fanMesh = new THREE.Mesh(fanGeo, fanMat);
+          fanMesh.renderOrder = 8;
+          swathGroup.add(fanMesh);
+
+          // Crisp scan-cone wireframe ribs
+          const conePts = [];
+          for (let i = 0; i < rVecs.length - 1; i += 7) {
+            conePts.push(item.worldPos.clone(), rVecs[i]);
+          }
+          const cGeo = new THREE.BufferGeometry().setFromPoints(conePts);
+          const cMat = new THREE.LineBasicMaterial({
+            color: col,
+            transparent: true,
+            opacity: 0.28,
+            depthWrite: false,
+          });
+          const coneLines = new THREE.LineSegments(cGeo, cMat);
+          coneLines.renderOrder = 9;
+          swathGroup.add(coneLines);
         }
-        const cGeo = new THREE.BufferGeometry().setFromPoints(conePts);
-        const cMat = new THREE.LineBasicMaterial({
-          color: col,
-          transparent: true,
-          opacity: isPrimary ? 0.24 : 0.12,
-          depthWrite: false,
-        });
-        const coneLines = new THREE.LineSegments(cGeo, cMat);
-        coneLines.renderOrder = 9;
-        swathGroup.add(coneLines);
       }
     }
   }
@@ -634,80 +881,100 @@ export function createSatelliteSystem({
     currentOpacity += (targetOp - currentOpacity) * ease;
     if (Math.abs(targetOp - currentOpacity) < 0.004) currentOpacity = targetOp;
 
-    satGroup.visible = currentOpacity > 0.005;
+    satGroup.visible = currentOpacity > 0.005 || stacFootprintGroup.children.length > 0;
     if (!satGroup.visible) return;
 
-    // 1. Update Live GeoColor Frame Crossfade & Astronomical Sun
-    const showGeoShell =
-      config.mode === "geocolor" ||
-      config.mode === "viirs-day" ||
-      config.mode === "viirs-night" ||
-      (config.showLightning && Boolean(lightningTex));
-    geoColorMesh.visible = showGeoShell;
-
-    const frames = summary?.frames || [];
-    let hasGeo = false;
+    // 1. Live 10m Calibrated IR Cloud Motion Shell
+    const wantClouds = config.enabled && config.mode === "clouds";
+    irCloudMesh.visible = wantClouds && currentOpacity > 0.005;
+    let hasIrFrames = false;
     let frameSlotMs = Date.now();
-    if (config.mode === "geocolor" && frames.length) {
-      const clampedPos = Math.max(0, Math.min(frames.length - 1, config.framePos ?? frames.length - 1));
-      const idxA = Math.floor(clampedPos);
-      const idxB = Math.min(frames.length - 1, idxA + 1);
-      const frac = clampedPos - idxA;
-
-      const fA = frames[idxA];
-      const fB = frames[idxB];
-      const tA = frameTextures.get(fA?.slotId) || null;
-      const tB = frameTextures.get(fB?.slotId) || tA;
-      if (tA) {
-        geoColorMat.uniforms.uFrameA.value = tA;
-        geoColorMat.uniforms.uFrameB.value = tB || tA;
-        geoColorMat.uniforms.uBlend.value = tB && tB !== tA ? frac : 0.0;
-        hasGeo = true;
-      }
-      if (fA?.validUtcIso) {
-        const msA = Date.parse(fA.validUtcIso);
-        const msB = fB?.validUtcIso ? Date.parse(fB.validUtcIso) : msA;
-        if (Number.isFinite(msA)) {
-          frameSlotMs = msA + (Number.isFinite(msB) ? (msB - msA) * frac : 0);
+    if (wantClouds) {
+      const frames = summary?.frames || [];
+      if (frames.length) {
+        const clampedPos = Math.max(0, Math.min(frames.length - 1, config.framePos ?? frames.length - 1));
+        const idxA = Math.floor(clampedPos);
+        const idxB = Math.min(frames.length - 1, idxA + 1);
+        const frac = clampedPos - idxA;
+        const fA = frames[idxA];
+        const fB = frames[idxB];
+        const tA = frameTextures.get(fA?.slotId) || null;
+        const tB = frameTextures.get(fB?.slotId) || tA;
+        if (tA) {
+          irCloudMat.uniforms.uFrameA.value = tA;
+          irCloudMat.uniforms.uFrameB.value = tB || tA;
+          irCloudMat.uniforms.uBlend.value = tB && tB !== tA ? frac : 0.0;
+          hasIrFrames = true;
+        }
+        if (fA?.validUtcIso) {
+          const msA = Date.parse(fA.validUtcIso);
+          const msB = fB?.validUtcIso ? Date.parse(fB.validUtcIso) : msA;
+          if (Number.isFinite(msA)) {
+            frameSlotMs = msA + (Number.isFinite(msB) ? (msB - msA) * frac : 0);
+          }
         }
       }
     }
-
     const sub = subsolarLatLon(frameSlotMs);
     const sunVec = latLonToVec3(sub.lat, sub.lon, 1.0).normalize();
-    geoColorMat.uniforms.uRealSunDir.value.copy(sunVec);
-    geoColorMat.uniforms.uHasGeoColor.value = hasGeo ? 1.0 : 0.0;
-    geoColorMat.uniforms.uOpacity.value = currentOpacity;
-    geoColorMat.uniforms.uTileDim.value =
-      config.mode === "viirs-day" || config.mode === "viirs-night" ? 1.0 : closeZoom * 0.35;
-    if (!reducedMotion) {
-      geoColorMat.uniforms.uTime.value = elapsed;
+    irCloudMat.uniforms.uRealSunDir.value.copy(sunVec);
+    irCloudMat.uniforms.uHasFrames.value = hasIrFrames ? 1.0 : 0.0;
+    irCloudMat.uniforms.uOpacity.value = currentOpacity;
+    irCloudMat.uniforms.uCloseZoom.value = closeZoom;
+
+    // 2. Unified Single-Sensor 2K VIIRS Daily True Color / Night Lights DNB Shell
+    const wantViirs =
+      config.enabled && (config.mode === "viirs-day" || config.mode === "viirs-night");
+    viirsMesh.visible = wantViirs && currentOpacity > 0.005;
+    if (wantViirs) {
+      const tex = ensureViirsTexture(config.mode, config.viirsDate);
+      if (tex) {
+        viirsMat.uniforms.uMap.value = tex;
+        viirsMat.uniforms.uHasMap.value = 1.0;
+      } else {
+        viirsMat.uniforms.uHasMap.value = 0.0;
+      }
+      viirsMat.uniforms.uIsNightDnb.value = config.mode === "viirs-night" ? 1.0 : 0.0;
+      viirsMat.uniforms.uOpacity.value = currentOpacity;
+      viirsMat.uniforms.uTileDim.value = closeZoom;
+      viirsMat.uniforms.uRealSunDir.value.copy(sunVec);
     }
 
-    // 2. Update FIRMS Thermal Pulse Cloud
-    const wantThermal =
-      config.enabled && (config.mode === "thermal" || config.showThermal);
-    const targetFirmsOp = wantThermal ? (config.mode === "thermal" ? 1.0 : 0.72) : 0.0;
+    // 3. FIRMS 375m Thermal Pulse Cloud
+    const wantThermal = config.enabled && (config.mode === "thermal" || config.showThermal);
+    const targetFirmsOp = wantThermal ? (config.mode === "thermal" ? 1.0 : 0.68) : 0.0;
     currentFirmsOpacity += (targetFirmsOp - currentFirmsOpacity) * ease;
     firmsGroup.visible = currentFirmsOpacity > 0.01 && Boolean(firmsMesh);
     firmsMat.uniforms.uOpacity.value = currentFirmsOpacity * currentOpacity;
     if (!reducedMotion) firmsMat.uniforms.uTime.value = elapsed;
 
-    // 3. Propagate all ~19 Curated Satellites live via SGP4 at 60fps
+    // 4. 60fps SGP4 Constellation Propagation
     const nowMs = Date.now();
-    const showSpacecraft = config.showOrbits || config.mode === "orbits";
-    spacecraftGroup.visible = showSpacecraft;
-    orbitsLineGroup.visible = config.showOrbits;
-    swathGroup.visible = config.showSwaths;
+    const showSpacecraft = config.enabled && (config.showOrbits || config.mode === "orbits");
+    spacecraftGroup.visible = showSpacecraft && currentOpacity > 0.01;
+    orbitsLineGroup.visible = config.enabled && config.showOrbits && currentOpacity > 0.01;
+    swathGroup.visible = config.enabled && config.showSwaths && currentOpacity > 0.01;
 
-    const zoomScale = THREE.MathUtils.clamp((camDist - 0.85) / 2.2, 0.36, 1.18);
+    const zoomScale = THREE.MathUtils.clamp((camDist - 0.85) / 2.2, 0.34, 1.12);
     const satStates = [];
-    let issState = null;
 
     for (const item of compiledSats) {
+      const visibleRole = roleMatches(item.meta);
       const st = propagateSatellite(item.satrec, item.meta, nowMs);
       if (!st) continue;
-      item.lastState = st;
+      if (!item.transitionCache || nowMs - item.transitionCacheAt > 45_000) {
+        item.transitionCache =
+          item.meta.role !== "geo" ? computeNextLightingTransition(item.satrec, nowMs) : null;
+        item.transitionCacheAt = nowMs;
+      }
+      const enriched = { ...st, nextTransition: item.transitionCache };
+      item.lastState = enriched;
+      satStates.push(enriched);
+
+      item.sprite.visible = visibleRole;
+      if (item.nadirLine) item.nadirLine.visible = visibleRole;
+      if (!visibleRole) continue;
+
       const r = orbitalRadiusFor(item.meta, st.altKm);
       const pos = latLonToVec3(st.lat, st.lon, r);
       const surf = latLonToVec3(st.lat, st.lon, GLOBE_RADIUS * 1.002);
@@ -716,47 +983,34 @@ export function createSatelliteSystem({
       item.sprite.position.copy(pos);
 
       const isFocused = item.meta.id === config.selectedSatId || item.meta.id === config.hoveredSatId;
-      const pulse = item.meta.hasLiveVideo && !reducedMotion ? 1.0 + 0.12 * Math.sin(elapsed * 3.2) : 1.0;
+      const pulse = isFocused && !reducedMotion ? 1.0 + 0.1 * Math.sin(elapsed * 3.4) : 1.0;
       item.sprite.scale.setScalar(item.baseScale * zoomScale * (isFocused ? 1.38 : 1.0) * pulse);
-      item.sprite.material.opacity = currentOpacity * (isFocused ? 1.0 : 0.9);
+      item.sprite.material.opacity = currentOpacity * (isFocused ? 1.0 : 0.88);
 
       if (item.nadirLine) {
         const attr = item.nadirLine.geometry.attributes.position;
         attr.setXYZ(0, pos.x, pos.y, pos.z);
         attr.setXYZ(1, surf.x, surf.y, surf.z);
         attr.needsUpdate = true;
-        item.nadirLine.material.opacity = currentOpacity * (isFocused ? 0.55 : 0.2);
+        item.nadirLine.material.opacity = currentOpacity * (isFocused ? 0.54 : 0.18);
       }
-
-      if (item.meta.id === "sat-iss") {
-        if (!cachedIssTransition || nowMs - lastIssTransitionAt > 30_000) {
-          cachedIssTransition = computeNextLightingTransition(item.satrec, nowMs);
-          lastIssTransitionAt = nowMs;
-        }
-        issState = { ...st, nextTransition: cachedIssTransition };
-      }
-      satStates.push(st);
     }
 
-    // Refresh orbital track polyline & swath cone every 2.5s or when focused sat changes
-    const focusId = config.hoveredSatId || config.selectedSatId || "sat-iss";
-    if (
-      compiledSats.length &&
-      (nowMs - lastTrackBuildAt > 2500 || focusId !== lastTrackSatId)
-    ) {
+    const focusId = config.hoveredSatId || config.selectedSatId || "sat-s2c";
+    const trackSig = `${focusId}|${config.roleFilter}|${config.mode}|${config.showOrbits}|${config.showSwaths}`;
+    if (compiledSats.length && (nowMs - lastTrackBuildAt > 2500 || trackSig !== lastTrackSig)) {
       rebuildOrbitTrackAndSwath(nowMs);
       lastTrackBuildAt = nowMs;
-      lastTrackSatId = focusId;
+      lastTrackSig = trackSig;
     }
 
     lastTelemetry = {
-      iss: issState,
       satellites: satStates,
-      activeCount: satStates.length,
+      activeCount: satStates.filter((s) => roleMatches(s)).length,
+      totalCount: satStates.length,
     };
   }
 
-  // Screen-space pick for 3D satellites & FIRMS thermal hotspots
   function pickAtScreen(clientX, clientY, rect, projectToScreen) {
     if (!config.enabled || currentOpacity < 0.25) return null;
     const lx = clientX - rect.left;
@@ -766,7 +1020,7 @@ export function createSatelliteSystem({
 
     if (config.showOrbits || config.mode === "orbits") {
       for (const item of compiledSats) {
-        if (!item.lastState) continue;
+        if (!item.lastState || !roleMatches(item.meta)) continue;
         const proj = projectToScreen(item.worldPos, rect, { alreadyLifted: true });
         if (!proj || proj.facing < -0.15) continue;
         const d = Math.hypot(proj.screenX - lx, proj.screenY - ly);
@@ -776,8 +1030,8 @@ export function createSatelliteSystem({
             kind: "satellite",
             id: item.meta.id,
             type: "satellite",
-            intType: item.meta.role === "sar" ? "MASINT" : "GEOINT",
-            severity: item.meta.hasLiveVideo ? "elevated" : "normal",
+            intType: item.meta.role === "sar" ? "MASINT" : "SATELLITE",
+            severity: item.meta.role === "sar" ? "elevated" : "normal",
             name: item.meta.name,
             shortName: item.meta.shortName,
             lat: item.lastState.lat,
@@ -825,26 +1079,30 @@ export function createSatelliteSystem({
     if (!config.enabled || currentOpacity < 0.3 || !spacecraftGroup.visible) return [];
     const out = [];
     for (const item of compiledSats) {
-      if (!item.lastState) continue;
+      if (!item.lastState || !roleMatches(item.meta)) continue;
       const isKey =
-        item.meta.hasLiveVideo ||
         item.meta.id === config.selectedSatId ||
         item.meta.id === config.hoveredSatId ||
-        item.meta.role === "geo";
+        config.roleFilter !== "all" ||
+        config.mode === "orbits" ||
+        item.meta.role === "sar" ||
+        item.meta.id === "sat-s2c" ||
+        item.meta.id === "sat-noaa21" ||
+        item.meta.id === "sat-iss";
       if (!isKey) continue;
       const proj = projectToScreen(item.worldPos, rect, { alreadyLifted: true });
-      if (!proj || proj.facing < 0.08) continue;
+      if (!proj || proj.facing < 0.12) continue;
       out.push({
         id: item.meta.id,
         shortName: item.meta.shortName,
         role: item.meta.role,
-        hasLiveVideo: Boolean(item.meta.hasLiveVideo),
         sunlight: item.lastState.sunlight?.phase || "daylight",
         altKm: Math.round(item.lastState.altKm),
         screenX: proj.screenX,
         screenY: proj.screenY,
         isSelected: item.meta.id === config.selectedSatId,
       });
+      if (out.length >= 9) break;
     }
     return out;
   }
@@ -870,11 +1128,13 @@ export function createSatelliteSystem({
   function destroy() {
     for (const tex of frameTextures.values()) tex.dispose();
     frameTextures.clear();
-    lightningTex?.dispose?.();
+    for (const tex of viirsTexCache.values()) tex.dispose();
+    viirsTexCache.clear();
     blankTex.dispose();
     for (const tex of Object.values(roleTextures)) tex.dispose();
     clearGroup(orbitsLineGroup);
     clearGroup(swathGroup);
+    clearGroup(stacFootprintGroup);
     if (firmsMesh) {
       firmsGroup.remove(firmsMesh);
       firmsMesh.geometry.dispose();
@@ -886,8 +1146,10 @@ export function createSatelliteSystem({
       ch.geometry?.dispose?.();
       ch.material?.dispose?.();
     }
-    geoColorGeo.dispose();
-    geoColorMat.dispose();
+    irCloudGeo.dispose();
+    irCloudMat.dispose();
+    viirsGeo.dispose();
+    viirsMat.dispose();
     scene.remove(satGroup);
   }
 
@@ -895,6 +1157,7 @@ export function createSatelliteSystem({
     setSummary,
     setOrbits,
     setConfig,
+    setStacFootprint,
     update,
     pickAtScreen,
     getProjectedLabels,

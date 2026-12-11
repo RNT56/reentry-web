@@ -1,23 +1,21 @@
-// Global Public Live & Near-Real-Time Satellite Streams Service
-// Tier 1A: 5-Satellite 2K (2048x1024) Live GeoColor Motion Ring (12-frame 2h rolling buffer)
-//          GOES-19 East + GOES-18 West (NASA GIBS) + Meteosat-12 MTG-I1 + Meteosat-9 IODC (EUMETSAT)
-//          + Himawari-9 True Color (JMA/NICT via pure-JS CGMS LUT, GIBS fallback)
-// Tier 1B: 5-min MTG-I1 Space Lightning (mtg_fd:li_afa) + 1-min GOES-19/18 Mesoscale Sectors (NOAA STAR)
-// Tier 2:  CelesTrak GP Ephemeris (6h cached) + Official NASA ISS Live Stream Metadata (Public Domain)
-// Tier 3:  Streaming NASA FIRMS 24h VIIRS 375m Thermal Anomalies correlated to Global Hubs & Conflicts
-// Tier 4:  On-Demand Element 84 Earth Search STAC (10m Sentinel-2 Optical + Sentinel-1 All-Weather SAR)
+// Seamless Institutional Orbital GEOINT & Satellite Data Service
+// 1) 10-Min 5-Satellite Calibrated IR Cloud Motion Ring (12-frame 2h rolling loop, 0°–360° zero seams!)
+//    GOES-19 East + GOES-18 West + Himawari-9 (NASA GIBS Band-13) + MTG-I1 (ir105_hrfi) + Meteosat-9 (ir108)
+// 2) Unified Single-Sensor 2K Global Optical & Nocturnal Textures (NASA GIBS VIIRS NOAA-21 w/ NOAA-20 fallback)
+//    - Daily True Color (375m zoom tiles + 2K global base, date-selectable)
+//    - Night Lights Day/Night Band (2K global radiance + z4–z7 zoom tiles)
+// 3) CelesTrak GP Ephemeris (6h cached SQLite) powering 60fps client SGP4 tracking of 19 EO/SAR/GEO/Station orbits
+// 4) Streaming NASA FIRMS 24h VIIRS 375m Thermal & Fire Correlator (Conflicts, Refineries, LNG, Mines, Wildfires)
+// 5) On-Demand Element 84 Earth Search STAC (10m Copernicus Sentinel-2 Optical + Sentinel-1 All-Weather SAR + 1024px Lightbox)
 
 import crypto from "node:crypto";
 import sharp from "sharp";
 import { createRequestCache } from "../market/cache.js";
-import { buildGeosToEquirectLut } from "./geos-lut.js";
 import { classifyGlobalRegion, decodeBand13Ir } from "./weather-service.js";
-import { subsolarLatLon } from "../../src/domain/globe-weather.js";
 import { haversineKm } from "../../src/domain/globe-geography.js";
 import {
   CURATED_BY_NORAD,
   CURATED_SATELLITES,
-  NASA_ISS_STREAM,
   SAT_ATTRIBUTIONS,
   compileSatrec,
   predictNextPasses,
@@ -34,9 +32,10 @@ const UA = "(Reentry-Global-Intelligence/4.0, ops@reentry.app)";
 const DEG2RAD = Math.PI / 180;
 const RING_W = 2048;
 const RING_H = 1024;
-const MAX_RING_FRAMES = 12; // 2 hours @ 10-min cadence (~4.5 MB SQLite total)
-const GEOCOLOR_KEY_PREFIX = "geocolor:";
-const LIGHTNING_BLOB_KEY = "lightning:latest";
+const MAX_RING_FRAMES = 12; // 2 hours @ 10-min cadence (~2.8 MB SQLite total)
+const IR_KEY_PREFIX = "irring:";
+const VIIRS_DAY_PREFIX = "viirs-day:";
+const VIIRS_NIGHT_PREFIX = "viirs-night:";
 
 const STAC_ALLOWED_HOSTS = new Set([
   "sentinel-cogs.s3.us-west-2.amazonaws.com",
@@ -59,29 +58,25 @@ function formatIsoSlot(ms) {
   return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}T${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:00Z`;
 }
 
-function diskWeight(latRad, lonDeg, satLonDeg) {
-  let dLon = Math.abs(lonDeg - satLonDeg);
-  if (dLon > 180) dLon = 360 - dLon;
-  const cosAng = Math.cos(latRad) * Math.cos(dLon * DEG2RAD);
-  const t = Math.max(0, Math.min(1, (cosAng - 0.24) / 0.34));
-  return t * t * (3 - 2 * t);
-}
-
 function smoothstep(edge0, edge1, x) {
   const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
   return t * t * (3 - 2 * t);
 }
 
+function diskWeight(latRad, lonDeg, satLonDeg) {
+  let dLon = Math.abs(lonDeg - satLonDeg);
+  if (dLon > 180) dLon = 360 - dLon;
+  const cosAng = Math.cos(latRad) * Math.cos(dLon * DEG2RAD);
+  return smoothstep(0.26, 0.58, cosAng);
+}
+
 /**
  * Pure CSV line parser & spatial clusterer for NASA FIRMS VIIRS 375m 24h CSV.
- * Processes line-by-line without allocating an array of 100k+ raw rows.
  */
 export function createFirmsAccumulator(correlateTargets = []) {
   const cells = new Map();
   let totalDetections = 0;
   let highConfCount = 0;
-
-  // CSV columns: latitude,longitude,bright_ti4,scan,track,acq_date,acq_time,satellite,confidence,version,bright_ti5,frp,daynight
   let headerIdx = null;
 
   function ingestLine(line) {
@@ -111,18 +106,20 @@ export function createFirmsAccumulator(correlateTargets = []) {
       return;
     }
     totalDetections += 1;
-    // Skip low-confidence tiny noise to keep globe sharp & relevant
     const isHigh = confRaw === "high" || confRaw === "h" || Number(confRaw) >= 80;
-    const isLow = confRaw === "low" || confRaw === "l" || (Number.isFinite(Number(confRaw)) && Number(confRaw) < 40);
+    const isLow =
+      confRaw === "low" ||
+      confRaw === "l" ||
+      (Number.isFinite(Number(confRaw)) && Number(confRaw) < 40);
     if (isLow && frp < 18) return;
     if (isHigh) highConfCount += 1;
 
-    // Bin into 0.20° cells (~22 km at equator)
     const cx = Math.round((lon + 180) * 5);
     const cy = Math.round((lat + 90) * 5);
     const key = (cy << 12) | cx;
     const acqDate = headerIdx.date >= 0 ? parts[headerIdx.date] : "";
-    const acqTime = headerIdx.time >= 0 ? String(parts[headerIdx.time] || "").padStart(4, "0") : "";
+    const acqTime =
+      headerIdx.time >= 0 ? String(parts[headerIdx.time] || "").padStart(4, "0") : "";
     const dn = headerIdx.dn >= 0 ? parts[headerIdx.dn] : "";
 
     let cell = cells.get(key);
@@ -156,6 +153,13 @@ export function createFirmsAccumulator(correlateTargets = []) {
   function finalize() {
     const clusters = [];
     const hubAlerts = [];
+    const categoryCounts = {
+      all: 0,
+      conflict: 0,
+      industrial: 0,
+      mine: 0,
+      wildfire: 0,
+    };
 
     for (const [key, c] of cells) {
       const lat = Number((c.latSum / c.count).toFixed(3));
@@ -219,11 +223,16 @@ export function createFirmsAccumulator(correlateTargets = []) {
     hubAlerts.sort((a, b) => b.score - a.score);
 
     const trimmed = clusters.slice(0, 620).map((item) => {
+      categoryCounts.all += 1;
+      if (item.kind === "conflict-thermal") categoryCounts.conflict += 1;
+      else if (item.kind === "industrial-flare") categoryCounts.industrial += 1;
+      else if (item.kind === "mine-thermal") categoryCounts.mine += 1;
+      else categoryCounts.wildfire += 1;
       const copy = { ...item };
       delete copy.score;
       return copy;
     });
-    const trimmedHubs = hubAlerts.slice(0, 28).map((item) => {
+    const trimmedHubs = hubAlerts.slice(0, 48).map((item) => {
       const copy = { ...item };
       delete copy.score;
       return copy;
@@ -233,6 +242,7 @@ export function createFirmsAccumulator(correlateTargets = []) {
       totalDetections,
       highConfCount,
       clusterCount: cells.size,
+      categoryCounts,
       thermalPoints: trimmed,
       thermalHubAlerts: trimmedHubs,
     };
@@ -242,170 +252,100 @@ export function createFirmsAccumulator(correlateTargets = []) {
 }
 
 /**
- * Pure 5-satellite GeoColor + Night-IR compositor operating on raw RGBA buffers.
- * Exported for deterministic unit testing without live network calls.
+ * Pure 5-Satellite Calibrated IR Cloud-Top Compositor (zero multi-agency color seams!).
+ * Packs R = calibrated cloud-top coldness (0..255), G = smooth coverage mask (0..255), B = convective storm anvil (0..255).
  */
-export function compositeGlobalGeoColorRgba({
+export function compositeGlobalIrCloudRingRgba({
   width = RING_W,
   height = RING_H,
-  slotMs = Date.now(),
-  goesEast = null,
+  eastHimawari = null,
   goesWest = null,
   mtgFes = null,
-  iodcNat = null,
   iodcIr = null,
-  himawariDisk = null,
-  himawariLut = null,
-  himawariIr = null,
 }) {
   const rgbOut = Buffer.alloc(width * height * 3);
-  const sub = subsolarLatLon(slotMs);
-  const subLatRad = sub.lat * DEG2RAD;
-  const subLonRad = sub.lon * DEG2RAD;
 
-  // Build quick reverse lookup from outX -> himawari colIndex for O(1) inner loop
-  let himaColLookup = null;
-  if (himawariDisk && himawariLut && himawariLut.outW === width && himawariLut.outH === height) {
-    himaColLookup = new Int32Array(width);
-    himaColLookup.fill(-1);
-    for (let ci = 0; ci < himawariLut.colCount; ci++) {
-      himaColLookup[himawariLut.colToOutX[ci]] = ci;
+  const isBand13Overshoot = (buf, x, y) => {
+    const o = (y * width + x) * 4;
+    if (buf[o] > 48 || buf[o + 1] > 48 || buf[o + 2] > 48) return false;
+    for (const [dx, dy] of [
+      [-2, 0],
+      [2, 0],
+      [0, -2],
+      [0, 2],
+    ]) {
+      const nx = (x + dx + width) % width;
+      const ny = Math.max(0, Math.min(height - 1, y + dy));
+      const no = (ny * width + nx) * 4;
+      if (buf[no] > 175 && buf[no] - buf[no + 2] > 75) return true;
     }
-  }
+    return false;
+  };
 
   for (let y = 0; y < height; y++) {
     const latDeg = 90 - (y / (height - 1)) * 180;
     const latRad = latDeg * DEG2RAD;
-    const sinLat = Math.sin(latRad);
-    const cosLat = Math.cos(latRad);
-    const himaRowBase = himawariLut ? y * himawariLut.colCount : 0;
-
     for (let x = 0; x < width; x++) {
       const lonDeg = (x / width) * 360 - 180;
       const o4 = (y * width + x) * 4;
       const o3 = (y * width + x) * 3;
-
-      const sunDot =
-        sinLat * Math.sin(subLatRad) +
-        cosLat * Math.cos(subLatRad) * Math.cos(lonDeg * DEG2RAD - subLonRad);
-      const dayBlend = smoothstep(-0.08, 0.16, sunDot);
-
-      let accR = 0;
-      let accG = 0;
-      let accB = 0;
+      let acc = 0;
       let wSum = 0;
 
-      // 1. GOES-East (GOES-19, -75.2°): Native Day+Night GeoColor
-      if (goesEast && goesEast[o4 + 3] > 180) {
-        const w = diskWeight(latRad, lonDeg, -75.2);
+      if (eastHimawari && eastHimawari[o4 + 3] > 190) {
+        const w = Math.max(
+          diskWeight(latRad, lonDeg, -75.2),
+          diskWeight(latRad, lonDeg, 140.7),
+        );
         if (w > 0.01) {
-          accR += goesEast[o4] * w;
-          accG += goesEast[o4 + 1] * w;
-          accB += goesEast[o4 + 2] * w;
+          const v = decodeBand13Ir(
+            eastHimawari[o4],
+            eastHimawari[o4 + 1],
+            eastHimawari[o4 + 2],
+            isBand13Overshoot(eastHimawari, x, y),
+          );
+          acc += v * w;
           wSum += w;
         }
       }
 
-      // 2. GOES-West (GOES-18, -137.2°): Native Day+Night GeoColor
-      if (goesWest && goesWest[o4 + 3] > 180) {
+      if (goesWest && goesWest[o4 + 3] > 190) {
         const w = diskWeight(latRad, lonDeg, -137.2);
         if (w > 0.01) {
-          accR += goesWest[o4] * w;
-          accG += goesWest[o4 + 1] * w;
-          accB += goesWest[o4 + 2] * w;
+          const v = decodeBand13Ir(
+            goesWest[o4],
+            goesWest[o4 + 1],
+            goesWest[o4 + 2],
+            isBand13Overshoot(goesWest, x, y),
+          );
+          acc += v * w;
           wSum += w;
         }
       }
 
-      // 3. Meteosat-12 MTG-I1 (0.0°): Native Day+Night True-Colour GeoColour (dominant across -65°..+68°)
-      if (mtgFes && mtgFes[o4 + 3] > 180) {
-        const w = diskWeight(latRad, lonDeg, 0.0) * 1.6;
+      if (mtgFes && mtgFes[o4 + 3] > 190) {
+        const w = diskWeight(latRad, lonDeg, 0.0);
         if (w > 0.01) {
-          accR += mtgFes[o4] * w;
-          accG += mtgFes[o4 + 1] * w;
-          accB += mtgFes[o4 + 2] * w;
+          acc += mtgFes[o4] * w;
           wSum += w;
         }
       }
 
-      // 4. Meteosat-9 IODC (+45.5°): Natural RGB + IR seam bridge strictly across Indian Ocean / India (+46°..+98°)
-      if ((iodcNat || iodcIr) && lonDeg > 38 && lonDeg < 106) {
-        const bridgeMask =
-          smoothstep(38, 58, lonDeg) * (1.0 - smoothstep(78, 102, lonDeg));
-        const w = diskWeight(latRad, lonDeg, 45.5) * bridgeMask * 0.85;
+      if (iodcIr && iodcIr[o4 + 3] > 190 && lonDeg > 10 && lonDeg < 118) {
+        const westFade = smoothstep(10, 28, lonDeg);
+        const w = diskWeight(latRad, lonDeg, 45.5) * westFade;
         if (w > 0.01) {
-          const hasDay = iodcNat && iodcNat[o4 + 3] > 180;
-          const hasIr = iodcIr && iodcIr[o4 + 3] > 180;
-          if (hasDay || hasIr) {
-            const irLum = hasIr ? iodcIr[o4] : 0;
-            const irCloud = smoothstep(68, 228, irLum);
-            const nightR = 7 + irCloud * 165;
-            const nightG = 12 + irCloud * 184;
-            const nightB = 22 + irCloud * 206;
-            const dayR = hasDay ? iodcNat[o4] : nightR;
-            const dayG = hasDay ? iodcNat[o4 + 1] : nightG;
-            const dayB = hasDay ? iodcNat[o4 + 2] : nightB;
-            const mixW = hasDay && dayR + dayG + dayB > 18 ? dayBlend : 0;
-            accR += (nightR * (1 - mixW) + dayR * mixW) * w;
-            accG += (nightG * (1 - mixW) + dayG * mixW) * w;
-            accB += (nightB * (1 - mixW) + dayB * mixW) * w;
-            wSum += w;
-          }
-        }
-      }
-
-      // 5. Himawari-9 (+140.7°): Day NICT True Color via CGMS LUT + Night GIBS Band-13 IR clouds
-      if (himawariDisk && himaColLookup) {
-        const ci = himaColLookup[x];
-        if (ci >= 0) {
-          const srcIdx = himawariLut.srcIndices[himaRowBase + ci];
-          if (srcIdx >= 0) {
-            const w = diskWeight(latRad, lonDeg, 140.7);
-            if (w > 0.01) {
-              const so = srcIdx * 4;
-              const dr = himawariDisk[so];
-              const dg = himawariDisk[so + 1];
-              const db = himawariDisk[so + 2];
-              const hasIr = himawariIr && himawariIr[o4 + 3] > 180;
-              const irVal = hasIr
-                ? decodeBand13Ir(himawariIr[o4], himawariIr[o4 + 1], himawariIr[o4 + 2])
-                : 0;
-              const irCloud = smoothstep(58, 225, irVal);
-              const nightR = 6 + irCloud * 168;
-              const nightG = 11 + irCloud * 186;
-              const nightB = 21 + irCloud * 208;
-              // Guard against black pre-dawn NICT pixels by gating day visibility on sunDot
-              const mixW = dr + dg + db > 14 ? dayBlend : 0;
-              accR += (nightR * (1 - mixW) + dr * mixW) * w;
-              accG += (nightG * (1 - mixW) + dg * mixW) * w;
-              accB += (nightB * (1 - mixW) + db * mixW) * w;
-              wSum += w;
-            }
-          }
-        }
-      } else if (himawariIr && himawariIr[o4 + 3] > 180) {
-        // Fallback when NICT is temporarily unavailable: GIBS Band-13 IR clouds over deep slate
-        const w = diskWeight(latRad, lonDeg, 140.7);
-        if (w > 0.01) {
-          const irVal = decodeBand13Ir(himawariIr[o4], himawariIr[o4 + 1], himawariIr[o4 + 2]);
-          const irCloud = smoothstep(58, 225, irVal);
-          accR += (8 + irCloud * 172) * w;
-          accG += (14 + irCloud * 188) * w;
-          accB += (25 + irCloud * 208) * w;
+          acc += iodcIr[o4] * w;
           wSum += w;
         }
       }
 
-      if (wSum > 0.01) {
-        rgbOut[o3] = Math.max(0, Math.min(255, Math.round(accR / wSum)));
-        rgbOut[o3 + 1] = Math.max(0, Math.min(255, Math.round(accG / wSum)));
-        rgbOut[o3 + 2] = Math.max(0, Math.min(255, Math.round(accB / wSum)));
-      } else {
-        // Polar latitudes (>68°): clean deep-polar atmospheric fallback so zero harsh black band
-        rgbOut[o3] = 9;
-        rgbOut[o3 + 1] = 15;
-        rgbOut[o3 + 2] = 26;
-      }
+      const ir = wSum > 0.01 ? Math.max(0, Math.min(255, Math.round(acc / wSum))) : 0;
+      const cov = Math.max(0, Math.min(255, Math.round(Math.min(1, wSum) * 255)));
+      const anvil = ir > 168 ? Math.min(255, Math.round(((ir - 168) / 87) * 255)) : 0;
+      rgbOut[o3] = ir;
+      rgbOut[o3 + 1] = cov;
+      rgbOut[o3 + 2] = anvil;
     }
   }
 
@@ -418,7 +358,6 @@ export function createSatelliteService({
   fetcher = fetch,
   enabled = true,
 } = {}) {
-  // Precompute correlation targets once (fast spatial filtering for FIRMS 375m)
   const correlateTargets = [
     ...CONFLICT_THEATERS.map((c) => ({
       id: `conflict:${c.id}`,
@@ -477,97 +416,46 @@ export function createSatelliteService({
     })),
   ];
 
-  // Lazy-built CGMS LUT for Himawari-9 2d (1100x1100) -> 2048x1024 (~2.5 MB)
-  let himawariLut = null;
-  function getHimawariLut() {
-    if (!himawariLut) {
-      himawariLut = buildGeosToEquirectLut({
-        outW: RING_W,
-        outH: RING_H,
-        srcW: 1100,
-        srcH: 1100,
-        subLonDeg: 140.7,
-      });
-    }
-    return himawariLut;
-  }
-
   let state = {
     status: enabled ? "initializing" : "disabled",
     updatedAt: 0,
     resolution: `${RING_W}×${RING_H}`,
     cadenceMin: 10,
-    frames: [], // [{ slotId, validUtcIso, url, sources }] oldest -> newest
+    frames: [], // [{ slotId, validUtcIso, url, sources }] oldest -> newest (calibrated 5-sat IR clouds)
     activeSatellites: [],
-    hasLightning: false,
-    lightningTimeIso: null,
-    lightningUrl: null,
     firms: {
       status: enabled ? "initializing" : "disabled",
       updatedAt: 0,
       totalDetections: 0,
       highConfCount: 0,
       clusterCount: 0,
+      categoryCounts: { conflict: 0, industrial: 0, mine: 0, wildfire: 0 },
       thermalPoints: [],
       thermalHubAlerts: [],
     },
     orbitsCount: 0,
     orbitsUpdatedAt: 0,
-    issStream: {
-      channelId: NASA_ISS_STREAM.channelId,
-      videoId: process.env.ISS_YOUTUBE_VIDEO_ID || "1NnJYU17ulc",
-      altVideoId: "zY-ep8L9KGQ",
-      streams: [
-        {
-          id: "hd-earth",
-          label: "HD Earth Views",
-          videoId: process.env.ISS_YOUTUBE_VIDEO_ID || "1NnJYU17ulc",
-          embedUrl: `${NASA_ISS_STREAM.embedBase}/${encodeURIComponent(process.env.ISS_YOUTUBE_VIDEO_ID || "1NnJYU17ulc")}?autoplay=1&mute=1&playsinline=1&rel=0`,
-        },
-        {
-          id: "iss-live",
-          label: "ISS Ops + Earth",
-          videoId: "zY-ep8L9KGQ",
-          embedUrl: `${NASA_ISS_STREAM.embedBase}/zY-ep8L9KGQ?autoplay=1&mute=1&playsinline=1&rel=0`,
-        },
-      ],
-      embedUrl: `${NASA_ISS_STREAM.embedBase}/${encodeURIComponent(process.env.ISS_YOUTUBE_VIDEO_ID || "1NnJYU17ulc")}?autoplay=1&mute=1&playsinline=1&rel=0`,
-      watchUrl: NASA_ISS_STREAM.channelLiveUrl,
-      nasaPlusUrl: NASA_ISS_STREAM.nasaPlusUrl,
-      provider: NASA_ISS_STREAM.provider,
-    },
-    mesoSectors: [
-      { id: "goes19:m1", sat: "goes19", sector: "m1", label: "GOES-19 Meso 1 (East · 1m)", url: "/api/globe/sat/meso/goes19/m1" },
-      { id: "goes19:m2", sat: "goes19", sector: "m2", label: "GOES-19 Meso 2 (East · 1m)", url: "/api/globe/sat/meso/goes19/m2" },
-      { id: "goes18:m1", sat: "goes18", sector: "m1", label: "GOES-18 Meso 1 (West · 1m)", url: "/api/globe/sat/meso/goes18/m1" },
-      { id: "goes18:m2", sat: "goes18", sector: "m2", label: "GOES-18 Meso 2 (West · 1m)", url: "/api/globe/sat/meso/goes18/m2" },
-    ],
     attributions: SAT_ATTRIBUTIONS,
   };
 
-  let orbitsCache = []; // [{ meta, omm }]
-  let compiledCache = []; // [{ meta, satrec }]
-  const blobMemCache = new Map(); // Bounded LRU (max 14 entries ~5.5 MB)
-  const mesoCache = createRequestCache({ ttl: 45_000, limit: 8 });
+  let orbitsCache = [];
+  let compiledCache = [];
+  const blobMemCache = new Map();
   const passesCache = createRequestCache({ ttl: 6 * 3600_000, limit: 160 });
   const stacPreviewUrls = new Map(); // token -> { url, expiresAt }
   const stacPreviewBlobCache = createRequestCache({ ttl: 24 * 3600_000, limit: 48 });
+  const globalOpticalInFlight = new Map();
 
   let ringInFlight = null;
   let backfillRunning = false;
   let orbitsInFlight = null;
   let firmsInFlight = null;
-  let lightningInFlight = null;
   let lastRingAt = 0;
   let lastOrbitsAt = 0;
   let lastFirmsAt = 0;
-  let lastLightningAt = 0;
-  let lastIssResolveAt = 0;
-  let issResolveInFlight = null;
   let ringTimer = null;
   let orbitsTimer = null;
   let firmsTimer = null;
-  let lightningTimer = null;
   let stopped = false;
 
   function loadBlob(key) {
@@ -580,7 +468,7 @@ export function createSatelliteService({
       if (!row?.bytes) return null;
       const val = { mime: row.mime, buf: Buffer.from(row.bytes), updatedAt: row.updated_at };
       blobMemCache.set(key, val);
-      if (blobMemCache.size > 14) {
+      if (blobMemCache.size > 16) {
         const oldest = blobMemCache.keys().next().value;
         if (oldest) blobMemCache.delete(oldest);
       }
@@ -593,7 +481,7 @@ export function createSatelliteService({
   function saveBlob(key, mime, buf, updatedAt = Date.now()) {
     const val = { mime, buf, updatedAt };
     blobMemCache.set(key, val);
-    if (blobMemCache.size > 14) {
+    if (blobMemCache.size > 16) {
       const oldest = blobMemCache.keys().next().value;
       if (oldest) blobMemCache.delete(oldest);
     }
@@ -614,11 +502,10 @@ export function createSatelliteService({
 
   function pruneOldRingBlobs(keepSlotIds) {
     if (!db || !keepSlotIds.length) return;
-    const keepKeys = new Set(keepSlotIds.map((id) => `${GEOCOLOR_KEY_PREFIX}${id}`));
-    keepKeys.add(LIGHTNING_BLOB_KEY);
+    const keepKeys = new Set(keepSlotIds.map((id) => `${IR_KEY_PREFIX}${id}`));
     try {
       const rows = db
-        .prepare("SELECT key FROM globe_sat_blobs WHERE key LIKE 'geocolor:%'")
+        .prepare("SELECT key FROM globe_sat_blobs WHERE key LIKE 'irring:%' OR key LIKE 'geocolor:%' OR key = 'lightning:latest'")
         .all();
       const del = db.prepare("DELETE FROM globe_sat_blobs WHERE key = ?");
       for (const r of rows) {
@@ -626,6 +513,14 @@ export function createSatelliteService({
           del.run(r.key);
           blobMemCache.delete(r.key);
         }
+      }
+      // Keep at most 4 cached VIIRS global daily/night textures
+      const optRows = db
+        .prepare("SELECT key FROM globe_sat_blobs WHERE key LIKE 'viirs-%' ORDER BY updated_at DESC")
+        .all();
+      for (const r of optRows.slice(6)) {
+        del.run(r.key);
+        blobMemCache.delete(r.key);
       }
     } catch {
       // Ignore
@@ -635,15 +530,12 @@ export function createSatelliteService({
   function persistStateSnapshot() {
     if (!eventStore) return;
     eventStore.saveFeedSnapshot(
-      "satellites_ring",
+      "satellites_ir_ring",
       {
         status: state.status,
         updatedAt: state.updatedAt,
         frames: state.frames,
         activeSatellites: state.activeSatellites,
-        hasLightning: state.hasLightning,
-        lightningTimeIso: state.lightningTimeIso,
-        lightningUrl: state.lightningUrl,
       },
       state.status === "live" ? "live" : "ready",
       state.updatedAt || Date.now(),
@@ -654,22 +546,17 @@ export function createSatelliteService({
     if (!enabled || !eventStore) return;
     try {
       const snaps = eventStore.loadFeedSnapshots();
-      const savedRing = snaps.satellites_ring?.data;
+      const savedRing = snaps.satellites_ir_ring?.data;
       if (savedRing && Array.isArray(savedRing.frames)) {
-        const validFrames = savedRing.frames.filter((fr) => Boolean(loadBlob(`${GEOCOLOR_KEY_PREFIX}${fr.slotId}`)));
+        const validFrames = savedRing.frames.filter((fr) =>
+          Boolean(loadBlob(`${IR_KEY_PREFIX}${fr.slotId}`)),
+        );
         if (validFrames.length) {
           state.frames = validFrames.slice(-MAX_RING_FRAMES);
           state.status = "live";
-          state.updatedAt = savedRing.updatedAt || snaps.satellites_ring.fetchedAt || Date.now();
+          state.updatedAt = savedRing.updatedAt || snaps.satellites_ir_ring.fetchedAt || Date.now();
           state.activeSatellites = savedRing.activeSatellites || [];
           lastRingAt = state.updatedAt;
-        }
-        const ltBlob = loadBlob(LIGHTNING_BLOB_KEY);
-        if (ltBlob) {
-          state.hasLightning = true;
-          state.lightningTimeIso = savedRing.lightningTimeIso || new Date(ltBlob.updatedAt).toISOString();
-          state.lightningUrl = `/api/globe/sat/frame/latest/lightning?t=${encodeURIComponent(state.lightningTimeIso)}`;
-          lastLightningAt = ltBlob.updatedAt;
         }
       }
 
@@ -725,115 +612,53 @@ export function createSatelliteService({
     return pipe.ensureAlpha().raw().toBuffer();
   }
 
-  // Fetch JMA/NICT Himawari-9 2d (1100x1100) True-Color disk across 4 tiny 550x550 PNG tiles
-  async function fetchHimawariNictDisk(slotMs = null) {
-    let dtStr;
-    if (slotMs) {
-      const d = new Date(slotMs);
-      dtStr = `${d.getUTCFullYear()}/${pad2(d.getUTCMonth() + 1)}/${pad2(d.getUTCDate())}/${pad2(d.getUTCHours())}${pad2(d.getUTCMinutes())}00`;
-    } else {
-      const res = await fetchWithTimeout(
-        "https://himawari8-dl.nict.go.jp/himawari.asia/img/D531106/latest.json",
-        { timeoutMs: 8000 },
-      );
-      const j = await res.json();
-      const m = String(j?.date || "").match(/^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2}):(\d{2})/);
-      if (!m) throw new Error("Unexpected NICT Himawari latest.json format");
-      dtStr = `${m[1]}/${m[2]}/${m[3]}/${m[4]}${m[5]}${m[6]}`;
-    }
-
-    const base = `https://himawari8-dl.nict.go.jp/himawari.asia/img/D531106/2d/550/${dtStr}`;
-    const coords = [
-      [0, 0],
-      [1, 0],
-      [0, 1],
-      [1, 1],
-    ];
-    const tiles = await Promise.all(
-      coords.map(async ([cx, cy]) => {
-        const r = await fetchWithTimeout(`${base}_${cx}_${cy}.png`, { timeoutMs: 9000 });
-        return Buffer.from(await r.arrayBuffer());
-      }),
-    );
-
-    return sharp({
-      create: { width: 1100, height: 1100, channels: 4, background: { r: 0, g: 0, b: 0, alpha: 1 } },
-    })
-      .composite([
-        { input: tiles[0], left: 0, top: 0 },
-        { input: tiles[1], left: 550, top: 0 },
-        { input: tiles[2], left: 0, top: 550 },
-        { input: tiles[3], left: 550, top: 550 },
-      ])
-      .ensureAlpha()
-      .raw()
-      .toBuffer();
-  }
-
-  // Bake one 2K global GeoColor frame at targetSlotMs (null = latest live scan)
-  async function bakeGeoColorSlot(targetSlotMs = null) {
-    // Round to 10-min geostationary cadence (offset 30m behind wall clock so all 5 agencies have published!)
+  // Bake one 2K seamless 5-satellite calibrated IR cloud frame at targetSlotMs (null = latest live scan)
+  async function bakeIrCloudSlot(targetSlotMs = null) {
     const effectiveMs =
-      targetSlotMs ?? Math.floor((Date.now() - 30 * 60_000) / 600_000) * 600_000;
+      targetSlotMs ?? Math.floor((Date.now() - 25 * 60_000) / 600_000) * 600_000;
     const slotId = formatSlotId(effectiveMs);
     const isoTime = formatIsoSlot(effectiveMs);
-    // EUMETSAT IODC updates every 15 min -> snap to 15-min slot when querying explicit time
     const iodcSlotMs = Math.floor(effectiveMs / 900_000) * 900_000;
-    const iodcTimeParam = targetSlotMs ? `&TIME=${encodeURIComponent(formatIsoSlot(iodcSlotMs))}` : "";
     const gibsTimeParam = targetSlotMs ? `&TIME=${encodeURIComponent(isoTime)}` : "";
     const mtgTimeParam = targetSlotMs ? `&TIME=${encodeURIComponent(isoTime)}` : "";
+    const iodcTimeParam = targetSlotMs ? `&TIME=${encodeURIComponent(formatIsoSlot(iodcSlotMs))}` : "";
 
     const urls = {
-      goesEast: `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=GOES-East_ABI_GeoColor&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=${RING_W}&HEIGHT=${RING_H}&FORMAT=image/png&TRANSPARENT=TRUE${gibsTimeParam}`,
-      goesWest: `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=GOES-West_ABI_GeoColor&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=${RING_W}&HEIGHT=${RING_H}&FORMAT=image/png&TRANSPARENT=TRUE${gibsTimeParam}`,
-      mtgFes: `https://view.eumetsat.int/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=mtg_fd:rgb_geocolour&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=1024&HEIGHT=512&FORMAT=image/png&TRANSPARENT=TRUE${mtgTimeParam}`,
-      iodcNat: `https://view.eumetsat.int/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=msg_iodc:rgb_natural&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=1024&HEIGHT=512&FORMAT=image/png&TRANSPARENT=TRUE${iodcTimeParam}`,
+      eastHimawari: `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=GOES-East_ABI_Band13_Clean_Infrared,Himawari_AHI_Band13_Clean_Infrared&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=${RING_W}&HEIGHT=${RING_H}&FORMAT=image/png&TRANSPARENT=TRUE${gibsTimeParam}`,
+      goesWest: `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=GOES-West_ABI_Band13_Clean_Infrared&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=${RING_W}&HEIGHT=${RING_H}&FORMAT=image/png&TRANSPARENT=TRUE${gibsTimeParam}`,
+      mtgIr: `https://view.eumetsat.int/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=mtg_fd:ir105_hrfi&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=1024&HEIGHT=512&FORMAT=image/png&TRANSPARENT=TRUE${mtgTimeParam}`,
       iodcIr: `https://view.eumetsat.int/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=msg_iodc:ir108&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=1024&HEIGHT=512&FORMAT=image/png&TRANSPARENT=TRUE${iodcTimeParam}`,
-      himawariIr: `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Himawari_AHI_Band13_Clean_Infrared&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=1024&HEIGHT=512&FORMAT=image/png&TRANSPARENT=TRUE${gibsTimeParam}`,
     };
 
-    const [geRes, gwRes, mtgRes, iodcNatRes, iodcIrRes, himaDiskRes, himaIrRes] =
-      await Promise.allSettled([
-        fetchRawRgba(urls.goesEast, { timeoutMs: 16_000 }),
-        fetchRawRgba(urls.goesWest, { timeoutMs: 16_000 }),
-        fetchRawRgba(urls.mtgFes, { timeoutMs: 22_000, resizeW: RING_W, resizeH: RING_H }),
-        fetchRawRgba(urls.iodcNat, { timeoutMs: 16_000, resizeW: RING_W, resizeH: RING_H }),
-        fetchRawRgba(urls.iodcIr, { timeoutMs: 14_000, resizeW: RING_W, resizeH: RING_H }),
-        fetchHimawariNictDisk(targetSlotMs),
-        fetchRawRgba(urls.himawariIr, { timeoutMs: 14_000, resizeW: RING_W, resizeH: RING_H }),
-      ]);
+    const [ehRes, gwRes, mtgRes, iodcRes] = await Promise.allSettled([
+      fetchRawRgba(urls.eastHimawari, { timeoutMs: 14_000 }),
+      fetchRawRgba(urls.goesWest, { timeoutMs: 14_000 }),
+      fetchRawRgba(urls.mtgIr, { timeoutMs: 14_000, resizeW: RING_W, resizeH: RING_H }),
+      fetchRawRgba(urls.iodcIr, { timeoutMs: 14_000, resizeW: RING_W, resizeH: RING_H }),
+    ]);
 
-    const goesEast = geRes.status === "fulfilled" ? geRes.value : null;
+    const eastHimawari = ehRes.status === "fulfilled" ? ehRes.value : null;
     const goesWest = gwRes.status === "fulfilled" ? gwRes.value : null;
     const mtgFes = mtgRes.status === "fulfilled" ? mtgRes.value : null;
-    const iodcNat = iodcNatRes.status === "fulfilled" ? iodcNatRes.value : null;
-    const iodcIr = iodcIrRes.status === "fulfilled" ? iodcIrRes.value : null;
-    const himawariDisk = himaDiskRes.status === "fulfilled" ? himaDiskRes.value : null;
-    const himawariIr = himaIrRes.status === "fulfilled" ? himaIrRes.value : null;
+    const iodcIr = iodcRes.status === "fulfilled" ? iodcRes.value : null;
 
     const sources = [];
-    if (goesEast) sources.push("GOES-19");
+    if (eastHimawari) sources.push("GOES-19", "Himawari-9");
     if (goesWest) sources.push("GOES-18");
     if (mtgFes) sources.push("MTG-I1");
-    if (iodcNat || iodcIr) sources.push("Meteosat-9");
-    if (himawariDisk || himawariIr) sources.push("Himawari-9");
+    if (iodcIr) sources.push("Meteosat-9");
 
     if (sources.length === 0) {
-      throw new Error("All 5 geostationary GeoColor feeds unavailable");
+      throw new Error("All 5 geostationary IR cloud feeds unavailable");
     }
 
-    const rgbOut = compositeGlobalGeoColorRgba({
+    const rgbOut = compositeGlobalIrCloudRingRgba({
       width: RING_W,
       height: RING_H,
-      slotMs: effectiveMs,
-      goesEast,
+      eastHimawari,
       goesWest,
       mtgFes,
-      iodcNat,
       iodcIr,
-      himawariDisk,
-      himawariLut: himawariDisk ? getHimawariLut() : null,
-      himawariIr,
     });
 
     const webpBuf = await sharp(rgbOut, { raw: { width: RING_W, height: RING_H, channels: 3 } })
@@ -841,13 +666,13 @@ export function createSatelliteService({
       .toBuffer();
 
     const now = Date.now();
-    saveBlob(`${GEOCOLOR_KEY_PREFIX}${slotId}`, "image/webp", webpBuf, now);
+    saveBlob(`${IR_KEY_PREFIX}${slotId}`, "image/webp", webpBuf, now);
     return {
       slotId,
       validUtcIso: isoTime,
       bakedAt: now,
       sources,
-      url: `/api/globe/sat/frame/${encodeURIComponent(slotId)}/geocolor`,
+      url: `/api/globe/sat/frame/${encodeURIComponent(slotId)}/ir-clouds`,
     };
   }
 
@@ -865,7 +690,6 @@ export function createSatelliteService({
     persistStateSnapshot();
   }
 
-  // Sequentially backfill up to 5 recent historical frames (-100m..-20m) on cold start so 2h loop plays immediately
   async function backfillRecentFrames(latestMs) {
     if (!enabled || stopped || backfillRunning) return;
     backfillRunning = true;
@@ -875,15 +699,18 @@ export function createSatelliteService({
         if (stopped) break;
         const slotMs = Math.floor((latestMs - minsAgo * 60_000) / 600_000) * 600_000;
         const slotId = formatSlotId(slotMs);
-        if (state.frames.some((f) => f.slotId === slotId) && loadBlob(`${GEOCOLOR_KEY_PREFIX}${slotId}`)) {
+        if (
+          state.frames.some((f) => f.slotId === slotId) &&
+          loadBlob(`${IR_KEY_PREFIX}${slotId}`)
+        ) {
           continue;
         }
         try {
-          const fr = await bakeGeoColorSlot(slotMs);
+          const fr = await bakeIrCloudSlot(slotMs);
           if (stopped) break;
           upsertFrameMeta(fr);
         } catch {
-          // Skip individual historical slot if agency dropped one scan
+          // Skip individual dropped scan
         }
       }
     } finally {
@@ -891,7 +718,7 @@ export function createSatelliteService({
     }
   }
 
-  async function refreshGeoColorRing({ force = false } = {}) {
+  async function refreshCloudRing({ force = false } = {}) {
     if (!enabled || stopped) return false;
     if (ringInFlight) return ringInFlight;
     if (!force && state.frames.length > 0 && Date.now() - lastRingAt < 8 * 60_000) {
@@ -899,10 +726,9 @@ export function createSatelliteService({
     }
     ringInFlight = (async () => {
       try {
-        const frame = await bakeGeoColorSlot(null);
+        const frame = await bakeIrCloudSlot(null);
         lastRingAt = Date.now();
         upsertFrameMeta(frame);
-        // Kick off lazy non-blocking backfill if we have fewer than 6 frames in our rolling loop
         if (state.frames.length < 6) {
           backfillRecentFrames(Date.parse(frame.validUtcIso)).catch(() => {});
         }
@@ -917,35 +743,67 @@ export function createSatelliteService({
     return ringInFlight;
   }
 
-  async function refreshLightning({ force = false } = {}) {
-    if (!enabled || stopped) return false;
-    if (lightningInFlight) return lightningInFlight;
-    if (!force && state.hasLightning && Date.now() - lastLightningAt < 4 * 60_000) return true;
-    lightningInFlight = (async () => {
+  // Unified single-sensor 2K Global Optical (VIIRS NOAA-21 True Color) & Night Lights (VIIRS DNB) — ZERO seams!
+  async function getGlobalOpticalTexture(rawKind, rawDate = "") {
+    const kind = String(rawKind || "").toLowerCase();
+    if (!["viirs-day", "viirs-night"].includes(kind)) {
+      throw Object.assign(new Error("Invalid global satellite optical layer"), { statusCode: 400 });
+    }
+    const defaultDate = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(String(rawDate || "").trim())
+      ? String(rawDate).trim()
+      : defaultDate;
+    const prefix = kind === "viirs-day" ? VIIRS_DAY_PREFIX : VIIRS_NIGHT_PREFIX;
+    const blobKey = `${prefix}${safeDate}`;
+
+    const cached = loadBlob(blobKey);
+    const isToday = safeDate === new Date().toISOString().slice(0, 10);
+    if (cached && (!isToday || Date.now() - cached.updatedAt < 45 * 60_000)) {
+      return cached;
+    }
+    if (!enabled) {
+      throw Object.assign(new Error("Global optical satellite imagery unavailable offline"), {
+        statusCode: 503,
+      });
+    }
+    if (globalOpticalInFlight.has(blobKey)) {
+      return globalOpticalInFlight.get(blobKey);
+    }
+
+    const promise = (async () => {
       try {
-        const url =
-          "https://view.eumetsat.int/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=mtg_fd:li_afa&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=1024&HEIGHT=512&FORMAT=image/png&TRANSPARENT=TRUE";
-        const res = await fetchWithTimeout(url, { timeoutMs: 11_000 });
-        const ct = res.headers.get("content-type") || "";
-        if (!/image/i.test(ct)) throw new Error("Lightning WMS non-image");
-        const buf = Buffer.from(await res.arrayBuffer());
-        const webp = await sharp(buf).webp({ quality: 82, alphaQuality: 85 }).toBuffer();
+        const layers =
+          kind === "viirs-day"
+            ? ["VIIRS_NOAA21_CorrectedReflectance_TrueColor", "VIIRS_NOAA20_CorrectedReflectance_TrueColor"]
+            : ["VIIRS_NOAA21_DayNightBand", "VIIRS_NOAA20_DayNightBand"];
+        const fmt = kind === "viirs-day" ? "image/jpeg" : "image/png";
+        let buf = null;
+        for (const layer of layers) {
+          try {
+            const url = `https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=${layer}&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=${RING_W}&HEIGHT=${RING_H}&FORMAT=${encodeURIComponent(fmt)}&TIME=${encodeURIComponent(safeDate)}`;
+            const res = await fetchWithTimeout(url, { timeoutMs: 14_000 });
+            const ct = res.headers.get("content-type") || "";
+            if (!/image/i.test(ct)) continue;
+            const raw = Buffer.from(await res.arrayBuffer());
+            buf = await sharp(raw).webp({ quality: kind === "viirs-day" ? 86 : 84, effort: 3 }).toBuffer();
+            break;
+          } catch {
+            // Try partner spacecraft
+          }
+        }
+        if (!buf) {
+          throw Object.assign(new Error("Upstream VIIRS global texture unavailable"), { statusCode: 502 });
+        }
         const now = Date.now();
-        const iso = new Date(Math.floor(now / 300_000) * 300_000).toISOString();
-        saveBlob(LIGHTNING_BLOB_KEY, "image/webp", webp, now);
-        state.hasLightning = true;
-        state.lightningTimeIso = iso;
-        state.lightningUrl = `/api/globe/sat/frame/latest/lightning?t=${encodeURIComponent(iso)}`;
-        lastLightningAt = now;
-        persistStateSnapshot();
-        return true;
-      } catch {
-        return false;
+        saveBlob(blobKey, "image/webp", buf, now);
+        return { mime: "image/webp", buf, updatedAt: now };
       } finally {
-        lightningInFlight = null;
+        globalOpticalInFlight.delete(blobKey);
       }
     })();
-    return lightningInFlight;
+
+    globalOpticalInFlight.set(blobKey, promise);
+    return promise;
   }
 
   async function refreshOrbits({ force = false } = {}) {
@@ -978,7 +836,6 @@ export function createSatelliteService({
           }
         }
 
-        // Targeted CATNR fallback ONLY for critical missing spacecraft (e.g. ISS, NISAR, GOES-19)
         const criticalIds = [25544, 60133, 54743, 60989, 62261, 65053];
         const missingCritical = criticalIds.filter((id) => !byNorad.has(id));
         if (missingCritical.length > 0 && missingCritical.length <= 4) {
@@ -1015,12 +872,7 @@ export function createSatelliteService({
           state.orbitsCount = entries.length;
           state.orbitsUpdatedAt = now;
           lastOrbitsAt = now;
-          eventStore?.saveFeedSnapshot(
-            "satellites_gp",
-            { updatedAt: now, entries },
-            "live",
-            now,
-          );
+          eventStore?.saveFeedSnapshot("satellites_gp", { updatedAt: now, entries }, "live", now);
         }
         return orbitsCache;
       } catch {
@@ -1086,85 +938,15 @@ export function createSatelliteService({
     return firmsInFlight;
   }
 
-  // Auto-discover active official NASA ISS live video IDs from @NASA's public Atom RSS feed (zero API key!)
-  async function refreshIssStream({ force = false } = {}) {
-    if (!enabled || stopped || process.env.ISS_YOUTUBE_VIDEO_ID) return state.issStream;
-    if (issResolveInFlight) return issResolveInFlight;
-    if (!force && Date.now() - lastIssResolveAt < 30 * 60_000) return state.issStream;
-    issResolveInFlight = (async () => {
-      try {
-        const res = await fetchWithTimeout(
-          `https://www.youtube.com/feeds/videos.xml?channel_id=${NASA_ISS_STREAM.channelId}`,
-          { timeoutMs: 7000 },
-        );
-        const xml = await res.text();
-        const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map((m) => {
-          const b = m[1];
-          return {
-            videoId: (b.match(/<yt:videoId>([A-Za-z0-9_-]{11})<\/yt:videoId>/) || [])[1] || null,
-            title: (b.match(/<title>([^<]+)<\/title>/) || [])[1] || "",
-          };
-        });
-        const hdViews = entries.find(
-          (e) => e.videoId && /live\s+high-definition\s+views.*international\s+space\s+station/i.test(e.title),
-        );
-        const liveVid = entries.find(
-          (e) => e.videoId && /live\s+video.*international\s+space\s+station/i.test(e.title),
-        );
-        const primaryId = hdViews?.videoId || liveVid?.videoId || state.issStream.videoId;
-        const secondaryId =
-          liveVid?.videoId && liveVid.videoId !== primaryId
-            ? liveVid.videoId
-            : hdViews?.videoId && hdViews.videoId !== primaryId
-              ? hdViews.videoId
-              : state.issStream.altVideoId;
-
-        if (primaryId) {
-          const streams = [
-            {
-              id: "hd-earth",
-              label: hdViews ? "HD Earth Views" : "ISS Live",
-              videoId: primaryId,
-              embedUrl: `${NASA_ISS_STREAM.embedBase}/${encodeURIComponent(primaryId)}?autoplay=1&mute=1&playsinline=1&rel=0`,
-            },
-          ];
-          if (secondaryId && secondaryId !== primaryId) {
-            streams.push({
-              id: "iss-live",
-              label: "ISS Ops + Earth",
-              videoId: secondaryId,
-              embedUrl: `${NASA_ISS_STREAM.embedBase}/${encodeURIComponent(secondaryId)}?autoplay=1&mute=1&playsinline=1&rel=0`,
-            });
-          }
-          state.issStream = {
-            ...state.issStream,
-            videoId: primaryId,
-            altVideoId: secondaryId,
-            streams,
-            embedUrl: streams[0].embedUrl,
-          };
-          lastIssResolveAt = Date.now();
-        }
-        return state.issStream;
-      } catch {
-        return state.issStream;
-      } finally {
-        issResolveInFlight = null;
-      }
-    })();
-    return issResolveInFlight;
-  }
-
   async function summary({ force = false } = {}) {
     if (!enabled) return state;
     if (!lastRingAt && !state.frames.length) hydrateFromStore();
-    refreshIssStream({ force }).catch(() => {});
 
     const tasks = [];
     if (force || state.frames.length === 0) {
-      tasks.push(refreshGeoColorRing({ force }));
+      tasks.push(refreshCloudRing({ force }));
     } else if (Date.now() - lastRingAt > 10 * 60_000) {
-      refreshGeoColorRing({ force: false }).catch(() => {});
+      refreshCloudRing({ force: false }).catch(() => {});
     }
     if (force || orbitsCache.length === 0) {
       tasks.push(refreshOrbits({ force }));
@@ -1175,11 +957,6 @@ export function createSatelliteService({
       tasks.push(refreshFirms({ force }));
     } else if (Date.now() - lastFirmsAt > 45 * 60_000) {
       refreshFirms({ force: false }).catch(() => {});
-    }
-    if (force || !state.hasLightning) {
-      refreshLightning({ force }).catch(() => {});
-    } else if (Date.now() - lastLightningAt > 5 * 60_000) {
-      refreshLightning({ force: false }).catch(() => {});
     }
 
     if (tasks.length) {
@@ -1202,13 +979,10 @@ export function createSatelliteService({
   }
 
   async function getOrbits({ force = false } = {}) {
-    if (!enabled) return { status: "disabled", updatedAt: 0, entries: [], issStream: state.issStream };
+    if (!enabled) return { status: "disabled", updatedAt: 0, count: 0, entries: [] };
     if (!orbitsCache.length) hydrateFromStore();
     if (force || !orbitsCache.length) {
-      await Promise.race([
-        refreshOrbits({ force }),
-        new Promise((r) => setTimeout(r, 7000)),
-      ]);
+      await Promise.race([refreshOrbits({ force }), new Promise((r) => setTimeout(r, 7000))]);
     } else if (Date.now() - lastOrbitsAt > 6 * 3600_000) {
       refreshOrbits({ force: false }).catch(() => {});
     }
@@ -1217,60 +991,32 @@ export function createSatelliteService({
       updatedAt: state.orbitsUpdatedAt,
       count: orbitsCache.length,
       entries: orbitsCache,
-      issStream: state.issStream,
     };
   }
 
-  async function getFrameBlob(rawSlot, rawKind) {
+  async function getFrameBlob(rawSlot, rawKind, opts = {}) {
     const kind = String(rawKind || "").toLowerCase();
-    if (!["geocolor", "lightning"].includes(kind)) {
-      throw Object.assign(new Error("Invalid satellite frame kind"), { statusCode: 400 });
+    if (kind === "viirs-day" || kind === "viirs-night") {
+      return getGlobalOpticalTexture(kind, opts.date || rawSlot);
     }
-    if (kind === "lightning") {
-      const hit = loadBlob(LIGHTNING_BLOB_KEY);
-      if (hit) return hit;
-      if (enabled && !stopped) {
-        await refreshLightning({ force: true });
-        const retry = loadBlob(LIGHTNING_BLOB_KEY);
-        if (retry) return retry;
-      }
-      throw Object.assign(new Error("Lightning texture unavailable"), { statusCode: 404 });
+    if (kind !== "ir-clouds") {
+      throw Object.assign(new Error("Invalid satellite frame kind"), { statusCode: 400 });
     }
     const slot = String(rawSlot || "").trim();
     if (slot === "latest") {
       const latest = state.frames.at(-1);
       if (latest) {
-        const hit = loadBlob(`${GEOCOLOR_KEY_PREFIX}${latest.slotId}`);
+        const hit = loadBlob(`${IR_KEY_PREFIX}${latest.slotId}`);
         if (hit) return hit;
       }
-      throw Object.assign(new Error("Latest GeoColor frame not ready"), { statusCode: 404 });
+      throw Object.assign(new Error("Latest IR cloud frame not ready"), { statusCode: 404 });
     }
     if (!/^\d{8}T\d{4}Z$/.test(slot)) {
       throw Object.assign(new Error("Invalid satellite slot id"), { statusCode: 400 });
     }
-    const hit = loadBlob(`${GEOCOLOR_KEY_PREFIX}${slot}`);
+    const hit = loadBlob(`${IR_KEY_PREFIX}${slot}`);
     if (hit) return hit;
-    throw Object.assign(new Error("Satellite GeoColor frame not found"), { statusCode: 404 });
-  }
-
-  async function getMesoSector(rawSat, rawSector) {
-    const sat = String(rawSat || "").toLowerCase();
-    const sector = String(rawSector || "").toLowerCase();
-    if (!["goes19", "goes18"].includes(sat) || !["m1", "m2"].includes(sector)) {
-      throw Object.assign(new Error("Invalid GOES mesoscale sector"), { statusCode: 400 });
-    }
-    if (!enabled) {
-      throw Object.assign(new Error("Satellite mesoscale feed unavailable offline"), { statusCode: 503 });
-    }
-    return mesoCache(`${sat}:${sector}`, async () => {
-      const satPath = sat === "goes19" ? "GOES19" : "GOES18";
-      const secPath = sector === "m1" ? "M1" : "M2";
-      const url = `https://cdn.star.nesdis.noaa.gov/${satPath}/ABI/MESO/${secPath}/GEOCOLOR/latest.jpg`;
-      const res = await fetchWithTimeout(url, { timeoutMs: 9000 });
-      const buf = Buffer.from(await res.arrayBuffer());
-      const lastModified = res.headers.get("last-modified") || new Date().toUTCString();
-      return { buf, mime: "image/jpeg", lastModified };
-    });
+    throw Object.assign(new Error("Satellite IR cloud frame not found"), { statusCode: 404 });
   }
 
   function registerStacPreviewToken(rawUrl) {
@@ -1284,13 +1030,16 @@ export function createSatelliteService({
         const oldest = stacPreviewUrls.keys().next().value;
         if (oldest) stacPreviewUrls.delete(oldest);
       }
-      return `/api/globe/sat/stac-preview/${token}`;
+      return {
+        previewUrl: `/api/globe/sat/stac-preview/${token}`,
+        fullPreviewUrl: `/api/globe/sat/stac-preview/${token}?size=full`,
+      };
     } catch {
       return null;
     }
   }
 
-  async function getStacPreview(rawToken) {
+  async function getStacPreview(rawToken, { size = "thumb" } = {}) {
     const token = String(rawToken || "").trim();
     if (!/^[a-f0-9]{20}$/i.test(token)) {
       throw Object.assign(new Error("Invalid preview token"), { statusCode: 400 });
@@ -1302,17 +1051,18 @@ export function createSatelliteService({
     if (!enabled) {
       throw Object.assign(new Error("Satellite preview unavailable offline"), { statusCode: 503 });
     }
-    return stacPreviewBlobCache(token, async () => {
-      const res = await fetchWithTimeout(entry.url, { timeoutMs: 10_000 });
+    const isFull = size === "full";
+    const maxDim = isFull ? 1080 : 480;
+    return stacPreviewBlobCache(`${token}:${isFull ? "full" : "thumb"}`, async () => {
+      const res = await fetchWithTimeout(entry.url, { timeoutMs: 11_000 });
       const ct = res.headers.get("content-type") || "image/jpeg";
       if (!/image/i.test(ct)) {
         throw Object.assign(new Error("Upstream preview is not an image"), { statusCode: 502 });
       }
       const raw = Buffer.from(await res.arrayBuffer());
-      // Clamp & transcode to crisp compact WebP (< 90 KB) so dossiers load fast on mobile
       const buf = await sharp(raw)
-        .resize({ width: 520, height: 520, fit: "inside", withoutEnlargement: true })
-        .webp({ quality: 82 })
+        .resize({ width: maxDim, height: maxDim, fit: "inside", withoutEnlargement: true })
+        .webp({ quality: isFull ? 88 : 82 })
         .toBuffer();
       return { buf, mime: "image/webp" };
     });
@@ -1321,14 +1071,18 @@ export function createSatelliteService({
   async function getLocationPasses(rawLat, rawLon) {
     const lat = Number(rawLat);
     const lon = Number(rawLon);
-    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
+    if (
+      !Number.isFinite(lat) ||
+      !Number.isFinite(lon) ||
+      Math.abs(lat) > 90 ||
+      Math.abs(lon) > 180
+    ) {
       throw Object.assign(new Error("Invalid coordinates"), { statusCode: 400 });
     }
     const rLat = Number(lat.toFixed(2));
     const rLon = Number(lon.toFixed(2));
     const cellKey = `${Math.round(rLat * 5)}:${Math.round(rLon * 5)}`;
 
-    // Ensure orbits are warmed for next-pass prediction
     if (!compiledCache.length && enabled) {
       hydrateFromStore();
       if (!compiledCache.length) {
@@ -1390,7 +1144,6 @@ export function createSatelliteService({
         const s2List = feats.filter((f) => f.collection === "sentinel-2-l2a");
         const s1List = feats.filter((f) => f.collection === "sentinel-1-grd");
 
-        // Prefer clear optical scene (< 35% clouds), else newest
         const bestS2 =
           s2List.find((f) => Number(f.properties?.["eo:cloud_cover"]) <= 35) || s2List[0] || null;
         const bestS1 = s1List[0] || null;
@@ -1399,20 +1152,42 @@ export function createSatelliteService({
           if (!f) return null;
           const p = f.properties || {};
           const previewHref =
-            f.assets?.thumbnail?.href || f.assets?.rendered_preview?.href || null;
+            f.assets?.rendered_preview?.href ||
+            f.assets?.thumbnail?.href ||
+            f.assets?.overview?.href ||
+            null;
+          const tokens = registerStacPreviewToken(previewHref);
+          const sceneBbox =
+            Array.isArray(f.bbox) && f.bbox.length >= 4
+              ? f.bbox.slice(0, 4).map((v) => Number(Number(v).toFixed(4)))
+              : null;
           return {
             id: f.id,
             collection: f.collection,
             kind,
-            platform: String(p.platform || (kind === "sar" ? "Sentinel-1" : "Sentinel-2")).toUpperCase(),
+            platform: String(
+              p.platform || (kind === "sar" ? "Sentinel-1" : "Sentinel-2"),
+            ).toUpperCase(),
             datetime: p.datetime || null,
             cloudCoverPct: Number.isFinite(Number(p["eo:cloud_cover"]))
               ? Number(Number(p["eo:cloud_cover"]).toFixed(1))
               : null,
+            sunElevationDeg: Number.isFinite(Number(p["view:sun_elevation"]))
+              ? Number(Number(p["view:sun_elevation"]).toFixed(1))
+              : null,
+            mgrsTile: p["mgrs:utm_zone"]
+              ? `${p["mgrs:utm_zone"]}${p["mgrs:latitude_band"] || ""}${p["mgrs:grid_square"] || ""}`
+              : typeof p["grid:code"] === "string"
+                ? p["grid:code"].replace(/^MGRS-/i, "")
+                : null,
             orbitState: p["sat:orbit_state"] || null,
+            relativeOrbit: p["sat:relative_orbit"] || null,
             polarizations: Array.isArray(p["sar:polarizations"]) ? p["sar:polarizations"] : null,
+            instrumentMode: p["sar:instrument_mode"] || null,
+            bbox: sceneBbox,
             resolution: kind === "sar" ? "10 m C-Band SAR" : "10 m Multispectral",
-            previewUrl: registerStacPreviewToken(previewHref),
+            previewUrl: tokens?.previewUrl || null,
+            fullPreviewUrl: tokens?.fullPreviewUrl || null,
           };
         };
 
@@ -1442,11 +1217,10 @@ export function createSatelliteService({
     stopped = false;
     hydrateFromStore();
 
-    // Offset initial GeoColor bake slightly from cold boot GFS heavy work to keep 768m RSS flat
     if (!state.frames.length || Date.now() - lastRingAt > 10 * 60_000) {
       setTimeout(() => {
-        if (!stopped) refreshGeoColorRing({ force: false }).catch(() => {});
-      }, 2500).unref?.();
+        if (!stopped) refreshCloudRing({ force: false }).catch(() => {});
+      }, 2200).unref?.();
     }
     if (!orbitsCache.length || Date.now() - lastOrbitsAt > 6 * 3600_000) {
       refreshOrbits({ force: false }).catch(() => {});
@@ -1454,25 +1228,14 @@ export function createSatelliteService({
     if (!state.firms.thermalPoints.length || Date.now() - lastFirmsAt > 45 * 60_000) {
       setTimeout(() => {
         if (!stopped) refreshFirms({ force: false }).catch(() => {});
-      }, 4500).unref?.();
-    }
-    if (!state.hasLightning || Date.now() - lastLightningAt > 5 * 60_000) {
-      setTimeout(() => {
-        if (!stopped) refreshLightning({ force: false }).catch(() => {});
-      }, 3500).unref?.();
+      }, 3800).unref?.();
     }
 
     if (!ringTimer) {
       ringTimer = setInterval(() => {
-        refreshGeoColorRing({ force: false }).catch(() => {});
+        refreshCloudRing({ force: false }).catch(() => {});
       }, 10 * 60_000);
       ringTimer.unref?.();
-    }
-    if (!lightningTimer) {
-      lightningTimer = setInterval(() => {
-        refreshLightning({ force: false }).catch(() => {});
-      }, 5 * 60_000);
-      lightningTimer.unref?.();
     }
     if (!orbitsTimer) {
       orbitsTimer = setInterval(() => {
@@ -1490,11 +1253,10 @@ export function createSatelliteService({
 
   function stop() {
     stopped = true;
-    for (const t of [ringTimer, lightningTimer, orbitsTimer, firmsTimer]) {
+    for (const t of [ringTimer, orbitsTimer, firmsTimer]) {
       if (t) clearInterval(t);
     }
     ringTimer = null;
-    lightningTimer = null;
     orbitsTimer = null;
     firmsTimer = null;
   }
@@ -1503,13 +1265,12 @@ export function createSatelliteService({
     summary,
     getOrbits,
     getFrameBlob,
-    getMesoSector,
+    getGlobalOpticalTexture,
     getLocationPasses,
     getStacPreview,
-    refreshGeoColorRing,
+    refreshCloudRing,
     refreshOrbits,
     refreshFirms,
-    refreshLightning,
     peek: () => state,
     start,
     stop,

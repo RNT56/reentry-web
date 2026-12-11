@@ -23,7 +23,7 @@ import {
   renderInfrastructureDirectoryList,
   renderLayerTelemetryDock,
   renderLeftHUD,
-  renderSatStreamPanel,
+  renderSatLightbox,
   renderSearchDropdown,
   renderTimelineScrubber,
 } from "./hud.js";
@@ -94,30 +94,23 @@ export function mountGlobe(
   let satPlaying = false;
   let satPlayRaf = 0;
   let satPlayLastTs = 0;
-  let satStreamOpen = false;
-  let satStreamMode = "iss"; // "iss" | "meso"
-  let issConsentGranted = false;
-  let issStreamChoice = "hd-earth";
-  let activeMeso = "goes19:m1";
-  let mesoRefreshTimer = null;
-  let mesoTick = Date.now();
   let followSatId = null;
   let lastSatTelemetry = null;
-  let lastSatTelemetryHudMs = 0;
-  let lastSatStreamRenderKey = "";
+  let satLightbox = null;
   let satPassesDetail = null;
   let satPassesLoading = false;
   let satPassesToken = 0;
   const satConfig = {
-    mode: "geocolor", // "geocolor" | "viirs-day" | "thermal" | "viirs-night" | "orbits"
+    mode: "clouds", // "clouds" | "viirs-day" | "thermal" | "viirs-night" | "orbits"
     showOrbits: true,
     showSwaths: true,
     showTerminator: true,
-    showLightning: true,
     showThermal: true,
+    roleFilter: "all", // "all" | "optical" | "sar" | "geo" | "station"
+    thermalFilter: "all", // "all" | "conflict" | "industrial" | "mine" | "wildfire"
     framePos: 0,
     viirsDateOffset: 1, // 1 = yesterday (full global), 0 = today (NRT swath)
-    selectedSatId: "sat-iss",
+    selectedSatId: "sat-s2c",
   };
   let weatherSummary = null;
   let weatherLoading = false;
@@ -238,7 +231,7 @@ export function mountGlobe(
     <div id="globe-timeline-slot"></div>
     <div id="globe-layer-dock-slot"></div>
     <div id="globe-directory-slot"></div>
-    <div id="globe-sat-stream-slot"></div>
+    <div id="globe-sat-lightbox-slot"></div>
 
     <div class="globe-bottom-center" role="toolbar" aria-label="Globe camera, time window, and infrastructure controls">
       <div class="globe-layers-popover" id="globe-layers-popover" aria-hidden="true">
@@ -261,7 +254,7 @@ export function mountGlobe(
       </div>
       <div class="globe-layer-pill" role="group" aria-label="Intelligence layers and timeline">
         <button type="button" class="globe-dock-layer-btn is-weather" data-toggle-layer="weather" title="Toggle Global Weather Intel mode: live 0.25° NOAA GFS winds, 2K NASA/EUMETSAT satellite IR & 3-layer volumetric clouds, precipitation, isobars, cyclones & 72h forecast"><i></i>Weather</button>
-        <button type="button" class="globe-dock-layer-btn is-satellite" data-toggle-layer="satellites" title="Toggle Global Live Satellite Streams: 10-min 5-satellite GeoColor motion ring, 375m VIIRS daily imagery, 60fps SGP4 orbits, NASA ISS live HD video, FIRMS thermal anomalies & 10m Sentinel optical/SAR passes"><i></i>Live Sat</button>
+        <button type="button" class="globe-dock-layer-btn is-satellite" data-toggle-layer="satellites" title="Toggle Orbital GEOINT: seamless 10-min 5-satellite IR cloud motion ring, single-sensor 375m VIIRS daily & Night Lights, 60fps SGP4 orbits, NASA FIRMS thermal anomalies & 10m Copernicus optical/SAR passes"><i></i>Live Sat</button>
         <button type="button" class="globe-dock-layer-btn is-conflicts" data-toggle-layer="conflicts" title="Toggle Global Conflicts intel mode: real-time theaters, sovereign borders, involved nations & live wires"><i></i>Conflicts</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
         <button type="button" class="globe-dock-layer-btn is-subsea" data-toggle-layer="subsea" title="Toggle live TeleGeography 736 subsea fiber cables & 1,930 landing stations"><i></i>Subsea</button>
@@ -339,7 +332,7 @@ export function mountGlobe(
   const timelineSlot = root.querySelector("#globe-timeline-slot");
   const layerDockSlot = root.querySelector("#globe-layer-dock-slot");
   const directorySlot = root.querySelector("#globe-directory-slot");
-  const satStreamSlot = root.querySelector("#globe-sat-stream-slot");
+  const satLightboxSlot = root.querySelector("#globe-sat-lightbox-slot");
   const layersPopover = root.querySelector("#globe-layers-popover");
   const bottomRightSlot = root.querySelector("#globe-bottom-right-slot");
   const searchInput = root.querySelector("#globe-search-input");
@@ -1152,7 +1145,14 @@ export function mountGlobe(
 
   function bottomDockClearance() {
     if (timelineOpen) return 168;
-    if (activeDirectory && (!activeStockProfiles().length || activeDirectory === "weather" || activeDirectory === "macro")) return 426;
+    if (
+      activeDirectory &&
+      (!activeStockProfiles().length ||
+        activeDirectory === "weather" ||
+        activeDirectory === "satellites" ||
+        activeDirectory === "macro")
+    )
+      return 426;
     const n = activeFlagshipDockCount();
     if (n === 0) return 78;
     if (dockCollapsed) return 112;
@@ -1448,9 +1448,10 @@ export function mountGlobe(
     engine?.setSatConfig?.({
       enabled: layers.satellites,
       ...satConfig,
+      viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
     });
     syncLiveTileImagerySource();
-    renderSatStreamSlot();
+    renderSatLightboxSlot();
 
     engine?.setBorderMode?.(
       layers.conflicts
@@ -1491,7 +1492,10 @@ export function mountGlobe(
       activeDirectory &&
       ((activeDirectory !== "macro" && !layers[activeDirectory]) ||
         timelineOpen ||
-        (stockFocused && activeDirectory !== "weather" && activeDirectory !== "macro"))
+        (stockFocused &&
+          activeDirectory !== "weather" &&
+          activeDirectory !== "satellites" &&
+          activeDirectory !== "macro"))
     ) {
       activeDirectory = null;
     }
@@ -1515,9 +1519,6 @@ export function mountGlobe(
             satPlaying,
             satLoading,
             satTelemetry: lastSatTelemetry,
-            satStreamOpen,
-            satStreamMode,
-            followSatId,
             activeDockTab: stockFocused
               ? layers.satellites
                 ? "satellites"
@@ -1530,7 +1531,14 @@ export function mountGlobe(
     layerDockSlot.innerHTML = dockHtml;
     lastDockMounted = Boolean(dockHtml);
 
-    if (activeDirectory && !timelineOpen && (!stockFocused || activeDirectory === "weather" || activeDirectory === "macro")) {
+    if (
+      activeDirectory &&
+      !timelineOpen &&
+      (!stockFocused ||
+        activeDirectory === "weather" ||
+        activeDirectory === "satellites" ||
+        activeDirectory === "macro")
+    ) {
       clearTimeout(directoryCloseTimer);
       const frameKey = `${activeDirectory}|${dirSubTab}|${dirSort}`;
       const existingList = directorySlot.querySelector("#globe-dir-list");
@@ -1543,6 +1551,8 @@ export function mountGlobe(
           sortBy: dirSort,
           overview,
           weatherSummary,
+          satSummary,
+          satTelemetry: lastSatTelemetry,
           selectedId: selection?.id || null,
         });
         existingList.scrollTop = prevScroll;
@@ -1555,6 +1565,8 @@ export function mountGlobe(
           sortBy: dirSort,
           overview,
           weatherSummary,
+          satSummary,
+          satTelemetry: lastSatTelemetry,
           selectedId: selection?.id || null,
           animate: !lastDirMounted,
         });
@@ -1634,24 +1646,6 @@ export function mountGlobe(
   }) {
     if (satTelemetry) {
       lastSatTelemetry = satTelemetry;
-      const nowSatMs = performance.now();
-      if (satStreamOpen && satStreamMode === "iss" && satTelemetry.iss && nowSatMs - lastSatTelemetryHudMs > 400) {
-        lastSatTelemetryHudMs = nowSatMs;
-        const iss = satTelemetry.iss;
-        const coordEl = satStreamSlot?.querySelector("#globe-sat-iss-coords");
-        const phaseEl = satStreamSlot?.querySelector("#globe-sat-iss-phase");
-        if (coordEl) {
-          const ns = iss.lat >= 0 ? "N" : "S";
-          const ew = iss.lon >= 0 ? "E" : "W";
-          coordEl.textContent = `${Math.abs(iss.lat).toFixed(2)}°${ns} ${Math.abs(iss.lon).toFixed(2)}°${ew} · ${Math.round(iss.altKm)} km · ${iss.velKmh.toLocaleString("en-US")} km/h`;
-        }
-        if (phaseEl && iss.sunlight) {
-          const isDay = iss.sunlight.isGroundDaylit;
-          const isTw = iss.sunlight.phase === "twilight" || iss.sunlight.phase === "orbital-twilight";
-          phaseEl.textContent = isDay ? (isTw ? "GOLDEN LIMB" : "SUNLIT EARTH") : "EARTH ECLIPSE";
-          phaseEl.className = `globe-sat-phase-pill ${!isDay ? "is-night" : isTw ? "is-twilight" : "is-day"}`;
-        }
-      }
     }
     if (terrainTelemetry) {
       lastTerrainTelemetry = terrainTelemetry;
@@ -1796,7 +1790,7 @@ export function mountGlobe(
       }
       placed.push({
         id: `sat-lbl:${sl.id}`,
-        shortName: sl.hasLiveVideo ? `${sl.shortName} · ${sl.altKm}km` : sl.shortName,
+        shortName: sl.shortName,
         satRole: sl.role,
         isSelected: sl.isSelected,
         screenX: sl.screenX,
@@ -1968,9 +1962,14 @@ export function mountGlobe(
     weatherPointLoading = false;
     satPassesDetail = null;
     satPassesLoading = false;
+    engine?.setSatStacFootprint?.(null);
     if (marker.type === "satellite") {
       satConfig.selectedSatId = marker.id;
-      engine?.setSatConfig?.({ enabled: layers.satellites, ...satConfig });
+      engine?.setSatConfig?.({
+        enabled: layers.satellites,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
     }
     if (marker.type !== "vessel") engine?.setVesselTrack?.([]);
     engine?.flyTo(
@@ -2139,7 +2138,7 @@ export function mountGlobe(
     weatherPlayRaf = requestAnimationFrame(step);
   }
 
-  // ── Global Live Satellite Streams Controller (5-Sat GeoColor, SGP4 Orbits, ISS PiP, FIRMS & STAC) ──
+  // ── Orbital GEOINT & Live Satellite Data Controller (5-Sat IR Clouds, VIIRS, SGP4, FIRMS & STAC) ──
 
   function resolveViirsDateStr(offsetDays = 1) {
     const off = Math.max(0, Math.min(30, Number(offsetDays) || 0));
@@ -2160,42 +2159,39 @@ export function mountGlobe(
     }
   }
 
-  function renderSatStreamSlot({ force = false } = {}) {
-    if (!satStreamSlot) return;
-    const renderKey = satStreamOpen
-      ? `${satStreamMode}|${issConsentGranted ? 1 : 0}|${issStreamChoice}|${activeMeso}|${followSatId || ""}|${satSummary?.issStream?.embedUrl || ""}`
-      : "closed";
-    if (!force && renderKey === lastSatStreamRenderKey) return;
-    lastSatStreamRenderKey = renderKey;
-    satStreamSlot.innerHTML = renderSatStreamPanel({
-      open: satStreamOpen,
-      mode: satStreamMode,
-      consentGranted: issConsentGranted,
-      issStreamChoice,
-      issTelemetry: lastSatTelemetry?.iss || null,
-      issStream: satSummary?.issStream || satOrbits?.issStream || null,
-      mesoSectors: satSummary?.mesoSectors || [],
-      activeMeso,
-      mesoTick,
-      followIss: followSatId === "sat-iss",
-    });
-    syncMesoRefresher();
+  function renderSatLightboxSlot() {
+    if (!satLightboxSlot) return;
+    satLightboxSlot.innerHTML = renderSatLightbox(satLightbox);
   }
 
-  function syncMesoRefresher() {
-    clearInterval(mesoRefreshTimer);
-    mesoRefreshTimer = null;
-    if (satStreamOpen && satStreamMode === "meso" && !destroyed) {
-      mesoRefreshTimer = setInterval(() => {
-        if (document.hidden || destroyed || !satStreamOpen || satStreamMode !== "meso") return;
-        mesoTick = Date.now();
-        const img = satStreamSlot?.querySelector("#globe-sat-meso-img");
-        const sector = (satSummary?.mesoSectors || []).find((m) => m.id === activeMeso);
-        if (img && sector) {
-          img.src = `${sector.url}?t=${mesoTick}`;
-        }
-      }, 60_000);
-    }
+  function openSatReconProbe({ lat, lon }) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    const coordLabel = `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"}, ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? "E" : "W"}`;
+    scheduleHideHover(true);
+    autoOrbit = false;
+    engine?.setAutoOrbit(false);
+    updateOrbitBtn();
+    selection = {
+      id: `sat-probe:${lat.toFixed(2)}:${lon.toFixed(2)}`,
+      type: "sat-probe",
+      intType: "SATELLITE",
+      severity: "normal",
+      name: `Orbital Recon · ${coordLabel}`,
+      lat,
+      lon,
+      data: {
+        subType: "On-Demand Copernicus 10m Optical & SAR Reconnaissance Probe",
+      },
+    };
+    entityDetail = null;
+    entityLoading = false;
+    weatherPointDetail = null;
+    weatherPointLoading = false;
+    satPassesDetail = null;
+    satPassesLoading = false;
+    engine?.setSatStacFootprint?.(null);
+    syncScene();
+    hydrateSatPasses(lat, lon);
   }
 
   async function loadSatData({ force = false } = {}) {
@@ -2215,12 +2211,11 @@ export function mountGlobe(
           satConfig.framePos = count - 1;
         }
         engine?.setSatSummary?.(satSummary);
-        // Backfill frames stream in lazily on cold boot; check once more shortly for full 2h loop
         clearTimeout(satFollowUpTimer);
         if (count < 6 && layers.satellites) {
           satFollowUpTimer = setTimeout(() => {
             if (!destroyed && layers.satellites) loadSatData({ force: false });
-          }, 12_000);
+          }, 10_000);
         }
       }
       if (orbRes.status === "fulfilled" && orbRes.value) {
@@ -2233,7 +2228,6 @@ export function mountGlobe(
       if (!destroyed) {
         satLoading = false;
         syncScene();
-        renderSatStreamSlot({ force: true });
       }
     }
   }
@@ -2245,9 +2239,9 @@ export function mountGlobe(
       stopSatPlayback();
       followSatId = null;
       engine?.setSatFollow?.(null);
-      if (satStreamOpen) {
-        satStreamOpen = false;
-        renderSatStreamSlot({ force: true });
+      if (satLightbox) {
+        satLightbox = null;
+        renderSatLightboxSlot();
       }
       return;
     }
@@ -2266,7 +2260,7 @@ export function mountGlobe(
     const curFrame = frames[curIdx];
     const validEl = root.querySelector("#globe-sat-valid");
     if (validEl && curFrame?.validUtcIso) {
-      validEl.textContent = `${satPlaying ? "LOOP" : "10m RING"} · ${curFrame.validUtcIso.slice(11, 16)}Z`;
+      validEl.textContent = `${satPlaying ? "LOOP" : "10m IR"} · ${curFrame.validUtcIso.slice(11, 16)}Z`;
     }
     const slider = root.querySelector("#globe-sat-frame-range");
     if (slider) slider.value = String(Math.round((satConfig.framePos ?? maxPos) * 100));
@@ -2297,7 +2291,11 @@ export function mountGlobe(
       const dt = Math.min(0.08, Math.max(0.001, (ts - satPlayLastTs) / 1000));
       satPlayLastTs = ts;
       satConfig.framePos = (satConfig.framePos + dt * 0.65) % (maxPos + 0.0001);
-      engine?.setSatConfig?.({ enabled: true, ...satConfig });
+      engine?.setSatConfig?.({
+        enabled: true,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
       updateSatLiveHud();
       satPlayRaf = requestAnimationFrame(step);
     };
@@ -2316,6 +2314,8 @@ export function mountGlobe(
       if (destroyed || token !== satPassesToken) return;
       satPassesDetail = data;
       satPassesLoading = false;
+      const fpScene = data?.optical?.bbox ? data.optical : data?.sar?.bbox ? data.sar : null;
+      engine?.setSatStacFootprint?.(fpScene?.bbox || null, fpScene?.kind || "optical");
       syncScene();
     } catch {
       if (destroyed || token !== satPassesToken) return;
@@ -3250,6 +3250,7 @@ export function mountGlobe(
   function closeDossierSmooth() {
     clearTimeout(dossierCloseTimer);
     engine?.setVesselTrack?.([]);
+    engine?.setSatStacFootprint?.(null);
     const modalEl = modalSlot.querySelector(".globe-modal");
     if (!modalEl) {
       selection = null;
@@ -3257,6 +3258,7 @@ export function mountGlobe(
       entityDetail = null;
       entityLoading = false;
       engine?.setVesselTrack?.([]);
+      engine?.setSatStacFootprint?.(null);
       syncScene();
       return;
     }
@@ -3268,6 +3270,7 @@ export function mountGlobe(
       entityDetail = null;
       entityLoading = false;
       engine?.setVesselTrack?.([]);
+      engine?.setSatStacFootprint?.(null);
       syncScene();
     }, 165);
   }
@@ -3566,7 +3569,10 @@ export function mountGlobe(
     if (openDirBtn) {
       const targetLayer = openDirBtn.dataset.openDirectory;
       if (targetLayer === "macro" || targetLayer in layers) {
+        const wasOn = targetLayer in layers ? layers[targetLayer] : true;
         if (targetLayer in layers) layers[targetLayer] = true;
+        if (!wasOn && targetLayer === "satellites") syncSatPoller();
+        if (!wasOn && targetLayer === "weather") syncWeatherPoller();
         timelineOpen = false;
         layersMenuOpen = false;
         updateTimeButtons();
@@ -3752,8 +3758,12 @@ export function mountGlobe(
     const satModeBtn = e.target.closest("[data-sat-mode]");
     if (satModeBtn) {
       stopSatPlayback();
-      satConfig.mode = satModeBtn.dataset.satMode || "geocolor";
-      engine?.setSatConfig?.({ enabled: layers.satellites, ...satConfig });
+      satConfig.mode = satModeBtn.dataset.satMode || "clouds";
+      engine?.setSatConfig?.({
+        enabled: layers.satellites,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
       syncScene();
       return;
     }
@@ -3762,16 +3772,46 @@ export function mountGlobe(
       const k = satToggleBtn.dataset.satToggle;
       if (k in satConfig) {
         satConfig[k] = !satConfig[k];
-        engine?.setSatConfig?.({ enabled: layers.satellites, ...satConfig });
+        engine?.setSatConfig?.({
+          enabled: layers.satellites,
+          ...satConfig,
+          viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+        });
         syncScene();
       }
+      return;
+    }
+    const satRoleBtn = e.target.closest("[data-sat-role-filter]");
+    if (satRoleBtn) {
+      satConfig.roleFilter = satRoleBtn.dataset.satRoleFilter || "all";
+      engine?.setSatConfig?.({
+        enabled: layers.satellites,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
+      syncScene();
+      return;
+    }
+    const satThermalFilterBtn = e.target.closest("[data-sat-thermal-filter]");
+    if (satThermalFilterBtn) {
+      satConfig.thermalFilter = satThermalFilterBtn.dataset.satThermalFilter || "all";
+      engine?.setSatConfig?.({
+        enabled: layers.satellites,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
+      syncScene();
       return;
     }
     const satStepBtn = e.target.closest("[data-sat-step]");
     if (satStepBtn) {
       stopSatPlayback();
       satConfig.framePos = Number(satStepBtn.dataset.satStep) || 0;
-      engine?.setSatConfig?.({ enabled: layers.satellites, ...satConfig });
+      engine?.setSatConfig?.({
+        enabled: layers.satellites,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
       syncScene();
       return;
     }
@@ -3787,72 +3827,28 @@ export function mountGlobe(
       syncScene();
       return;
     }
-    const satOpenStreamBtn = e.target.closest("[data-sat-open-stream]");
-    if (satOpenStreamBtn) {
-      const nextMode = satOpenStreamBtn.dataset.satOpenStream || "iss";
-      if (!layers.satellites) {
-        layers.satellites = true;
-        activeDockTab = "satellites";
-        syncSatPoller();
-      }
-      if (satStreamOpen && satStreamMode === nextMode) {
-        satStreamOpen = false;
-      } else {
-        satStreamOpen = true;
-        satStreamMode = nextMode;
-        mesoTick = Date.now();
-      }
-      renderSatStreamSlot({ force: true });
-      syncScene();
+    const satLightboxBtn = e.target.closest("[data-sat-lightbox]");
+    if (satLightboxBtn) {
+      satLightbox = {
+        url: satLightboxBtn.dataset.satLightbox,
+        title: satLightboxBtn.dataset.satLightboxTitle || "Sentinel-2 · 10m Optical",
+        subtitle: satLightboxBtn.dataset.satLightboxSub || "",
+      };
+      renderSatLightboxSlot();
       return;
     }
-    const satStreamTab = e.target.closest("[data-sat-stream-tab]");
-    if (satStreamTab) {
-      satStreamMode = satStreamTab.dataset.satStreamTab || "iss";
-      mesoTick = Date.now();
-      renderSatStreamSlot({ force: true });
-      syncScene();
-      return;
-    }
-    if (e.target.closest("[data-sat-close-stream]")) {
-      satStreamOpen = false;
-      renderSatStreamSlot({ force: true });
-      syncScene();
-      return;
-    }
-    if (e.target.closest("[data-sat-load-iss]")) {
-      issConsentGranted = true;
-      renderSatStreamSlot({ force: true });
-      return;
-    }
-    if (e.target.closest("[data-sat-stop-iss]")) {
-      issConsentGranted = false;
-      renderSatStreamSlot({ force: true });
-      return;
-    }
-    const issCamBtn = e.target.closest("[data-sat-iss-cam]");
-    if (issCamBtn) {
-      issStreamChoice = issCamBtn.dataset.satIssCam || "hd-earth";
-      renderSatStreamSlot({ force: true });
-      return;
-    }
-    const mesoSelectBtn = e.target.closest("[data-sat-meso-select]");
-    if (mesoSelectBtn) {
-      activeMeso = mesoSelectBtn.dataset.satMesoSelect || "goes19:m1";
-      mesoTick = Date.now();
-      renderSatStreamSlot({ force: true });
-      return;
-    }
-    if (e.target.closest("[data-sat-meso-refresh]")) {
-      mesoTick = Date.now();
-      const img = satStreamSlot?.querySelector("#globe-sat-meso-img");
-      const sector = (satSummary?.mesoSectors || []).find((m) => m.id === activeMeso);
-      if (img && sector) img.src = `${sector.url}?t=${mesoTick}`;
+    if (
+      e.target.closest("[data-close-sat-lightbox]") &&
+      (!e.target.closest("[data-sat-lightbox-inner]") ||
+        e.target.closest(".globe-sat-lightbox-close"))
+    ) {
+      satLightbox = null;
+      renderSatLightboxSlot();
       return;
     }
     const satFollowBtn = e.target.closest("[data-sat-follow]");
     if (satFollowBtn) {
-      const targetSat = satFollowBtn.dataset.satFollow || "sat-iss";
+      const targetSat = satFollowBtn.dataset.satFollow || "sat-s2c";
       if (!layers.satellites) {
         layers.satellites = true;
         activeDockTab = "satellites";
@@ -3863,9 +3859,12 @@ export function mountGlobe(
       autoOrbit = false;
       engine?.setAutoOrbit(false);
       updateOrbitBtn();
-      engine?.setSatConfig?.({ enabled: true, ...satConfig });
+      engine?.setSatConfig?.({
+        enabled: true,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
       engine?.setSatFollow?.(followSatId, 1.82);
-      renderSatStreamSlot({ force: true });
       syncScene();
       return;
     }
@@ -3873,22 +3872,76 @@ export function mountGlobe(
     if (satJumpBtn) {
       const satId = satJumpBtn.dataset.satJump;
       satConfig.selectedSatId = satId;
-      engine?.setSatConfig?.({ enabled: layers.satellites, ...satConfig });
+      if (!layers.satellites) {
+        layers.satellites = true;
+        activeDockTab = "satellites";
+        syncSatPoller();
+      }
+      activeDirectory = null;
+      engine?.setSatConfig?.({
+        enabled: true,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
       const satList = lastSatTelemetry?.satellites || engine?.getSatTelemetry?.()?.satellites || [];
       const found = satList.find((s) => s.id === satId);
       if (found) {
-        followSatId = satId === "sat-iss" ? "sat-iss" : null;
-        engine?.setSatFollow?.(followSatId, 1.82);
-        if (!followSatId) {
-          engine?.flyTo(found.lat, found.lon, found.role === "geo" ? 2.55 : 1.9);
-        }
-        if (satId === "sat-iss" && !satStreamOpen) {
-          satStreamOpen = true;
-          satStreamMode = "iss";
-        }
-        renderSatStreamSlot({ force: true });
+        followSatId = null;
+        engine?.setSatFollow?.(null);
+        openMarker(
+          {
+            id: found.id,
+            type: "satellite",
+            intType: found.role === "sar" ? "MASINT" : "SATELLITE",
+            severity: found.role === "sar" ? "elevated" : "normal",
+            name: found.name,
+            shortName: found.shortName,
+            lat: found.lat,
+            lon: found.lon,
+            data: found,
+          },
+          { preserveZoom: true },
+        );
+        engine?.flyTo(found.lat, found.lon, found.role === "geo" ? 2.55 : 1.9);
       }
       syncScene();
+      return;
+    }
+    const satThermalBtn = e.target.closest("[data-sat-open-thermal]");
+    if (satThermalBtn) {
+      const tid = satThermalBtn.dataset.satOpenThermal;
+      const allPts = [
+        ...(satSummary?.firms?.thermalHubAlerts || []),
+        ...(satSummary?.firms?.thermalPoints || []),
+      ];
+      const pt = allPts.find((p) => p.id === tid);
+      if (pt) {
+        activeDirectory = null;
+        if (!layers.satellites) {
+          layers.satellites = true;
+          activeDockTab = "satellites";
+          syncSatPoller();
+        }
+        followSatId = null;
+        engine?.setSatFollow?.(null);
+        openMarker(
+          {
+            id: pt.id,
+            type: "firms-thermal",
+            intType: "GEOINT",
+            severity: pt.severity || "elevated",
+            name: pt.nearHub
+              ? `Thermal Anomaly · ${pt.nearHub.name}`
+              : `VIIRS 375m Thermal · ${pt.region}`,
+            shortName: pt.nearHub ? `${pt.nearHub.name} · ${pt.maxFrp}MW` : `${pt.maxFrp}MW`,
+            lat: pt.lat,
+            lon: pt.lon,
+            data: pt,
+          },
+          { preserveZoom: true },
+        );
+        engine?.flyTo(pt.lat, pt.lon, 1.55);
+      }
       return;
     }
     const satFlyBtn = e.target.closest("[data-sat-fly]");
@@ -4024,7 +4077,10 @@ export function mountGlobe(
         searchInput.focus();
       }
     } else if (e.key === "Escape" || e.code === "Escape") {
-      if (layersMenuOpen) {
+      if (satLightbox) {
+        satLightbox = null;
+        renderSatLightboxSlot();
+      } else if (layersMenuOpen) {
         layersMenuOpen = false;
         updateLayerControls();
       } else if (searchOpen) {
@@ -4065,6 +4121,31 @@ export function mountGlobe(
             : Math.max(0, cur - 1);
         weatherConfig.forecastPos = next;
         engine?.setWeatherConfig?.({ active: true, ...weatherConfig });
+        syncScene();
+      }
+    } else if (layers.satellites && satConfig.mode === "clouds" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const frameCount = satSummary?.frames?.length || 0;
+      if (e.code === "Space" && frameCount >= 2) {
+        e.preventDefault();
+        if (satPlaying) stopSatPlayback();
+        else startSatPlayback();
+        syncScene();
+      } else if ((e.key === "[" || e.key === "]") && frameCount >= 2) {
+        e.preventDefault();
+        stopSatPlayback();
+        const cur = Math.round(satConfig.framePos);
+        const next =
+          e.key === "]"
+            ? Math.min(frameCount - 1, cur + 1)
+            : Math.max(0, cur - 1);
+        satConfig.framePos = next;
+        engine?.setSatConfig?.({
+          enabled: true,
+          ...satConfig,
+          viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+        });
         syncScene();
       }
     }
@@ -4110,7 +4191,11 @@ export function mountGlobe(
     if (e.target?.id === "globe-sat-frame-range") {
       stopSatPlayback();
       satConfig.framePos = (Number(e.target.value) || 0) / 100;
-      engine?.setSatConfig?.({ enabled: layers.satellites, ...satConfig });
+      engine?.setSatConfig?.({
+        enabled: layers.satellites,
+        ...satConfig,
+        viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
+      });
       updateSatLiveHud();
       const playBtn = root.querySelector("[data-sat-play]");
       if (playBtn) {
@@ -4145,6 +4230,8 @@ export function mountGlobe(
           sortBy: dirSort,
           overview,
           weatherSummary,
+          satSummary,
+          satTelemetry: lastSatTelemetry,
           selectedId: selection?.id || null,
         });
         listEl.scrollTop = 0;
@@ -4200,6 +4287,8 @@ export function mountGlobe(
           onSurfaceClick: (surf) => {
             if (layers.weather && surf) {
               openWeatherProbe({ lat: surf.lat, lon: surf.lon, dist: null, weather: surf.weather });
+            } else if (layers.satellites && surf) {
+              openSatReconProbe({ lat: surf.lat, lon: surf.lon });
             }
           },
           onCanvasPointerDown: () => {
@@ -4305,7 +4394,6 @@ export function mountGlobe(
       stopWeatherPlayback();
       clearInterval(satPollTimer);
       clearTimeout(satFollowUpTimer);
-      clearInterval(mesoRefreshTimer);
       stopSatPlayback();
       labelNodes.clear();
       root.removeEventListener("click", onRootClick);

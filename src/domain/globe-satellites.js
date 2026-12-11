@@ -16,168 +16,25 @@ const DEG2RAD = Math.PI / 180;
 const RAD2DEG = 180 / Math.PI;
 export const EARTH_RADIUS_KM = 6371.0;
 
-// Official NASA @NASA YouTube channel (public domain ISS EHDC feed)
-export const NASA_ISS_STREAM = {
-  channelId: "UCLA_DiR1FfKNvjuUpBHmylQ",
-  channelLiveUrl: "https://www.youtube.com/@NASA/live",
-  nasaPlusUrl: "https://plus.nasa.gov",
-  embedBase: "https://www.youtube-nocookie.com/embed",
-  provider: "NASA ISS External HD Cameras (Public Domain)",
-};
-
 export const SAT_ATTRIBUTIONS = [
   { id: "nasa-gibs", label: "NASA GIBS / EOSDIS", license: "US Public Domain" },
-  { id: "noaa-star", label: "NOAA / NESDIS GOES-19 & 18", license: "US Public Domain" },
+  { id: "nasa-firms", label: "NASA FIRMS VIIRS 375m", license: "US Public Domain" },
+  { id: "noaa", label: "NOAA / NESDIS GOES-19 & 18", license: "US Public Domain" },
   { id: "eumetsat", label: "EUMETSAT MTG-I1 & Meteosat-9", license: "CC-BY-4.0" },
-  { id: "jma-nict", label: "JMA / NICT Himawari-9", license: "Open Attribution" },
+  { id: "jma", label: "JMA Himawari-9", license: "Open Attribution" },
   { id: "copernicus", label: "ESA Copernicus Sentinel-1/2", license: "Open Data" },
   { id: "celestrak", label: "CelesTrak GP Orbits", license: "Public Ephemeris" },
 ];
 
 /**
- * Curated flagship public spacecraft spanning:
- * - video: Crewed stations with live public Earth video / orbital telemetry
- * - geo:   5-satellite global geostationary live optical + IR ring (+ GK-2A)
- * - optical: Sub-km & 10m-30m sun-synchronous optical / thermal EO spacecraft
- * - sar:   All-weather day/night radar (C-band & L-band SAR)
+ * Curated flagship public Earth-Observation, SAR Radar, Geostationary & Crewed Station catalog.
+ * Roles:
+ * - optical: Sun-synchronous 10m–375m optical & thermal EO spacecraft (Sentinel-2, NOAA-20/21, Landsat, Aqua)
+ * - sar:     All-weather day/night C-band & L-band radar spacecraft (Sentinel-1A/C, NISAR)
+ * - geo:     5-satellite global geostationary 10-min IR cloud ring (+ GK-2A)
+ * - station: Crewed low-Earth orbit stations (ISS, Tiangong)
  */
 export const CURATED_SATELLITES = [
-  {
-    noradId: 25544,
-    id: "sat-iss",
-    name: "ISS (ZARYA)",
-    shortName: "ISS Live",
-    role: "video",
-    agency: "NASA / ESA / JAXA / CSA",
-    sensor: "EHDC 1080p Live Earth Video",
-    cadence: "Live 30fps Video",
-    resolution: "HD Oblique / Nadir",
-    swathKm: 2200,
-    periodMin: 92.9,
-    hasLiveVideo: true,
-    colorHex: "#4de8b4",
-    summary:
-      "International Space Station (~420 km LEO). Carries continuous public-domain NASA External High-Definition Earth-viewing video cameras sweeping 51.6°N–51.6°S every ~93 minutes.",
-  },
-  {
-    noradId: 48274,
-    id: "sat-css",
-    name: "CSS (TIANHE)",
-    shortName: "Tiangong",
-    role: "video",
-    agency: "CMSA",
-    sensor: "Crewed Orbital Station",
-    cadence: "91.5m Orbit",
-    resolution: "LEO Station",
-    swathKm: 2050,
-    periodMin: 91.5,
-    hasLiveVideo: false,
-    colorHex: "#7ef5d0",
-    summary:
-      "China Space Station core module in ~390 km low-Earth orbit (41.5° inclination), completing ~15.6 orbits per day.",
-  },
-  {
-    noradId: 60133,
-    id: "sat-goes19",
-    name: "GOES-19 (East)",
-    shortName: "GOES-19",
-    role: "geo",
-    agency: "NOAA / NESDIS",
-    sensor: "ABI 16-Band GeoColor + GLM",
-    cadence: "10m Full Disk / 1m Meso",
-    resolution: "0.5–2 km",
-    swathKm: 6400,
-    subLonDeg: -75.2,
-    periodMin: 1436.1,
-    colorHex: "#9e7cff",
-    summary:
-      "Operational GOES-East geostationary spacecraft at 75.2°W covering the Americas and Atlantic with 10-minute full-disk GeoColor and 1-minute storm mesoscale sectors.",
-  },
-  {
-    noradId: 51850,
-    id: "sat-goes18",
-    name: "GOES-18 (West)",
-    shortName: "GOES-18",
-    role: "geo",
-    agency: "NOAA / NESDIS",
-    sensor: "ABI 16-Band GeoColor + GLM",
-    cadence: "10m Full Disk / 1m Meso",
-    resolution: "0.5–2 km",
-    swathKm: 6400,
-    subLonDeg: -137.2,
-    periodMin: 1436.1,
-    colorHex: "#9e7cff",
-    summary:
-      "Operational GOES-West geostationary spacecraft at 137.2°W monitoring the Pacific Basin, Western North America, and Trans-Pacific shipping corridors.",
-  },
-  {
-    noradId: 54743,
-    id: "sat-mtg1",
-    name: "Meteosat-12 (MTG-I1)",
-    shortName: "MTG-I1",
-    role: "geo",
-    agency: "EUMETSAT / ESA",
-    sensor: "FCI GeoColour + Lightning Imager",
-    cadence: "10m Full Disk / 5m Lightning",
-    resolution: "0.5–2 km",
-    swathKm: 6400,
-    subLonDeg: 0.0,
-    periodMin: 1436.1,
-    colorHex: "#9e7cff",
-    summary:
-      "Third-generation European geostationary imager at 0° longitude delivering 10-minute GeoColour imagery and 5-minute continuous space-borne lightning detection over Europe, Africa, and the Atlantic.",
-  },
-  {
-    noradId: 28912,
-    id: "sat-meteosat9",
-    name: "Meteosat-9 (IODC)",
-    shortName: "Meteosat-9",
-    role: "geo",
-    agency: "EUMETSAT",
-    sensor: "SEVIRI Natural RGB + IR 10.8µm",
-    cadence: "15m Full Disk",
-    resolution: "1–3 km",
-    swathKm: 6400,
-    subLonDeg: 45.5,
-    periodMin: 1436.1,
-    colorHex: "#9e7cff",
-    summary:
-      "Indian Ocean Data Coverage geostationary sentinel at 45.5°E providing direct continuous optical/IR coverage over the Strait of Hormuz, Red Sea, Persian Gulf, and South Asia.",
-  },
-  {
-    noradId: 41836,
-    id: "sat-himawari9",
-    name: "Himawari-9",
-    shortName: "Himawari-9",
-    role: "geo",
-    agency: "JMA / NICT",
-    sensor: "AHI 16-Band True Color + IR",
-    cadence: "10m Full Disk",
-    resolution: "0.5–2 km",
-    swathKm: 6400,
-    subLonDeg: 140.7,
-    periodMin: 1436.1,
-    colorHex: "#9e7cff",
-    summary:
-      "Japanese geostationary sentinel at 140.7°E capturing East Asia, Taiwan Strait, South China Sea, Western Pacific typhoons, and Australia every 10 minutes.",
-  },
-  {
-    noradId: 43823,
-    id: "sat-gk2a",
-    name: "GK-2A (GEO-KOMPSAT-2A)",
-    shortName: "GK-2A",
-    role: "geo",
-    agency: "KMA / KARI",
-    sensor: "AMI 16-Band Imager",
-    cadence: "10m Full Disk / 2m Korea",
-    resolution: "0.5–2 km",
-    swathKm: 6200,
-    subLonDeg: 128.2,
-    periodMin: 1436.1,
-    colorHex: "#8d6cf0",
-    summary:
-      "South Korean geostationary meteorological satellite at 128.2°E overlooking the Korean Peninsula, Yellow Sea, and East China Sea.",
-  },
   {
     noradId: 54234,
     id: "sat-noaa21",
@@ -185,31 +42,30 @@ export const CURATED_SATELLITES = [
     shortName: "NOAA-21",
     role: "optical",
     agency: "NOAA / NASA",
-    sensor: "VIIRS 375m True Color + DNB + Fire",
+    sensor: "VIIRS 375m True Color + DNB + Thermal",
     cadence: "Daily Global (~3h NRT)",
     resolution: "375 m",
     swathKm: 3060,
     periodMin: 101.4,
     colorHex: "#38d9ff",
     summary:
-      "Primary afternoon polar-orbiting VIIRS observatory powering Reentry's daily 375m global true-color optical tiles, nightly Day/Night Band illumination, and thermal fire detection.",
+      "Primary afternoon polar-orbiting VIIRS observatory powering Reentry's seamless daily 375m global true-color optical imagery and nightly Day/Night Band illumination.",
   },
   {
     noradId: 43013,
     id: "sat-noaa20",
-    idAlias: "jpss-1",
     name: "NOAA-20 (JPSS-1)",
     shortName: "NOAA-20",
     role: "optical",
     agency: "NOAA / NASA",
-    sensor: "VIIRS 375m True Color + FIRMS Fire",
-    cadence: "Daily Global (~1h FIRMS)",
+    sensor: "VIIRS 375m FIRMS Thermal + Optical",
+    cadence: "Hourly FIRMS / Daily Swath",
     resolution: "375 m",
     swathKm: 3060,
     periodMin: 101.4,
     colorHex: "#38d9ff",
     summary:
-      "Half-orbit offset partner to NOAA-21 supplying hourly-updated NASA FIRMS 375m global thermal anomalies (flares, wildfires, conflict heat signatures) and backup daily optical swaths.",
+      "Half-orbit partner to NOAA-21 supplying hourly NASA FIRMS 375m global thermal anomalies (industrial flares, wildfires, conflict heat signatures) and backup optical coverage.",
   },
   {
     noradId: 60989,
@@ -260,6 +116,54 @@ export const CURATED_SATELLITES = [
       "Foundational Copernicus 10-meter multispectral spacecraft supporting global optical monitoring and cloud-free pass redundancy.",
   },
   {
+    noradId: 62261,
+    id: "sat-s1c",
+    name: "Sentinel-1C",
+    shortName: "Sentinel-1C",
+    role: "sar",
+    agency: "ESA / Copernicus",
+    sensor: "C-Band All-Weather SAR + AIS",
+    cadence: "6–12 day",
+    resolution: "10 m Radar",
+    swathKm: 250,
+    periodMin: 98.6,
+    colorHex: "#ff9d42",
+    summary:
+      "Copernicus C-band synthetic aperture radar (SAR) imaging ships, oil slicks, dark vessels, and surface deformation day/night through 100% cloud cover.",
+  },
+  {
+    noradId: 39634,
+    id: "sat-s1a",
+    name: "Sentinel-1A",
+    shortName: "Sentinel-1A",
+    role: "sar",
+    agency: "ESA / Copernicus",
+    sensor: "C-Band All-Weather SAR",
+    cadence: "6–12 day",
+    resolution: "10 m Radar",
+    swathKm: 250,
+    periodMin: 98.6,
+    colorHex: "#ff9d42",
+    summary:
+      "Operational Copernicus C-band SAR spacecraft delivering all-weather maritime surveillance and post-disaster interferometry.",
+  },
+  {
+    noradId: 65053,
+    id: "sat-nisar",
+    name: "NISAR",
+    shortName: "NISAR",
+    role: "sar",
+    agency: "NASA / ISRO",
+    sensor: "Dual L-Band & S-Band Polarimetric SAR",
+    cadence: "12-day Exact Repeat",
+    resolution: "3–10 m Radar",
+    swathKm: 240,
+    periodMin: 99.8,
+    colorHex: "#ff7242",
+    summary:
+      "NASA-ISRO Synthetic Aperture Radar measuring centimeter-scale land subsidence, ice-sheet motion, port infrastructure, and biomass through dense canopy and clouds.",
+  },
+  {
     noradId: 49260,
     id: "sat-landsat9",
     name: "Landsat 9",
@@ -308,52 +212,138 @@ export const CURATED_SATELLITES = [
       "NASA Earth Observing System spacecraft delivering daily 250-meter true-color reflectance, sea surface temperature, and ocean chlorophyll feeds.",
   },
   {
-    noradId: 62261,
-    id: "sat-s1c",
-    name: "Sentinel-1C",
-    shortName: "Sentinel-1C",
-    role: "sar",
-    agency: "ESA / Copernicus",
-    sensor: "C-Band All-Weather SAR + AIS",
-    cadence: "6–12 day",
-    resolution: "10 m Radar",
-    swathKm: 250,
-    periodMin: 98.6,
-    colorHex: "#ff9d42",
+    noradId: 60133,
+    id: "sat-goes19",
+    name: "GOES-19 (East)",
+    shortName: "GOES-19",
+    role: "geo",
+    agency: "NOAA / NESDIS",
+    sensor: "ABI 16-Band Clean IR 10.3µm",
+    cadence: "10m Full Disk",
+    resolution: "0.5–2 km",
+    swathKm: 6400,
+    subLonDeg: -75.2,
+    periodMin: 1436.1,
+    colorHex: "#9e7cff",
     summary:
-      "Copernicus C-band synthetic aperture radar (SAR) imaging ships, oil slicks, dark vessels, and surface deformation day/night through 100% cloud cover.",
+      "Operational GOES-East geostationary spacecraft at 75.2°W feeding the Americas & Atlantic sector of Reentry's 10-minute global calibrated IR cloud stream.",
   },
   {
-    noradId: 39634,
-    id: "sat-s1a",
-    name: "Sentinel-1A",
-    shortName: "Sentinel-1A",
-    role: "sar",
-    agency: "ESA / Copernicus",
-    sensor: "C-Band All-Weather SAR",
-    cadence: "6–12 day",
-    resolution: "10 m Radar",
-    swathKm: 250,
-    periodMin: 98.6,
-    colorHex: "#ff9d42",
+    noradId: 51850,
+    id: "sat-goes18",
+    name: "GOES-18 (West)",
+    shortName: "GOES-18",
+    role: "geo",
+    agency: "NOAA / NESDIS",
+    sensor: "ABI 16-Band Clean IR 10.3µm",
+    cadence: "10m Full Disk",
+    resolution: "0.5–2 km",
+    swathKm: 6400,
+    subLonDeg: -137.2,
+    periodMin: 1436.1,
+    colorHex: "#9e7cff",
     summary:
-      "Operational Copernicus C-band SAR spacecraft delivering all-weather maritime surveillance and post-disaster interferometry.",
+      "Operational GOES-West geostationary spacecraft at 137.2°W monitoring the Pacific Basin and Trans-Pacific shipping corridors every 10 minutes.",
   },
   {
-    noradId: 65053,
-    id: "sat-nisar",
-    name: "NISAR",
-    shortName: "NISAR",
-    role: "sar",
-    agency: "NASA / ISRO",
-    sensor: "Dual L-Band & S-Band Polarimetric SAR",
-    cadence: "12-day Exact Repeat",
-    resolution: "3–10 m Radar",
-    swathKm: 240,
-    periodMin: 99.8,
-    colorHex: "#ff7242",
+    noradId: 54743,
+    id: "sat-mtg1",
+    name: "Meteosat-12 (MTG-I1)",
+    shortName: "MTG-I1",
+    role: "geo",
+    agency: "EUMETSAT / ESA",
+    sensor: "FCI High-Res IR 10.5µm",
+    cadence: "10m Full Disk",
+    resolution: "1–2 km",
+    swathKm: 6400,
+    subLonDeg: 0.0,
+    periodMin: 1436.1,
+    colorHex: "#9e7cff",
     summary:
-      "NASA-ISRO Synthetic Aperture Radar measuring centimeter-scale land subsidence, ice-sheet motion, port infrastructure, and biomass through dense canopy and clouds.",
+      "Third-generation European geostationary imager at 0° longitude delivering 10-minute high-resolution infrared cloud telemetry over Europe, Africa, and the Atlantic.",
+  },
+  {
+    noradId: 28912,
+    id: "sat-meteosat9",
+    name: "Meteosat-9 (IODC)",
+    shortName: "Meteosat-9",
+    role: "geo",
+    agency: "EUMETSAT",
+    sensor: "SEVIRI IR 10.8µm",
+    cadence: "15m Full Disk",
+    resolution: "3 km",
+    swathKm: 6400,
+    subLonDeg: 45.5,
+    periodMin: 1436.1,
+    colorHex: "#9e7cff",
+    summary:
+      "Indian Ocean Data Coverage geostationary sentinel at 45.5°E providing direct continuous infrared coverage over Hormuz, Red Sea, Arabian Sea, and South Asia.",
+  },
+  {
+    noradId: 41836,
+    id: "sat-himawari9",
+    name: "Himawari-9",
+    shortName: "Himawari-9",
+    role: "geo",
+    agency: "JMA / NASA GIBS",
+    sensor: "AHI Band-13 Clean IR 10.4µm",
+    cadence: "10m Full Disk",
+    resolution: "2 km",
+    swathKm: 6400,
+    subLonDeg: 140.7,
+    periodMin: 1436.1,
+    colorHex: "#9e7cff",
+    summary:
+      "Japanese geostationary sentinel at 140.7°E capturing East Asia, Taiwan Strait, South China Sea, Western Pacific typhoons, and Australia every 10 minutes.",
+  },
+  {
+    noradId: 43823,
+    id: "sat-gk2a",
+    name: "GK-2A (GEO-KOMPSAT-2A)",
+    shortName: "GK-2A",
+    role: "geo",
+    agency: "KMA / KARI",
+    sensor: "AMI 16-Band Imager",
+    cadence: "10m Full Disk",
+    resolution: "0.5–2 km",
+    swathKm: 6200,
+    subLonDeg: 128.2,
+    periodMin: 1436.1,
+    colorHex: "#8d6cf0",
+    summary:
+      "South Korean geostationary meteorological satellite at 128.2°E overlooking the Korean Peninsula, Yellow Sea, and East China Sea.",
+  },
+  {
+    noradId: 25544,
+    id: "sat-iss",
+    name: "ISS (ZARYA)",
+    shortName: "ISS",
+    role: "station",
+    agency: "NASA / ESA / JAXA / CSA",
+    sensor: "Crewed Orbital Research Station",
+    cadence: "92.9m Orbit",
+    resolution: "420 km LEO",
+    swathKm: 2200,
+    periodMin: 92.9,
+    colorHex: "#4de8b4",
+    summary:
+      "International Space Station (~420 km LEO, 51.6° inclination) completing ~15.5 orbits daily across major populated latitudes.",
+  },
+  {
+    noradId: 48274,
+    id: "sat-css",
+    name: "CSS (TIANHE)",
+    shortName: "Tiangong",
+    role: "station",
+    agency: "CMSA",
+    sensor: "Crewed Orbital Station",
+    cadence: "91.5m Orbit",
+    resolution: "390 km LEO",
+    swathKm: 2050,
+    periodMin: 91.5,
+    colorHex: "#7ef5d0",
+    summary:
+      "China Space Station core module in ~390 km low-Earth orbit (41.5° inclination), completing ~15.6 orbits per day.",
   },
 ];
 
@@ -362,15 +352,12 @@ export const CURATED_BY_NORAD = new Map(
 );
 
 export const ROLE_META = {
-  video: { label: "LIVE VIDEO / STATION", color: "#4de8b4", hex: 0x4de8b4 },
-  geo: { label: "GEO LIVE RING", color: "#9e7cff", hex: 0x9e7cff },
-  optical: { label: "OPTICAL / THERMAL EO", color: "#38d9ff", hex: 0x38d9ff },
+  optical: { label: "OPTICAL / VIIRS", color: "#38d9ff", hex: 0x38d9ff },
   sar: { label: "ALL-WEATHER SAR", color: "#ff9d42", hex: 0xff9d42 },
+  geo: { label: "GEO 10M RING", color: "#9e7cff", hex: 0x9e7cff },
+  station: { label: "ORBITAL STATION", color: "#4de8b4", hex: 0x4de8b4 },
 };
 
-/**
- * Compile CelesTrak GP OMM JSON into a satellite.js SGP4 satrec object safely.
- */
 export function compileSatrec(omm) {
   if (!omm || typeof omm !== "object") return null;
   try {
@@ -382,28 +369,20 @@ export function compileSatrec(omm) {
   }
 }
 
-/**
- * Compute geometric solar illumination state of a spacecraft at (lat, lon, altKm).
- * Accounts for horizon dip at orbital altitude so twilight/sunrise/sunset is accurate!
- */
 export function computeOrbitalSunlight(latDeg, lonDeg, altKm, nowMs = Date.now()) {
   const sub = subsolarLatLon(nowMs);
   const lat1 = latDeg * DEG2RAD;
   const lat2 = sub.lat * DEG2RAD;
   const dLon = (lonDeg - sub.lon) * DEG2RAD;
-  // Cosine of angle between spacecraft radial vector and Sun direction
   const cosAng = Math.max(
     -1,
     Math.min(1, Math.sin(lat1) * Math.sin(lat2) + Math.cos(lat1) * Math.cos(lat2) * Math.cos(dLon)),
   );
   const solarElevDeg = Math.asin(cosAng) * RAD2DEG;
-  // Earth limb depression angle from spacecraft altitude
   const safeAlt = Math.max(0, Number(altKm) || 0);
   const limbDipDeg =
     Math.acos(Math.min(1, EARTH_RADIUS_KM / (EARTH_RADIUS_KM + safeAlt))) * RAD2DEG;
-  // Spacecraft enters Earth's shadow cylinder when solar elevation drops below -limbDipDeg
   const marginDeg = solarElevDeg + limbDipDeg;
-  // Sub-satellite ground illumination (what a nadir camera actually sees!)
   let phase = "daylight";
   let label = "Daylight";
   if (solarElevDeg < -8) {
@@ -423,22 +402,16 @@ export function computeOrbitalSunlight(latDeg, lonDeg, altKm, nowMs = Date.now()
   };
 }
 
-/**
- * Compute approximate nadir horizon / sensor footprint radius on Earth's surface (km).
- */
 export function computeFootprintRadiusKm(meta, altKm) {
   if (meta?.role === "geo") return 6200;
   if (Number.isFinite(meta?.swathKm) && meta.swathKm > 0) {
-    return meta.role === "video" ? meta.swathKm : Math.max(120, meta.swathKm * 0.5);
+    return meta.role === "station" ? meta.swathKm : Math.max(120, meta.swathKm * 0.5);
   }
   const safeAlt = Math.max(200, Number(altKm) || 420);
   const centralRad = Math.acos(EARTH_RADIUS_KM / (EARTH_RADIUS_KM + safeAlt));
   return Math.round(centralRad * EARTH_RADIUS_KM);
 }
 
-/**
- * Propagate one compiled satellite record to nowMs.
- */
 export function propagateSatellite(satrec, meta, nowMs = Date.now()) {
   if (!satrec) return null;
   try {
@@ -467,7 +440,6 @@ export function propagateSatellite(satrec, meta, nowMs = Date.now()) {
       sensor: meta.sensor || "",
       cadence: meta.cadence || "",
       resolution: meta.resolution || "",
-      hasLiveVideo: Boolean(meta.hasLiveVideo),
       colorHex: meta.colorHex || ROLE_META[meta.role]?.color || "#38d9ff",
       summary: meta.summary || "",
       lat: Number(lat.toFixed(4)),
@@ -483,9 +455,6 @@ export function propagateSatellite(satrec, meta, nowMs = Date.now()) {
   }
 }
 
-/**
- * Compute time (minutes) until next orbital daylight/eclipse transition for a LEO station (e.g. ISS).
- */
 export function computeNextLightingTransition(satrec, nowMs = Date.now(), maxMin = 65) {
   if (!satrec) return null;
   const cur = propagateSatellite(satrec, { noradId: 0, name: "" }, nowMs);
@@ -505,13 +474,10 @@ export function computeNextLightingTransition(satrec, nowMs = Date.now(), maxMin
   return null;
 }
 
-/**
- * Generate a 1-orbit polyline [lat, lon, altKm][] (20% behind, 80% ahead).
- */
 export function computeOrbitTrack(satrec, nowMs = Date.now(), { periodMin = 93, steps = 96 } = {}) {
   if (!satrec) return [];
   const pts = [];
-  const startOffsetMs = -periodMin * 0.2 * 60_000;
+  const startOffsetMs = -periodMin * 0.25 * 60_000;
   const totalMs = periodMin * 60_000;
   for (let i = 0; i <= steps; i++) {
     const t = nowMs + startOffsetMs + (i / steps) * totalMs;
@@ -524,7 +490,7 @@ export function computeOrbitTrack(satrec, nowMs = Date.now(), { periodMin = 93, 
       const lon = degreesLong(gd.longitude);
       const altKm = gd.height;
       if (Number.isFinite(lat) && Number.isFinite(lon) && Number.isFinite(altKm)) {
-        pts.push([lat, lon, altKm]);
+        pts.push([lat, lon, altKm, i / steps]); // 4th elem = normalized progress along orbit (0.25 = NOW)
       }
     } catch {
       // Skip invalid sample
@@ -533,9 +499,6 @@ export function computeOrbitTrack(satrec, nowMs = Date.now(), { periodMin = 93, 
   return pts;
 }
 
-/**
- * Compute great-circle ground ring [lat, lon][] around (latDeg, lonDeg) with radiusKm.
- */
 export function computeFootprintRing(latDeg, lonDeg, radiusKm, steps = 56) {
   const lat1 = latDeg * DEG2RAD;
   const lon1 = lonDeg * DEG2RAD;
@@ -564,10 +527,6 @@ export function computeFootprintRing(latDeg, lonDeg, radiusKm, steps = 56) {
   return ring;
 }
 
-/**
- * Predict upcoming LEO satellite passes over (targetLat, targetLon) using coarse-to-fine SGP4 search.
- * Runs in ~2-5ms for ~14 LEO spacecraft across a 12-hour horizon.
- */
 export function predictNextPasses(
   compiledList = [],
   targetLat,
@@ -582,7 +541,8 @@ export function predictNextPasses(
 
   for (const item of compiledList) {
     if (!item?.satrec || item.meta?.role === "geo") continue;
-    const maxRadiusKm = item.meta.role === "video" ? 1350 : Math.max(420, (item.meta.swathKm || 300) * 0.9);
+    const maxRadiusKm =
+      item.meta.role === "station" ? 1350 : Math.max(420, (item.meta.swathKm || 300) * 0.9);
     const coarseStepMin = 3;
     let bestT = null;
     let bestD = Infinity;
@@ -600,7 +560,6 @@ export function predictNextPasses(
           bestT = t;
         }
       } else if (inWindow) {
-        // Refine around bestT in 30-second steps, then take first upcoming pass for this spacecraft
         let refT = bestT;
         let refD = bestD;
         let refPos = null;
@@ -646,9 +605,6 @@ export function predictNextPasses(
   return passes.slice(0, maxPasses);
 }
 
-/**
- * Format compact ETA string (e.g. "14m", "3h 22m").
- */
 export function formatPassEta(etaMin) {
   if (!Number.isFinite(etaMin) || etaMin <= 0) return "Overhead";
   if (etaMin < 60) return `${Math.round(etaMin)}m`;

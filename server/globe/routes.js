@@ -170,25 +170,16 @@ export function registerGlobeRoutes(app, globe) {
 
   app.get("/api/globe/sat/frame/:slot/:kind", tileRateConfig, async (req, reply) => {
     const kind = String(req.params.kind || "").replace(/\.(png|webp)$/i, "");
-    const { buf, mime } = await globe.satFrame(req.params.slot, kind);
+    const { buf, mime } = await globe.satFrame(req.params.slot, kind, {
+      date: req.query?.date,
+    });
     reply.header("Content-Type", mime);
     reply.header(
       "Cache-Control",
-      kind === "lightning" || req.params.slot === "latest"
-        ? "public, max-age=300"
+      req.params.slot === "latest" || kind === "viirs-day" || kind === "viirs-night"
+        ? "public, max-age=1800"
         : "public, max-age=86400, immutable",
     );
-    return reply.send(buf);
-  });
-
-  app.get("/api/globe/sat/meso/:sat/:sector", tileRateConfig, async (req, reply) => {
-    const { buf, mime, lastModified } = await globe.satMeso(
-      req.params.sat,
-      String(req.params.sector || "").replace(/\.(jpg|jpeg)$/i, ""),
-    );
-    reply.header("Content-Type", mime);
-    reply.header("Last-Modified", lastModified);
-    reply.header("Cache-Control", "public, max-age=45");
     return reply.send(buf);
   });
 
@@ -199,7 +190,8 @@ export function registerGlobeRoutes(app, globe) {
   });
 
   app.get("/api/globe/sat/stac-preview/:token", tileRateConfig, async (req, reply) => {
-    const { buf, mime } = await globe.satStacPreview(req.params.token);
+    const size = req.query?.size === "full" ? "full" : "thumb";
+    const { buf, mime } = await globe.satStacPreview(req.params.token, { size });
     reply.header("Content-Type", mime);
     reply.header("Cache-Control", "public, max-age=86400, immutable");
     return reply.send(buf);

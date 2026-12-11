@@ -1757,6 +1757,31 @@ export function renderDetailModal({
       val: d.nearHub ? `${d.nearHub.km} km` : d.dayNight === "N" ? "Night" : "Day",
       label: d.nearHub ? d.nearHub.name : "Pass Lighting",
     });
+  } else if (selection.type === "sat-probe") {
+    kpis.push({
+      val: satPassesDetail?.optical
+        ? `${satPassesDetail.optical.cloudCoverPct ?? 0}% cld`
+        : satPassesLoading
+          ? "Scanning…"
+          : "—",
+      label: "Sentinel-2 10m",
+    });
+    kpis.push({
+      val: satPassesDetail?.sar
+        ? satPassesDetail.sar.polarizations?.join("+") || "C-Band"
+        : satPassesLoading
+          ? "Scanning…"
+          : "—",
+      label: "Sentinel-1 SAR",
+    });
+    kpis.push({
+      val: satPassesDetail?.nextOverpasses?.[0]
+        ? formatPassEta(satPassesDetail.nextOverpasses[0].etaMin)
+        : satPassesLoading
+          ? "…"
+          : "—",
+      label: satPassesDetail?.nextOverpasses?.[0]?.shortName || "Next Overpass",
+    });
   } else if (selection.type === "seismic") {
     kpis.push({ val: `M${d.magnitude}`, label: "Magnitude" });
     kpis.push({
@@ -2931,15 +2956,15 @@ export function renderDetailModal({
                 <div class="globe-spec-line"><strong>Payload</strong><span>${esc(d.sensor || "Earth Observation")}</span></div>
                 <div class="globe-spec-line"><strong>Cadence</strong><span>${esc(d.cadence || "Live")}</span></div>
                 <div class="globe-spec-line"><strong>Solar Illumination</strong><span>${esc(d.sunlight?.label || "Daylight")} (${Number.isFinite(d.sunlight?.solarElevDeg) ? `${d.sunlight.solarElevDeg}°` : "—"})</span></div>
+                ${
+                  d.nextTransition?.label
+                    ? `<div class="globe-spec-line"><strong>Orbital Transition</strong><span>${esc(d.nextTransition.label)}</span></div>`
+                    : ""
+                }
                 <div class="globe-spec-line"><strong>Footprint Radius</strong><span>${Number.isFinite(d.footprintRadiusKm) ? `${d.footprintRadiusKm.toLocaleString("en-US")} km` : "—"}</span></div>
               </div>
               <div class="globe-sat-dossier-actions">
                 <button type="button" class="globe-cta-btn is-light" data-sat-follow="${esc(d.id || selection.id)}">Lock Camera to ${esc(d.shortName || selection.name)}</button>
-                ${
-                  d.hasLiveVideo
-                    ? `<button type="button" class="globe-cta-secondary" data-sat-open-stream="iss">Open Live NASA ISS Video</button>`
-                    : ""
-                }
               </div>
             </div>`
           : ""
@@ -2986,7 +3011,9 @@ export function renderDetailModal({
                 ${
                   !satPassesDetail && !satPassesLoading
                     ? `<button type="button" class="globe-sat-pass-btn" data-load-sat-passes="${lat.toFixed(3)},${lon.toFixed(3)}">Inspect Latest Pass</button>`
-                    : ""
+                    : satPassesDetail?.optical?.bbox || satPassesDetail?.sar?.bbox
+                      ? `<span class="globe-sat-swath-badge">3D Swath Plotted</span>`
+                      : ""
                 }
               </div>
               ${
@@ -2998,19 +3025,57 @@ export function renderDetailModal({
                           ? `<div class="globe-sat-pass-grid">
                               ${[satPassesDetail.optical, satPassesDetail.sar]
                                 .filter(Boolean)
-                                .map(
-                                  (sc) => `<div class="globe-sat-scene-card">
-                                    ${
-                                      sc.previewUrl
-                                        ? `<img class="globe-sat-scene-thumb" src="${esc(sc.previewUrl)}" alt="${esc(sc.platform)} ${esc(sc.kind)} preview" loading="lazy" />`
-                                        : `<div class="globe-sat-scene-thumb is-empty">${sc.kind === "sar" ? "10m SAR" : "10m Optical"}</div>`
-                                    }
-                                    <div class="globe-sat-scene-meta">
-                                      <strong>${esc(sc.platform)} · ${sc.kind === "sar" ? "All-Weather SAR" : "10m Optical"}</strong>
-                                      <span>${sc.datetime ? esc(sc.datetime.slice(0, 16).replace("T", " ")) + "Z" : "Recent"}${Number.isFinite(sc.cloudCoverPct) ? ` · ${sc.cloudCoverPct}% cloud` : sc.polarizations?.length ? ` · ${esc(sc.polarizations.join("+"))}` : ""}</span>
+                                .map((sc) => {
+                                  const dtLabel = sc.datetime
+                                    ? `${sc.datetime.slice(0, 16).replace("T", " ")}Z`
+                                    : "Recent";
+                                  if (sc.previewUrl) {
+                                    const fullUrl = sc.fullPreviewUrl || sc.previewUrl;
+                                    const lbTitle = `${sc.platform} · ${sc.kind === "sar" ? "10m SAR" : "10m Optical"}`;
+                                    const lbSub = [
+                                      dtLabel,
+                                      Number.isFinite(sc.cloudCoverPct) ? `${sc.cloudCoverPct}% cloud` : "",
+                                      sc.mgrsTile ? `MGRS ${sc.mgrsTile}` : "",
+                                      Number.isFinite(sc.sunElevationDeg) ? `Sun ${sc.sunElevationDeg}°` : "",
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ");
+                                    return `<div class="globe-sat-scene-card">
+                                      <button type="button" class="globe-sat-scene-zoom" data-sat-lightbox="${esc(fullUrl)}" data-sat-lightbox-title="${esc(lbTitle)}" data-sat-lightbox-sub="${esc(lbSub)}" title="Inspect full 1080px 10m Sentinel scene">
+                                        <img class="globe-sat-scene-thumb" src="${esc(sc.previewUrl)}" alt="${esc(lbTitle)} preview" loading="lazy" />
+                                        <span class="globe-sat-zoom-badge">1080px ⤢</span>
+                                      </button>
+                                      <div class="globe-sat-scene-meta">
+                                        <strong>${esc(sc.platform)} · ${sc.kind === "sar" ? "All-Weather SAR" : "10m Optical"}</strong>
+                                        <span>${esc(dtLabel)}${Number.isFinite(sc.cloudCoverPct) ? ` · ${sc.cloudCoverPct}% cld` : ""}${sc.mgrsTile ? ` · ${esc(sc.mgrsTile)}` : ""}</span>
+                                      </div>
+                                    </div>`;
+                                  }
+                                  return `<div class="globe-sat-scene-card is-sar-card">
+                                    <div class="globe-sat-radar-card">
+                                      <svg class="globe-sat-radar-svg" viewBox="0 0 120 90" aria-hidden="true">
+                                        <circle cx="60" cy="45" r="34" fill="none" stroke="rgba(255,157,66,0.22)" stroke-width="1"/>
+                                        <circle cx="60" cy="45" r="22" fill="none" stroke="rgba(255,157,66,0.34)" stroke-width="1" stroke-dasharray="3,3"/>
+                                        <circle cx="60" cy="45" r="10" fill="none" stroke="rgba(255,157,66,0.48)" stroke-width="1"/>
+                                        <line x1="20" y1="45" x2="100" y2="45" stroke="rgba(255,157,66,0.18)" stroke-width="1"/>
+                                        <line x1="60" y1="8" x2="60" y2="82" stroke="rgba(255,157,66,0.18)" stroke-width="1"/>
+                                        <path d="M60 45 L88 24 A34 34 0 0 1 94 45 Z" fill="rgba(255,157,66,0.18)"/>
+                                        <circle cx="60" cy="45" r="2.4" fill="#ffb15c"/>
+                                      </svg>
+                                      <span class="globe-sat-radar-kicker">C-BAND SAR · CLOUD-PIERCING</span>
+                                      <div class="globe-sat-radar-chips">
+                                        ${sc.polarizations?.length ? `<em>${esc(sc.polarizations.join("+"))}</em>` : "<em>VV+VH</em>"}
+                                        ${sc.instrumentMode ? `<em>${esc(sc.instrumentMode)}</em>` : ""}
+                                        ${sc.orbitState ? `<em>${esc(sc.orbitState.slice(0, 4).toUpperCase())}</em>` : ""}
+                                        ${sc.relativeOrbit ? `<em>ORB #${esc(String(sc.relativeOrbit))}</em>` : ""}
+                                      </div>
                                     </div>
-                                  </div>`,
-                                )
+                                    <div class="globe-sat-scene-meta">
+                                      <strong>${esc(sc.platform)} · All-Weather SAR</strong>
+                                      <span>${esc(dtLabel)}${sc.orbitState ? ` · ${esc(sc.orbitState)}` : ""}</span>
+                                    </div>
+                                  </div>`;
+                                })
                                 .join("")}
                             </div>`
                           : `<p class="globe-hud-sub" style="margin-top:6px">No Sentinel-1/2 scenes indexed within 24 days for this open-ocean coordinate.</p>`
@@ -3553,9 +3618,6 @@ export function renderLayerTelemetryDock({
   satPlaying = false,
   satLoading = false,
   satTelemetry = null,
-  satStreamOpen = false,
-  satStreamMode = "iss",
-  followSatId = null,
   activeDockTab = null,
   dockCollapsed = false,
   animate = true,
@@ -3795,78 +3857,72 @@ export function renderLayerTelemetryDock({
   if (layers.satellites) {
     const sat = satSummary || {};
     const cfg = satConfig || {
-      mode: "geocolor",
+      mode: "clouds",
       showOrbits: true,
       showSwaths: true,
       showTerminator: true,
-      showLightning: true,
       showThermal: true,
+      roleFilter: "all",
+      thermalFilter: "all",
       framePos: 0,
-      viirsDateOffset: 1, // 1 = yesterday (100% global), 0 = today (live NRT swath), 3, 7
+      viirsDateOffset: 1,
     };
     const frames = sat.frames || [];
     const maxPos = Math.max(0, frames.length - 1);
     const curIdx = Math.min(maxPos, Math.round(cfg.framePos ?? maxPos));
     const curFrame = frames[curIdx] || frames.at(-1) || null;
-    const iss = satTelemetry?.iss || null;
+    const catCounts = sat.firms?.categoryCounts || {
+      all: sat.firms?.thermalPoints?.length || 0,
+      conflict: 0,
+      industrial: 0,
+      mine: 0,
+      wildfire: 0,
+    };
 
     const statLabel =
       cfg.mode === "viirs-day"
         ? `VIIRS 375m · ${cfg.viirsDateOffset === 0 ? "Today NRT" : cfg.viirsDateOffset === 1 ? "Yesterday" : `-${cfg.viirsDateOffset}d`}`
         : cfg.mode === "viirs-night"
-          ? "VIIRS Night DNB"
+          ? "VIIRS Night Lights"
           : cfg.mode === "thermal"
-            ? `FIRMS ${(sat.firms?.thermalPoints?.length || 0).toLocaleString("en-US")} clusters`
+            ? `FIRMS ${(sat.firms?.thermalPoints?.length || 0).toLocaleString("en-US")} anomalies`
             : cfg.mode === "orbits"
               ? `${satTelemetry?.activeCount || sat.orbitsCount || 0} Live Orbits`
               : curFrame?.validUtcIso
-                ? `${satPlaying ? "LOOP" : "10m RING"} · ${curFrame.validUtcIso.slice(11, 16)}Z`
+                ? `${satPlaying ? "LOOP" : "10m IR"} · ${curFrame.validUtcIso.slice(11, 16)}Z`
                 : satLoading
-                  ? "Baking 5-Sat Ring…"
+                  ? "Syncing 5-Sat Ring…"
                   : "Syncing Orbits…";
 
     const satModes = [
-      ["geocolor", "GeoColor Live"],
+      ["clouds", "Live Clouds (10m)"],
       ["viirs-day", "VIIRS 375m"],
       ["thermal", "Thermal / Fires"],
       ["viirs-night", "Night Lights"],
-      ["orbits", "Orbits Only"],
+      ["orbits", "Orbits"],
     ];
 
     const satJumps = [];
-    if (iss) {
+    for (const h of (sat.firms?.thermalHubAlerts || []).slice(0, 3)) {
       satJumps.push({
-        label: `ISS Live · ${iss.sunlight?.isGroundDaylit ? "Day" : "Night"}`,
-        metric: `${Math.round(iss.altKm)}km`,
-        alert: followSatId === "sat-iss" || iss.sunlight?.isGroundDaylit,
-        attr: 'data-sat-jump="sat-iss"',
-      });
-    } else {
-      satJumps.push({
-        label: "ISS Live Video",
-        metric: "420km",
-        alert: true,
-        attr: 'data-sat-open-stream="iss"',
+        label: `${h.nearHub?.name || h.region}`.slice(0, 18),
+        metric: `${Math.round(h.maxFrp)}MW`,
+        alert: h.severity === "critical",
+        attr: `data-sat-open-thermal="${esc(h.id)}"`,
       });
     }
     satJumps.push(
-      { label: "GOES-19 Meso", metric: "1m Live", alert: satStreamOpen && satStreamMode === "meso", attr: 'data-sat-open-stream="meso"' },
-      { label: "MTG-I1 Europe", metric: "10m", attr: 'data-sat-jump="sat-mtg1"' },
-      { label: "Hormuz · IODC", metric: "15m", attr: 'data-sat-jump="sat-meteosat9"' },
-      { label: "Taiwan · Himawari", metric: "10m", attr: 'data-sat-jump="sat-himawari9"' },
+      { label: "Sentinel-2C", metric: "10m Opt", attr: 'data-sat-jump="sat-s2c"' },
+      { label: "Sentinel-1C", metric: "10m SAR", attr: 'data-sat-jump="sat-s1c"' },
+      { label: "NISAR Radar", metric: "L-Band", attr: 'data-sat-jump="sat-nisar"' },
+      { label: "NOAA-21", metric: "375m", attr: 'data-sat-jump="sat-noaa21"' },
+      { label: "MTG-I1 GEO", metric: "10m IR", attr: 'data-sat-jump="sat-mtg1"' },
     );
-    for (const h of (sat.firms?.thermalHubAlerts || []).slice(0, 2)) {
-      satJumps.push({
-        label: `${h.nearHub?.name || h.region}`.slice(0, 16),
-        metric: `${Math.round(h.maxFrp)}MW`,
-        alert: h.severity === "critical",
-        attr: `data-sat-fly="${h.lat},${h.lon},1.55"`,
-      });
-    }
 
     const activeRingCount = sat.activeSatellites?.length || 0;
     const firmsHubsCount = sat.firms?.thermalHubAlerts?.length || 0;
-    const metaLine = `${activeRingCount || 5} GEO ring · ${satTelemetry?.activeCount || sat.orbitsCount || 0} SGP4 orbits${firmsHubsCount ? ` · ${firmsHubsCount} hub thermals` : ""}${sat.hasLightning ? " · MTG Lightning" : ""}`;
+    const totalSatIntel = firmsHubsCount + (satTelemetry?.totalCount || sat.orbitsCount || 19);
+    const metaLine = `${activeRingCount || 5} GEO IR ring · ${satTelemetry?.totalCount || sat.orbitsCount || 0} SGP4 orbits${firmsHubsCount ? ` · ${firmsHubsCount} hub thermals` : ""} · Click globe for 10m Recon`;
 
     strips.push({
       id: "satellites",
@@ -3875,10 +3931,10 @@ export function renderLayerTelemetryDock({
       cls: "is-satellite",
       html: `<div class="globe-dock-strip is-satellite" data-dock-layer="satellites">
       <div class="globe-dock-strip-head">
-        <span class="globe-dock-badge is-satellite">ORBITAL LIVE · ${sat.status === "live" ? "GEOINT" : "SYNC"}</span>
+        <span class="globe-dock-badge is-satellite">ORBITAL GEOINT · ${sat.status === "live" ? "LIVE" : "SYNC"}</span>
         <strong class="globe-dock-stat" id="globe-sat-valid">${esc(statLabel)}</strong>
-        <span class="globe-dock-meta">${esc(metaLine)}</span>
-        <button type="button" class="globe-dock-explore-btn is-satellite ${satStreamOpen && satStreamMode === "iss" ? "is-active" : ""}" data-sat-open-stream="iss">ISS Live Video ${icon("arrowRight")}</button>
+        <span class="globe-dock-meta" title="Click anywhere on Earth for Copernicus 10m Optical & SAR Reconnaissance Probe">${esc(metaLine)}</span>
+        <button type="button" class="globe-dock-explore-btn is-satellite" data-open-directory="satellites">Orbital Intel (${totalSatIntel}) ${icon("arrowRight")}</button>
       </div>
       <div class="globe-wx-controls-row">
         <div class="globe-wx-mode-pills is-sat-pills" role="group" aria-label="Satellite imagery mode">
@@ -3890,18 +3946,16 @@ export function renderLayerTelemetryDock({
             .join("")}
         </div>
         <div class="globe-wx-toggles is-sat-toggles" role="group" aria-label="Satellite overlays">
-          <button type="button" class="${cfg.showOrbits ? "is-active" : ""}" data-sat-toggle="showOrbits" title="Toggle live 60fps SGP4 3D orbits & spacecraft">Orbits</button>
-          <button type="button" class="${cfg.showSwaths ? "is-active" : ""}" data-sat-toggle="showSwaths" title="Toggle live sensor swath & ISS camera horizon cones">Swaths</button>
-          <button type="button" class="${cfg.showTerminator ? "is-active" : ""}" data-sat-toggle="showTerminator" title="Toggle real-time solar terminator & twilight band">Day/Night</button>
-          <button type="button" class="${cfg.showLightning ? "is-active" : ""}" data-sat-toggle="showLightning" title="Toggle 5-min EUMETSAT MTG-I1 Space Lightning">Lightning</button>
-          <button type="button" class="${followSatId === "sat-iss" ? "is-active" : ""}" data-sat-follow="sat-iss" title="Lock 3D globe camera smoothly onto the ISS">Follow ISS</button>
-          <button type="button" class="${satStreamOpen && satStreamMode === "meso" ? "is-active" : ""}" data-sat-open-stream="meso" title="Open 1-minute cadence NOAA GOES-19/18 Mesoscale rapid scan">1m Meso</button>
+          <button type="button" class="${cfg.showOrbits ? "is-active" : ""}" data-sat-toggle="showOrbits" title="Toggle live 60fps SGP4 3D orbital ribbons & spacecraft">Orbits</button>
+          <button type="button" class="${cfg.showSwaths ? "is-active" : ""}" data-sat-toggle="showSwaths" title="Toggle volumetric sensor scan cones & nadir footprints">Swaths</button>
+          <button type="button" class="${cfg.showTerminator ? "is-active" : ""}" data-sat-toggle="showTerminator" title="Toggle astronomical Day/Night solar terminator">Day/Night</button>
+          <button type="button" class="${cfg.showThermal ? "is-active" : ""}" data-sat-toggle="showThermal" title="Toggle NASA FIRMS VIIRS 375m global thermal anomalies">Thermals</button>
         </div>
       </div>
       ${
-        cfg.mode === "geocolor"
+        cfg.mode === "clouds"
           ? `<div class="globe-wx-forecast-row">
-              <button type="button" class="globe-wx-play-btn is-sat-play ${satPlaying ? "is-playing" : ""}" data-sat-play ${frames.length < 2 ? "disabled" : ""} title="Play/Pause 2-hour 10-minute global GeoColor motion loop">${satPlaying ? "❚❚ Pause" : "▶ Play 2h"}</button>
+              <button type="button" class="globe-wx-play-btn is-sat-play ${satPlaying ? "is-playing" : ""}" data-sat-play ${frames.length < 2 ? "disabled" : ""} title="Play/Pause seamless 2-hour 5-satellite IR cloud motion loop">${satPlaying ? "❚❚ Pause" : "▶ Play 2h"}</button>
               <div class="globe-wx-steps" role="group" aria-label="Satellite scan timestamps">
                 ${(frames.length ? frames.slice(-6) : [{ slotId: "live", validUtcIso: "" }])
                   .map((fr, idx, arr) => {
@@ -3911,8 +3965,8 @@ export function renderLayerTelemetryDock({
                   })
                   .join("")}
               </div>
-              <input id="globe-sat-frame-range" class="globe-wx-slider is-sat-slider" type="range" min="0" max="${Math.max(100, maxPos * 100)}" value="${Math.round((cfg.framePos ?? maxPos) * 100)}" ${frames.length < 2 ? "disabled" : ""} aria-label="Scrub live satellite GeoColor timeline" />
-              <span class="globe-sat-attrib">NASA GIBS · NOAA · EUMETSAT (CC-BY-4.0) · JMA/NICT</span>
+              <input id="globe-sat-frame-range" class="globe-wx-slider is-sat-slider" type="range" min="0" max="${Math.max(100, maxPos * 100)}" value="${Math.round((cfg.framePos ?? maxPos) * 100)}" ${frames.length < 2 ? "disabled" : ""} aria-label="Scrub live 10-minute IR cloud ring timeline" />
+              <span class="globe-sat-attrib">5-Sat Calibrated IR · NASA GIBS · EUMETSAT · JMA</span>
             </div>`
           : cfg.mode === "viirs-day" || cfg.mode === "viirs-night"
             ? `<div class="globe-wx-forecast-row">
@@ -3930,11 +3984,45 @@ export function renderLayerTelemetryDock({
                     )
                     .join("")}
                 </div>
-                <span class="globe-sat-attrib">Zoom in for 375m NOAA-21 VIIRS tiles · NASA GIBS</span>
+                <span class="globe-sat-attrib">Single-sensor NOAA-21 VIIRS · Zoom for 375m tiles</span>
               </div>`
-            : `<div class="globe-wx-forecast-row">
-                <span class="globe-sat-attrib">Sources: NASA GIBS / FIRMS 375m · NOAA NESDIS · EUMETSAT MTG-I1 (CC-BY-4.0) · JMA/NICT · Copernicus · CelesTrak</span>
-              </div>`
+            : cfg.mode === "thermal"
+              ? `<div class="globe-wx-forecast-row">
+                  <span class="globe-sat-date-label">THERMAL FILTER</span>
+                  <div class="globe-wx-steps globe-sat-filter-pills" role="group" aria-label="Thermal anomaly category filter">
+                    ${[
+                      ["all", `All (${catCounts.all || 0})`],
+                      ["conflict", `Conflicts (${catCounts.conflict || 0})`],
+                      ["industrial", `Refineries & LNG (${catCounts.industrial || 0})`],
+                      ["mine", `Mines (${catCounts.mine || 0})`],
+                      ["wildfire", `Wildfires (${catCounts.wildfire || 0})`],
+                    ]
+                      .map(
+                        ([id, lbl]) =>
+                          `<button type="button" class="${(cfg.thermalFilter || "all") === id ? "is-active" : ""}" data-sat-thermal-filter="${id}">${esc(lbl)}</button>`,
+                      )
+                      .join("")}
+                  </div>
+                  <span class="globe-sat-attrib">NASA FIRMS NOAA-20 VIIRS 375m (24h)</span>
+                </div>`
+              : `<div class="globe-wx-forecast-row">
+                  <span class="globe-sat-date-label">CONSTELLATION</span>
+                  <div class="globe-wx-steps globe-sat-filter-pills" role="group" aria-label="Satellite constellation filter">
+                    ${[
+                      ["all", "All (19)"],
+                      ["optical", "10m Optical"],
+                      ["sar", "SAR Radar"],
+                      ["geo", "GEO Ring"],
+                      ["station", "Stations"],
+                    ]
+                      .map(
+                        ([id, lbl]) =>
+                          `<button type="button" class="${(cfg.roleFilter || "all") === id ? "is-active" : ""}" data-sat-role-filter="${id}">${esc(lbl)}</button>`,
+                      )
+                      .join("")}
+                  </div>
+                  <span class="globe-sat-attrib">CelesTrak SGP4 · 60fps 3D Propagation</span>
+                </div>`
       }
       ${renderQuickJumpRail(satJumps.slice(0, 7))}
     </div>`,
@@ -4291,6 +4379,7 @@ const DIR_ROW_CAP = 120;
 
 function dirDefaultSubTab(layer) {
   if (layer === "weather") return "impacts";
+  if (layer === "satellites") return "hubs";
   if (layer === "conflicts") return "theaters";
   if (layer === "macro") return "banks";
   if (layer === "refineries") return "all";
@@ -4305,6 +4394,7 @@ function dirDefaultSubTab(layer) {
 
 function dirDefaultSort(layer) {
   if (layer === "macro") return "policy";
+  if (layer === "satellites") return "frp";
   if (layer === "chokepoints") return "ships";
   if (layer === "vessels") return "priority";
   return "default";
@@ -4322,7 +4412,17 @@ function isRussiaOrArctic(item) {
   );
 }
 
-function getDirectorySubTabs(layer, overview, weatherSummary = null) {
+function getDirectorySubTabs(layer, overview, weatherSummary = null, satSummary = null, satTelemetry = null) {
+  if (layer === "satellites") {
+    const hubs = satSummary?.firms?.thermalHubAlerts || [];
+    const sats = satTelemetry?.satellites || [];
+    const globalPts = satSummary?.firms?.thermalPoints || [];
+    return [
+      ["hubs", `Hub Thermals (${hubs.length})`],
+      ["orbits", `Active Orbits (${sats.length || satSummary?.orbitsCount || 19})`],
+      ["global", `Global Hotspots (${globalPts.length})`],
+    ];
+  }
   if (layer === "macro") {
     const banks = overview?.macroAnalytics?.centralBankMatrix || [];
     const allInds = overview?.macroIndicators || [];
@@ -4475,12 +4575,114 @@ function buildDirectoryRows({
   sortBy = "",
   overview = null,
   weatherSummary = null,
+  satSummary = null,
+  satTelemetry = null,
   selectedId = null,
 }) {
   const ql = String(query || "").trim().toLowerCase();
   const activeTab = subTab || dirDefaultSubTab(layer);
   const activeSort = sortBy || dirDefaultSort(layer);
   const rows = [];
+
+  if (layer === "satellites") {
+    if (activeTab === "orbits") {
+      const sats = [...(satTelemetry?.satellites || [])];
+      const filtered = sats.filter(
+        (s) =>
+          !ql ||
+          `${s.name} ${s.shortName} ${s.agency} ${s.sensor} ${s.role} ${s.resolution} ${s.noradId}`
+            .toLowerCase()
+            .includes(ql),
+      );
+      filtered.sort(
+        (a, b) =>
+          Number(a.role === "geo") - Number(b.role === "geo") ||
+          String(a.name).localeCompare(String(b.name)),
+      );
+      for (const s of filtered) {
+        const roleTag =
+          s.role === "sar"
+            ? "SAR RADAR"
+            : s.role === "optical"
+              ? "10M OPTICAL"
+              : s.role === "geo"
+                ? "GEO RING"
+                : "STATION";
+        const tagCls =
+          s.role === "sar"
+            ? "is-oil"
+            : s.role === "optical"
+              ? "is-subsea"
+              : s.role === "geo"
+                ? "is-ai"
+                : "is-live";
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === s.id ? "is-selected" : ""}" data-sat-jump="${esc(s.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(s.name)}</strong>
+                <span class="globe-dir-sub-tag ${tagCls}">${esc(roleTag)}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(s.agency)} · ${esc(s.sensor)} (${esc(s.resolution || s.cadence)}) · ${esc(s.sunlight?.label || "Orbiting")}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${Number.isFinite(s.altKm) ? `${Math.round(s.altKm).toLocaleString("en-US")} km` : "—"}</strong>
+                ${Number.isFinite(s.velKmh) ? `<span>${s.velKmh.toLocaleString("en-US")} km/h</span>` : ""}
+              </div>
+              <div class="globe-dir-metric-sub">${esc(formatCoords(s.lat, s.lon))}</div>
+            </div>
+          </button>`,
+        });
+      }
+      return { totalMatched: rows.length, rows: rows.slice(0, DIR_ROW_CAP) };
+    }
+
+    const baseList =
+      activeTab === "global"
+        ? [...(satSummary?.firms?.thermalPoints || [])]
+        : [...(satSummary?.firms?.thermalHubAlerts || [])];
+    const filtered = baseList.filter((t) => {
+      if (!ql) return true;
+      return `${t.region} ${t.nearHub?.name || ""} ${t.nearHub?.category || ""} ${(t.nearHub?.symbols || []).join(" ")} ${t.severity}`
+        .toLowerCase()
+        .includes(ql);
+    });
+    if (activeSort === "hits") {
+      filtered.sort((a, b) => (b.count || 0) - (a.count || 0) || (b.maxFrp || 0) - (a.maxFrp || 0));
+    } else {
+      filtered.sort((a, b) => (b.maxFrp || 0) - (a.maxFrp || 0) || (b.totalFrp || 0) - (a.totalFrp || 0));
+    }
+    for (const t of filtered) {
+      const cat = t.nearHub?.category || "Wildfire";
+      const tagCls =
+        t.severity === "critical" || cat === "Conflict"
+          ? "is-critical"
+          : cat === "Refinery" || cat === "Energy"
+            ? "is-oil"
+            : "is-subsea";
+      const syms = (t.nearHub?.symbols || []).slice(0, 4).join(", ");
+      rows.push({
+        html: `<button type="button" class="globe-dir-row ${selectedId === t.id ? "is-selected" : ""}" data-sat-open-thermal="${esc(t.id)}">
+          <div class="globe-dir-row-main">
+            <div class="globe-dir-row-title">
+              <strong>${esc(t.nearHub ? `${t.nearHub.name} (${t.nearHub.km} km)` : `Thermal Cluster · ${t.region}`)}</strong>
+              <span class="globe-dir-sub-tag ${tagCls}">${esc(cat.toUpperCase())}</span>
+            </div>
+            <div class="globe-dir-row-sub">${esc(t.region)} · ${t.count} VIIRS 375m hits · ${t.totalFrp} MW total${syms ? ` · ${esc(syms)}` : ""}</div>
+          </div>
+          <div class="globe-dir-row-metrics">
+            <div class="globe-dir-metric-top">
+              <strong>${t.maxFrp} MW</strong>
+              <span>${t.dayNight === "N" ? "Night" : "Day"}</span>
+            </div>
+            <div class="globe-dir-metric-sub">Inspect 10m Pass</div>
+          </div>
+        </button>`,
+      });
+    }
+    return { totalMatched: rows.length, rows: rows.slice(0, DIR_ROW_CAP) };
+  }
 
   if (layer === "macro") {
     const analytics = overview?.macroAnalytics || {};
@@ -5523,21 +5725,27 @@ export function renderInfrastructureDirectory({
   sortBy = "",
   overview = null,
   weatherSummary = null,
+  satSummary = null,
+  satTelemetry = null,
   selectedId = null,
   animate = true,
 } = {}) {
   if (!layer || !overview) return "";
   const activeTab = subTab || dirDefaultSubTab(layer);
   const activeSort = sortBy || dirDefaultSort(layer);
-  const subTabs = getDirectorySubTabs(layer, overview, weatherSummary);
+  const subTabs = getDirectorySubTabs(layer, overview, weatherSummary, satSummary, satTelemetry);
 
   const weatherTotalCount =
     (weatherSummary?.assetImpacts?.length || 0) +
     (weatherSummary?.alerts?.length || 0) +
     (weatherSummary?.pressureCenters?.length || 0);
+  const satTotalCount =
+    (satSummary?.firms?.thermalHubAlerts?.length || 0) +
+    (satTelemetry?.satellites?.length || satSummary?.orbitsCount || 19);
 
   const layerSwitchers = [
     ["macro", "Macro & CBs", (overview.macroIndicators || []).length || 52, "is-finint"],
+    ["satellites", "Orbital Intel", satTotalCount, "is-satellite"],
     ["weather", "Weather", weatherTotalCount, "is-weather"],
     [
       "conflicts",
@@ -5586,6 +5794,8 @@ export function renderInfrastructureDirectory({
   const placeholder =
     layer === "macro"
       ? "Filter G11 central banks, ECB / Eurozone series, CPI, yields, or primary sources..."
+      : layer === "satellites"
+      ? "Filter FIRMS thermal hubs, Sentinel/SAR spacecraft, sensors, regions, or tickers..."
       : layer === "weather"
       ? "Filter weather-impacted hubs, cyclones, alerts, pressure centers, or tickers..."
       : layer === "conflicts"
@@ -5611,6 +5821,11 @@ export function renderInfrastructureDirectory({
           ["real", "Real Rate"],
           ["cpi", "Inflation"],
           ["y10", "10Y Yield"],
+        ]
+      : layer === "satellites" && activeTab !== "orbits"
+      ? [
+          ["frp", "Peak MW"],
+          ["hits", "Detections"],
         ]
       : layer === "chokepoints"
       ? [
@@ -5674,152 +5889,33 @@ export function renderInfrastructureDirectory({
         sortBy: activeSort,
         overview,
         weatherSummary,
+        satSummary,
+        satTelemetry,
         selectedId,
       })}
     </div>
   </div>`;
 }
 
-// ── Floating Dockable Orbital Stream PiP (NASA ISS Live HD Video + 1-Min GOES Mesoscale) ──
+// ── 10m Copernicus Optical Scene Lightbox Modal ──────────────────────────────
 
-export function renderSatStreamPanel({
-  open = false,
-  mode = "iss", // "iss" | "meso"
-  consentGranted = false,
-  issStreamChoice = "hd-earth",
-  issTelemetry = null,
-  issStream = null,
-  mesoSectors = [],
-  activeMeso = "goes19:m1",
-  mesoTick = 0,
-  followIss = false,
-} = {}) {
-  if (!open) return "";
-  const iss = issTelemetry || null;
-  const issStreams = Array.isArray(issStream?.streams) && issStream.streams.length
-    ? issStream.streams
-    : issStream?.embedUrl
-      ? [{ id: "hd-earth", label: "HD Earth Views", embedUrl: issStream.embedUrl }]
-      : [];
-  const activeIssStream =
-    issStreams.find((s) => s.id === issStreamChoice) || issStreams[0] || null;
-  const sun = iss?.sunlight || null;
-  const phaseCls =
-    sun?.phase === "eclipse"
-      ? "is-night"
-      : sun?.phase === "twilight" || sun?.phase === "orbital-twilight"
-        ? "is-twilight"
-        : "is-day";
-  const phaseLabel = sun
-    ? sun.isGroundDaylit
-      ? sun.phase === "twilight"
-        ? "GOLDEN LIMB"
-        : "SUNLIT EARTH"
-      : "EARTH ECLIPSE"
-    : "SYNCING SGP4";
-
-  const coordText = iss
-    ? `${formatCoords(iss.lat, iss.lon)} · ${Math.round(iss.altKm)} km · ${iss.velKmh.toLocaleString("en-US")} km/h`
-    : "Propagating ISS SGP4 orbit…";
-  const transText = iss?.nextTransition?.label || "";
-  const activeSector =
-    mesoSectors.find((m) => m.id === activeMeso) ||
-    mesoSectors[0] || {
-      id: "goes19:m1",
-      label: "GOES-19 Meso 1 (East · 1m)",
-      url: "/api/globe/sat/meso/goes19/m1",
-    };
-
-  return `<section class="globe-sat-pip" aria-label="Live orbital satellite video and rapid-scan viewer">
-    <div class="globe-sat-pip-head">
-      <div class="globe-sat-pip-tabs" role="tablist">
-        <button type="button" role="tab" class="${mode === "iss" ? "is-active" : ""}" data-sat-stream-tab="iss" aria-selected="${mode === "iss" ? "true" : "false"}"><i class="globe-sat-live-dot"></i>ISS Live Video</button>
-        <button type="button" role="tab" class="${mode === "meso" ? "is-active" : ""}" data-sat-stream-tab="meso" aria-selected="${mode === "meso" ? "true" : "false"}">1m GOES Meso</button>
+export function renderSatLightbox(lightbox = null) {
+  if (!lightbox?.url) return "";
+  return `<div class="globe-sat-lightbox" role="dialog" aria-modal="true" aria-label="${esc(lightbox.title || "10m Copernicus Satellite Scene")}" data-close-sat-lightbox>
+    <div class="globe-sat-lightbox-card" data-sat-lightbox-inner>
+      <div class="globe-sat-lightbox-head">
+        <div>
+          <strong>${esc(lightbox.title || "Sentinel-2 · 10m True Color")}</strong>
+          ${lightbox.subtitle ? `<span>${esc(lightbox.subtitle)}</span>` : ""}
+        </div>
+        <button type="button" class="globe-sat-lightbox-close" data-close-sat-lightbox aria-label="Close high-resolution scene">${icon("close")}</button>
       </div>
-      <div class="globe-sat-pip-actions">
-        ${
-          mode === "iss"
-            ? `<button type="button" class="globe-sat-pip-btn ${followIss ? "is-active" : ""}" data-sat-follow="sat-iss" title="Lock 3D globe onto ISS nadir">${followIss ? "Following" : "Follow ISS"}</button>`
-            : `<button type="button" class="globe-sat-pip-btn" data-sat-meso-refresh title="Refresh 1-minute GOES Mesoscale frame">${icon("refresh")}</button>`
-        }
-        <button type="button" class="globe-sat-pip-close" data-sat-close-stream aria-label="Close live stream panel">${icon("close")}</button>
+      <div class="globe-sat-lightbox-media">
+        <img src="${esc(lightbox.url)}" alt="${esc(lightbox.title || "Copernicus 10m optical pass")}" />
+      </div>
+      <div class="globe-sat-lightbox-foot">
+        <span>Copernicus Sentinel-2 L2A · 10m Ground Sample Distance · Element 84 Earth Search STAC (Same-origin WebP proxy)</span>
       </div>
     </div>
-
-    ${
-      mode === "iss"
-        ? `<div class="globe-sat-pip-body">
-            <div class="globe-sat-iss-telem" id="globe-sat-iss-telem">
-              <span class="globe-sat-phase-pill ${phaseCls}" id="globe-sat-iss-phase">${esc(phaseLabel)}</span>
-              <span class="globe-sat-coord-line" id="globe-sat-iss-coords">${esc(coordText)}</span>
-            </div>
-            ${
-              consentGranted && activeIssStream?.embedUrl
-                ? `${
-                    issStreams.length > 1
-                      ? `<div class="globe-sat-meso-pills" role="group" aria-label="NASA ISS official stream camera">
-                          ${issStreams
-                            .map(
-                              (s) =>
-                                `<button type="button" class="${s.id === activeIssStream.id ? "is-active" : ""}" data-sat-iss-cam="${esc(s.id)}">${esc(s.label)}</button>`,
-                            )
-                            .join("")}
-                        </div>`
-                      : ""
-                  }
-                  <div class="globe-sat-video-wrap">
-                    <iframe
-                      class="globe-sat-iframe"
-                      src="${esc(activeIssStream.embedUrl)}"
-                      title="NASA Official Live Video from the International Space Station"
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      referrerpolicy="strict-origin-when-cross-origin"
-                      allowfullscreen
-                    ></iframe>
-                  </div>
-                  <div class="globe-sat-pip-foot">
-                    <span>${
-                      sun && !sun.isGroundDaylit
-                        ? `ISS on night side (${esc(transText || "sunrise soon")}) — feed appears dark or in TDRS handover.`
-                        : `${esc(transText || "NASA Public Domain EHDC stream")} · Blue/gray screen = TDRS satellite handover.`
-                    }</span>
-                    <div class="globe-sat-foot-links">
-                      <button type="button" class="globe-sat-stop-btn" data-sat-stop-iss>Remove player</button>
-                      <a href="${esc(issStream.nasaPlusUrl || "https://plus.nasa.gov")}" target="_blank" rel="noopener noreferrer">NASA+</a>
-                    </div>
-                  </div>`
-                : `<div class="globe-sat-consent">
-                    <div class="globe-sat-consent-kicker">NASA PUBLIC DOMAIN · EXTERNAL HD EARTH CAMERA</div>
-                    <p>Watch live 1080p Earth views from the International Space Station synced to its real-time 3D orbit. Loading the player connects to <code>youtube-nocookie.com</code> under YouTube's privacy terms.</p>
-                    ${transText ? `<div class="globe-sat-consent-note">${esc(transText)}</div>` : ""}
-                    <div class="globe-sat-consent-btns">
-                      <button type="button" class="globe-sat-load-btn" data-sat-load-iss>Load NASA ISS Live Stream</button>
-                      <a href="/datenschutz?lang=en" class="globe-sat-link">Privacy</a>
-                      <a href="${esc(issStream?.watchUrl || "https://www.youtube.com/@NASA/live")}" target="_blank" rel="noopener noreferrer" class="globe-sat-link">YouTube</a>
-                    </div>
-                  </div>`
-            }
-          </div>`
-        : `<div class="globe-sat-pip-body">
-            <div class="globe-sat-meso-pills" role="group" aria-label="GOES 1-minute mesoscale sectors">
-              ${(mesoSectors.length ? mesoSectors : [activeSector])
-                .map(
-                  (m) =>
-                    `<button type="button" class="${m.id === activeSector.id ? "is-active" : ""}" data-sat-meso-select="${esc(m.id)}">${esc(m.id.toUpperCase().replace(":", " "))}</button>`,
-                )
-                .join("")}
-            </div>
-            <div class="globe-sat-meso-frame">
-              <img
-                id="globe-sat-meso-img"
-                src="${esc(activeSector.url)}?t=${mesoTick}"
-                alt="${esc(activeSector.label)}"
-              />
-            </div>
-            <div class="globe-sat-pip-foot">
-              <span>${esc(activeSector.label)} · Direct NOAA STAR same-origin proxy (auto-refreshes every 60s, zero cookies)</span>
-            </div>
-          </div>`
-    }
-  </section>`;
+  </div>`;
 }

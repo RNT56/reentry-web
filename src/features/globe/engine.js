@@ -1618,6 +1618,7 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame, onFirstRe
     setSatOrbits() {},
     setSatConfig() {},
     setSatFollow() {},
+    setSatStacFootprint() {},
     setImagerySource() {},
     getSatTelemetry() {
       return { iss: null, satellites: [], activeCount: 0 };
@@ -3862,17 +3863,19 @@ export function createGlobeEngine(
       hoveredId = nextId;
       onHover?.(hit, { immediate: false });
     }
-    if (!hit && weatherSystem.isActive()) {
+    if (!hit && (weatherSystem.isActive() || satelliteSystem.isActive())) {
       const surf = pickGlobeLatLon(e.clientX, e.clientY);
       if (surf) {
         renderer.domElement.style.cursor = "crosshair";
-        onSurfaceHover?.({
-          ...surf,
-          weather: weatherSystem.sampleAt(surf.lat, surf.lon),
-        });
+        if (weatherSystem.isActive()) {
+          onSurfaceHover?.({
+            ...surf,
+            weather: weatherSystem.sampleAt(surf.lat, surf.lon),
+          });
+        }
       } else {
         renderer.domElement.style.cursor = "grab";
-        onSurfaceHover?.(null);
+        if (weatherSystem.isActive()) onSurfaceHover?.(null);
       }
     } else {
       renderer.domElement.style.cursor = hit ? "pointer" : "grab";
@@ -3888,12 +3891,12 @@ export function createGlobeEngine(
       const hit = pickAt(e.clientX, e.clientY);
       if (hit) {
         onSelect?.(hit);
-      } else if (weatherSystem.isActive()) {
+      } else if (weatherSystem.isActive() || satelliteSystem.isActive()) {
         const surf = pickGlobeLatLon(e.clientX, e.clientY);
         if (surf) {
           onSurfaceClick?.({
             ...surf,
-            weather: weatherSystem.sampleAt(surf.lat, surf.lon),
+            weather: weatherSystem.isActive() ? weatherSystem.sampleAt(surf.lat, surf.lon) : null,
           });
         } else {
           onEmptyClick?.();
@@ -4215,6 +4218,7 @@ export function createGlobeEngine(
         });
       }
     },
+    setSatStacFootprint: (bbox, kind) => satelliteSystem.setStacFootprint(bbox, kind),
     setImagerySource: (src, date) => terrainSystem.setImagerySource(src, date),
     getSatTelemetry: () => satelliteSystem.getTelemetry(),
     predictSatPasses: (lat, lon) => satelliteSystem.predictPassesAt(lat, lon),

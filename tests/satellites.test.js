@@ -15,7 +15,7 @@ import {
   propagateSatellite,
 } from "../src/domain/globe-satellites.js";
 import {
-  compositeGlobalGeoColorRgba,
+  compositeGlobalIrCloudRingRgba,
   createFirmsAccumulator,
   createSatelliteService,
 } from "../server/globe/satellite-service.js";
@@ -64,7 +64,7 @@ test("CGMS geostationary full-disk projection accurately maps Himawari-9 coordin
 
 test("SGP4 orbital mechanics propagate ISS accurately, compute sunlight phase, tracks, footprints & next passes", () => {
   const issMeta = CURATED_SATELLITES.find((s) => s.noradId === 25544);
-  assert.ok(issMeta && issMeta.hasLiveVideo);
+  assert.ok(issMeta && issMeta.role === "station");
 
   const rec = compileSatrec(SAMPLE_ISS_OMM);
   assert.ok(rec);
@@ -88,6 +88,9 @@ test("SGP4 orbital mechanics propagate ISS accurately, compute sunlight phase, t
 
   const track = computeOrbitTrack(rec, nowMs, { periodMin: 93, steps: 32 });
   assert.equal(track.length, 33);
+  assert.equal(track[0].length, 4);
+  assert.equal(track[0][3], 0);
+  assert.equal(track[32][3], 1);
 
   const ring = computeFootprintRing(pos.lat, pos.lon, 2000, 32);
   assert.equal(ring.length, 33);
@@ -134,57 +137,49 @@ test("NASA FIRMS 375m streaming accumulator clusters hotspots, drops noise, and 
   assert.equal(res.thermalHubAlerts[0].kind, "industrial-flare");
   assert.equal(res.thermalHubAlerts[0].count, 2);
   assert.equal(res.thermalHubAlerts[0].maxFrp, 62.5);
+  assert.equal(res.categoryCounts.industrial, 1);
+  assert.equal(res.categoryCounts.wildfire, 1);
+  assert.equal(res.categoryCounts.all, 2);
   assert.ok(res.thermalPoints.some((p) => p.severity === "critical" && p.maxFrp === 155.4));
 });
 
-test("5-satellite GeoColor compositor blends GOES, MTG-I1, IODC, and Himawari LUT cleanly across hemispheres", () => {
+test("5-satellite calibrated IR cloud ring compositor blends smoothly with zero clear-sky tint and detects convective anvils", () => {
   const W = 64;
   const H = 32;
-  const fillRgba = (r, g, b, a = 255) => {
+  const fillRgba = (lum, a = 255) => {
     const buf = Buffer.alloc(W * H * 4);
     for (let i = 0; i < W * H; i++) {
-      buf[i * 4] = r;
-      buf[i * 4 + 1] = g;
-      buf[i * 4 + 2] = b;
+      buf[i * 4] = lum;
+      buf[i * 4 + 1] = lum;
+      buf[i * 4 + 2] = lum;
       buf[i * 4 + 3] = a;
     }
     return buf;
   };
-  const himaDisk = Buffer.alloc(32 * 32 * 4);
-  for (let i = 0; i < 32 * 32; i++) {
-    himaDisk[i * 4] = 40;
-    himaDisk[i * 4 + 1] = 190;
-    himaDisk[i * 4 + 2] = 120;
-    himaDisk[i * 4 + 3] = 255;
-  }
-  const himaLut = buildGeosToEquirectLut({ outW: W, outH: H, srcW: 32, srcH: 32, subLonDeg: 140.7 });
 
-  // Midday UTC over Europe/Africa (subsolar ~0° lon)
-  const out = compositeGlobalGeoColorRgba({
+  // Bright cold convective storm deck (240) over Europe/Africa (MTG) & warm clear sky (40) over Americas (GOES-East)
+  const out = compositeGlobalIrCloudRingRgba({
     width: W,
     height: H,
-    slotMs: Date.UTC(2026, 5, 21, 12, 0, 0),
-    goesEast: fillRgba(200, 120, 40),
-    mtgFes: fillRgba(50, 110, 220),
-    iodcNat: fillRgba(210, 190, 90),
-    himawariDisk: himaDisk,
-    himawariLut: himaLut,
+    eastHimawari: fillRgba(40),
+    goesWest: fillRgba(40),
+    mtgFes: fillRgba(240),
+    iodcIr: fillRgba(175),
   });
 
   assert.equal(out.length, W * H * 3);
-  // Check equator at 0° lon (x = W/2, y = H/2) reflects MTG-I1 blue dominance
-  const eqMid = ((H / 2) * W + W / 2) * 3;
-  assert.ok(out[eqMid + 2] > out[eqMid]);
-  // Check equator at -75° lon (x ≈ 19, y = H/2) reflects GOES-East warm channel dominance
+  // Equator at 0° lon (x = W/2, y = H/2) has cold storm clouds (high R, high G, positive B convective anvil)
+  const eqMtg = ((H / 2) * W + W / 2) * 3;
+  assert.ok(out[eqMtg] > 180, `Expected high cloud coldness R, got ${out[eqMtg]}`);
+  assert.ok(out[eqMtg + 2] > 100, `Expected strong convective anvil B, got ${out[eqMtg + 2]}`);
+  // Equator at -75° lon (x ≈ 19, y = H/2) is clear warm surface -> R near 0 (100% transparent in 3D shader)
   const eqAmericas = ((H / 2) * W + 19) * 3;
-  assert.ok(out[eqAmericas] > out[eqAmericas + 2]);
-  // Check pole fallback (y = 0) is non-zero clean dark slate
-  assert.equal(out[0], 9);
-  assert.equal(out[1], 15);
-  assert.equal(out[2], 26);
+  assert.ok(out[eqAmericas] < 20, `Expected near-zero clear sky R over Americas, got ${out[eqAmericas]}`);
+  // Polar boundary (y = 0) smoothly fades to 0
+  assert.equal(out[0], 0);
 });
 
-test("satellite HTTP routes enforce strict validation, serve persisted SQLite frames, and proxy STAC safely", async () => {
+test("satellite HTTP routes enforce strict validation, serve persisted SQLite frames, and keep CSP free of video embeds", async () => {
   const db = openStore(":memory:");
   const app = await createApp({
     db,
@@ -193,7 +188,7 @@ test("satellite HTTP routes enforce strict validation, serve persisted SQLite fr
     platform: { startWorker: false, enableLiveFeeds: false },
   });
 
-  // Verify migration v17 created globe_sat_blobs and serves persisted GeoColor & lightning frames
+  // Verify migration v17 created globe_sat_blobs and serves persisted IR cloud & VIIRS global textures
   const tinyWebp = await sharp({
     create: { width: 16, height: 8, channels: 3, background: { r: 30, g: 120, b: 190 } },
   })
@@ -201,13 +196,13 @@ test("satellite HTTP routes enforce strict validation, serve persisted SQLite fr
     .toBuffer();
 
   db.prepare("INSERT INTO globe_sat_blobs(key, mime, bytes, updated_at) VALUES(?, ?, ?, ?)").run(
-    "geocolor:20261211T0920Z",
+    "irring:20261211T0920Z",
     "image/webp",
     tinyWebp,
     Date.now(),
   );
   db.prepare("INSERT INTO globe_sat_blobs(key, mime, bytes, updated_at) VALUES(?, ?, ?, ?)").run(
-    "lightning:latest",
+    "viirs-day:2026-12-10",
     "image/webp",
     tinyWebp,
     Date.now(),
@@ -217,8 +212,9 @@ test("satellite HTTP routes enforce strict validation, serve persisted SQLite fr
   assert.equal(summaryRes.statusCode, 200);
   const sumJson = summaryRes.json();
   assert.equal(sumJson.status, "disabled");
-  assert.ok(sumJson.issStream?.embedUrl.includes("youtube-nocookie.com"));
-  assert.ok(Array.isArray(sumJson.mesoSectors) && sumJson.mesoSectors.length === 4);
+  assert.equal(sumJson.issStream, undefined);
+  assert.equal(sumJson.mesoSectors, undefined);
+  assert.ok(!String(summaryRes.headers["content-security-policy"] || "").includes("youtube"));
 
   const orbRes = await app.inject({ method: "GET", url: "/api/globe/sat/orbits" });
   assert.equal(orbRes.statusCode, 200);
@@ -226,24 +222,23 @@ test("satellite HTTP routes enforce strict validation, serve persisted SQLite fr
 
   const frameRes = await app.inject({
     method: "GET",
-    url: "/api/globe/sat/frame/20261211T0920Z/geocolor",
+    url: "/api/globe/sat/frame/20261211T0920Z/ir-clouds",
   });
   assert.equal(frameRes.statusCode, 200);
   assert.equal(frameRes.headers["content-type"], "image/webp");
   assert.ok(frameRes.rawPayload.length > 10);
 
-  const ltRes = await app.inject({
+  const viirsRes = await app.inject({
     method: "GET",
-    url: "/api/globe/sat/frame/latest/lightning",
+    url: "/api/globe/sat/frame/latest/viirs-day?date=2026-12-10",
   });
-  assert.equal(ltRes.statusCode, 200);
-  assert.equal(ltRes.headers["content-type"], "image/webp");
+  assert.equal(viirsRes.statusCode, 200);
+  assert.equal(viirsRes.headers["content-type"], "image/webp");
 
-  // Strict input validation & SSRF guards
-  assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/frame/bad-slot/geocolor" })).statusCode, 400);
+  // Strict input validation, removed Meso route (404), & SSRF guards
+  assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/frame/bad-slot/ir-clouds" })).statusCode, 400);
   assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/frame/latest/unknown" })).statusCode, 400);
-  assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/meso/goes99/m1" })).statusCode, 400);
-  assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/meso/goes19/m1" })).statusCode, 503);
+  assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/meso/goes19/m1" })).statusCode, 404);
   assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/passes?lat=999&lon=10" })).statusCode, 400);
   assert.equal((await app.inject({ method: "GET", url: "/api/globe/sat/stac-preview/not-a-valid-hex" })).statusCode, 400);
   assert.equal((await app.inject({ method: "GET", url: "/api/globe/terrain-tile/viirs-night/9/10/10" })).statusCode, 400);
@@ -296,7 +291,14 @@ test("satelliteService ingests mocked CelesTrak, FIRMS, and Element 84 STAC prev
             {
               id: "S2C_TEST_SCENE",
               collection: "sentinel-2-l2a",
-              properties: { datetime: "2026-12-10T07:15:00Z", platform: "sentinel-2c", "eo:cloud_cover": 4.2 },
+              bbox: [55.8, 26.1, 56.9, 27.0],
+              properties: {
+                datetime: "2026-12-10T07:15:00Z",
+                platform: "sentinel-2c",
+                "eo:cloud_cover": 4.2,
+                "view:sun_elevation": 41.3,
+                "grid:code": "MGRS-40RCN",
+              },
               assets: {
                 thumbnail: {
                   href: "https://sentinel-cogs.s3.us-west-2.amazonaws.com/test/thumb.jpg",
@@ -306,7 +308,15 @@ test("satelliteService ingests mocked CelesTrak, FIRMS, and Element 84 STAC prev
             {
               id: "S1C_EVIL_HOST_SCENE",
               collection: "sentinel-1-grd",
-              properties: { datetime: "2026-12-11T02:10:00Z", platform: "sentinel-1c", "sar:polarizations": ["VV", "VH"] },
+              bbox: [55.4, 25.9, 57.1, 27.3],
+              properties: {
+                datetime: "2026-12-11T02:10:00Z",
+                platform: "sentinel-1c",
+                "sar:polarizations": ["VV", "VH"],
+                "sar:instrument_mode": "IW",
+                "sat:orbit_state": "descending",
+                "sat:relative_orbit": 130,
+              },
               assets: {
                 thumbnail: {
                   href: "https://evil.example.com/ssrf.jpg",
@@ -340,9 +350,16 @@ test("satelliteService ingests mocked CelesTrak, FIRMS, and Element 84 STAC prev
   assert.equal(passes.live, true);
   assert.equal(passes.optical.platform, "SENTINEL-2C");
   assert.equal(passes.optical.cloudCoverPct, 4.2);
+  assert.equal(passes.optical.mgrsTile, "40RCN");
+  assert.equal(passes.optical.sunElevationDeg, 41.3);
+  assert.deepEqual(passes.optical.bbox, [55.8, 26.1, 56.9, 27.0]);
   assert.ok(passes.optical.previewUrl.startsWith("/api/globe/sat/stac-preview/"));
-  // SSRF guard: non-allowlisted thumbnail host MUST be stripped to null!
+  assert.ok(passes.optical.fullPreviewUrl.endsWith("?size=full"));
+  // SSRF guard: non-allowlisted thumbnail host MUST be stripped to null while preserving radar telemetry!
   assert.equal(passes.sar.previewUrl, null);
+  assert.equal(passes.sar.orbitState, "descending");
+  assert.equal(passes.sar.instrumentMode, "IW");
+  assert.equal(passes.sar.relativeOrbit, 130);
   assert.ok(passes.nearbyThermal.length >= 1);
   assert.ok(passes.nextOverpasses.length >= 1);
 
@@ -350,6 +367,9 @@ test("satelliteService ingests mocked CelesTrak, FIRMS, and Element 84 STAC prev
   const previewBlob = await satSvc.getStacPreview(token);
   assert.equal(previewBlob.mime, "image/webp");
   assert.ok(previewBlob.buf.length > 20);
+  const fullBlob = await satSvc.getStacPreview(token, { size: "full" });
+  assert.equal(fullBlob.mime, "image/webp");
+  assert.ok(fullBlob.buf.length > 20);
 
   satSvc.stop();
   db.close();
