@@ -37,6 +37,11 @@ import {
   resolveVesselFlag,
 } from "../src/shared/maritime-flags.js";
 import {
+  computeFlyToDistance,
+  GLOBE_MAX_CAM_DIST,
+  GLOBE_MIN_CAM_DIST,
+} from "../src/features/globe/engine.js";
+import {
   computeHoverPlacement,
   renderDetailModal,
   renderHoverCardContent,
@@ -672,4 +677,30 @@ test("maritime vessel flags resolve from ISO/MMSI MID and render inline SVG in h
   assert.match(modalHtml, /aria-label="Marshall Islands flag"/);
   assert.match(modalHtml, /Marshall Islands \(MH\)/);
   assert.match(modalHtml, /V7A2341/);
+});
+
+test("computeFlyToDistance preserves zoom on direct clicks and never jumps outward unless explicitly allowed", () => {
+  // Direct node click (null/undefined requestedDistance): preserves exact current zoom at any altitude
+  assert.equal(computeFlyToDistance(1.14, null), 1.14);
+  assert.equal(computeFlyToDistance(1.85, undefined), 1.85);
+  assert.equal(computeFlyToDistance(3.28, null), 3.28);
+
+  // Focusing a node/vessel/search target while already zoomed in closer never jumps outward
+  assert.equal(computeFlyToDistance(1.18, 2.42), 1.18);
+  assert.equal(computeFlyToDistance(1.35, 1.72), 1.35);
+  assert.equal(computeFlyToDistance(1.62, 2.75), 1.62);
+
+  // Focusing a target from a zoomed-out global view still zooms in smoothly
+  assert.equal(computeFlyToDistance(3.28, 1.72), 1.72);
+  assert.equal(computeFlyToDistance(3.28, 2.42), 2.42);
+  assert.equal(computeFlyToDistance(2.4, 1.12), 1.12);
+
+  // Explicit resetView (allowZoomOut: true) zooms back out cleanly
+  assert.equal(computeFlyToDistance(1.14, 3.28, { allowZoomOut: true }), 3.28);
+
+  // Respects camera min/max bounds
+  assert.equal(computeFlyToDistance(0.5, null), GLOBE_MIN_CAM_DIST);
+  assert.equal(computeFlyToDistance(9.0, null), GLOBE_MAX_CAM_DIST);
+  assert.equal(computeFlyToDistance(2.0, 0.2), GLOBE_MIN_CAM_DIST);
+  assert.equal(computeFlyToDistance(2.0, 9.0, { allowZoomOut: true }), GLOBE_MAX_CAM_DIST);
 });

@@ -19,6 +19,30 @@ import { createWeatherSystem } from "./weather-layer.js";
 
 const DEG2RAD = Math.PI / 180;
 const GLOBE_RADIUS = 1;
+export const GLOBE_MIN_CAM_DIST = 1.018;
+export const GLOBE_MAX_CAM_DIST = 3.7;
+
+export function computeFlyToDistance(
+  currentDistance,
+  requestedDistance = null,
+  {
+    allowZoomOut = false,
+    minDist = GLOBE_MIN_CAM_DIST,
+    maxDist = GLOBE_MAX_CAM_DIST,
+  } = {},
+) {
+  const safeCurrent = Number.isFinite(currentDistance)
+    ? THREE.MathUtils.clamp(currentDistance, minDist, maxDist)
+    : THREE.MathUtils.clamp(2.52, minDist, maxDist);
+  if (requestedDistance == null || !Number.isFinite(requestedDistance)) {
+    return safeCurrent;
+  }
+  const safeRequested = THREE.MathUtils.clamp(requestedDistance, minDist, maxDist);
+  if (allowZoomOut) {
+    return safeRequested;
+  }
+  return Math.min(safeCurrent, safeRequested);
+}
 
 export function latLonToVec3(lat, lon, radius = GLOBE_RADIUS) {
   const phi = (lon + 180) * DEG2RAD;
@@ -1675,8 +1699,8 @@ export function createGlobeEngine(
     return { pos, dirVec };
   }
 
-  const MIN_CAM_DIST = 1.018;
-  const MAX_CAM_DIST = 3.7;
+  const MIN_CAM_DIST = GLOBE_MIN_CAM_DIST;
+  const MAX_CAM_DIST = GLOBE_MAX_CAM_DIST;
   let terrainTiltEnabled = true;
   let lastSunDir = new THREE.Vector3(0.42, 0.80, -0.42).normalize();
   let lastCoolDir = new THREE.Vector3(-0.72, -0.42, 0.55).normalize();
@@ -3088,12 +3112,16 @@ export function createGlobeEngine(
     return { matchedCount, movedCount, totalCount: freshVessels.length, rebuilt: false };
   }
 
-  function flyTo(lat, lon, distance = 2.52) {
+  function flyTo(lat, lon, distance = null, { allowZoomOut = false } = {}) {
     camState.targetLat = THREE.MathUtils.clamp(lat * DEG2RAD, -1.32, 1.32);
     const target = lon * DEG2RAD;
     const diff = ((target - camState.lon + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
     camState.targetLon = camState.lon + diff;
-    camState.targetDistance = THREE.MathUtils.clamp(distance, MIN_CAM_DIST, MAX_CAM_DIST);
+    camState.targetDistance = computeFlyToDistance(camState.targetDistance, distance, {
+      allowZoomOut,
+      minDist: MIN_CAM_DIST,
+      maxDist: MAX_CAM_DIST,
+    });
     camState.flying = true;
     camState.velLat = 0;
     camState.velLon = 0;
@@ -3138,7 +3166,7 @@ export function createGlobeEngine(
   }
 
   function resetView() {
-    flyTo(22, 34, 3.28);
+    flyTo(22, 34, 3.28, { allowZoomOut: true });
   }
 
   function setAutoOrbit(enabled) {

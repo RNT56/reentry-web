@@ -1789,7 +1789,7 @@ export function mountGlobe(
             lon: data.lon,
             data: { ...selection.data, ...data },
           };
-          engine?.flyTo(data.lat, data.lon, 1.72);
+          engine?.flyTo(data.lat, data.lon, null);
         }
         const accentHex =
           data?.vesselClass === "lng"
@@ -1809,7 +1809,7 @@ export function mountGlobe(
     }
   }
 
-  function openMarker(marker) {
+  function openMarker(marker, { preserveZoom = false } = {}) {
     if (!marker) return;
     clearTimeout(dossierCloseTimer);
     scheduleHideHover(true);
@@ -1827,12 +1827,12 @@ export function mountGlobe(
 
     if (marker.type === "portfolio-hub") {
       const first = marker.data?.members?.[0];
-      if (first?.symbol) selectStock(first.symbol);
+      if (first?.symbol) selectStock(first.symbol, "", { preserveZoom });
       return;
     }
 
     if (marker.type === "stock-origin") {
-      engine?.flyTo(marker.lat, marker.lon, 2.5);
+      engine?.flyTo(marker.lat, marker.lon, preserveZoom ? null : 2.5);
       return;
     }
 
@@ -1851,7 +1851,11 @@ export function mountGlobe(
     weatherPointDetail = null;
     weatherPointLoading = false;
     if (marker.type !== "vessel") engine?.setVesselTrack?.([]);
-    engine?.flyTo(marker.lat, marker.lon, marker.type === "vessel" ? 1.72 : 2.42);
+    engine?.flyTo(
+      marker.lat,
+      marker.lon,
+      preserveZoom ? null : marker.type === "vessel" ? 1.72 : 2.42,
+    );
     syncScene();
     hydrateEntityDetail(selection);
     if (
@@ -2039,7 +2043,7 @@ export function mountGlobe(
     wxProbeEl.classList.add("is-visible");
   }
 
-  function openVesselMmsi(mmsi, name = "") {
+  function openVesselMmsi(mmsi, name = "", opts = {}) {
     const clean = String(mmsi || "").replace(/^ais:/, "").trim();
     if (!clean) return;
     const known = (overview?.vessels || []).find((v) => v.mmsi === clean);
@@ -2048,56 +2052,66 @@ export function mountGlobe(
     timelineOpen = false;
     updateTimeButtons();
     const vClass = known?.vesselClass || "cargo";
-    openMarker({
-      id: `ais:${clean}`,
-      type: "vessel",
-      intType: vClass === "lng" ? "LNG" : vClass === "tanker" ? "TANKER" : "VESSEL",
-      severity: known?.draught >= 12 ? "elevated" : "normal",
-      name: name || known?.name || `MMSI ${clean}`,
-      lat: known?.lat ?? selection?.lat ?? 30,
-      lon: known?.lon ?? selection?.lon ?? 20,
-      data: known || { mmsi: clean, name: name || `MMSI ${clean}` },
-    });
+    openMarker(
+      {
+        id: `ais:${clean}`,
+        type: "vessel",
+        intType: vClass === "lng" ? "LNG" : vClass === "tanker" ? "TANKER" : "VESSEL",
+        severity: known?.draught >= 12 ? "elevated" : "normal",
+        name: name || known?.name || `MMSI ${clean}`,
+        lat: known?.lat ?? selection?.lat ?? 30,
+        lon: known?.lon ?? selection?.lon ?? 20,
+        data: known || { mmsi: clean, name: name || `MMSI ${clean}` },
+      },
+      opts,
+    );
   }
 
-  function openSubseaCable(cableSlug, cableName = "") {
+  function openSubseaCable(cableSlug, cableName = "", opts = {}) {
     const known = (overview?.subseaCables || []).find(
       (c) => c.slug === cableSlug || c.id === `tg:${cableSlug}`,
     );
     const firstSeg = known?.segments?.[0];
     const midPt = firstSeg ? firstSeg[Math.floor(firstSeg.length / 2)] : null;
-    openMarker({
-      id: `tg:${cableSlug}`,
-      type: "tg-cable",
-      intType: "SUBSEA",
-      severity: "normal",
-      name: cableName || known?.name || cableSlug,
-      lat: midPt ? midPt[0] : selection?.lat ?? 20,
-      lon: midPt ? midPt[1] : selection?.lon ?? 12,
-      data: known || { slug: cableSlug, name: cableName || cableSlug },
-    });
+    openMarker(
+      {
+        id: `tg:${cableSlug}`,
+        type: "tg-cable",
+        intType: "SUBSEA",
+        severity: "normal",
+        name: cableName || known?.name || cableSlug,
+        lat: midPt ? midPt[0] : selection?.lat ?? 20,
+        lon: midPt ? midPt[1] : selection?.lon ?? 12,
+        data: known || { slug: cableSlug, name: cableName || cableSlug },
+      },
+      opts,
+    );
   }
 
-  function openLandingSlug(lpSlug, lpName = "") {
+  function openLandingSlug(lpSlug, lpName = "", opts = {}) {
     const known = (overview?.subseaLandingPoints || []).find((p) => p.id === lpSlug);
     layers.subsea = true;
     timelineOpen = false;
-    openMarker({
-      id: `tg-lp:${lpSlug}`,
-      type: "tg-landing",
-      intType: "SUBSEA",
-      severity: "normal",
-      name: lpName || known?.name || lpSlug,
-      lat: known?.lat ?? selection?.lat ?? 20,
-      lon: known?.lon ?? selection?.lon ?? 12,
-      data: known || { id: lpSlug, name: lpName || lpSlug },
-    });
+    openMarker(
+      {
+        id: `tg-lp:${lpSlug}`,
+        type: "tg-landing",
+        intType: "SUBSEA",
+        severity: "normal",
+        name: lpName || known?.name || lpSlug,
+        lat: known?.lat ?? selection?.lat ?? 20,
+        lon: known?.lon ?? selection?.lon ?? 12,
+        data: known || { id: lpSlug, name: lpName || lpSlug },
+      },
+      opts,
+    );
   }
 
-  function focusMarkerById(id) {
+  function focusMarkerById(id, { preserveZoom = false } = {}) {
+    const openOpts = { preserveZoom };
     const existing = markerById.get(id);
     if (existing) {
-      openMarker(existing);
+      openMarker(existing, openOpts);
       return;
     }
     // Auto-enable physical infrastructure or catalyst layers when focused from search or telemetry dock
@@ -2108,18 +2122,21 @@ export function mountGlobe(
       timelineOpen = false;
       updateTimeButtons();
       syncScene();
-      openMarker({
-        id: wxAlertMatch.id,
-        type: "weather-alert",
-        intType: "WEATHER",
-        severity: wxAlertMatch.severity || "elevated",
-        name: wxAlertMatch.name,
-        shortName: wxAlertMatch.shortName,
-        lat: wxAlertMatch.lat,
-        lon: wxAlertMatch.lon,
-        data: wxAlertMatch,
-      });
-      engine?.flyTo(wxAlertMatch.lat, wxAlertMatch.lon, 1.62);
+      openMarker(
+        {
+          id: wxAlertMatch.id,
+          type: "weather-alert",
+          intType: "WEATHER",
+          severity: wxAlertMatch.severity || "elevated",
+          name: wxAlertMatch.name,
+          shortName: wxAlertMatch.shortName,
+          lat: wxAlertMatch.lat,
+          lon: wxAlertMatch.lon,
+          data: wxAlertMatch,
+        },
+        openOpts,
+      );
+      if (!preserveZoom) engine?.flyTo(wxAlertMatch.lat, wxAlertMatch.lon, 1.62);
       return;
     }
     const wxCenterMatch = (weatherSummary?.pressureCenters || []).find((c) => c.id === id);
@@ -2129,18 +2146,21 @@ export function mountGlobe(
       timelineOpen = false;
       updateTimeButtons();
       syncScene();
-      openMarker({
-        id: wxCenterMatch.id,
-        type: "weather-center",
-        intType: "WEATHER",
-        severity: wxCenterMatch.severity || "normal",
-        name: wxCenterMatch.name,
-        shortName: wxCenterMatch.shortName,
-        lat: wxCenterMatch.lat,
-        lon: wxCenterMatch.lon,
-        data: wxCenterMatch,
-      });
-      engine?.flyTo(wxCenterMatch.lat, wxCenterMatch.lon, 1.88);
+      openMarker(
+        {
+          id: wxCenterMatch.id,
+          type: "weather-center",
+          intType: "WEATHER",
+          severity: wxCenterMatch.severity || "normal",
+          name: wxCenterMatch.name,
+          shortName: wxCenterMatch.shortName,
+          lat: wxCenterMatch.lat,
+          lon: wxCenterMatch.lon,
+          data: wxCenterMatch,
+        },
+        openOpts,
+      );
+      if (!preserveZoom) engine?.flyTo(wxCenterMatch.lat, wxCenterMatch.lon, 1.88);
       return;
     }
     const conflictTheaterMatch = (overview?.conflictTheaters || []).find(
@@ -2153,8 +2173,8 @@ export function mountGlobe(
       syncScene();
       const m = markerById.get(`conflict:${conflictTheaterMatch.id}`);
       if (m) {
-        openMarker(m);
-        engine?.flyTo(conflictTheaterMatch.lat, conflictTheaterMatch.lon, 1.65);
+        openMarker(m, openOpts);
+        if (!preserveZoom) engine?.flyTo(conflictTheaterMatch.lat, conflictTheaterMatch.lon, 1.65);
       }
       return;
     }
@@ -2164,17 +2184,20 @@ export function mountGlobe(
       timelineOpen = false;
       updateTimeButtons();
       syncScene();
-      openMarker({
-        id: conflictEventMatch.id,
-        type: "conflict-event",
-        intType: "CONFLICT",
-        severity: conflictEventMatch.severity || "critical",
-        name: conflictEventMatch.name,
-        lat: conflictEventMatch.lat,
-        lon: conflictEventMatch.lon,
-        data: conflictEventMatch,
-      });
-      engine?.flyTo(conflictEventMatch.lat, conflictEventMatch.lon, 1.48);
+      openMarker(
+        {
+          id: conflictEventMatch.id,
+          type: "conflict-event",
+          intType: "CONFLICT",
+          severity: conflictEventMatch.severity || "critical",
+          name: conflictEventMatch.name,
+          lat: conflictEventMatch.lat,
+          lon: conflictEventMatch.lon,
+          data: conflictEventMatch,
+        },
+        openOpts,
+      );
+      if (!preserveZoom) engine?.flyTo(conflictEventMatch.lat, conflictEventMatch.lon, 1.48);
       return;
     }
     const cpMatch = (overview?.maritimeChokepoints || []).find((c) => c.id === id);
@@ -2185,7 +2208,7 @@ export function mountGlobe(
       const m =
         markerById.get(id) ||
         (cpMatch.canonicalNodeId ? markerById.get(cpMatch.canonicalNodeId) : null);
-      if (m) openMarker(m);
+      if (m) openMarker(m, openOpts);
       return;
     }
     if ((overview?.subseaLandings || []).some((t) => t.id === id)) {
@@ -2193,7 +2216,7 @@ export function mountGlobe(
       timelineOpen = false;
       syncScene();
       const m = markerById.get(id);
-      if (m) openMarker(m);
+      if (m) openMarker(m, openOpts);
       return;
     }
     if ((overview?.energyTerminals || []).some((t) => t.id === id)) {
@@ -2201,7 +2224,7 @@ export function mountGlobe(
       timelineOpen = false;
       syncScene();
       const m = markerById.get(id);
-      if (m) openMarker(m);
+      if (m) openMarker(m, openOpts);
       return;
     }
     const fabMatch = (overview?.fabMinerals || []).find((t) => t.id === id);
@@ -2220,16 +2243,19 @@ export function mountGlobe(
               : fabMatch.category === "copper"
                 ? "MIN_COPPER"
                 : "MIN_ORE";
-      openMarker({
-        id: fabMatch.id,
-        type: "infra-fab",
-        intType,
-        severity: fabMatch.category === "fab" && fabMatch.flagship ? "elevated" : "normal",
-        name: fabMatch.name,
-        lat: fabMatch.lat,
-        lon: fabMatch.lon,
-        data: fabMatch,
-      });
+      openMarker(
+        {
+          id: fabMatch.id,
+          type: "infra-fab",
+          intType,
+          severity: fabMatch.category === "fab" && fabMatch.flagship ? "elevated" : "normal",
+          name: fabMatch.name,
+          lat: fabMatch.lat,
+          lon: fabMatch.lon,
+          data: fabMatch,
+        },
+        openOpts,
+      );
       return;
     }
     if (
@@ -2241,21 +2267,24 @@ export function mountGlobe(
       syncScene();
       const m = markerById.get(id);
       if (m) {
-        openMarker(m);
+        openMarker(m, openOpts);
         return;
       }
       const ix = (overview?.topIxps || []).find((x) => x.id === id);
       if (ix) {
-        openMarker({
-          id: ix.id,
-          type: "ixp",
-          intType: "IXP",
-          severity: "normal",
-          name: ix.name,
-          lat: ix.lat,
-          lon: ix.lon,
-          data: ix,
-        });
+        openMarker(
+          {
+            id: ix.id,
+            type: "ixp",
+            intType: "IXP",
+            severity: "normal",
+            name: ix.name,
+            lat: ix.lat,
+            lon: ix.lon,
+            data: ix,
+          },
+          openOpts,
+        );
       }
       return;
     }
@@ -2264,23 +2293,26 @@ export function mountGlobe(
       layers.refineries = true;
       timelineOpen = false;
       syncScene();
-      openMarker({
-        id: refMatch.id,
-        type: "refinery",
-        intType:
-          refMatch.category === "ree"
-            ? "REF_REE"
-            : refMatch.category === "metals"
-              ? "REF_METALS"
-              : refMatch.category === "gas"
-                ? "REF_GAS"
-                : "REF_OIL",
-        severity: refMatch.flagship && refMatch.category === "ree" ? "elevated" : "normal",
-        name: refMatch.name,
-        lat: refMatch.lat,
-        lon: refMatch.lon,
-        data: refMatch,
-      });
+      openMarker(
+        {
+          id: refMatch.id,
+          type: "refinery",
+          intType:
+            refMatch.category === "ree"
+              ? "REF_REE"
+              : refMatch.category === "metals"
+                ? "REF_METALS"
+                : refMatch.category === "gas"
+                  ? "REF_GAS"
+                  : "REF_OIL",
+          severity: refMatch.flagship && refMatch.category === "ree" ? "elevated" : "normal",
+          name: refMatch.name,
+          lat: refMatch.lat,
+          lon: refMatch.lon,
+          data: refMatch,
+        },
+        openOpts,
+      );
       return;
     }
     const dcMatch = (overview?.dcFacilities || []).find((d) => d.id === id);
@@ -2288,16 +2320,19 @@ export function mountGlobe(
       layers.cloud = true;
       timelineOpen = false;
       syncScene();
-      openMarker({
-        id: dcMatch.id,
-        type: "peering-dc",
-        intType: "CLOUD",
-        severity: "normal",
-        name: dcMatch.name,
-        lat: dcMatch.lat,
-        lon: dcMatch.lon,
-        data: dcMatch,
-      });
+      openMarker(
+        {
+          id: dcMatch.id,
+          type: "peering-dc",
+          intType: "CLOUD",
+          severity: "normal",
+          name: dcMatch.name,
+          lat: dcMatch.lat,
+          lon: dcMatch.lon,
+          data: dcMatch,
+        },
+        openOpts,
+      );
       return;
     }
     const pipeMatch = (overview?.pipelines || []).find((p) => p.id === id);
@@ -2306,16 +2341,19 @@ export function mountGlobe(
       timelineOpen = false;
       syncScene();
       const mid = pipeMatch.waypoints[Math.floor(pipeMatch.waypoints.length / 2)];
-      openMarker({
-        id: pipeMatch.id,
-        type: "pipeline",
-        intType: "ENERGY",
-        severity: "normal",
-        name: pipeMatch.name,
-        lat: mid[0],
-        lon: mid[1],
-        data: pipeMatch,
-      });
+      openMarker(
+        {
+          id: pipeMatch.id,
+          type: "pipeline",
+          intType: "ENERGY",
+          severity: "normal",
+          name: pipeMatch.name,
+          lat: mid[0],
+          lon: mid[1],
+          data: pipeMatch,
+        },
+        openOpts,
+      );
       return;
     }
     const gieLngMatch = (overview?.gieLngTerminals || []).find((t) => t.id === id);
@@ -2323,16 +2361,19 @@ export function mountGlobe(
       layers.energy = true;
       timelineOpen = false;
       syncScene();
-      openMarker({
-        id: gieLngMatch.id,
-        type: "gie-lng",
-        intType: "ENERGY",
-        severity: "normal",
-        name: gieLngMatch.name,
-        lat: gieLngMatch.lat,
-        lon: gieLngMatch.lon,
-        data: gieLngMatch,
-      });
+      openMarker(
+        {
+          id: gieLngMatch.id,
+          type: "gie-lng",
+          intType: "ENERGY",
+          severity: "normal",
+          name: gieLngMatch.name,
+          lat: gieLngMatch.lat,
+          lon: gieLngMatch.lon,
+          data: gieLngMatch,
+        },
+        openOpts,
+      );
       return;
     }
     const gieStorageMatch = (overview?.gieStorageFacilities || []).find((f) => f.id === id);
@@ -2340,35 +2381,38 @@ export function mountGlobe(
       layers.energy = true;
       timelineOpen = false;
       syncScene();
-      openMarker({
-        id: gieStorageMatch.id,
-        type: "gie-storage",
-        intType: "ENERGY",
-        severity: "normal",
-        name: gieStorageMatch.name,
-        lat: gieStorageMatch.lat,
-        lon: gieStorageMatch.lon,
-        data: gieStorageMatch,
-      });
+      openMarker(
+        {
+          id: gieStorageMatch.id,
+          type: "gie-storage",
+          intType: "ENERGY",
+          severity: "normal",
+          name: gieStorageMatch.name,
+          lat: gieStorageMatch.lat,
+          lon: gieStorageMatch.lon,
+          data: gieStorageMatch,
+        },
+        openOpts,
+      );
       return;
     }
     if (id.startsWith("ais:")) {
-      openVesselMmsi(id.slice(4));
+      openVesselMmsi(id.slice(4), "", openOpts);
       return;
     }
     if (id.startsWith("tg-lp:")) {
-      openLandingSlug(id.slice(6));
+      openLandingSlug(id.slice(6), "", openOpts);
       return;
     }
     if (id.startsWith("tg:")) {
-      openSubseaCable(id.slice(3));
+      openSubseaCable(id.slice(3), "", openOpts);
       return;
     }
     if ((overview?.macroCatalysts || []).some((t) => t.id === id)) {
       layers.catalysts = true;
       syncScene();
       const m = markerById.get(id);
-      if (m) openMarker(m);
+      if (m) openMarker(m, openOpts);
       return;
     }
     const node = (overview?.nodes || []).find((n) => n.id === id);
@@ -2377,7 +2421,7 @@ export function mountGlobe(
       updateIntTabs();
       syncScene();
       const m = markerById.get(id);
-      if (m) openMarker(m);
+      if (m) openMarker(m, openOpts);
       return;
     }
     const sig = (overview?.breakingSignals || []).find((s) => s.id === id);
@@ -2388,7 +2432,7 @@ export function mountGlobe(
       updateTimeButtons();
       syncScene();
       const m = markerById.get(id);
-      if (m) openMarker(m);
+      if (m) openMarker(m, openOpts);
     }
   }
 
@@ -2426,7 +2470,7 @@ export function mountGlobe(
     );
   }
 
-  async function selectStock(symbol, name = "") {
+  async function selectStock(symbol, name = "", { preserveZoom = false } = {}) {
     const clean = String(symbol || "")
       .trim()
       .toUpperCase();
@@ -2450,7 +2494,7 @@ export function mountGlobe(
       autoOrbit = false;
       engine?.setAutoOrbit(false);
       updateOrbitBtn();
-      engine?.flyTo(profile.origin.lat, profile.origin.lon, 2.75);
+      engine?.flyTo(profile.origin.lat, profile.origin.lon, preserveZoom ? null : 2.75);
       syncScene();
     } catch {
       if (destroyed || token !== stockToken) return;
@@ -3109,7 +3153,7 @@ export function mountGlobe(
       return;
     }
     if (e.target.closest("[data-open-hovered]") && activeHoverMarker) {
-      openMarker(activeHoverMarker);
+      openMarker(activeHoverMarker, { preserveZoom: true });
       return;
     }
     const stackedBtn = e.target.closest("[data-open-stacked]");
@@ -3117,9 +3161,9 @@ export function mountGlobe(
       const sid = stackedBtn.dataset.openStacked;
       const target = hoveredStackById.get(sid);
       if (target) {
-        openMarker(target);
+        openMarker(target, { preserveZoom: true });
       } else if (sid) {
-        focusMarkerById(sid);
+        focusMarkerById(sid, { preserveZoom: true });
       }
       return;
     }
@@ -3655,7 +3699,7 @@ export function mountGlobe(
               scheduleHideHover(immediate);
             }
           },
-          onSelect: openMarker,
+          onSelect: (marker) => openMarker(marker, { preserveZoom: true }),
           onSurfaceHover: handleSurfaceHover,
           onSurfaceClick: (surf) => {
             if (layers.weather && surf) {
