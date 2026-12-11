@@ -432,8 +432,10 @@ function createAtmosFieldMaterial(blankWind, blankAtmos, blankHazard, blankSat, 
             ? mix(texture2D(uAtmosA, shadowUv).r, texture2D(uAtmosB, shadowUv).r, uBlend)
             : texture2D(uAtmosA, shadowUv).r;
           if (uHasSat > 0.5 && uSatMix > 0.05) {
-            float irS = smoothstep(0.38, 0.86, texture2D(uSatIr, shadowUv).r);
-            cShad = mix(cShad, clamp(irS * (0.28 + 0.72 * smoothstep(0.06, 0.40, cShad)) + cShad * 0.25, 0.0, 1.0), uSatMix);
+            vec3 satS = texture2D(uSatIr, shadowUv).rgb;
+            float irS = smoothstep(0.30, 0.86, satS.r);
+            float covS = satS.g;
+            cShad = mix(cShad, clamp(irS * (0.34 + 0.66 * smoothstep(0.05, 0.40, cShad)) + cShad * 0.22, 0.0, 1.0), uSatMix * covS);
           }
           float shadStrength = mix(0.20, 0.30, smoothstep(0.8, 2.0, uSurfaceMode));
           float shadAlpha = smoothstep(0.28, 0.86, cShad) * shadStrength * uShowClouds * smoothstep(0.2, 1.0, uSurfaceMode);
@@ -498,14 +500,17 @@ function createAtmosFieldMaterial(blankWind, blankAtmos, blankHazard, blankSat, 
   });
 }
 
-function createCloudShellMaterial(blankAtmos, blankSat, overlayUniforms) {
+function createCloudShellMaterial(blankAtmos, blankClouds, blankSat, overlayUniforms) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uAtmosA: { value: blankAtmos },
       uAtmosB: { value: blankAtmos },
+      uCloudsA: { value: blankClouds },
+      uCloudsB: { value: blankClouds },
+      uHasClouds3L: { value: 0.0 },
       uSatIr: { value: blankSat },
       uTexSize: { value: new THREE.Vector2(WEATHER_GRID_W, WEATHER_GRID_H) },
-      uSatTexSize: { value: new THREE.Vector2(1024, 512) },
+      uSatTexSize: { value: new THREE.Vector2(2048, 1024) },
       uHasSat: { value: 0.0 },
       uSatMix: { value: 1.0 },
       uBlend: { value: 0.0 },
@@ -538,6 +543,9 @@ function createCloudShellMaterial(blankAtmos, blankSat, overlayUniforms) {
     fragmentShader: `
       uniform sampler2D uAtmosA;
       uniform sampler2D uAtmosB;
+      uniform sampler2D uCloudsA;
+      uniform sampler2D uCloudsB;
+      uniform float uHasClouds3L;
       uniform sampler2D uSatIr;
       uniform vec2 uTexSize;
       uniform vec2 uSatTexSize;
@@ -560,28 +568,70 @@ function createCloudShellMaterial(blankAtmos, blankSat, overlayUniforms) {
       ${OVERLAY_HORIZON_GLSL}
       ${WEATHER_SHARED_GLSL}
 
-      // Returns vec2(cloudDensity, convectiveTopHeight) fusing 2K Satellite IR + 0.25° GFS Cloud + Precip towers
-      vec2 sampleCloudLayer(vec2 uv) {
+      vec2 offsetEquirectUv(vec2 uv, vec2 delta) {
+        return vec2(fract(uv.x + delta.x), clamp(uv.y + delta.y, 0.002, 0.998));
+      }
+
+      // True 3-Altitude Volumetric Cloud Sampler fusing:
+      // 1) Native 0.25° GFS 3-Layer Stack (LCDC Low, MCDC Mid, HCDC High, ULWRF TOA IR) with tangent parallax
+      // 2) Live 2K (2048x1024) 5-Satellite NASA GIBS + EUMETSAT Geostationary IR Ring (R=IR, G=Coverage, B=Anvil)
+      // Returns vec4(totalDensity, lowDeck, midDeck, highAnvil)
+      vec4 sampleVolumetricClouds(vec2 uv, vec2 viewShift) {
+        vec2 uvLow = offsetEquirectUv(uv, -viewShift * 0.0016);
+        vec2 uvMid = uv;
+        vec2 uvHigh = offsetEquirectUv(uv, viewShift * 0.0020);
+
         vec4 a = uBlend > 0.001
-          ? mix(sampleWeatherCubic(uAtmosA, uv, uTexSize), sampleWeatherCubic(uAtmosB, uv, uTexSize), uBlend)
-          : sampleWeatherCubic(uAtmosA, uv, uTexSize);
-        float gfs = a.r;
+          ? mix(sampleWeatherCubic(uAtmosA, uvMid, uTexSize), sampleWeatherCubic(uAtmosB, uvMid, uTexSize), uBlend)
+          : sampleWeatherCubic(uAtmosA, uvMid, uTexSize);
+        float tcdc = a.r;
         float precipMmh = decodePrecip(a.g);
-        float gfsShaped = smoothstep(0.14, 0.95, gfs);
-        float convTower = clamp(log(1.0 + precipMmh) / log(16.0), 0.0, 1.0);
+        float convTower = clamp(log(1.0 + precipMmh) / log(14.0), 0.0, 1.0);
+
+        float lowD = smoothstep(0.16, 0.94, tcdc) * 0.55;
+        float midD = smoothstep(0.22, 0.92, tcdc) * 0.50;
+        float highD = clamp(smoothstep(0.32, 0.95, tcdc) * 0.48 + convTower * 0.72, 0.0, 1.0);
+        float toaCold = convTower * 0.75;
+
+        if (uHasClouds3L > 0.5) {
+          vec4 cLow = uBlend > 0.001
+            ? mix(sampleWeatherCubic(uCloudsA, uvLow, uTexSize), sampleWeatherCubic(uCloudsB, uvLow, uTexSize), uBlend)
+            : sampleWeatherCubic(uCloudsA, uvLow, uTexSize);
+          vec4 cMid = uBlend > 0.001
+            ? mix(sampleWeatherCubic(uCloudsA, uvMid, uTexSize), sampleWeatherCubic(uCloudsB, uvMid, uTexSize), uBlend)
+            : sampleWeatherCubic(uCloudsA, uvMid, uTexSize);
+          vec4 cHigh = uBlend > 0.001
+            ? mix(sampleWeatherCubic(uCloudsA, uvHigh, uTexSize), sampleWeatherCubic(uCloudsB, uvHigh, uTexSize), uBlend)
+            : sampleWeatherCubic(uCloudsA, uvHigh, uTexSize);
+
+          lowD = smoothstep(0.14, 0.95, cLow.r);
+          midD = smoothstep(0.16, 0.94, cMid.g);
+          toaCold = smoothstep(0.26, 0.92, cHigh.a);
+          highD = clamp(smoothstep(0.18, 0.94, cHigh.b) * 0.85 + max(toaCold, convTower) * 0.65, 0.0, 1.0);
+        }
+
+        // Physical 3-layer combined optical depth (1 - (1-low)*(1-mid)*(1-high))
+        float gfsTotal = 1.0 - (1.0 - lowD * 0.72) * (1.0 - midD * 0.80) * (1.0 - highD * 0.88);
+        gfsTotal = clamp(max(gfsTotal, smoothstep(0.18, 0.96, tcdc) * 0.65), 0.0, 1.0);
 
         if (uHasSat > 0.5 && uSatMix > 0.01) {
-          // 4-tap Cubic B-Spline on 1024x512 Satellite IR fused with 0.25° GFS physical cloud mask
-          float irRaw = sampleWeatherCubic(uSatIr, uv, uSatTexSize).r;
-          float satDetail = smoothstep(0.36, 0.88, irRaw);
-          float coldAnvil = smoothstep(0.68, 0.96, irRaw);
-          float physicalGate = smoothstep(0.05, 0.42, gfs);
-          float fused = clamp(satDetail * (0.30 + 0.70 * physicalGate) + gfsShaped * 0.28, 0.0, 1.0);
-          float density = mix(gfsShaped, fused, uSatMix);
-          float topH = clamp(max(coldAnvil * uSatMix, convTower * 0.85), 0.0, 1.0);
-          return vec2(density, topH);
+          // 2K 5-Satellite Public-Domain Geostationary IR (R=calibrated IR, G=smooth disk coverage, B=anvil)
+          vec3 sat = sampleWeatherCubic(uSatIr, uvHigh, uSatTexSize).rgb;
+          float cov = clamp(sat.g, 0.0, 1.0) * uSatMix;
+          if (cov > 0.01) {
+            float satCloud = smoothstep(0.20, 0.86, sat.r);
+            float satAnvil = clamp(max(sat.b, smoothstep(0.64, 0.95, sat.r)), 0.0, 1.0);
+            // Fuse sharp 2K observed IR cloud structure with 0.25° GFS physical low/mid/high stratification
+            float physicalGate = smoothstep(0.04, 0.36, max(tcdc, gfsTotal));
+            float fusedTotal = clamp(satCloud * (0.46 + 0.54 * physicalGate) + gfsTotal * 0.24, 0.0, 1.0);
+            float totalD = mix(gfsTotal, fusedTotal, cov);
+            float fusedHigh = clamp(mix(highD, max(satAnvil, highD * 0.72 + satCloud * 0.45), cov), 0.0, 1.0);
+            float fusedLow = mix(lowD, lowD * (0.45 + 0.55 * satCloud) + satCloud * 0.25 * (1.0 - satAnvil), cov);
+            return vec4(totalD, fusedLow, midD, fusedHigh);
+          }
         }
-        return vec2(gfsShaped, convTower * 0.85);
+
+        return vec4(gfsTotal, lowD, midD, clamp(max(highD, toaCold), 0.0, 1.0));
       }
 
       void main() {
@@ -594,26 +644,30 @@ function createCloudShellMaterial(blankAtmos, blankSat, overlayUniforms) {
         float ndotv = dot(N, V);
         if (ndotv < 0.015) discard;
 
-        vec2 cCenter = sampleCloudLayer(vUv);
+        vec3 up = vec3(0.0, 1.0, 0.0);
+        vec3 east = normalize(cross(up, N) + vec3(0.0001, 0.0, 0.0));
+        vec3 north = normalize(cross(N, east));
+        // Tangent-plane view parallax vector (clamped smoothly near limb)
+        vec2 viewShift = vec2(dot(V, east), dot(V, north)) * smoothstep(0.05, 0.42, ndotv);
+
+        vec4 cCenter = sampleVolumetricClouds(vUv, viewShift);
         float dC = cCenter.x;
         if (dC < 0.035) discard;
 
         // Subtle high-zoom cumulus/cirrus wispy micro-structure strictly bounded inside real cloud edges
         float micro = cloudMicroFbm(N);
         float edgeZone = dC * (1.0 - dC) * 4.0;
-        dC = clamp(dC + (micro - 0.48) * 0.22 * edgeZone * (0.45 + 0.55 * uCloseZoom), 0.0, 1.0);
+        dC = clamp(dC + (micro - 0.48) * 0.20 * edgeZone * (0.42 + 0.58 * uCloseZoom), 0.0, 1.0);
         if (dC < 0.03) discard;
 
         vec2 texel = 1.0 / max(uSatTexSize, uTexSize);
-        float dL = sampleCloudLayer(vec2(fract(vUv.x - texel.x), vUv.y)).x;
-        float dR = sampleCloudLayer(vec2(fract(vUv.x + texel.x), vUv.y)).x;
-        float dD = sampleCloudLayer(vec2(vUv.x, clamp(vUv.y - texel.y, 0.002, 0.998))).x;
-        float dU = sampleCloudLayer(vec2(vUv.x, clamp(vUv.y + texel.y, 0.002, 0.998))).x;
+        float dL = sampleVolumetricClouds(vec2(fract(vUv.x - texel.x), vUv.y), viewShift).x;
+        float dR = sampleVolumetricClouds(vec2(fract(vUv.x + texel.x), vUv.y), viewShift).x;
+        float dD = sampleVolumetricClouds(vec2(vUv.x, clamp(vUv.y - texel.y, 0.002, 0.998)), viewShift).x;
+        float dU = sampleVolumetricClouds(vec2(vUv.x, clamp(vUv.y + texel.y, 0.002, 0.998)), viewShift).x;
 
-        vec3 up = vec3(0.0, 1.0, 0.0);
-        vec3 east = normalize(cross(up, N) + vec3(0.0001, 0.0, 0.0));
-        vec3 north = normalize(cross(N, east));
-        float reliefGain = mix(2.4, 3.3, cCenter.y);
+        float highWeight = cCenter.w;
+        float reliefGain = mix(2.2, 3.6, highWeight);
         vec3 cN = normalize(N - east * (dR - dL) * reliefGain - north * (dU - dD) * reliefGain);
 
         vec3 S = normalize(uShowTerminator > 0.5 ? uRealSunDir : uSunDir);
@@ -623,39 +677,45 @@ function createCloudShellMaterial(blankAtmos, blankSat, overlayUniforms) {
         float rim = pow(1.0 - clamp(ndotv, 0.0, 1.0), 3.4);
         float solarRim = pow(smoothstep(0.32, 0.98, dot(N, normalize(uSunDir)) * 0.5 + 0.5), 2.0) * rim;
 
-        // Multi-layer vertical palette: cool maritime stratus vs bright sunlit convective cyclone anvils
+        // 3-Altitude Volumetric Palette:
+        // Low stratus (cool slate-blue) -> Mid frontal deck (crisp silver) -> High cirrus & cyclone anvils (sunlit pearl white)
         float isEarth3D = smoothstep(1.2, 2.0, uSurfaceMode);
-        vec3 lowDeckObs = mix(vec3(0.30, 0.43, 0.62), vec3(0.70, 0.80, 0.92), sunLight);
-        vec3 lowDeckEarth = mix(vec3(0.56, 0.64, 0.76), vec3(0.92, 0.94, 0.97), sunLight);
-        vec3 lowDeck = mix(lowDeckObs, lowDeckEarth, isEarth3D);
-        vec3 highAnvil = mix(vec3(0.80, 0.87, 0.96), vec3(1.0, 0.99, 0.97), sunLight);
-        vec3 cloudCol = mix(lowDeck, highAnvil, smoothstep(0.24, 0.82, max(dC, cCenter.y)));
+        vec3 lowColObs = mix(vec3(0.28, 0.41, 0.60), vec3(0.66, 0.77, 0.90), sunLight);
+        vec3 lowColEarth = mix(vec3(0.52, 0.60, 0.72), vec3(0.88, 0.91, 0.95), sunLight);
+        vec3 lowDeck = mix(lowColObs, lowColEarth, isEarth3D);
+        vec3 midDeck = mix(vec3(0.64, 0.74, 0.86), vec3(0.95, 0.96, 0.98), sunLight);
+        vec3 highAnvil = mix(vec3(0.84, 0.90, 0.98), vec3(1.0, 0.995, 0.98), sunLight);
 
-        // Subtle cloud self-shadowing on dense anvil undersides
+        vec3 cloudCol = mix(lowDeck, midDeck, smoothstep(0.15, 0.75, cCenter.z));
+        cloudCol = mix(cloudCol, highAnvil, smoothstep(0.18, 0.78, highWeight));
+
+        // Upper-deck cast shadow onto lower stratus along sun tangent + anvil self-shadowing
+        vec2 upperShadUv = offsetEquirectUv(vUv, -vec2(dot(S, east), dot(S, north)) * 0.0022);
+        float upperOver = sampleVolumetricClouds(upperShadUv, viewShift).w;
+        float interDeckShad = upperOver * cCenter.y * (1.0 - highWeight * 0.75) * 0.28;
         float selfShad = clamp((dR - dL) * dot(S, east) + (dU - dD) * dot(S, north), -0.35, 0.35);
-        cloudCol *= 1.0 - selfShad * 0.32;
+        cloudCol *= (1.0 - selfShad * 0.32) * (1.0 - interDeckShad);
 
         if (uShowTerminator > 0.5) {
           float sunDot = dot(N, normalize(uRealSunDir));
           float nightSide = smoothstep(0.06, -0.22, sunDot);
           float dusk = exp(-pow((sunDot + 0.02) / 0.08, 2.0));
           cloudCol = mix(cloudCol, cloudCol * vec3(0.38, 0.48, 0.70), nightSide * 0.72);
-          cloudCol += vec3(1.0, 0.55, 0.22) * dusk * 0.40 * dC;
+          cloudCol += vec3(1.0, 0.55, 0.22) * dusk * 0.42 * dC;
         }
 
-        cloudCol += vec3(0.10, 0.22, 0.44) * coolLight * 0.20 * (1.0 - dC * 0.45);
+        cloudCol += vec3(0.10, 0.22, 0.44) * coolLight * 0.18 * (1.0 - dC * 0.45);
         cloudCol += vec3(1.0, 0.74, 0.42) * solarRim * 0.78;
 
-        float brightnessBoost = mix(0.86, 1.05, isEarth3D);
+        float brightnessBoost = mix(0.88, 1.05, isEarth3D);
         cloudCol *= brightnessBoost;
 
-        // Keep Topo slightly airier so mountain ridges remain legible, crisp full opacity on 3D Earth
-        float modeOpacity = uSurfaceMode > 1.4 ? 0.82 : uSurfaceMode > 0.5 ? 0.66 : 0.68;
-        float zoomFade = mix(1.0, 0.52, uCloseZoom);
+        float modeOpacity = uSurfaceMode > 1.4 ? 0.84 : uSurfaceMode > 0.5 ? 0.66 : 0.70;
+        float zoomFade = mix(1.0, 0.54, uCloseZoom);
         float limbSmooth = smoothstep(0.015, 0.18, ndotv);
-        float alpha = pow(dC, 1.10) * modeOpacity * limbSmooth * zoomFade * vis * uOpacity;
+        float alpha = pow(dC, 1.08) * modeOpacity * limbSmooth * zoomFade * vis * uOpacity;
 
-        gl_FragColor = vec4(clamp(cloudCol, 0.0, 1.0), clamp(alpha, 0.0, 0.90));
+        gl_FragColor = vec4(clamp(cloudCol, 0.0, 1.0), clamp(alpha, 0.0, 0.92));
       }
     `,
     transparent: true,
@@ -831,6 +891,7 @@ export function createWeatherSystem({
   const blankWind = createBlankDataTex(128, 128, 128, 128);
   const blankAtmos = createBlankDataTex(0, 0, 145, 162);
   const blankHazard = createBlankDataTex(0, 0, 153, 255);
+  const blankClouds = createBlankDataTex(0, 0, 0, 0);
   const blankSat = createBlankDataTex(0, 0, 0, 255);
 
   const weatherGroup = new THREE.Group();
@@ -844,9 +905,9 @@ export function createWeatherSystem({
   atmosMesh.renderOrder = 2;
   weatherGroup.add(atmosMesh);
 
-  // Layer B: Multi-Layer Volumetric 2K Satellite IR + 0.25° GFS Cloud Shell
-  const cloudGeo = new THREE.SphereGeometry(GLOBE_RADIUS * 1.0072, 160, 108);
-  const cloudMat = createCloudShellMaterial(blankAtmos, blankSat, overlayUniforms);
+  // Layer B: Multi-Layer Volumetric 2K NASA+EUMETSAT IR + 0.25° GFS 3-Altitude Cloud Shell
+  const cloudGeo = new THREE.SphereGeometry(GLOBE_RADIUS * 1.0074, 160, 108);
+  const cloudMat = createCloudShellMaterial(blankAtmos, blankClouds, blankSat, overlayUniforms);
   const cloudMesh = new THREE.Mesh(cloudGeo, cloudMat);
   cloudMesh.renderOrder = 5;
   weatherGroup.add(cloudMesh);
@@ -1024,15 +1085,19 @@ export function createWeatherSystem({
       loadImageWithPixels(frameMeta.urls.wind, { extractRgba: true }),
       loadImageWithPixels(frameMeta.urls.atmos, { extractRgba: true }),
       loadImageWithPixels(frameMeta.urls.hazard, { extractRgba: true }),
+      frameMeta.urls.clouds
+        ? loadImageWithPixels(frameMeta.urls.clouds, { extractRgba: false }).catch(() => null)
+        : Promise.resolve(null),
     ])
-      .then(([wind, atmos, hazard]) => {
+      .then(([wind, atmos, hazard, clouds]) => {
         if (loadedCycleId !== cycleId) {
           wind.tex.dispose();
           atmos.tex.dispose();
           hazard.tex.dispose();
+          clouds?.tex?.dispose?.();
           return;
         }
-        loadedFrames.set(frameMeta.idx, { wind, atmos, hazard });
+        loadedFrames.set(frameMeta.idx, { wind, atmos, hazard, clouds });
         staticStreamsSeeded = false;
         syncShaderTextures();
         if (frameMeta.idx === 0) {
@@ -1061,7 +1126,7 @@ export function createWeatherSystem({
         atmosMat.uniforms.uHasSat.value = 1.0;
         cloudMat.uniforms.uSatIr.value = res.tex;
         cloudMat.uniforms.uHasSat.value = 1.0;
-        cloudMat.uniforms.uSatTexSize.value.set(res.width || 1024, res.height || 512);
+        cloudMat.uniforms.uSatTexSize.value.set(res.width || 2048, res.height || 1024);
       })
       .catch(() => {})
       .finally(() => {
@@ -1103,6 +1168,9 @@ export function createWeatherSystem({
 
     cloudMat.uniforms.uAtmosA.value = a.atmos.tex;
     cloudMat.uniforms.uAtmosB.value = b.atmos.tex;
+    cloudMat.uniforms.uCloudsA.value = a.clouds?.tex || blankClouds;
+    cloudMat.uniforms.uCloudsB.value = b.clouds?.tex || a.clouds?.tex || blankClouds;
+    cloudMat.uniforms.uHasClouds3L.value = a.clouds?.tex ? 1.0 : 0.0;
     cloudMat.uniforms.uTexSize.value.set(w, h);
     cloudMat.uniforms.uBlend.value = blend;
 
@@ -1125,6 +1193,7 @@ export function createWeatherSystem({
         fr.wind.tex.dispose();
         fr.atmos.tex.dispose();
         fr.hazard.tex.dispose();
+        fr.clouds?.tex?.dispose?.();
       }
       loadedFrames.clear();
       loadingFrames.clear();
@@ -1567,12 +1636,14 @@ export function createWeatherSystem({
       fr.wind.tex.dispose();
       fr.atmos.tex.dispose();
       fr.hazard.tex.dispose();
+      fr.clouds?.tex?.dispose?.();
     }
     loadedFrames.clear();
     if (satLoaded) satLoaded.tex.dispose();
     blankWind.dispose();
     blankAtmos.dispose();
     blankHazard.dispose();
+    blankClouds.dispose();
     blankSat.dispose();
     atmosGeo.dispose();
     atmosMat.dispose();

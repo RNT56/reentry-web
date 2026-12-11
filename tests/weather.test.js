@@ -30,6 +30,7 @@ import {
   chainGeoSegments,
   classifyGlobalRegion,
   computeGlobalExtremes,
+  decodeBand13Ir,
   detectPressureCenters,
   packFieldsToRgba,
 } from "../server/globe/weather-service.js";
@@ -276,6 +277,19 @@ test("global basin classifier and GDACS cyclone track chaining map global geomet
   assert.equal(chained.length, 4);
   assert.deepEqual(chained[0], [-7.8, 81.2]);
   assert.deepEqual(chained[3], [-11.2, 76.5]);
+
+  // Verify NASA GIBS Band-13 Clean Infrared RGB -> calibrated monochrome IR coldness ordering
+  const warmSurface = decodeBand13Ir(96, 96, 96);
+  const lowCloud = decodeBand13Ir(175, 175, 175);
+  const blueCold = decodeBand13Ir(15, 70, 210);
+  const greenCold = decodeBand13Ir(30, 210, 45);
+  const redAnvil = decodeBand13Ir(235, 35, 20);
+  const overshootTop = decodeBand13Ir(18, 18, 18, true);
+  assert.ok(warmSurface < lowCloud, `warmSurface(${warmSurface}) < lowCloud(${lowCloud})`);
+  assert.ok(lowCloud < blueCold, `lowCloud(${lowCloud}) < blueCold(${blueCold})`);
+  assert.ok(blueCold < greenCold, `blueCold(${blueCold}) < greenCold(${greenCold})`);
+  assert.ok(greenCold < redAnvil, `greenCold(${greenCold}) < redAnvil(${redAnvil})`);
+  assert.equal(overshootTop, 255);
 });
 
 test("weather analytics detects synthetic synoptic H/L pressure centers, global extremes, and supply-chain indices", () => {
@@ -370,6 +384,10 @@ test("weather analytics detects synthetic synoptic H/L pressure centers, global 
     u250: new Float32Array(hdN).fill(50),
     v250: new Float32Array(hdN).fill(0),
     tcdc: new Float32Array(hdN).fill(60),
+    lcdc: new Float32Array(hdN).fill(25),
+    mcdc: new Float32Array(hdN).fill(50),
+    hcdc: new Float32Array(hdN).fill(80),
+    ulwrf: new Float32Array(hdN).fill(150), // Cold upper cloud top (330 - 150 = 180 -> 75% byte)
     prate: new Float32Array(hdN).fill(0),
     tmp2m: new Float32Array(hdN).fill(295.15),
     prmsl: new Float32Array(hdN).fill(101400),
@@ -391,6 +409,12 @@ test("weather analytics detects synthetic synoptic H/L pressure centers, global 
     }
   }
   const hdPacked = packFieldsToRgba(hdFields, WEATHER_GRID_HD_W, WEATHER_GRID_HD_H);
+  assert.equal(hdPacked.cloudsRgba.length, hdN * 4);
+  // Check 3-layer GFS cloud channels: R=25% low, G=50% mid, B=80% high, A=75% inverted ULWRF TOA IR
+  assert.ok(Math.abs(hdPacked.cloudsRgba[0] - 64) <= 2);
+  assert.ok(Math.abs(hdPacked.cloudsRgba[1] - 128) <= 2);
+  assert.ok(Math.abs(hdPacked.cloudsRgba[2] - 204) <= 2);
+  assert.ok(Math.abs(hdPacked.cloudsRgba[3] - 191) <= 2);
   const hdCenters = detectPressureCenters(
     hdPacked.prmslHpa,
     hdPacked.windSpeedKt,
@@ -455,6 +479,20 @@ test("weather HTTP routes expose summary, validate params, and persist/serve blo
   assert.equal(texRes.statusCode, 200);
   assert.equal(texRes.headers["content-type"], "image/png");
   assert.deepEqual(texRes.rawPayload, pngHeader);
+
+  // Verify new 3-layer cloud texture endpoint works identically
+  db.prepare("INSERT INTO globe_weather_blobs(key, mime, bytes, updated_at) VALUES(?, ?, ?, ?)").run(
+    "test-cycle:0:clouds",
+    "image/png",
+    pngHeader,
+    Date.now(),
+  );
+  const cloudsTexRes = await app.inject({
+    method: "GET",
+    url: "/api/globe/weather/tex/test-cycle/0/clouds",
+  });
+  assert.equal(cloudsTexRes.statusCode, 200);
+  assert.equal(cloudsTexRes.headers["content-type"], "image/png");
 
   // Validation checks
   const badLayer = await app.inject({ method: "GET", url: "/api/globe/weather/tex/test-cycle/0/invalid" });

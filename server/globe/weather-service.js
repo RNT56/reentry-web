@@ -2,7 +2,9 @@
 // Primary Atmospheric Grids (Triple-Cloud Institutional Redundancy):
 //   1) AWS Open Data (noaa-gfs-bdp-pds)  2) Google Cloud Public (global-forecast-system)
 //   3) NOAA NOMADS Direct                4) ECMWF IFS 0.25° Open Data (CC-BY-4.0 via ecCodes in Docker)
-// Observed Satellite Clouds: SSEC RealEarth Global IR Composite (GOES/Meteosat/Himawari hourly WMS)
+// Native 0.25° 3-Layer Physical Clouds: NOAA GFS LCDC (Low) + MCDC (Mid) + HCDC (High) + ULWRF (TOA IR)
+// Observed 2K Satellite Clouds (100% Watermark-Free Public Domain):
+//   NASA GIBS 2K (GOES-West + GOES-East + Himawari-9 Band-13 Clean IR) + EUMETSAT 2K (Meteosat FES + IODC IR 10.8µm)
 // Global Severe Weather & Tracks: UN/EC GDACS (w/ chained TC tracks) + NOAA NHC + JMA Typhoons + NOAA NWS + DWD Europe
 // Durable Warm-Boot Persistence: SQLite globe_weather_blobs + globe_feed_snapshots (read_only rootfs safe!)
 
@@ -44,9 +46,16 @@ const GFS_MIRRORS = [
   { id: "nomads", label: "NOAA NOMADS", base: "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod" },
 ];
 const ECMWF_S3_BASE = "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com";
-const REALEARTH_WMS_1K =
-  "https://realearth.ssec.wisc.edu/cgi-bin/mapserv?map=globalir.map&SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=globalir&STYLES=&SRS=EPSG:4326&BBOX=-180,-90,180,90&WIDTH=1024&HEIGHT=512&FORMAT=image/png";
-const REALEARTH_TIMES = "https://realearth.ssec.wisc.edu/api/times?products=globalir";
+
+// Zero-Watermark Public-Domain 5-Satellite 2K Geostationary IR Ring (NASA GIBS + EUMETSAT EUMETView)
+const NASA_GIBS_EAST_HIMAWARI_2K =
+  "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=GOES-East_ABI_Band13_Clean_Infrared,Himawari_AHI_Band13_Clean_Infrared&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=2048&HEIGHT=1024&FORMAT=image/png&TRANSPARENT=TRUE";
+const NASA_GIBS_WEST_2K =
+  "https://gibs.earthdata.nasa.gov/wms/epsg4326/best/wms.cgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=GOES-West_ABI_Band13_Clean_Infrared&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=2048&HEIGHT=1024&FORMAT=image/png&TRANSPARENT=TRUE";
+const EUMETSAT_FES_2K =
+  "https://view.eumetsat.int/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=msg_fes:ir108&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=2048&HEIGHT=1024&FORMAT=image/png&TRANSPARENT=TRUE";
+const EUMETSAT_IODC_1K =
+  "https://view.eumetsat.int/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=msg_iodc:ir108&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=1024&HEIGHT=512&FORMAT=image/png&TRANSPARENT=TRUE";
 
 // Primary 0.25° (28 km, 1-hour cadence) with seamless fallback to 0.50° (55 km, 3-hour cadence)
 const GFS_TIERS = [
@@ -82,6 +91,25 @@ const GFS_FIELD_PATTERNS = [
     key: "tcdc",
     match: (l) => l.includes(":TCDC:entire atmosphere:") && !l.includes("ave fcst"),
     fallback: (l) => l.includes(":TCDC:entire atmosphere:"),
+  },
+  {
+    key: "lcdc",
+    match: (l) => l.includes(":LCDC:low cloud layer:") && !l.includes("ave fcst"),
+    fallback: (l) => l.includes(":LCDC:low cloud layer:"),
+  },
+  {
+    key: "mcdc",
+    match: (l) => l.includes(":MCDC:middle cloud layer:") && !l.includes("ave fcst"),
+    fallback: (l) => l.includes(":MCDC:middle cloud layer:"),
+  },
+  {
+    key: "hcdc",
+    match: (l) => l.includes(":HCDC:high cloud layer:") && !l.includes("ave fcst"),
+    fallback: (l) => l.includes(":HCDC:high cloud layer:"),
+  },
+  {
+    key: "ulwrf",
+    match: (l) => l.includes(":ULWRF:top of atmosphere:"),
   },
   {
     key: "prate",
@@ -480,14 +508,44 @@ export function computeGlobalExtremes(fields, ni = WEATHER_GRID_W, nj = WEATHER_
 }
 
 /**
- * Pack decoded Float32 GFS fields into three tiny GPU-ready RGBA buffers (720x361).
- * hazardRgba packs: R=Gust (0..65 m/s), G=CAPE (0..4000 J/kg), B=RH 2m (0..100%), A=255 (exact unpremultiplied).
+ * Decode NASA GIBS ABI/AHI Band-13 Clean Infrared RGB palette into calibrated
+ * monochrome cloud-top coldness (0..255) matching EUMETSAT IR 10.8µm grayscale.
+ */
+export function decodeBand13Ir(r, g, b, isOvershootingTop = false) {
+  if (isOvershootingTop) return 255;
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const d = max - min;
+  if (d < 16) {
+    if (max >= 218) return Math.min(255, 248 + Math.round(((max - 218) / 37) * 7));
+    if (max <= 112) return Math.max(0, Math.round(((max - 55) / 57) * 24));
+    return Math.min(150, Math.round(24 + ((max - 112) / 106) * 126));
+  }
+  let h;
+  if (max === r) h = 60 * (((g - b) / d) % 6);
+  else if (max === g) h = 60 * ((b - r) / d + 2);
+  else h = 60 * ((r - g) / d + 4);
+  if (h < 0) h += 360;
+  const hAdj = h > 300 ? 0 : Math.min(255, h);
+  const chromaCold = 245 - (hAdj / 255) * 102;
+  const satMix = Math.min(1, (d - 16) / 36);
+  const grayVal = max <= 112 ? 24 : Math.min(150, 24 + ((max - 112) / 106) * 126);
+  return Math.round(grayVal * (1 - satMix) + chromaCold * satMix);
+}
+
+/**
+ * Pack decoded Float32 GFS fields into four GPU-ready RGBA buffers (0.25° 1440×721 or 0.50° 720×361):
+ * - windRgba:   R=U10, G=V10, B=U250, A=V250
+ * - atmosRgba:  R=TCDC, G=Precip(log1p), B=Temp2m, A=MSLP
+ * - hazardRgba: R=Gust, G=CAPE, B=RH2m, A=255 (unpremultiplied safe)
+ * - cloudsRgba: R=LCDC (Low), G=MCDC (Mid), B=HCDC (High), A=ULWRF TOA IR coldness (330..90 W/m²)
  */
 export function packFieldsToRgba(fields, ni = WEATHER_GRID_W, nj = WEATHER_GRID_H) {
   const n = ni * nj;
   const windRgba = Buffer.allocUnsafe(n * 4);
   const atmosRgba = Buffer.allocUnsafe(n * 4);
   const hazardRgba = Buffer.allocUnsafe(n * 4);
+  const cloudsRgba = Buffer.allocUnsafe(n * 4);
   const prmslHpa = new Float32Array(n);
   const windSpeedKt = new Float32Array(n);
 
@@ -514,6 +572,19 @@ export function packFieldsToRgba(fields, ni = WEATHER_GRID_W, nj = WEATHER_GRID_
     atmosRgba[o + 2] = encodeByteLinear(tempC, WEATHER_BOUNDS.temp);
     atmosRgba[o + 3] = encodeByteLinear(mslp, WEATHER_BOUNDS.mslp);
 
+    const lowCloud = fields.lcdc && Number.isFinite(fields.lcdc[i]) ? fields.lcdc[i] : cloud * 0.48;
+    const midCloud = fields.mcdc && Number.isFinite(fields.mcdc[i]) ? fields.mcdc[i] : cloud * 0.44;
+    const highCloud = fields.hcdc && Number.isFinite(fields.hcdc[i]) ? fields.hcdc[i] : cloud * 0.52;
+    const ulwrfCold =
+      fields.ulwrf && Number.isFinite(fields.ulwrf[i]) && fields.ulwrf[i] > 10
+        ? 330 - fields.ulwrf[i] // 330 W/m² warm clear -> 0, 90 W/m² frigid cyclone anvil -> 240
+        : cloud * 1.9;
+
+    cloudsRgba[o] = encodeByteLinear(lowCloud, WEATHER_BOUNDS.cloud);
+    cloudsRgba[o + 1] = encodeByteLinear(midCloud, WEATHER_BOUNDS.cloud);
+    cloudsRgba[o + 2] = encodeByteLinear(highCloud, WEATHER_BOUNDS.cloud);
+    cloudsRgba[o + 3] = encodeByteLinear(ulwrfCold, [0, 240]);
+
     const wMs = Math.hypot(u10, v10);
     const wKt = msToKnots(wMs);
     windSpeedKt[i] = wKt;
@@ -527,7 +598,7 @@ export function packFieldsToRgba(fields, ni = WEATHER_GRID_W, nj = WEATHER_GRID_
     hazardRgba[o + 3] = 255;
   }
 
-  return { windRgba, atmosRgba, hazardRgba, prmslHpa, windSpeedKt };
+  return { windRgba, atmosRgba, hazardRgba, cloudsRgba, prmslHpa, windSpeedKt };
 }
 
 // Fast 2x downsample for keeping forecast frames (+6h..+72h) lean in server RAM while WebGL gets full 0.25° PNGs
@@ -991,8 +1062,8 @@ export function createWeatherService({
     gridResolutionDeg: 0.25,
     gridWidth: WEATHER_GRID_HD_W,
     gridHeight: WEATHER_GRID_HD_H,
-    satelliteProvider: "SSEC RealEarth Global IR",
-    satelliteResolution: "1024×512",
+    satelliteProvider: "NASA GIBS + EUMETSAT 2K IR",
+    satelliteResolution: "2048×1024",
     cycleId: null,
     cycleUtcIso: null,
     satelliteTimeIso: null,
@@ -1050,8 +1121,8 @@ export function createWeatherService({
   function savePersistedBlob(key, mime, buf, updatedAt = Date.now()) {
     const val = { mime, buf, updatedAt };
     blobMemCache.set(key, val);
-    // Keep in-memory blob cache bounded (~24 MB max for 0.25° PNGs); SQLite serves older frames in <2ms
-    if (blobMemCache.size > 14) {
+    // Keep in-memory blob cache bounded (~30 MB max for 0.25° PNGs); SQLite serves older frames in <2ms
+    if (blobMemCache.size > 18) {
       const oldest = blobMemCache.keys().next().value;
       if (oldest) blobMemCache.delete(oldest);
     }
@@ -1090,7 +1161,7 @@ export function createWeatherService({
       state = {
         ...state,
         ...saved,
-        satelliteUrl: `/api/globe/weather/tex/${encodeURIComponent(saved.cycleId)}/0/sat-ir?t=${encodeURIComponent(saved.satelliteTimeIso || saved.cycleUtcIso || "live")}&v=1k`,
+        satelliteUrl: `/api/globe/weather/tex/${encodeURIComponent(saved.cycleId)}/0/sat-ir?t=${encodeURIComponent(saved.satelliteTimeIso || saved.cycleUtcIso || "live")}&v=2k-pub`,
       };
       lastGfsAt = snaps.weather.fetchedAt || saved.updatedAt || 0;
       const rawFrames = [];
@@ -1296,7 +1367,7 @@ export function createWeatherService({
 
     const packed = packFieldsToRgba(decoded, gridW, gridH);
 
-    const [windPng, atmosPng, hazardPng] = await Promise.all([
+    const [windPng, atmosPng, hazardPng, cloudsPng] = await Promise.all([
       sharp(packed.windRgba, {
         raw: { width: gridW, height: gridH, channels: 4 },
       })
@@ -1312,12 +1383,18 @@ export function createWeatherService({
       })
         .png({ compressionLevel: 6 })
         .toBuffer(),
+      sharp(packed.cloudsRgba, {
+        raw: { width: gridW, height: gridH, channels: 4 },
+      })
+        .png({ compressionLevel: 6 })
+        .toBuffer(),
     ]);
 
     const now = Date.now();
     savePersistedBlob(`${cycle.cycleId}:${frameIdx}:wind`, "image/png", windPng, now);
     savePersistedBlob(`${cycle.cycleId}:${frameIdx}:atmos`, "image/png", atmosPng, now);
     savePersistedBlob(`${cycle.cycleId}:${frameIdx}:hazard`, "image/png", hazardPng, now);
+    savePersistedBlob(`${cycle.cycleId}:${frameIdx}:clouds`, "image/png", cloudsPng, now);
 
     const validMs = cycle.cycleMs + fHour * 3600_000;
     const label = offsetH === 0 ? "NOW" : `+${offsetH}h`;
@@ -1333,6 +1410,7 @@ export function createWeatherService({
         wind: `/api/globe/weather/tex/${encodeURIComponent(cycle.cycleId)}/${frameIdx}/wind`,
         atmos: `/api/globe/weather/tex/${encodeURIComponent(cycle.cycleId)}/${frameIdx}/atmos`,
         hazard: `/api/globe/weather/tex/${encodeURIComponent(cycle.cycleId)}/${frameIdx}/hazard`,
+        clouds: `/api/globe/weather/tex/${encodeURIComponent(cycle.cycleId)}/${frameIdx}/clouds`,
       },
     };
 
@@ -1440,7 +1518,7 @@ export function createWeatherService({
 
     const cycleId = `ecmwf-${ymd}-${hh}z-f${pad3(stepH)}`;
     const packed = packFieldsToRgba(decoded, WEATHER_GRID_W, WEATHER_GRID_H);
-    const [windPng, atmosPng, hazardPng] = await Promise.all([
+    const [windPng, atmosPng, hazardPng, cloudsPng] = await Promise.all([
       sharp(packed.windRgba, { raw: { width: WEATHER_GRID_W, height: WEATHER_GRID_H, channels: 4 } })
         .png({ compressionLevel: 6 })
         .toBuffer(),
@@ -1450,11 +1528,15 @@ export function createWeatherService({
       sharp(packed.hazardRgba, { raw: { width: WEATHER_GRID_W, height: WEATHER_GRID_H, channels: 4 } })
         .png({ compressionLevel: 6 })
         .toBuffer(),
+      sharp(packed.cloudsRgba, { raw: { width: WEATHER_GRID_W, height: WEATHER_GRID_H, channels: 4 } })
+        .png({ compressionLevel: 6 })
+        .toBuffer(),
     ]);
     const now = Date.now();
     savePersistedBlob(`${cycleId}:0:wind`, "image/png", windPng, now);
     savePersistedBlob(`${cycleId}:0:atmos`, "image/png", atmosPng, now);
     savePersistedBlob(`${cycleId}:0:hazard`, "image/png", hazardPng, now);
+    savePersistedBlob(`${cycleId}:0:clouds`, "image/png", cloudsPng, now);
     return {
       cycleId,
       cycleUtcIso: dt.toISOString(),
@@ -1470,6 +1552,7 @@ export function createWeatherService({
           wind: `/api/globe/weather/tex/${encodeURIComponent(cycleId)}/0/wind`,
           atmos: `/api/globe/weather/tex/${encodeURIComponent(cycleId)}/0/atmos`,
           hazard: `/api/globe/weather/tex/${encodeURIComponent(cycleId)}/0/hazard`,
+          clouds: `/api/globe/weather/tex/${encodeURIComponent(cycleId)}/0/clouds`,
         },
       },
       raw: {
@@ -1487,39 +1570,134 @@ export function createWeatherService({
     };
   }
 
+  // 100% Watermark-Free Public-Domain 2K (2048x1024) 5-Satellite Geostationary IR Ring:
+  // NASA GIBS (GOES-West -137.2°, GOES-East -75.2°, Himawari-9 +140.7°) + EUMETSAT (Meteosat FES 0°, IODC +45.5°)
+  // Packs R = calibrated IR brightness (0..255), G = smooth feathered disk coverage mask, B = cold anvil boost
   async function refreshSatelliteIr() {
     if (!enabled || stopped) return false;
     if (satInFlight) return satInFlight;
     satInFlight = (async () => {
       try {
-        const [timesRes, imgRes] = await Promise.all([
-          fetchWithRetry(REALEARTH_TIMES, { timeoutMs: 8000 }, 1).catch(() => null),
-          fetchWithRetry(REALEARTH_WMS_1K, { timeoutMs: 14_000 }, 2),
+        const W = 2048;
+        const H = 1024;
+        const fetchRawRgba = async (url, timeoutMs = 13_000, resize = false) => {
+          const res = await fetchWithRetry(url, { timeoutMs }, 1);
+          const ct = res.headers.get("content-type") || "";
+          if (!/image/i.test(ct)) throw new Error("WMS did not return image");
+          const buf = Buffer.from(await res.arrayBuffer());
+          let pipe = sharp(buf);
+          if (resize) pipe = pipe.resize(W, H, { kernel: sharp.kernel.cubic });
+          return pipe.ensureAlpha().raw().toBuffer();
+        };
+
+        const [ehRes, westRes, fesRes, iodcRes] = await Promise.allSettled([
+          fetchRawRgba(NASA_GIBS_EAST_HIMAWARI_2K, 14_000, false),
+          fetchRawRgba(NASA_GIBS_WEST_2K, 14_000, false),
+          fetchRawRgba(EUMETSAT_FES_2K, 14_000, false),
+          fetchRawRgba(EUMETSAT_IODC_1K, 12_000, true),
         ]);
-        let satIso = new Date().toISOString();
-        if (timesRes) {
-          const tj = await timesRes.json().catch(() => null);
-          const latest = Array.isArray(tj?.globalir) ? tj.globalir.at(-1) : null;
-          if (typeof latest === "string" && /^\d{8}\.\d{6}$/.test(latest)) {
-            satIso = `${latest.slice(0, 4)}-${latest.slice(4, 6)}-${latest.slice(6, 8)}T${latest.slice(9, 11)}:${latest.slice(11, 13)}:${latest.slice(13, 15)}Z`;
+
+        const eh = ehRes.status === "fulfilled" ? ehRes.value : null;
+        const west = westRes.status === "fulfilled" ? westRes.value : null;
+        const fes = fesRes.status === "fulfilled" ? fesRes.value : null;
+        const iodc = iodcRes.status === "fulfilled" ? iodcRes.value : null;
+
+        if (!eh && !west && !fes && !iodc) {
+          throw new Error("All public-domain geostationary satellite IR feeds unavailable");
+        }
+
+        const deg2rad = Math.PI / 180;
+        const diskWeight = (latRad, lonDeg, satLonDeg) => {
+          let dLon = Math.abs(lonDeg - satLonDeg);
+          if (dLon > 180) dLon = 360 - dLon;
+          const cosAng = Math.cos(latRad) * Math.cos(dLon * deg2rad);
+          const t = Math.max(0, Math.min(1, (cosAng - 0.36) / 0.28));
+          return t * t * (3 - 2 * t);
+        };
+        const isBand13Overshoot = (buf, x, y) => {
+          const o = (y * W + x) * 4;
+          if (buf[o] > 48 || buf[o + 1] > 48 || buf[o + 2] > 48) return false;
+          // Check 2px neighborhood for bright red/orange convective ring surrounding -85°C overshooting core
+          for (const [dx, dy] of [[-2, 0], [2, 0], [0, -2], [0, 2]]) {
+            const nx = (x + dx + W) % W;
+            const ny = Math.max(0, Math.min(H - 1, y + dy));
+            const no = (ny * W + nx) * 4;
+            if (buf[no] > 175 && buf[no] - buf[no + 2] > 75) return true;
+          }
+          return false;
+        };
+
+        const rgbOut = Buffer.allocUnsafe(W * H * 3);
+        for (let y = 0; y < H; y++) {
+          const latDeg = 90 - (y / (H - 1)) * 180;
+          const latRad = latDeg * deg2rad;
+          for (let x = 0; x < W; x++) {
+            const lonDeg = (x / W) * 360 - 180;
+            const o4 = (y * W + x) * 4;
+            let acc = 0;
+            let wSum = 0;
+
+            if (eh && eh[o4 + 3] > 200) {
+              const wEh = Math.max(
+                diskWeight(latRad, lonDeg, -75.2),
+                diskWeight(latRad, lonDeg, 140.7),
+              );
+              if (wEh > 0.01) {
+                const v = decodeBand13Ir(eh[o4], eh[o4 + 1], eh[o4 + 2], isBand13Overshoot(eh, x, y));
+                acc += v * wEh;
+                wSum += wEh;
+              }
+            }
+            if (west && west[o4 + 3] > 200) {
+              const wW = diskWeight(latRad, lonDeg, -137.2);
+              if (wW > 0.01) {
+                const v = decodeBand13Ir(west[o4], west[o4 + 1], west[o4 + 2], isBand13Overshoot(west, x, y));
+                acc += v * wW;
+                wSum += wW;
+              }
+            }
+            if (fes && fes[o4 + 3] > 200) {
+              const wF = diskWeight(latRad, lonDeg, 0.0);
+              if (wF > 0.01) {
+                acc += fes[o4] * wF;
+                wSum += wF;
+              }
+            }
+            if (iodc && iodc[o4 + 3] > 200 && lonDeg > 10) {
+              // Feather western IODC flank across 10°E..26°E so zero 0° longitude seam over Europe/Africa
+              const westFade = Math.min(1, (lonDeg - 10) / 16);
+              const wI = diskWeight(latRad, lonDeg, 45.5) * westFade * westFade * (3 - 2 * westFade);
+              if (wI > 0.01) {
+                acc += iodc[o4] * wI;
+                wSum += wI;
+              }
+            }
+
+            const o3 = (y * W + x) * 3;
+            const ir = wSum > 0.01 ? Math.max(0, Math.min(255, Math.round(acc / wSum))) : 0;
+            const cov = Math.max(0, Math.min(255, Math.round(Math.min(1, wSum) * 255)));
+            const anvil = ir > 165 ? Math.min(255, Math.round(((ir - 165) / 90) * 255)) : 0;
+            rgbOut[o3] = ir;
+            rgbOut[o3 + 1] = cov;
+            rgbOut[o3 + 2] = anvil;
           }
         }
-        const ct = imgRes.headers.get("content-type") || "";
-        if (!/image/i.test(ct)) throw new Error("RealEarth WMS did not return image");
-        const pngBuf = Buffer.from(await imgRes.arrayBuffer());
-        // Full-globe 1024x512 RealEarth IR is 100% watermark-free; GPU cubic B-spline fuses it cleanly with 0.25° GFS
-        const webpBuf = await sharp(pngBuf)
-          .grayscale()
-          .webp({ quality: 86, effort: 4 })
+
+        const webpBuf = await sharp(rgbOut, { raw: { width: W, height: H, channels: 3 } })
+          .webp({ quality: 88, effort: 4 })
           .toBuffer();
 
         const now = Date.now();
+        // Round to 10-minute geostationary scan slot for clean timestamping
+        const satIso = new Date(Math.floor(now / 600_000) * 600_000).toISOString();
+        const activeCount = Number(Boolean(eh)) * 2 + Number(Boolean(west)) + Number(Boolean(fes)) + Number(Boolean(iodc));
         savePersistedBlob("sat-ir:latest", "image/webp", webpBuf, now);
         state.hasSatelliteIr = true;
         state.satelliteTimeIso = satIso;
-        state.satelliteResolution = "1024×512";
+        state.satelliteProvider = activeCount >= 4 ? "NASA GIBS + EUMETSAT 2K IR" : "NASA/EUMETSAT + GFS 3-Layer";
+        state.satelliteResolution = "2048×1024";
         if (state.cycleId) {
-          state.satelliteUrl = `/api/globe/weather/tex/${encodeURIComponent(state.cycleId)}/0/sat-ir?t=${encodeURIComponent(satIso)}&v=1k`;
+          state.satelliteUrl = `/api/globe/weather/tex/${encodeURIComponent(state.cycleId)}/0/sat-ir?t=${encodeURIComponent(satIso)}&v=2k-pub`;
         }
         lastSatAt = now;
         return true;
@@ -1948,13 +2126,13 @@ export function createWeatherService({
           gridResolutionDeg: cycle.resolutionDeg || (pW >= WEATHER_GRID_HD_W ? 0.25 : 0.5),
           gridWidth: pW,
           gridHeight: pH,
-          satelliteProvider: satOk || state.hasSatelliteIr ? "SSEC RealEarth Global IR" : "NOAA GFS Cloud Model",
-          satelliteResolution: state.satelliteResolution || "1024×512",
+          satelliteProvider: satOk || state.hasSatelliteIr ? "NASA GIBS + EUMETSAT 2K IR" : "NOAA GFS 0.25° 3-Layer Clouds",
+          satelliteResolution: state.satelliteResolution || "2048×1024",
           cycleId: cycle.cycleId,
           cycleUtcIso: cycle.cycleUtcIso,
           satelliteTimeIso: state.satelliteTimeIso || primaryFrame.meta.validUtcIso,
           hasSatelliteIr: Boolean(satOk || loadPersistedBlob("sat-ir:latest")),
-          satelliteUrl: `/api/globe/weather/tex/${encodeURIComponent(cycle.cycleId)}/0/sat-ir?t=${encodeURIComponent(state.satelliteTimeIso || primaryFrame.meta.validUtcIso)}&v=1k`,
+          satelliteUrl: `/api/globe/weather/tex/${encodeURIComponent(cycle.cycleId)}/0/sat-ir?t=${encodeURIComponent(state.satelliteTimeIso || primaryFrame.meta.validUtcIso)}&v=2k-pub`,
           updatedAt: lastGfsAt,
           framesTotal: cycle.isFallback ? 1 : FORECAST_OFFSETS_H.length,
           framesReady: 1,
@@ -2052,7 +2230,7 @@ export function createWeatherService({
 
   async function getTexture(cycleId, rawFrame, rawKind) {
     const kind = String(rawKind || "").toLowerCase();
-    if (!["wind", "atmos", "hazard", "sat-ir"].includes(kind)) {
+    if (!["wind", "atmos", "hazard", "clouds", "sat-ir"].includes(kind)) {
       throw Object.assign(new Error("Invalid weather texture layer"), { statusCode: 400 });
     }
     if (kind === "sat-ir") {
