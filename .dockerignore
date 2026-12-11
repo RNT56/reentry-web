@@ -3,7 +3,7 @@ node_modules
 .env
 .env.*
 !.env.example
-data
+/data
 backups
 dist
 .openai
@@ -11,6 +11,8 @@ worker
 *.tar.gz
 *.sqlite*
 *.png
+!public/**/*.png
+!public/data/terrain/**
 tests
 
 .github

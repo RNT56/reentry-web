@@ -544,17 +544,17 @@ test("global conflicts catalog and terrain assets are complete and structurally 
   assert.ok(nations.some((n) => n.iso === "422"));
 
   const { stat, readFile } = await import("node:fs/promises");
-  const demStat = await stat("dist/public/data/terrain/dem-global.png");
+  const demStat = await stat("public/data/terrain/dem-global.png");
   assert.ok(demStat.size > 500_000);
-  const imgStat = await stat("dist/public/data/terrain/earth-imagery-global.webp");
+  const imgStat = await stat("public/data/terrain/earth-imagery-global.webp");
   assert.ok(imgStat.size > 50_000);
-  const hillStat = await stat("dist/public/data/terrain/earth-hillshade-global.webp");
+  const hillStat = await stat("public/data/terrain/earth-hillshade-global.webp");
   assert.ok(hillStat.size > 10_000);
-  const rivers = JSON.parse(await readFile("dist/public/data/terrain/rivers-10m.json", "utf8"));
+  const rivers = JSON.parse(await readFile("public/data/terrain/rivers-10m.json", "utf8"));
   assert.ok(rivers.count >= 1000);
-  const lakes = JSON.parse(await readFile("dist/public/data/terrain/lakes-50m.json", "utf8"));
+  const lakes = JSON.parse(await readFile("public/data/terrain/lakes-50m.json", "utf8"));
   assert.ok(lakes.count >= 300);
-  const landforms = JSON.parse(await readFile("dist/public/data/terrain/landforms.json", "utf8"));
+  const landforms = JSON.parse(await readFile("public/data/terrain/landforms.json", "utf8"));
   assert.ok(landforms.count >= 500);
   assert.ok(landforms.items.some((x) => x.k === "peak" && x.n === "Mount Everest"));
   assert.ok(landforms.items.some((x) => x.k === "range" && x.n === "Alps"));

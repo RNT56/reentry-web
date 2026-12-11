@@ -119,12 +119,14 @@ export function registerPlatform(app, db, market, options = {}) {
   registerJournalRoutes(app, { ...services, notifyPublicChange });
   app.decorate("intelligenceEngine", engine);
   app.decorate("portfolioSources", portfolioSources);
+  const backgroundEnabled =
+    options.workerEnabled ?? process.env.ENABLE_BACKGROUND_JOBS === "true";
   app.addHook("onReady", async () => {
     if (options.startWorker !== false) {
       engine.start();
       portfolioSources.start();
       politics.start?.();
-      globe.start?.();
+      if (backgroundEnabled) globe.start?.();
     }
   });
   app.addHook("onClose", async () => {
