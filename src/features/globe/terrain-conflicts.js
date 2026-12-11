@@ -17,6 +17,7 @@ import {
   HYDRO_TILE_INNER,
   HYDRO_TILE_PAD,
   HYDRO_TILE_SIZE,
+  normalizeWaterLabelKey,
 } from "./hydro-system.js";
 
 const DEG2RAD = Math.PI / 180;
@@ -1165,7 +1166,7 @@ export function createTerrainSystem({
       if (now - lastTileUpdateMs > 100) {
         lastTileUpdateMs = now;
         for (const key of desiredKeys) {
-          if (!tileCache.has(key) && inflightTiles.size < 12) {
+          if (!tileCache.has(key) && inflightTiles.size < 22) {
             const coordPart = key.slice(key.lastIndexOf(":") + 1);
             const [zs, xs, ys] = coordPart.split("/");
             requestTile(Number(zs), Number(xs), Number(ys), sunDir);
@@ -1249,7 +1250,10 @@ export function createTerrainSystem({
       if (item.k === "river" && distance > 2.05 && item.r > 2) return;
       if (item.k === "lake" && distance > 2.25 && item.r > 2) return;
 
-      const normName = String(item.n || "").toLowerCase();
+      const normName =
+        item.k === "river" || item.k === "lake"
+          ? normalizeWaterLabelKey(item.n) || String(item.n || "").toLowerCase()
+          : String(item.n || "").toLowerCase();
       if (!normName || seenNames.has(normName)) return;
 
       let surfaceR = getSurfaceRadiusAtLatLon(item.lat, item.lon);

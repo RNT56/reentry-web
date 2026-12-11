@@ -15,6 +15,7 @@ import {
   HYDRO_TILE_INNER,
   HYDRO_TILE_PAD,
   maskRiversInsideWaterBodies,
+  normalizeWaterLabelKey,
   tileCoordToLatLon,
   tileGeoBounds,
 } from "../src/features/globe/hydro-system.js";
@@ -416,4 +417,10 @@ test("client hydro projection, antimeridian bbox culling, and centerline-in-lake
   assert.equal(rgba[6], 0);
   assert.equal(rgba[9], 240);
   assert.equal(rgba[10], 180);
+
+  // Deduplication canonicalization prevents "Nile" + "Nile River" or "Rhône" + "Rhone River" duplicates
+  assert.equal(normalizeWaterLabelKey("Nile"), normalizeWaterLabelKey("Nile River"));
+  assert.equal(normalizeWaterLabelKey("Dnieper"), normalizeWaterLabelKey("Dnieper River"));
+  assert.equal(normalizeWaterLabelKey("Lake Geneva"), normalizeWaterLabelKey("Geneva"));
+  assert.equal(normalizeWaterLabelKey("Rhône"), normalizeWaterLabelKey("Rhone River"));
 });

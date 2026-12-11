@@ -82,32 +82,33 @@ export const HYDRO_SHADING_GLSL = `
     col *= 1.0 - haloOnly * haloStrength;
 
     if (riverCov > 0.004) {
-      // Topo rivers: luminous Swiss glacial-cerulean trunks + refined steel-cerulean tributaries
+      // Topo rivers: refined Swiss cerulean-azure harmonized with lake/wide-river polygons
+      // (ensures linear tributaries never visually overpower wide mainstem river polygons & reservoirs!)
       vec3 topoPriCol = mix(
-        vec3(0.18, 0.64, 0.90),
-        vec3(0.46, 0.88, 1.00),
+        vec3(0.14, 0.50, 0.76),
+        vec3(0.29, 0.74, 0.94),
         smoothstep(0.28, 0.94, rPri)
       );
-      vec3 topoSecCol = mix(vec3(0.12, 0.46, 0.72), vec3(0.24, 0.68, 0.88), smoothstep(0.25, 0.90, rSec));
+      vec3 topoSecCol = mix(vec3(0.10, 0.40, 0.64), vec3(0.20, 0.58, 0.80), smoothstep(0.25, 0.90, rSec));
       vec3 topoRiverCol = mix(topoSecCol, topoPriCol, smoothstep(0.12, 0.55, priAlpha));
-      topoRiverCol += vec3(0.32, 0.66, 0.88) * (specTight * 0.25 + fresnel * 0.12);
+      topoRiverCol += vec3(0.26, 0.58, 0.82) * (specTight * 0.24 + fresnel * 0.12);
 
-      // 3D Earth rivers: organic sapphire-cerulean harmonized with satellite landscape & sun glint
+      // 3D Earth rivers: organic deep-cerulean satellite water with subtle solar sheen
       vec3 earthPriCol = mix(
-        vec3(0.08, 0.36, 0.62),
-        vec3(0.18, 0.58, 0.84),
+        vec3(0.055, 0.255, 0.455),
+        vec3(0.125, 0.445, 0.685),
         smoothstep(0.25, 0.92, rPri)
       );
-      earthPriCol = mix(earthPriCol, vec3(0.14, 0.54, 0.76), alpineT * 0.35);
-      vec3 earthSecCol = vec3(0.09, 0.38, 0.62);
+      earthPriCol = mix(earthPriCol, vec3(0.11, 0.46, 0.66), alpineT * 0.35);
+      vec3 earthSecCol = vec3(0.065, 0.28, 0.48);
       vec3 earthRiverCol = mix(earthSecCol, earthPriCol, smoothstep(0.12, 0.55, priAlpha));
-      earthRiverCol += vec3(0.42, 0.68, 0.88) * (specTight * 0.34 + specBroad * 0.10 + fresnel * 0.18);
+      earthRiverCol += vec3(0.38, 0.64, 0.86) * (specTight * 0.32 + specBroad * 0.10 + fresnel * 0.18);
       earthRiverCol *= mix(0.84, 1.06, clamp(analyticShade, 0.0, 1.0));
-      earthRiverCol = mix(earthRiverCol, vec3(0.04, 0.12, 0.24), nightDim * 0.85);
+      earthRiverCol = mix(earthRiverCol, vec3(0.035, 0.105, 0.215), nightDim * 0.85);
 
       vec3 riverCol = mix(topoRiverCol, earthRiverCol, isPhysical);
-      float earthBlendScale = mix(0.84, 0.66, detailZoom) * (1.0 - nightDim * 0.45);
-      float riverBlend = clamp(riverCov * mix(0.95, earthBlendScale, isPhysical), 0.0, 0.96);
+      float earthBlendScale = mix(0.78, 0.56, detailZoom) * (1.0 - nightDim * 0.45);
+      float riverBlend = clamp(riverCov * mix(0.92, earthBlendScale, isPhysical), 0.0, 0.94);
       col = mix(col, riverCol, riverBlend);
     }
 
@@ -117,11 +118,11 @@ export const HYDRO_SHADING_GLSL = `
       float shoreRim = lake * (1.0 - smoothstep(0.16, 0.90, lakeNearMin));
       float valleyLight = mix(0.86, 1.06, clamp(analyticShade, 0.0, 1.0));
 
-      // Topo lake: deep glacial sapphire center -> luminous cerulean littoral shelf around shores & islands
-      vec3 topoDeep = mix(vec3(0.032, 0.138, 0.268), vec3(0.042, 0.185, 0.325), alpineT);
-      vec3 topoShallow = mix(vec3(0.080, 0.300, 0.460), vec3(0.110, 0.385, 0.515), alpineT);
+      // Topo lake: rich luminous Swiss sapphire center -> bright cerulean littoral shelf around shores & islands
+      vec3 topoDeep = mix(vec3(0.052, 0.195, 0.355), vec3(0.065, 0.245, 0.405), alpineT);
+      vec3 topoShallow = mix(vec3(0.105, 0.355, 0.525), vec3(0.135, 0.435, 0.575), alpineT);
       vec3 topoLake = mix(topoShallow, topoDeep, deepness) * valleyLight;
-      topoLake += vec3(0.34, 0.78, 0.98) * shoreRim * 0.36;
+      topoLake += vec3(0.38, 0.82, 0.98) * shoreRim * 0.38;
       topoLake += vec3(0.18, 0.48, 0.72) * fresnel * 0.32;
       topoLake += vec3(0.58, 0.86, 1.00) * (specTight * 0.36 + specBroad * 0.09);
 
@@ -194,6 +195,18 @@ export function geoToHydroTilePx(lon, lat, z, x, y) {
     HYDRO_TILE_PAD + txNorm * HYDRO_TILE_INNER,
     HYDRO_TILE_PAD + tyNorm * HYDRO_TILE_INNER,
   ];
+}
+
+// Canonical key for deduplicating overlapping global & live OSM river/lake labels
+// (e.g., "Nile" == "Nile River", "Dnieper" == "Dnieper River", "Lake Geneva" == "Geneva")
+export function normalizeWaterLabelKey(name) {
+  return String(name || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/\b(river|lake|reservoir|lac|lago|see|rio|riviere|fleuve|fluss|ozero)\b/g, " ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
 }
 
 // Mask linear river channels (G & B) cleanly out of lakes/wide rivers (R) and ocean (A)
@@ -383,7 +396,8 @@ export function createHydroTileRasterizer() {
     let drewPrimary = false;
 
     if (useOsmWaterways && liveTile.waterways?.length) {
-      const riverW = z >= 9 ? 3.1 : z === 8 ? 2.85 : z === 7 ? 2.6 : 2.35;
+      // Crisp retina stroke widths (~1.0..1.25 CSS px) so tributaries look surgical next to wide river polygons
+      const riverW = z >= 9 ? 2.45 : z === 8 ? 2.25 : z === 7 ? 2.05 : 1.85;
       c.strokeStyle = "#ffffff";
       c.lineWidth = riverW;
       c.beginPath();
