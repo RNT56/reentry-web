@@ -1176,7 +1176,7 @@ function createBatchedSubseaMesh(cables = [], opacity = 0.76, overlayUniforms = 
 // Single-draw-call GPU Point Constellation for 1,930 Subsea Landing Stations & 249 PeeringDB Data Centers
 function createGeoPointCloud(
   points = [],
-  { colorHex = 0x38e4ff, baseSize = 4.2, opacity = 0.72, dpr = 1, overlayUniforms = null } = {},
+  { colorHex = 0x38e4ff, baseSize = 4.2, opacity = 0.72, dpr = 1, radius = GLOBE_RADIUS + 0.005, overlayUniforms = null } = {},
 ) {
   if (!points.length) return null;
   const positions = new Float32Array(points.length * 3);
@@ -1189,7 +1189,7 @@ function createGeoPointCloud(
     const lat = Array.isArray(pt) ? pt[0] : pt?.lat;
     const lon = Array.isArray(pt) ? pt[1] : pt?.lon;
     if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-    const v = latLonToVec3(lat, lon, GLOBE_RADIUS + 0.0042);
+    const v = latLonToVec3(lat, lon, radius);
     positions[count * 3] = v.x;
     positions[count * 3 + 1] = v.y;
     positions[count * 3 + 2] = v.z;
@@ -2391,6 +2391,7 @@ export function createGlobeEngine(
         colorHex: 0x2cf2d6,
         baseSize: 5.4,
         opacity: dimCorridors ? 0.42 : 0.86,
+        radius: GLOBE_RADIUS + 0.0055,
         dpr,
       });
       if (ixpCloud) {
@@ -2427,6 +2428,7 @@ export function createGlobeEngine(
         colorHex: 0xffd066,
         baseSize: 5.2,
         opacity: dimCorridors ? 0.42 : 0.84,
+        radius: GLOBE_RADIUS + 0.0055,
         dpr,
       });
       if (enCloud) {
@@ -3459,7 +3461,7 @@ export function createGlobeEngine(
     if (reticleId) {
       const rPos = hoveredPosMap.get(reticleId);
       const rNormal = rPos.clone().normalize();
-      hoverReticleMesh.position.copy(rPos).multiplyScalar(1.0012);
+      hoverReticleMesh.position.copy(rPos);
       hoverReticleMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), rNormal);
       const reticleBase = 0.068 - closeZoom * 0.020;
       hoverReticleMesh.scale.setScalar(reticleBase * zoomComp);

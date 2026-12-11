@@ -1723,10 +1723,12 @@ export function buildConflicts3D({
   }
 
   if (events.length) {
+    const evRadius = GLOBE_RADIUS + 0.006;
     const cloud = createGeoPointCloud(events, {
       colorHex: 0xff553d,
       baseSize: 6.2,
       opacity: 0.92,
+      radius: evRadius,
       dpr,
     });
     if (cloud) {
@@ -1736,7 +1738,7 @@ export function buildConflicts3D({
     }
     for (const ev of events) {
       if (!Number.isFinite(ev.lat) || !Number.isFinite(ev.lon)) continue;
-      const pos = latLonToVec3(ev.lat, ev.lon, GLOBE_RADIUS * 1.006);
+      const pos = latLonToVec3(ev.lat, ev.lon, evRadius);
       const col =
         ev.conflictKind === "maritime"
           ? 0xffa940
