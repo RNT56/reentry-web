@@ -32,7 +32,15 @@ import { createGlobeEventStore } from "../server/globe/event-store.js";
 import { validateHistoryInput } from "../src/domain/market-history.js";
 import { parseRoute } from "../src/app/router.js";
 import { globeLoadingSkeleton } from "../src/shared/globe-skeleton.js";
-import { computeHoverPlacement } from "../src/features/globe/hud.js";
+import {
+  renderMaritimeFlagSvg,
+  resolveVesselFlag,
+} from "../src/shared/maritime-flags.js";
+import {
+  computeHoverPlacement,
+  renderDetailModal,
+  renderHoverCardContent,
+} from "../src/features/globe/hud.js";
 
 test("globe route parses cleanly in workspace router", () => {
   assert.equal(parseRoute("#/globe").page, "globe");
@@ -614,4 +622,54 @@ test("globe loading skeleton and hover card placement stay accessible, clamped, 
     bottomClearance: 78,
   });
   assert.ok(nearBrand.cardY >= 118);
+});
+
+test("maritime vessel flags resolve from ISO/MMSI MID and render inline SVG in hover & dossier modals", () => {
+  assert.deepEqual(resolveVesselFlag("PA", ""), { code: "PA", name: "Panama" });
+  assert.deepEqual(resolveVesselFlag("gbr", ""), { code: "GB", name: "United Kingdom" });
+  assert.deepEqual(resolveVesselFlag("", "538009876"), { code: "MH", name: "Marshall Islands" });
+  assert.deepEqual(resolveVesselFlag("", "219012345"), { code: "DK", name: "Denmark" });
+  assert.deepEqual(resolveVesselFlag("", "636019876"), { code: "LR", name: "Liberia" });
+  assert.equal(resolveVesselFlag("", ""), null);
+
+  const svg = renderMaritimeFlagSvg("PA", "Panama");
+  assert.match(svg, /^<svg class="globe-vessel-flag" viewBox="0 0 21 15"/);
+  assert.match(svg, /aria-label="Panama flag"/);
+
+  const vesselMarker = {
+    id: "ais:538009876",
+    type: "vessel",
+    intType: "LNG",
+    name: "FLEX COURAGEOUS",
+    subtitle: "LNG / Gas Carrier (MH) · 16.4 kt",
+    lat: 26.2,
+    lon: 56.3,
+    data: {
+      id: "ais:538009876",
+      mmsi: "538009876",
+      imo: "9825427",
+      flag: "",
+      callsign: "V7A2341",
+      vesselClass: "lng",
+      sog: 16.4,
+      draught: 11.4,
+      corridor: "Strait of Hormuz",
+    },
+  };
+  const hoverHtml = renderHoverCardContent(vesselMarker);
+  assert.match(hoverHtml, /<strong>Flag \/ Callsign<\/strong>/);
+  assert.match(hoverHtml, /class="globe-vessel-flag"/);
+  assert.match(hoverHtml, /aria-label="Marshall Islands flag"/);
+  assert.match(hoverHtml, /Marshall Islands \(MH\)/);
+  assert.match(hoverHtml, /V7A2341/);
+
+  const modalHtml = renderDetailModal({
+    selection: vesselMarker,
+    entityDetail: { kind: "vessel", flag: "", callsign: "" },
+    authenticated: false,
+  });
+  assert.match(modalHtml, /<strong>Flag \/ Callsign<\/strong>/);
+  assert.match(modalHtml, /aria-label="Marshall Islands flag"/);
+  assert.match(modalHtml, /Marshall Islands \(MH\)/);
+  assert.match(modalHtml, /V7A2341/);
 });

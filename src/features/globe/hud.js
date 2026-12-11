@@ -6,6 +6,10 @@
 // - In-depth Multi-INT Glass Dossier modals (OSINT, FININT, GEOINT, MASINT, CYBINT, TECHINT, HUMINT)
 
 import { esc } from "../../shared/format.js";
+import {
+  renderMaritimeFlagSvg,
+  resolveVesselFlag,
+} from "../../shared/maritime-flags.js";
 import { icon } from "../../shared/ui.js";
 import { renderMiniMapSVG } from "./minimap.js";
 
@@ -657,6 +661,23 @@ function formatHeadingCardinal(deg) {
   return `${Math.round(deg)} deg ${dirs[idx]}`;
 }
 
+function renderVesselFlagCallsign(flagRaw, mmsi, callsign = "") {
+  const flagInfo = resolveVesselFlag(flagRaw, mmsi);
+  const cs = String(callsign || "").trim();
+  if (!flagInfo && !cs) return "";
+  const flagLabel =
+    flagInfo && flagInfo.name !== flagInfo.code
+      ? `${flagInfo.name} (${flagInfo.code})`
+      : flagInfo?.code || "";
+  return `<span class="globe-flag-value" title="${esc([flagLabel, cs].filter(Boolean).join(" · "))}">${
+    flagInfo
+      ? `${renderMaritimeFlagSvg(flagInfo.code, flagInfo.name)}<span class="globe-flag-name">${esc(flagLabel)}</span>`
+      : ""
+  }${flagInfo && cs ? `<span class="globe-flag-sep" aria-hidden="true">·</span>` : ""}${
+    cs ? `<span class="globe-callsign-code">${esc(cs)}</span>` : ""
+  }</span>`;
+}
+
 export function renderHoverCardContent(marker, { localWeather = null } = {}) {
   const im = intMeta(marker.intType, marker.severity);
   const d = marker.data || {};
@@ -1014,7 +1035,16 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
       <div class="globe-hover-tag-wrap">
         <span class="globe-hover-led" aria-hidden="true"></span>
         <span class="globe-int-pill ${im.cls}">${esc(im.label)}</span>
-        ${marker.type === "vessel" && d.flag ? `<span class="globe-corrob-pill">${esc(d.flag)}</span>` : ""}
+        ${
+          marker.type === "vessel"
+            ? (() => {
+                const fi = resolveVesselFlag(d.flag, d.mmsi);
+                return fi
+                  ? `<span class="globe-corrob-pill is-flag" title="${esc(fi.name)} (${esc(fi.code)})">${renderMaritimeFlagSvg(fi.code, fi.name)}<span>${esc(fi.code)}</span></span>`
+                  : "";
+              })()
+            : ""
+        }
         ${wireCount >= 2 ? `<span class="globe-corrob-pill">${wireCount} WIRES</span>` : ""}
         ${marker.nearbyMarkers?.length ? `<span class="globe-corrob-pill is-stack">+${marker.nearbyMarkers.length} NEARBY</span>` : ""}
       </div>
@@ -1054,6 +1084,7 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
             const dPct = Number.isFinite(d.draught)
               ? Math.max(8, Math.min(100, Math.round((d.draught / 16.5) * 100)))
               : 0;
+            const flagCallsignHtml = renderVesselFlagCallsign(d.flag, d.mmsi, d.callsign);
             return `${
               dPct > 0
                 ? `<div class="globe-hover-storage-bar globe-stagger" style="--stagger:2">
@@ -1067,7 +1098,8 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
             }
             <div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
               <div class="globe-spec-line"><strong>MMSI / IMO</strong><span>${esc(d.mmsi || "—")}${d.imo ? ` · IMO ${esc(d.imo)}` : ""}</span></div>
-              ${d.length || d.beam ? `<div class="globe-spec-line"><strong>Hull Size</strong><span>${d.length || "?"}m x ${d.beam || "?"}m${d.callsign ? ` · ${esc(d.callsign)}` : ""}</span></div>` : ""}
+              ${flagCallsignHtml ? `<div class="globe-spec-line"><strong>Flag / Callsign</strong>${flagCallsignHtml}</div>` : ""}
+              ${d.length || d.beam ? `<div class="globe-spec-line"><strong>Hull Size</strong><span>${d.length || "?"}m x ${d.beam || "?"}m</span></div>` : ""}
               ${d.corridor ? `<div class="globe-spec-line"><strong>Sea / Lane</strong><span>${esc(d.corridor)}</span></div>` : ""}
               <div class="globe-spec-line"><strong>Kinematics</strong><span>${Number(d.sog) >= 0.5 ? "Underway · Live DR + 60s AIS" : esc(d.navStatus || "Anchored / Moored")}${d.eta ? ` · ETA ${esc(d.eta)}` : ""}</span></div>
             </div>`;
@@ -1984,7 +2016,17 @@ export function renderDetailModal({
       ${
         selection.type === "vessel"
           ? (() => {
-              const v = entityDetail?.kind === "vessel" ? { ...d, ...entityDetail } : d;
+              const v =
+                entityDetail?.kind === "vessel"
+                  ? {
+                      ...d,
+                      ...entityDetail,
+                      flag: entityDetail.flag || d.flag || "",
+                      callsign: entityDetail.callsign || d.callsign || "",
+                      imo: entityDetail.imo || d.imo || "",
+                    }
+                  : d;
+              const flagCallsignHtml = renderVesselFlagCallsign(v.flag, v.mmsi || v.id, v.callsign);
               const draughtPct = Number.isFinite(v.draught)
                 ? Math.max(8, Math.min(100, Math.round((v.draught / 16.5) * 100)))
                 : 0;
@@ -2003,7 +2045,7 @@ export function renderDetailModal({
                 }
                 <div class="globe-hover-spec-bar is-dossier">
                   <div class="globe-spec-line"><strong>MMSI / IMO</strong><span>${esc(v.mmsi || v.id || "—")}${v.imo ? ` · IMO ${esc(v.imo)}` : ""}</span></div>
-                  ${v.flag || v.callsign ? `<div class="globe-spec-line"><strong>Flag / Callsign</strong><span>${esc([v.flag, v.callsign].filter(Boolean).join(" · "))}</span></div>` : ""}
+                  ${flagCallsignHtml ? `<div class="globe-spec-line"><strong>Flag / Callsign</strong>${flagCallsignHtml}</div>` : ""}
                   ${v.destination ? `<div class="globe-spec-line"><strong>Declared Destination</strong><span>${esc(v.destination)}${v.eta ? ` (ETA ${esc(v.eta)})` : ""}</span></div>` : ""}
                   ${v.length || v.beam ? `<div class="globe-spec-line"><strong>Dimensions (L x B)</strong><span>${v.length || "?"}m x ${v.beam || "?"}m</span></div>` : ""}
                   ${v.navStatus ? `<div class="globe-spec-line"><strong>Nav Status</strong><span>${esc(v.navStatus)}</span></div>` : ""}
@@ -4215,6 +4257,7 @@ function buildDirectoryRows({
             : v.vesselClass === "container"
               ? "CONTAINER"
               : "CARGO";
+      const vFlag = resolveVesselFlag(v.flag, v.mmsi);
       const dPct = Number.isFinite(v.draught) ? Math.min(100, Math.round((v.draught / 16.5) * 100)) : 0;
       rows.push({
         html: `<button type="button" class="globe-dir-row ${selectedId === v.id ? "is-selected" : ""}" data-open-vessel="${esc(v.mmsi)}" data-vessel-name="${esc(v.name)}">
@@ -4222,7 +4265,7 @@ function buildDirectoryRows({
             <div class="globe-dir-row-title">
               <strong>${esc(v.name)}</strong>
               <span class="globe-dir-sub-tag ${clsTag}">${clsLabel}</span>
-              ${v.flag ? `<span class="globe-dir-sub-tag">${esc(v.flag)}</span>` : ""}
+              ${vFlag ? `<span class="globe-dir-sub-tag is-flag" title="${esc(vFlag.name)} (${esc(vFlag.code)})">${renderMaritimeFlagSvg(vFlag.code, vFlag.name)}<span>${esc(vFlag.code)}</span></span>` : ""}
             </div>
             <div class="globe-dir-row-sub">${esc(v.corridor || v.region || "Live AIS")}${v.destination ? ` -> ${esc(v.destination)}` : ""}${v.imo ? ` · IMO ${esc(v.imo)}` : ` · MMSI ${esc(v.mmsi)}`}</div>
           </div>
