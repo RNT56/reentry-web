@@ -1015,19 +1015,23 @@ export function createTerrainSystem({
       : "";
     const imgUrl = `/api/globe/terrain-tile/${imagerySource}/${z}/${x}/${y}${imgQs}`;
 
-    // Fetch DEM + Swiss Hillshade + Satellite Imagery + Live OSM Hydrography in parallel!
+    // Progressive Non-Blocking Tile Pipeline:
+    // Start DEM, Imagery, Hillshade, and OSM Hydrography in parallel, but render the
+    // 3D tile IMMEDIATELY once DEM + Imagery resolve; attach Hillshade & Hydro asynchronously
+    // without blocking tile reveal or hitching pan/zoom frames!
+    const hillshadePromise = loadImageTexture(`/api/globe/terrain-tile/hillshade/${z}/${x}/${y}`).catch(() => null);
+    const hydroPromise = fetchHydroTileJson(z, x, y).catch(() => null);
+
     Promise.all([
       loadImageTexture(`/api/globe/terrain-tile/dem/${z}/${x}/${y}`, { nearest: true }),
-      loadImageTexture(`/api/globe/terrain-tile/hillshade/${z}/${x}/${y}`),
       loadImageTexture(imgUrl, { srgb: true }),
-      fetchHydroTileJson(z, x, y),
     ])
-      .then(([demTex, hillshadeTex, imageryTex, liveHydroTile]) => {
+      .then(([demTex, imageryTex]) => {
         inflightTiles.delete(key);
         if (reqEpoch !== sourceEpoch || !demTex) {
           demTex?.dispose?.();
-          hillshadeTex?.dispose?.();
           imageryTex?.dispose?.();
+          hillshadePromise.then((t) => t?.dispose?.());
           return;
         }
         const segs = z >= 7 ? 56 : z >= 5 ? 48 : 36;
@@ -1047,34 +1051,10 @@ export function createTerrainSystem({
           reliefScale: activeReliefScale,
           globalOceanMask: oceanMask,
         });
-        if (hillshadeTex) {
-          mat.uniforms.uHillshadeTile.value = hillshadeTex;
-          mat.uniforms.uHasHillshade.value = 1.0;
-        }
         if (imageryTex) {
           mat.uniforms.uImageryTile.value = imageryTex;
           mat.uniforms.uHasImagery.value = 1.0;
         }
-
-        // Rasterize 512x512 (6px bleed-padded) retina multi-channel hydrography texture
-        // fusing live OSM hydro tiles with Natural Earth 10m fallback (never blocks or fails!)
-        const builtHydro = hydroRasterizer.rasterizeTile({
-          z,
-          x,
-          y,
-          liveTile: liveHydroTile,
-          neRivers,
-          neLakes,
-        });
-        const hydroTex = builtHydro?.tex || null;
-        if (hydroTex) {
-          mat.uniforms.uHydroTile.value = hydroTex;
-          mat.uniforms.uHasHydroTile.value = 1.0;
-          mat.uniforms.uHasOceanMask.value = builtHydro.hasOceanMask ? 1.0 : 0.0;
-        }
-        const needsNeEnrich =
-          (!neRivers || !neLakes) &&
-          (!liveHydroTile || z <= 5 || (liveHydroTile.src === "versatiles" && z < 9));
 
         const mesh = new THREE.Mesh(geo, mat);
         mesh.renderOrder = 1;
@@ -1082,27 +1062,74 @@ export function createTerrainSystem({
         tilesGroup.add(mesh);
 
         const decodedTile = decodeImageToElevGrid(demTex.image);
-        tileCache.set(key, {
+        const entry = {
           mesh,
           mat,
           geo,
           demTex,
           imageryTex,
-          hillshadeTex,
-          hydroTex,
-          liveHydroTile: needsNeEnrich ? liveHydroTile : null,
-          hasLiveHydro: Boolean(liveHydroTile),
-          hydroLabels: builtHydro?.labels || [],
-          needsNeEnrich,
+          hillshadeTex: null,
+          hydroTex: null,
+          liveHydroTile: null,
+          hasLiveHydro: false,
+          hydroLabels: [],
+          needsNeEnrich: false,
           elevGrid: decodedTile?.grid || null,
           z,
           x,
           y,
           lastUsed: performance.now(),
           targetOpacity: 0,
-        });
+        };
+        tileCache.set(key, entry);
         demVersion++;
         pruneTileCache();
+
+        // Progressive upgrade #1: attach Swiss hillshade texture once ready
+        hillshadePromise.then((hillshadeTex) => {
+          if (!hillshadeTex) return;
+          if (reqEpoch !== sourceEpoch || tileCache.get(key) !== entry) {
+            hillshadeTex.dispose?.();
+            return;
+          }
+          entry.hillshadeTex = hillshadeTex;
+          mat.uniforms.uHillshadeTile.value = hillshadeTex;
+          mat.uniforms.uHasHillshade.value = 1.0;
+        });
+
+        // Progressive upgrade #2: rasterize & attach live OSM hydrography off the hot pan/zoom frame
+        hydroPromise.then((liveHydroTile) => {
+          if (reqEpoch !== sourceEpoch || tileCache.get(key) !== entry) return;
+          const scheduleHydro =
+            typeof requestIdleCallback === "function"
+              ? (fn) => requestIdleCallback(fn, { timeout: 120 })
+              : (fn) => setTimeout(fn, 16);
+          scheduleHydro(() => {
+            if (reqEpoch !== sourceEpoch || tileCache.get(key) !== entry) return;
+            const builtHydro = hydroRasterizer.rasterizeTile({
+              z,
+              x,
+              y,
+              liveTile: liveHydroTile,
+              neRivers,
+              neLakes,
+            });
+            const hydroTex = builtHydro?.tex || null;
+            if (hydroTex) {
+              entry.hydroTex = hydroTex;
+              mat.uniforms.uHydroTile.value = hydroTex;
+              mat.uniforms.uHasHydroTile.value = 1.0;
+              mat.uniforms.uHasOceanMask.value = builtHydro.hasOceanMask ? 1.0 : 0.0;
+            }
+            const needsNeEnrich =
+              (!neRivers || !neLakes) &&
+              (!liveHydroTile || z <= 5 || (liveHydroTile.src === "versatiles" && z < 9));
+            entry.liveHydroTile = needsNeEnrich ? liveHydroTile : null;
+            entry.hasLiveHydro = Boolean(liveHydroTile);
+            entry.hydroLabels = builtHydro?.labels || [];
+            entry.needsNeEnrich = needsNeEnrich;
+          });
+        });
       })
       .catch(() => {
         inflightTiles.delete(key);
@@ -1699,20 +1726,21 @@ export function createNationHighlighter({
         role === "belligerent"
           ? 0.28
           : role === "standoff"
-            ? 0.19
+            ? 0.06
             : role === "deployed"
-              ? 0.21
+              ? 0.19
               : isRussiaAid
-                ? 0.16
+                ? 0.15
                 : role === "material_support"
                   ? largeCoalition && !n.primary
-                    ? 0.11
-                    : 0.14
+                    ? 0.10
+                    : 0.13
                   : role === "mentioned"
-                    ? 0.11
-                    : 0.10;
+                    ? 0.0
+                    : 0.09;
 
-      if (geo?.fillGeo) {
+      // Never paint unverified "mentioned" nations with a solid conflict fill — outline-only!
+      if (geo?.fillGeo && fillOp > 0) {
         const mat = createNationFillMaterial(fillHex, fillOp, overlayUniforms);
         const mesh = new THREE.Mesh(geo.fillGeo, mat);
         mesh.renderOrder = 5;
@@ -1848,7 +1876,59 @@ export function createNationHighlighter({
   return { setHighlighted, update, getProjectedLabels, dispose };
 }
 
-// ── Global Conflicts 3D Layer Builder ─────────────────────────────────────────
+// ── Global Conflicts 3D Layer Builder (Tier-Differentiated Cartography) ──────
+
+export function getConflictTheaterVisualSpec(theater = {}) {
+  const status = theater?.status || theater?.baseStatus || "flashpoint";
+  const domain = theater?.conflictDomain || "";
+  if (status === "war" || domain === "interstate_war" || domain === "civil_war" || domain === "maritime_hostility") {
+    return {
+      tier: "war",
+      colorHex: 0xff3b30,
+      fillMode: "hatched",
+      borderStyle: "solid",
+      borderOpacity: 0.9,
+      drawFrontline: true,
+      frontlineStyle: "combat",
+      zoneSeverity: "critical",
+    };
+  }
+  if (status === "active" || domain === "armed_insurgency") {
+    return {
+      tier: "insurgency",
+      colorHex: 0xff6b35,
+      fillMode: "stipple",
+      borderStyle: "dashed",
+      borderOpacity: 0.8,
+      drawFrontline: false,
+      frontlineStyle: "none",
+      zoneSeverity: "elevated",
+    };
+  }
+  if (status === "emerging" || theater?.isDynamic || domain === "emerging_crisis") {
+    return {
+      tier: "emerging",
+      colorHex: 0xff9248,
+      fillMode: "none",
+      borderStyle: "dashed",
+      borderOpacity: 0.78,
+      drawFrontline: false,
+      frontlineStyle: "none",
+      zoneSeverity: "normal",
+    };
+  }
+  // Military Flashpoint / Deterrence Standoff (No Open War) -> Hollow amber-gold dashed watch-box ONLY!
+  return {
+    tier: "flashpoint",
+    colorHex: 0xf5b041,
+    fillMode: "none",
+    borderStyle: "dashed",
+    borderOpacity: status === "escalated" ? 0.84 : 0.72,
+    drawFrontline: Boolean(Array.isArray(theater?.frontline) && theater.frontline.length >= 2),
+    frontlineStyle: "demarcation",
+    zoneSeverity: "normal",
+  };
+}
 
 function createHatchedZoneMaterial(colorHex, severity = "critical", overlayUniforms = null) {
   return new THREE.ShaderMaterial({
@@ -1896,6 +1976,132 @@ function createHatchedZoneMaterial(colorHex, severity = "critical", overlayUnifo
   });
 }
 
+// Sparse tactical dot-grid stipple shader for Armed Insurgencies (visually distinct from conventional War hatching!)
+function createStippleZoneMaterial(colorHex, overlayUniforms = null) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+      uTime: { value: 0 },
+      ...(overlayUniforms || {
+        uDemMap: { value: null },
+        uHasDem: { value: 0.0 },
+        uOverlayRelief: { value: 0.0 },
+        uSurfaceBaseOffset: { value: 0.0 },
+      }),
+    },
+    vertexShader: `
+      ${OVERLAY_DEM_LIFT_GLSL}
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uTime;
+      varying vec3 vWorldPos;
+      ${OVERLAY_HORIZON_GLSL}
+
+      void main() {
+        float vis = earthHorizonVisibility(vWorldPos);
+        if (vis < 0.01) discard;
+        vec3 p = normalize(vWorldPos);
+        float lon = atan(p.z, -p.x);
+        float lat = asin(clamp(p.y, -1.0, 1.0));
+        vec2 cell = fract(vec2(lon * 54.0, lat * 54.0)) - 0.5;
+        float dotMask = 1.0 - smoothstep(0.14, 0.26, length(cell));
+        float pulse = 0.86 + 0.14 * sin(uTime * 1.7);
+        float alpha = (0.045 + dotMask * 0.22) * pulse * vis;
+        gl_FragColor = vec4(uColor * (0.92 + dotMask * 0.42), alpha);
+      }
+    `,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+}
+
+// Crisp horizon-occluded, DEM-draped dashed perimeter / demarcation line for Flashpoints, Insurgencies & Uncertainties
+function createDashedGeoLine(pts, { colorHex = 0xf5b041, opacity = 0.78, dashRepeat = 24, speed = 0.08, overlayUniforms = null } = {}) {
+  const posArr = new Float32Array(pts.length * 3);
+  const progArr = new Float32Array(pts.length);
+  const denom = Math.max(1, pts.length - 1);
+  for (let i = 0; i < pts.length; i++) {
+    posArr[i * 3] = pts[i].x;
+    posArr[i * 3 + 1] = pts[i].y;
+    posArr[i * 3 + 2] = pts[i].z;
+    progArr[i] = i / denom;
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(posArr, 3));
+  geo.setAttribute("aProgress", new THREE.BufferAttribute(progArr, 1));
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+      uOpacity: { value: opacity },
+      uDashRepeat: { value: dashRepeat },
+      uTime: { value: 0 },
+      uSpeed: { value: speed },
+      ...(overlayUniforms || {
+        uDemMap: { value: null },
+        uHasDem: { value: 0.0 },
+        uOverlayRelief: { value: 0.0 },
+        uSurfaceBaseOffset: { value: 0.0 },
+      }),
+    },
+    vertexShader: `
+      ${OVERLAY_DEM_LIFT_GLSL}
+      attribute float aProgress;
+      varying float vProgress;
+      varying vec3 vWorldPos;
+      void main() {
+        vProgress = aProgress;
+        vec4 wp = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uDashRepeat;
+      uniform float uTime;
+      uniform float uSpeed;
+      varying float vProgress;
+      varying vec3 vWorldPos;
+      ${OVERLAY_HORIZON_GLSL}
+
+      void main() {
+        float vis = earthHorizonVisibility(vWorldPos);
+        if (vis < 0.01) discard;
+        float phase = fract(vProgress * uDashRepeat - uTime * uSpeed);
+        if (phase > 0.56) discard;
+        gl_FragColor = vec4(uColor, uOpacity * vis);
+      }
+    `,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
+  });
+  return new THREE.Line(geo, mat);
+}
+
+// Build a spherical surface ring around (lat, lon) with angular radius radiusDeg (for approx. geoPrecision uncertainty halos)
+function buildGeoRingPoints(lat, lon, radiusDeg, latLonToVec3, globeRadius, segments = 28) {
+  const pts = [];
+  const cosLat = Math.max(0.25, Math.cos(lat * DEG2RAD));
+  for (let i = 0; i <= segments; i++) {
+    const ang = (i / segments) * Math.PI * 2;
+    const dLat = Math.sin(ang) * radiusDeg;
+    const dLon = (Math.cos(ang) * radiusDeg) / cosLat;
+    pts.push(latLonToVec3(lat + dLat, lon + dLon, globeRadius));
+  }
+  return pts;
+}
+
 function pushSphericalTriangle(out, a, b, c, radius, depth = 1) {
   if (depth <= 0) {
     out.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
@@ -1914,6 +2120,7 @@ export function buildConflicts3D({
   conflictsGroup,
   theaters = [],
   events = [],
+  unrestEvents = [],
   arcs = [],
   latLonToVec3,
   GLOBE_RADIUS,
@@ -1926,45 +2133,43 @@ export function buildConflicts3D({
   hoveredColorMap,
   overlayUniforms = null,
 }) {
-  if (!theaters.length && !events.length && !arcs.length) return;
+  if (!theaters.length && !events.length && !unrestEvents.length && !arcs.length) return;
 
   const zoneR = GLOBE_RADIUS;
   const borderR = GLOBE_RADIUS;
   const frontR = GLOBE_RADIUS;
 
   for (const t of theaters) {
-    const colorHex =
-      t.status === "war"
-        ? 0xff3b30
-        : t.status === "active"
-          ? 0xff6238
-          : t.status === "emerging"
-            ? 0xff8a30
-            : 0xf5b041;
-    const zoneSev =
-      t.status === "war" ? "critical" : t.status === "active" ? "elevated" : "normal";
+    const spec = getConflictTheaterVisualSpec(t);
+    const colorHex = spec.colorHex;
 
     if (Array.isArray(t.polygon) && t.polygon.length >= 3) {
-      const center = latLonToVec3(t.lat, t.lon, zoneR);
-      const verts = t.polygon.map(([lon, lat]) => latLonToVec3(lat, lon, zoneR));
-      const triPos = [];
-      for (let i = 0; i < verts.length; i++) {
-        const a = verts[i];
-        const b = verts[(i + 1) % verts.length];
-        pushSphericalTriangle(triPos, center, a, b, zoneR, 1);
+      // Fill ONLY for active wars (hatched) & armed insurgencies (stipple) — NEVER for flashpoints or emerging!
+      if (spec.fillMode === "hatched" || spec.fillMode === "stipple") {
+        const center = latLonToVec3(t.lat, t.lon, zoneR);
+        const verts = t.polygon.map(([lon, lat]) => latLonToVec3(lat, lon, zoneR));
+        const triPos = [];
+        for (let i = 0; i < verts.length; i++) {
+          const a = verts[i];
+          const b = verts[(i + 1) % verts.length];
+          pushSphericalTriangle(triPos, center, a, b, zoneR, 1);
+        }
+        const fillGeo = new THREE.BufferGeometry();
+        fillGeo.setAttribute("position", new THREE.Float32BufferAttribute(triPos, 3));
+        const fillMat =
+          spec.fillMode === "hatched"
+            ? createHatchedZoneMaterial(colorHex, spec.zoneSeverity, overlayUniforms)
+            : createStippleZoneMaterial(colorHex, overlayUniforms);
+        const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+        fillMesh.renderOrder = 5;
+        conflictsGroup.add(fillMesh);
+        animatedLines.push(fillMat);
       }
-      const fillGeo = new THREE.BufferGeometry();
-      fillGeo.setAttribute("position", new THREE.Float32BufferAttribute(triPos, 3));
-      const fillMat = createHatchedZoneMaterial(colorHex, zoneSev, overlayUniforms);
-      const fillMesh = new THREE.Mesh(fillGeo, fillMat);
-      fillMesh.renderOrder = 5;
-      conflictsGroup.add(fillMesh);
-      animatedLines.push(fillMat);
 
       const ringPts = [];
       const ringProg = [];
       const closed = [...t.polygon, t.polygon[0]];
-      const segSub = 5;
+      const segSub = 6;
       const totalPts = Math.max(1, (closed.length - 1) * segSub);
       let rIdx = 0;
       for (let i = 0; i < closed.length - 1; i++) {
@@ -1979,18 +2184,32 @@ export function buildConflicts3D({
       const lastRing = closed[closed.length - 1];
       ringPts.push(latLonToVec3(lastRing[1], lastRing[0], borderR));
       ringProg.push(1);
-      const perim = createAnimatedLine(ringPts, ringProg, {
-        color: colorHex,
-        pulseColor: 0xffe6d6,
-        opacity: t.status === "war" ? 0.88 : 0.65,
-        speed: t.status === "war" ? 0.24 : 0.14,
-      });
-      perim.renderOrder = 5;
-      conflictsGroup.add(perim);
-      animatedLines.push(perim.material);
+
+      if (spec.borderStyle === "dashed") {
+        const perim = createDashedGeoLine(ringPts, {
+          colorHex,
+          opacity: spec.borderOpacity,
+          dashRepeat: spec.tier === "flashpoint" ? 28 : 22,
+          speed: spec.tier === "flashpoint" ? 0.05 : 0.09,
+          overlayUniforms,
+        });
+        perim.renderOrder = 5;
+        conflictsGroup.add(perim);
+        animatedLines.push(perim.material);
+      } else {
+        const perim = createAnimatedLine(ringPts, ringProg, {
+          color: colorHex,
+          pulseColor: 0xffe6d6,
+          opacity: spec.borderOpacity,
+          speed: 0.24,
+        });
+        perim.renderOrder = 5;
+        conflictsGroup.add(perim);
+        animatedLines.push(perim.material);
+      }
     }
 
-    if (Array.isArray(t.frontline) && t.frontline.length >= 2) {
+    if (spec.drawFrontline && Array.isArray(t.frontline) && t.frontline.length >= 2) {
       const fPts = [];
       const fProg = [];
       const stepsPerSeg = 6;
@@ -2009,15 +2228,29 @@ export function buildConflicts3D({
       fPts.push(latLonToVec3(last[1], last[0], frontR));
       fProg.push(1);
 
-      const frontLine = createAnimatedLine(fPts, fProg, {
-        color: 0xff2a20,
-        pulseColor: 0xffffff,
-        opacity: 0.96,
-        speed: 0.48,
-      });
-      frontLine.renderOrder = 6;
-      conflictsGroup.add(frontLine);
-      animatedLines.push(frontLine.material);
+      if (spec.frontlineStyle === "demarcation") {
+        // Flashpoint demarcation / median line (amber dashed — never a crimson war frontline!)
+        const demarcLine = createDashedGeoLine(fPts, {
+          colorHex: 0xf5b041,
+          opacity: 0.65,
+          dashRepeat: 16,
+          speed: 0.03,
+          overlayUniforms,
+        });
+        demarcLine.renderOrder = 6;
+        conflictsGroup.add(demarcLine);
+        animatedLines.push(demarcLine.material);
+      } else {
+        const frontLine = createAnimatedLine(fPts, fProg, {
+          color: 0xff2a20,
+          pulseColor: 0xffffff,
+          opacity: 0.96,
+          speed: 0.48,
+        });
+        frontLine.renderOrder = 6;
+        conflictsGroup.add(frontLine);
+        animatedLines.push(frontLine.material);
+      }
     }
   }
 
@@ -2042,50 +2275,109 @@ export function buildConflicts3D({
         ? 0xff5238
         : arc.kind === "arms"
           ? 0xff9f40
-          : 0x5ce1ff;
+          : arc.kind === "flashpoint"
+            ? 0xf5b041
+            : 0x5ce1ff;
     const line = createAnimatedLine(pts, prog, {
       color: arcCol,
       pulseColor: 0xfff0e0,
-      opacity: 0.72,
-      speed: 0.28,
+      opacity: arc.kind === "flashpoint" ? 0.54 : 0.72,
+      speed: arc.kind === "flashpoint" ? 0.16 : 0.28,
     });
     line.renderOrder = 5;
     conflictsGroup.add(line);
     animatedLines.push(line.material);
   }
 
-  if (events.length) {
+  // Partition events into visually distinct point clouds + geoPrecision uncertainty halos
+  const allRenderedEvents = [...events, ...unrestEvents].filter(
+    (ev) => ev && Number.isFinite(ev.lat) && Number.isFinite(ev.lon),
+  );
+  if (allRenderedEvents.length) {
     const evRadius = GLOBE_RADIUS;
-    const cloud = createGeoPointCloud(events, {
-      colorHex: 0xff553d,
-      baseSize: 5.0,
-      opacity: 0.90,
-      radius: evRadius,
-      dpr,
-    });
-    if (cloud) {
-      cloud.renderOrder = 7;
-      conflictsGroup.add(cloud);
-      animatedLines.push(cloud.material);
+    const buckets = {
+      kinetic: [],
+      maritime: [],
+      flashpoint: [],
+      cyber: [],
+      unrest: [],
+    };
+    for (const ev of allRenderedEvents) {
+      if (ev.eventCategory === "civil_unrest" || ev.conflictKind === "civil_unrest") {
+        buckets.unrest.push(ev);
+      } else if (ev.eventCategory === "flashpoint_activity" || ev.conflictKind === "military_posture") {
+        buckets.flashpoint.push(ev);
+      } else if (ev.conflictKind === "maritime") {
+        buckets.maritime.push(ev);
+      } else if (ev.conflictKind === "cyber") {
+        buckets.cyber.push(ev);
+      } else {
+        buckets.kinetic.push(ev);
+      }
     }
-    for (const ev of events) {
-      if (!Number.isFinite(ev.lat) || !Number.isFinite(ev.lon)) continue;
+
+    const cloudSpecs = [
+      { list: buckets.kinetic, colorHex: 0xff4236, baseSize: 5.5, opacity: 0.94 },
+      { list: buckets.maritime, colorHex: 0xff9f38, baseSize: 5.2, opacity: 0.9 },
+      { list: buckets.flashpoint, colorHex: 0xf5b041, baseSize: 4.5, opacity: 0.84 },
+      { list: buckets.cyber, colorHex: 0x5ce1ff, baseSize: 4.6, opacity: 0.86 },
+      { list: buckets.unrest, colorHex: 0xb38cff, baseSize: 4.6, opacity: 0.82 },
+    ];
+    for (const cs of cloudSpecs) {
+      if (!cs.list.length) continue;
+      const cloud = createGeoPointCloud(cs.list, {
+        colorHex: cs.colorHex,
+        baseSize: cs.baseSize,
+        opacity: cs.opacity,
+        radius: evRadius,
+        dpr,
+      });
+      if (cloud) {
+        cloud.renderOrder = 7;
+        conflictsGroup.add(cloud);
+        animatedLines.push(cloud.material);
+      }
+    }
+
+    // Draw subtle dashed uncertainty halo rings for non-exact geoPrecision events (country centroid / theater area) & civil unrest
+    let haloCount = 0;
+    for (const ev of allRenderedEvents) {
       const pos = latLonToVec3(ev.lat, ev.lon, evRadius);
-      const col =
-        ev.eventCategory === "flashpoint_activity" || ev.conflictKind === "military_posture"
+      const isUnrest = ev.eventCategory === "civil_unrest" || ev.conflictKind === "civil_unrest";
+      const isFlash = ev.eventCategory === "flashpoint_activity" || ev.conflictKind === "military_posture";
+      const col = isUnrest
+        ? 0xb38cff
+        : isFlash
           ? 0xf5b041
           : ev.conflictKind === "maritime"
-            ? 0xffa940
+            ? 0xff9f38
             : ev.conflictKind === "cyber"
               ? 0x5ce1ff
-              : 0xff493b;
+              : 0xff4236;
+
+      if (haloCount < 32 && (isUnrest || ev.geoPrecision === "country_centroid")) {
+        const ringDeg = isUnrest ? 0.95 : 1.35;
+        const ringPts = buildGeoRingPoints(ev.lat, ev.lon, ringDeg, latLonToVec3, evRadius, 24);
+        const halo = createDashedGeoLine(ringPts, {
+          colorHex: col,
+          opacity: isUnrest ? 0.56 : 0.44,
+          dashRepeat: 14,
+          speed: 0.04,
+          overlayUniforms,
+        });
+        halo.renderOrder = 6;
+        conflictsGroup.add(halo);
+        animatedLines.push(halo.material);
+        haloCount++;
+      }
+
       interactivePoints.push({
         id: ev.id,
         type: "conflict-event",
-        intType: ev.eventCategory === "flashpoint_activity" ? "FLASHPOINT" : "CONFLICT",
-        severity: ev.severity || "critical",
-        name: ev.name || ev.theaterName || "Conflict Event",
-        shortName: ev.shortName || "Conflict",
+        intType: isUnrest ? "UNREST" : isFlash ? "FLASHPOINT" : "CONFLICT",
+        severity: isUnrest ? "normal" : ev.severity || "critical",
+        name: ev.name || ev.theaterName || (isUnrest ? "Civil Unrest" : "Conflict Event"),
+        shortName: ev.shortName || (isUnrest ? "Unrest" : "Conflict"),
         subtitle: ev.subType || ev.provenance || "Live Security Wire",
         headline: ev.headline,
         lat: ev.lat,

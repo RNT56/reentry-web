@@ -2576,6 +2576,7 @@ export function createGlobeEngine(
     stormTracks = [],
     conflictTheaters = [],
     conflictEvents = [],
+    conflictUnrestEvents = [],
     conflictArcs = [],
     stockArcs = [],
     selectedMarkerId = null,
@@ -2626,11 +2627,20 @@ export function createGlobeEngine(
     const validConflictEvents = conflictEvents.filter(
       (e) => e && isValidRealCoord(e.lat, e.lon),
     );
-    if (conflictTheaters.length || validConflictEvents.length || conflictArcs.length) {
+    const validConflictUnrest = conflictUnrestEvents.filter(
+      (e) => e && isValidRealCoord(e.lat, e.lon),
+    );
+    if (
+      conflictTheaters.length ||
+      validConflictEvents.length ||
+      validConflictUnrest.length ||
+      conflictArcs.length
+    ) {
       buildConflicts3D({
         conflictsGroup,
         theaters: conflictTheaters,
         events: validConflictEvents,
+        unrestEvents: validConflictUnrest,
         arcs: conflictArcs,
         latLonToVec3,
         GLOBE_RADIUS,

@@ -134,6 +134,10 @@ export function mountGlobe(
     showTerminator: false,
     forecastPos: 0,
   };
+  const conflictConfig = {
+    filter: "all", // "all" | "wars" | "insurgencies" | "flashpoints"
+    showUnrest: false, // Domestic civil unrest / protests (Non-War) is OFF by default!
+  };
   let surfaceMode = "obsidian"; // "obsidian" | "terrain" | "physical"
   let terrainTilt = true;
   let activeDockTab = null;
@@ -941,7 +945,17 @@ export function mountGlobe(
       }
     }
     if (layers.conflicts) {
-      for (const t of overview?.conflictTheaters || []) {
+      const filteredTheaters = (overview?.conflictTheaters || []).filter((t) => {
+        if (conflictConfig.filter === "wars") return t.status === "war";
+        if (conflictConfig.filter === "insurgencies") {
+          return t.status === "active" || t.status === "emerging";
+        }
+        if (conflictConfig.filter === "flashpoints") {
+          return t.status === "flashpoint" || t.status === "escalated";
+        }
+        return true;
+      });
+      for (const t of filteredTheaters) {
         const statusLabel =
           t.status === "war"
             ? "ACTIVE WAR"
@@ -952,6 +966,7 @@ export function mountGlobe(
                 : t.status === "escalated"
                   ? "ESCALATED FLASHPOINT"
                   : "FLASHPOINT (NO WAR)";
+        const idxLbl = t.indexLabel || (t.status === "flashpoint" || t.status === "escalated" ? "Tension" : "Intensity");
         list.push({
           id: `conflict:${t.id}`,
           type: "conflict-theater",
@@ -962,7 +977,7 @@ export function mountGlobe(
           severity: t.severity || "critical",
           name: t.name,
           shortName: t.shortName,
-          subtitle: `${statusLabel} · ${t.region} · Intensity ${t.intensity}/100`,
+          subtitle: `${statusLabel} · ${t.region} · ${idxLbl} ${t.intensity}/100`,
           lat: t.lat,
           lon: t.lon,
           highlighted: t.status === "war",
@@ -1443,11 +1458,46 @@ export function mountGlobe(
       pipelines: showPipes ? overview?.pipelines || [] : [],
       stormTracks: activeStorms,
       conflictTheaters:
-        layers.conflicts && !stockFocused ? overview?.conflictTheaters || [] : [],
+        layers.conflicts && !stockFocused
+          ? (overview?.conflictTheaters || []).filter((t) => {
+              if (conflictConfig.filter === "wars") return t.status === "war";
+              if (conflictConfig.filter === "insurgencies") {
+                return t.status === "active" || t.status === "emerging";
+              }
+              if (conflictConfig.filter === "flashpoints") {
+                return t.status === "flashpoint" || t.status === "escalated";
+              }
+              return true;
+            })
+          : [],
       conflictEvents:
-        layers.conflicts && !stockFocused ? overview?.conflictEvents || [] : [],
+        layers.conflicts && !stockFocused
+          ? (overview?.conflictEvents || []).filter((e) => {
+              if (conflictConfig.filter === "all") return true;
+              const isFlash = e.eventCategory === "flashpoint_activity";
+              if (conflictConfig.filter === "flashpoints") return isFlash;
+              if (isFlash) return false;
+              const linked = (overview?.conflictTheaters || []).find((t) => t.id === e.theaterId);
+              if (conflictConfig.filter === "wars") return !linked || linked.status === "war";
+              if (conflictConfig.filter === "insurgencies") {
+                return !linked || linked.status === "active" || linked.status === "emerging";
+              }
+              return true;
+            })
+          : [],
+      conflictUnrestEvents:
+        layers.conflicts && !stockFocused && conflictConfig.showUnrest
+          ? overview?.conflictUnrestEvents || []
+          : [],
       conflictArcs:
-        layers.conflicts && !stockFocused ? overview?.conflictArcs || [] : [],
+        layers.conflicts && !stockFocused
+          ? (overview?.conflictArcs || []).filter((a) => {
+              if (conflictConfig.filter === "all") return true;
+              if (conflictConfig.filter === "flashpoints") return a.kind === "flashpoint";
+              if (conflictConfig.filter === "wars") return a.kind !== "flashpoint";
+              return false;
+            })
+          : [],
       stockArcs: buildActiveArcs(),
       selectedMarkerId: selection?.id || null,
       dimCorridors: stockFocused,
@@ -1535,6 +1585,7 @@ export function mountGlobe(
             satPlaying,
             satLoading,
             satTelemetry: lastSatTelemetry,
+            conflictConfig,
             followSatId,
             activeDockTab: stockFocused
               ? layers.satellites
@@ -3968,6 +4019,21 @@ export function mountGlobe(
         viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
       });
       syncScene();
+      return;
+    }
+    const conflictFilterBtn = e.target.closest("[data-conflict-filter]");
+    if (conflictFilterBtn) {
+      conflictConfig.filter = conflictFilterBtn.dataset.conflictFilter || "all";
+      syncScene();
+      return;
+    }
+    const conflictToggleBtn = e.target.closest("[data-conflict-toggle]");
+    if (conflictToggleBtn) {
+      const key = conflictToggleBtn.dataset.conflictToggle;
+      if (key === "showUnrest") {
+        conflictConfig.showUnrest = !conflictConfig.showUnrest;
+        syncScene();
+      }
       return;
     }
     const satStepBtn = e.target.closest("[data-sat-step]");

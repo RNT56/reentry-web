@@ -345,6 +345,43 @@ function formatConflictStatusBadge(status = "") {
   return "FLASHPOINT · NO WAR";
 }
 
+function formatConflictVerificationBadge(d = {}) {
+  const tier = d.verificationTier || "";
+  const count = Number(d.corroboratingSources || d.corroboratingWires || d.numSources || 1);
+  if (tier === "registry_verified" || d.registryVerified) {
+    return { cls: "is-registry", label: "REGISTRY · UCDP/ACLED" };
+  }
+  if (tier === "multi_wire" || count >= 2) {
+    return { cls: "is-multiwire", label: `CORROBORATED · ${Math.max(2, count)} WIRES` };
+  }
+  return { cls: "is-singlewire", label: "SINGLE WIRE" };
+}
+
+function formatGeoPrecisionBadge(geoPrecision = "") {
+  if (geoPrecision === "exact_site") return { cls: "is-exact", label: "Exact Site" };
+  if (geoPrecision === "theater_area") return { cls: "is-area", label: "~Theater Area" };
+  if (geoPrecision === "country_centroid") return { cls: "is-approx", label: "~Approx. Country" };
+  return null;
+}
+
+function resolveConflictIndexLabel(d = {}) {
+  if (d.indexLabel) return d.indexLabel;
+  if (d.status === "flashpoint" || d.status === "escalated" || d.conflictDomain === "military_flashpoint") {
+    return "Tension Index";
+  }
+  if (d.status === "emerging" || d.isDynamic) return "Signal Velocity";
+  return "Combat Intensity";
+}
+
+function resolveConflictActorsLabel(d = {}) {
+  if (d.actorsLabel) return d.actorsLabel;
+  if (d.status === "flashpoint" || d.status === "escalated" || d.conflictDomain === "military_flashpoint") {
+    return "Standoff Parties";
+  }
+  if (d.status === "emerging" || d.isDynamic) return "Reported Actors (Unverified)";
+  return "Belligerents";
+}
+
 function formatPrice(quote) {
   if (!quote) return "—";
   const useOrig = Number.isFinite(quote.originalPrice) && quote.originalCurrency;
@@ -1143,15 +1180,21 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
     });
     cells.push({ k: "Source", v: "Smithsonian" });
   } else if (marker.type === "conflict-theater") {
-    cells.push({ k: "Live Index", v: `${d.intensity || 60}/100` });
+    cells.push({ k: resolveConflictIndexLabel(d), v: `${d.intensity || 60}/100` });
     cells.push({ k: "24H Signals", v: `${d.recent24hCount ?? d.liveEventCount ?? 0} live` });
     cells.push({
       k: "Nations",
       v: `${d.involvedNations?.length || d.belligerents?.length || 0} involved`,
     });
   } else if (marker.type === "conflict-event") {
-    cells.push({ k: "Class", v: (d.conflictKind || "kinetic").toUpperCase() });
-    cells.push({ k: "Theater", v: (d.theaterName || "Global").slice(0, 14) });
+    const isUnrest = d.eventCategory === "civil_unrest" || d.conflictKind === "civil_unrest";
+    const isFlash = d.eventCategory === "flashpoint_activity";
+    cells.push({
+      k: "Class",
+      v: isUnrest ? "NON-WAR UNREST" : isFlash ? "FLASHPOINT" : (d.conflictKind || "kinetic").toUpperCase(),
+    });
+    const gp = formatGeoPrecisionBadge(d.geoPrecision);
+    cells.push({ k: gp ? "Precision" : "Theater", v: gp ? gp.label : (d.theaterName || "Global").slice(0, 14) });
     cells.push({ k: "Source", v: (d.provenance || "OSINT").slice(0, 14) });
   } else if (marker.type === "cloud-incident") {
     cells.push({ k: "Provider", v: (d.provider || "Cloud").slice(0, 14) });
@@ -2126,18 +2169,21 @@ export function renderDetailModal({
     });
     kpis.push({ val: "USGS/GVP", label: "Source" });
   } else if (selection.type === "conflict-theater") {
-    kpis.push({ val: `${d.intensity || 60}/100`, label: "Live Intensity" });
+    kpis.push({ val: `${d.intensity || 60}/100`, label: resolveConflictIndexLabel(d) });
     kpis.push({ val: `${d.recent24hCount ?? 0} / 24h`, label: "Live Velocity" });
     kpis.push({
       val: d.lastActivityAt ? formatRelativeTime(d.lastActivityAt) : d.since || "Live",
       label: "Last Dispatch",
     });
   } else if (selection.type === "conflict-event") {
+    const isUnrest = d.eventCategory === "civil_unrest" || d.conflictKind === "civil_unrest";
+    const isFlash = d.eventCategory === "flashpoint_activity";
     kpis.push({
-      val: d.eventCategory === "flashpoint_activity" ? "FLASHPOINT" : String(d.conflictKind || "kinetic").toUpperCase(),
+      val: isUnrest ? "CIVIL UNREST" : isFlash ? "FLASHPOINT" : String(d.conflictKind || "kinetic").toUpperCase(),
       label: "Event Class",
     });
-    kpis.push({ val: d.theaterName || "Live Security Alert", label: "Zone" });
+    const verBadge = formatConflictVerificationBadge(d);
+    kpis.push({ val: isUnrest ? "Non-War" : verBadge.label.split("·")[0].trim(), label: isUnrest ? "Category" : "Verification" });
     kpis.push({ val: d.provenance || "OSINT", label: "Wire Source" });
   } else if (selection.type === "chokepoint") {
     kpis.push({
@@ -2729,8 +2775,9 @@ export function renderDetailModal({
               }
               <div class="globe-hud-section-title" style="margin-top:10px">REAL-TIME THEATER INTELLIGENCE & TERRAIN PROFILE</div>
               <div class="globe-hover-spec-bar is-dossier">
-                ${Number.isFinite(d.baseIntensityFloor) ? `<div class="globe-spec-line"><strong>Intensity Model</strong><span>Base ${d.baseIntensityFloor} (curated) + Live +${d.liveIntensityBoost || 0} (wires) = ${d.intensity}/100</span></div>` : ""}
-                ${d.belligerents?.length ? `<div class="globe-spec-line is-wrap"><strong>Belligerents</strong><span>${esc(d.belligerents.join(" vs. "))}</span></div>` : ""}
+                ${d.domainLabel ? `<div class="globe-spec-line"><strong>Classification</strong><span>${esc(d.domainLabel)}</span></div>` : ""}
+                ${Number.isFinite(d.baseIntensityFloor) ? `<div class="globe-spec-line"><strong>${esc(resolveConflictIndexLabel(d))}</strong><span>Base ${d.baseIntensityFloor} (curated) + Live +${d.liveIntensityBoost || 0} (wires) = ${d.intensity}/100</span></div>` : ""}
+                ${d.belligerents?.length ? `<div class="globe-spec-line is-wrap"><strong>${esc(resolveConflictActorsLabel(d))}</strong><span>${esc(d.belligerents.join(" vs. "))}</span></div>` : ""}
                 ${d.externalActors?.length ? `<div class="globe-spec-line is-wrap"><strong>External Actors</strong><span>${esc(d.externalActors.join(" · "))}</span></div>` : ""}
                 ${d.corroboratingWires ? `<div class="globe-spec-line"><strong>Live Corroboration</strong><span>${d.corroboratingWires} independent security wire${d.corroboratingWires === 1 ? "" : "s"} · ${d.liveEventCount || 0} active reports</span></div>` : ""}
                 ${
@@ -2796,8 +2843,24 @@ export function renderDetailModal({
 
       ${
         selection.type === "conflict-event"
-          ? `<div class="globe-dossier-block">
-              <div class="globe-hud-section-title">${d.eventCategory === "flashpoint_activity" ? "FLASHPOINT MILITARY ACTIVITY (NO OPEN WAR)" : "VERIFIED KINETIC / ARMED CONFLICT DISPATCH"}</div>
+          ? (() => {
+              const isUnrest = d.eventCategory === "civil_unrest" || d.conflictKind === "civil_unrest";
+              const isFlash = d.eventCategory === "flashpoint_activity";
+              const ver = formatConflictVerificationBadge(d);
+              const gp = formatGeoPrecisionBadge(d.geoPrecision);
+              return `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">${
+                isUnrest
+                  ? "INTERNAL CIVIL UNREST / POLITICAL TURMOIL (NON-WAR)"
+                  : isFlash
+                    ? "FLASHPOINT MILITARY ACTIVITY (NO OPEN WAR)"
+                    : "VERIFIED KINETIC / ARMED CONFLICT DISPATCH"
+              }</div>
+              <div class="globe-conflict-meta-pills">
+                ${!isUnrest ? `<span class="globe-conflict-pill ${esc(ver.cls)}">${esc(ver.label)}</span>` : `<span class="globe-conflict-pill is-unrest">NON-WAR · CIVIL UNREST</span>`}
+                ${gp ? `<span class="globe-conflict-pill ${esc(gp.cls)}">${esc(gp.label)}</span>` : ""}
+                ${d.domainLabel ? `<span class="globe-conflict-pill is-domain">${esc(d.domainLabel)}</span>` : ""}
+              </div>
               <div class="globe-hover-spec-bar is-dossier">
                 <div class="globe-spec-line"><strong>Wire Source</strong><span>${esc(d.provenance || "OSINT")}</span></div>
                 <div class="globe-spec-line"><strong>Classification</strong><span>${esc(d.subType || d.conflictKind || "Kinetic Event")}</span></div>
@@ -2823,7 +2886,8 @@ export function renderDetailModal({
                 <button type="button" class="globe-conflict-terrain-btn" data-inspect-terrain="${lat},${lon}">Inspect Local Terrain & Rivers ${icon("arrowRight")}</button>
                 ${d.url ? `<a class="globe-conflict-source-link" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open Original Dispatch ${icon("arrowRight")}</a>` : ""}
               </div>
-            </div>`
+            </div>`;
+            })()
           : ""
       }
 
@@ -4005,6 +4069,7 @@ export function renderLayerTelemetryDock({
   satPlaying = false,
   satLoading = false,
   satTelemetry = null,
+  conflictConfig = null,
   followSatId = null,
   activeDockTab = null,
   dockCollapsed = false,
@@ -4430,7 +4495,14 @@ export function renderLayerTelemetryDock({
     const events = overview?.conflictEvents || [];
     const unrest = overview?.conflictUnrestEvents || [];
     const cm = overview?.conflictMeta || {};
-    const quickTheaters = theaters.slice(0, 8).map((t) => ({
+    const cCfg = conflictConfig || { filter: "all", showUnrest: false };
+    const filteredQuick = theaters.filter((t) => {
+      if (cCfg.filter === "wars") return t.status === "war";
+      if (cCfg.filter === "insurgencies") return t.status === "active" || t.status === "emerging";
+      if (cCfg.filter === "flashpoints") return t.status === "flashpoint" || t.status === "escalated";
+      return true;
+    });
+    const quickTheaters = filteredQuick.slice(0, 8).map((t) => ({
       label: t.shortName,
       metric: `${t.intensity}`,
       alert: t.status === "war" || t.isDynamic,
@@ -4440,6 +4512,12 @@ export function renderLayerTelemetryDock({
     const warsCnt = cm.activeWarsCount ?? theaters.filter((t) => t.status === "war").length;
     const insCnt = cm.armedConflictsCount ?? theaters.filter((t) => t.status === "active").length;
     const flashCnt = cm.flashpointsCount ?? theaters.filter((t) => t.status === "flashpoint" || t.status === "escalated").length;
+    const filterPills = [
+      ["all", `All Active (${theaters.length})`],
+      ["wars", `Wars (${warsCnt})`],
+      ["insurgencies", `Insurgencies (${insCnt + (cm.emergingCount || 0)})`],
+      ["flashpoints", `Flashpoints · No War (${flashCnt})`],
+    ];
     strips.push({
       id: "conflicts",
       label: "Conflicts",
@@ -4449,14 +4527,26 @@ export function renderLayerTelemetryDock({
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-conflicts">ARMED CONFLICTS · VERIFIED</span>
         <strong class="globe-dock-stat">${warsCnt} active wars</strong>
-        <span class="globe-dock-meta">${insCnt} insurgencies · ${flashCnt} flashpoints (non-war)${cm.emergingCount ? ` · ${cm.emergingCount} emerging` : ""} · ${events.length} kinetic dispatches${unrest.length ? ` · ${unrest.length} civil unrest (separated)` : ""} · Synced ${esc(updatedAgo)}</span>
+        <span class="globe-dock-meta">${insCnt} insurgencies · ${flashCnt} flashpoints (non-war)${cm.emergingCount ? ` · ${cm.emergingCount} emerging` : ""} · ${events.length} verified dispatches${cm.registryCountriesCount ? ` · ${cm.registryCountriesCount} registry states` : ""} · Synced ${esc(updatedAgo)}</span>
         <button type="button" class="globe-dock-explore-btn is-conflicts" data-open-directory="conflicts">Explore all ${(theaters.length + events.length).toLocaleString("en-US")} ${icon("arrowRight")}</button>
       </div>
+      <div class="globe-wx-forecast-row globe-conflict-filter-row">
+        <span class="globe-sat-date-label">TIER FILTER</span>
+        <div class="globe-wx-steps globe-sat-filter-pills" role="group" aria-label="Conflict tier filter">
+          ${filterPills
+            .map(
+              ([id, lbl]) =>
+                `<button type="button" class="${(cCfg.filter || "all") === id ? "is-active" : ""}" data-conflict-filter="${id}">${esc(lbl)}</button>`,
+            )
+            .join("")}
+        </div>
+        <button type="button" class="globe-conflict-unrest-toggle ${cCfg.showUnrest ? "is-active" : ""}" data-conflict-toggle="showUnrest" title="Toggle separated domestic civil unrest / protests layer on the globe (Non-War; OFF by default)">${cCfg.showUnrest ? "− Hide" : "+ Show"} Civil Unrest (${unrest.length} · Non-War)</button>
+      </div>
       <div class="globe-pipe-legend">
-        <span class="is-con-war"><i></i>Active Combatants</span>
-        <span class="is-con-standoff"><i></i>Military Standoff / Deployed</span>
-        <span class="is-con-coal"><i></i>Aid / Arms (Non-Combat)</span>
-        <span class="is-con-diplo"><i></i>Mediator / Reported Area</span>
+        <span class="is-con-war"><i></i>Active War (Hatched)</span>
+        <span class="is-con-ins"><i></i>Insurgency (Stipple)</span>
+        <span class="is-con-flash"><i></i>Flashpoint · No War (Dashed)</span>
+        <span class="is-con-unrest"><i></i>Civil Unrest (Opt-In)</span>
       </div>
       ${renderQuickJumpRail(quickTheaters)}
     </div>`,
@@ -5442,14 +5532,17 @@ function buildDirectoryRows({
       }
       for (const e of evs) {
         const isFlashAct = e.eventCategory === "flashpoint_activity";
+        const ver = formatConflictVerificationBadge(e);
+        const gp = formatGeoPrecisionBadge(e.geoPrecision);
         rows.push({
           html: `<button type="button" class="globe-dir-row ${selectedId === e.id ? "is-selected" : ""}" data-focus-marker="${esc(e.id)}">
             <div class="globe-dir-row-main">
               <div class="globe-dir-row-title">
                 <strong>${esc(e.headline || e.name)}</strong>
                 <span class="globe-dir-sub-tag ${isFlashAct ? "is-flashpoint" : "is-critical"}">${esc(isFlashAct ? "FLASHPOINT" : (e.conflictKind || "KINETIC").toUpperCase())}</span>
+                <span class="globe-dir-sub-tag ${esc(ver.cls)}">${esc(ver.label.split("·")[0].trim())}</span>
               </div>
-              <div class="globe-dir-row-sub">${esc(e.provenance || "OSINT")}${e.theaterName ? ` · ${esc(e.theaterName)}` : ""} · ${esc(formatRelativeTime(e.publishedAt) || "Live")}</div>
+              <div class="globe-dir-row-sub">${esc(e.provenance || "OSINT")}${e.theaterName ? ` · ${esc(e.theaterName)}` : ""}${gp ? ` · ${esc(gp.label)}` : ""} · ${esc(formatRelativeTime(e.publishedAt) || "Live")}</div>
             </div>
             <div class="globe-dir-row-metric">
               <strong>${esc(e.theaterName || "Verified")}</strong>

@@ -32,13 +32,23 @@ import {
   CONFLICT_ARCS,
   CONFLICT_THEATERS,
   extractMentionedNations,
+  geocodeConflictSite,
 } from "../src/domain/globe-conflicts-catalog.js";
 import {
   CONFLICT_CLASSIFIER_VERSION,
+  FLASHPOINT_INTENSITY_CAP,
   classifyConflictDispatch,
+  clusterUnmatchedKineticEvents,
   evaluateGdeltRow,
   matchConflictTheater,
+  normalizeConflictEvent,
+  normalizeConflictTheater,
+  parseReliefWebReportsPayload,
+  parseUcdpEventsPayload,
+  parseWikiOngoingConflicts,
 } from "../src/domain/globe-conflict-classifier.js";
+import { createConflictVerifier } from "../server/globe/conflict-verifier.js";
+import { getConflictTheaterVisualSpec } from "../src/features/globe/terrain-conflicts.js";
 import { createGlobeEventStore } from "../server/globe/event-store.js";
 import { validateHistoryInput } from "../src/domain/market-history.js";
 import { parseRoute } from "../src/app/router.js";
@@ -1406,32 +1416,34 @@ test("conflict classifier strictly differentiates actual armed conflicts from ci
   }
 
   // 3. Verified kinetic GDELT row inside active war passes and gets curated theater nations;
-  //    verified kinetic GDELT row outside curated theaters NEVER labels states as belligerent!
+  //    GDELT quarantine drops unmatched global GDELT rows by default (and opt-in global mode NEVER assigns belligerent!)
   const verifiedKyiv = evaluateGdeltRow(makeGdeltCols());
   assert.ok(verifiedKyiv);
   assert.equal(verifiedKyiv.theater.id, "ukraine-russia");
   assert.equal(verifiedKyiv.classifierVersion, CONFLICT_CLASSIFIER_VERSION);
 
-  const verifiedUnmatched = evaluateGdeltRow(
-    makeGdeltCols({
-      id: "200002",
-      actor1Code: "COLMIL",
-      actor1: "COLOMBIAN ARMY",
-      actor1Type: "MIL",
-      actor2Code: "COLREB",
-      actor2: "ELN REBELS",
-      actor2Type: "REB",
-      eventCode: "195",
-      baseCode: "195",
-      place: "Catatumbo, Colombia",
-      fips: "CO",
-      lat: 8.65,
-      lon: -72.85,
-      numSources: 3,
-      mentions: 9,
-      url: "https://www.reuters.com/world/americas/colombia-military-airstrike-targets-eln-rebels-catatumbo-2026-12-11/",
-    }),
-  );
+  const colGdeltRow = makeGdeltCols({
+    id: "200002",
+    actor1Code: "COLMIL",
+    actor1: "COLOMBIAN ARMY",
+    actor1Type: "MIL",
+    actor2Code: "COLREB",
+    actor2: "ELN REBELS",
+    actor2Type: "REB",
+    eventCode: "195",
+    baseCode: "195",
+    place: "Catatumbo, Colombia",
+    fips: "CO",
+    lat: 8.65,
+    lon: -72.85,
+    numSources: 3,
+    mentions: 9,
+    url: "https://www.reuters.com/world/americas/colombia-military-airstrike-targets-eln-rebels-catatumbo-2026-12-11/",
+  });
+  // Quarantined by default: GDELT outside curated active wars/insurgencies is rejected!
+  assert.equal(evaluateGdeltRow(colGdeltRow), null);
+  // Explicit non-quarantined mode still enforces "mentioned" role (never belligerent!)
+  const verifiedUnmatched = evaluateGdeltRow(colGdeltRow, { curatedActiveOnly: false });
   assert.ok(verifiedUnmatched);
   assert.equal(verifiedUnmatched.theater, null);
   assert.ok(verifiedUnmatched.involvedNations.length >= 1);
@@ -1581,6 +1593,11 @@ test("intel feeds purge legacy pre-v2 conflict cache on boot, isolate civil unre
     <item><title>How AfD's Ulrich Siegmund made history in Germany after election win</title><link>https://www.bbc.co.uk/afd-election</link><pubDate>${new Date().toUTCString()}</pubDate></item>
     <item><title>What led to Indonesian Papua's deadliest riots in more than a decade?</title><link>https://www.bbc.co.uk/papua-riots</link><pubDate>${new Date().toUTCString()}</pubDate></item>
     <item><title>Colombian president says his helicopter was targeted in drone attack</title><link>https://www.bbc.co.uk/colombia-drone</link><pubDate>${new Date().toUTCString()}</pubDate></item>
+    <item><title>Unverified lone drone attack reported in rural Ecuador</title><link>https://www.bbc.co.uk/ecuador-lone-wire</link><pubDate>${new Date().toUTCString()}</pubDate></item>
+  </channel></rss>`;
+
+  const sampleDwRss = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel>
+    <item><title>Drone attack targets Colombian president helicopter during regional visit</title><link>https://www.dw.com/en/colombia-president-helicopter-drone-attack/a-7001</link><pubDate>${new Date().toUTCString()}</pubDate></item>
   </channel></rss>`;
 
   const mockFetcher = async (url) => {
@@ -1593,6 +1610,9 @@ test("intel feeds purge legacy pre-v2 conflict cache on boot, isolate civil unre
     }
     if (u.includes("feeds.bbci.co.uk/news/world/europe")) {
       return { ok: true, status: 200, async text() { return sampleRss; } };
+    }
+    if (u.includes("rss.dw.com/xml/rss-en-world")) {
+      return { ok: true, status: 200, async text() { return sampleDwRss; } };
     }
     throw new Error("Offline stub");
   };
@@ -1622,16 +1642,28 @@ test("intel feeds purge legacy pre-v2 conflict cache on boot, isolate civil unre
     assert.ok(!collected.conflictEvents.some((e) => /kentonline|royal|afd|papua/i.test(`${e.headline} ${e.url}`)));
     assert.ok(collected.conflictEvents.some((e) => e.theaterId === "ukraine-russia"));
     assert.equal(collected.conflictEmergingTheaters.length, 0);
-    // Colombia single unmatched drone incident keeps role="mentioned", NEVER "belligerent"
+    // Multi-wire corroborated Colombia drone attack passes with role="mentioned" & verificationTier="multi_wire",
+    // while lone single-wire unmatched report (Peru) is dropped by multi-wire quorum!
     const colEv = collected.conflictEvents.find((e) => /colombian president/i.test(e.headline));
     assert.ok(colEv);
+    assert.equal(colEv.verificationTier, "multi_wire");
     assert.ok(colEv.involvedNations.every((n) => n.role === "mentioned"));
+    assert.ok(!collected.conflictEvents.some((e) => /rural ecuador/i.test(e.headline)));
+    assert.ok(collected.conflictMeta.uncorroboratedDroppedCount >= 1);
     // Papua riots cleanly separated into conflictUnrestEvents (Non-War)
     assert.equal(collected.conflictUnrestEvents.length, 1);
     assert.match(collected.conflictUnrestEvents[0].headline, /Papua's deadliest riots/i);
 
-    // HUD rendering uses Standoff / Reported Area (never Combatant) and omits bogus USGS/GVP from conflict events
-    const taiwanTheater = CONFLICT_THEATERS.find((t) => t.id === "taiwan-strait");
+    // HUD rendering uses Standoff / Tension Index / Standoff Parties (never Combatant/Belligerents on flashpoints)
+    const taiwanTheater = normalizeConflictTheater({
+      ...CONFLICT_THEATERS.find((t) => t.id === "taiwan-strait"),
+      status: "flashpoint",
+      intensity: 91, // must be capped <= 68
+    });
+    assert.equal(taiwanTheater.intensity, FLASHPOINT_INTENSITY_CAP);
+    assert.equal(taiwanTheater.actorsLabel, "Standoff Parties");
+    assert.equal(taiwanTheater.indexLabel, "Tension Index");
+
     const twHover = renderHoverCardContent({
       id: "conflict:taiwan-strait",
       type: "conflict-theater",
@@ -1639,10 +1671,26 @@ test("intel feeds purge legacy pre-v2 conflict cache on boot, isolate civil unre
       name: taiwanTheater.name,
       lat: taiwanTheater.lat,
       lon: taiwanTheater.lon,
-      data: { ...taiwanTheater, status: "flashpoint", intensity: 54 },
+      data: taiwanTheater,
     });
     assert.match(twHover, /Standoff/);
+    assert.match(twHover, /Tension Index/);
     assert.doesNotMatch(twHover, /Combatant/);
+
+    const twModal = renderDetailModal({
+      selection: {
+        id: "conflict:taiwan-strait",
+        type: "conflict-theater",
+        intType: "FLASHPOINT",
+        name: taiwanTheater.name,
+        lat: taiwanTheater.lat,
+        lon: taiwanTheater.lon,
+        data: taiwanTheater,
+      },
+    });
+    assert.match(twModal, /Standoff Parties/);
+    assert.match(twModal, /Tension Index/);
+    assert.doesNotMatch(twModal, /<strong>Belligerents<\/strong>/);
 
     const colModal = renderDetailModal({
       selection: {
@@ -1656,6 +1704,7 @@ test("intel feeds purge legacy pre-v2 conflict cache on boot, isolate civil unre
       },
     });
     assert.match(colModal, /Reported Area/);
+    assert.match(colModal, /CORROBORATED/);
     assert.doesNotMatch(colModal, /Combatant/);
     assert.doesNotMatch(colModal, /USGS\/GVP/);
   } finally {
@@ -1865,4 +1914,262 @@ test("static catalog integrity, live macro calendar parsers, dynamic enrichments
     data: liveCpi,
   });
   assert.match(catHover, /OFFICIAL LIVE/);
+});
+
+test("conflict v4 institutional invariants: normalizers, registries, quorum, cached semantic verifier, 3D visual tiers, and dock filters", async () => {
+  const { renderLayerTelemetryDock } = await import("../src/features/globe/hud.js");
+
+  // 1. Canonical theater normalizer enforces hard invariants:
+  //    - Flashpoints cannot be promoted to war/active, cannot have belligerent role, and are capped <= 68
+  const poisonedFlashpoint = normalizeConflictTheater({
+    id: "taiwan-strait",
+    category: "flashpoint",
+    conflictDomain: "military_flashpoint",
+    status: "war",
+    intensity: 95,
+    involvedNations: [
+      { iso: "156", name: "China", role: "belligerent" },
+      { iso: "158", name: "Taiwan", role: "belligerent" },
+    ],
+  });
+  assert.equal(poisonedFlashpoint.status, "flashpoint");
+  assert.equal(poisonedFlashpoint.intensity, FLASHPOINT_INTENSITY_CAP);
+  assert.equal(poisonedFlashpoint.actorsLabel, "Standoff Parties");
+  assert.equal(poisonedFlashpoint.indexLabel, "Tension Index");
+  assert.ok(poisonedFlashpoint.involvedNations.every((n) => n.role === "standoff"));
+
+  //    - Emerging & unverified events NEVER get belligerent
+  const poisonedEvent = normalizeConflictEvent({
+    id: "cwire:test",
+    headline: "Test strike",
+    attributionSource: "live_osint",
+    conflictDomain: "emerging_crisis",
+    involvedNations: [{ iso: "170", name: "Colombia", role: "belligerent" }],
+  });
+  assert.ok(poisonedEvent.involvedNations.every((n) => n.role === "mentioned"));
+  assert.equal(poisonedEvent.classifierVersion, CONFLICT_CLASSIFIER_VERSION);
+
+  // 2. Offline city gazetteer resolves exact theater strikes instead of capitals
+  const ukrTheater = CONFLICT_THEATERS.find((t) => t.id === "ukraine-russia");
+  const kharkivSite = geocodeConflictSite("Russian drone barrage strikes Kharkiv power station", ukrTheater);
+  assert.equal(kharkivSite?.place, "Kharkiv");
+  assert.equal(kharkivSite?.geoPrecision, "exact_site");
+
+  // 3. Wikipedia ongoing-conflicts parser builds global UCDP/ACLED ISO allowlist + theater stats
+  const sampleWiki = `
+===Major wars (10,000 or more combat-related deaths in current or previous year)===
+! Start !! Conflict !! Continent !! Location !! Cumulative fatalities !! Fatalities in 2025 !! Fatalities in 2026
+|-
+| 2014
+| [[Russo-Ukrainian War]]
+| Europe
+| {{flag|Ukraine}} {{flag|Russia}}
+| {{nts|500000}}+
+| {{nts|100000}}
+| {{nts|45000}}
+===Minor wars (1,000–9,999 combat-related deaths in current or previous year)===
+|-
+| 1964
+| [[Colombian conflict]]
+| Americas
+| {{flag|Colombia}}
+| {{nts|450000}}
+| {{nts|1200}}
+| {{nts|410}}
+`;
+  const wikiParsed = parseWikiOngoingConflicts(sampleWiki);
+  assert.equal(wikiParsed.totalConflictsCount, 2);
+  assert.equal(wikiParsed.wikiStatsByTheater["ukraine-russia"]?.recentFatalities, "45,000");
+  assert.equal(wikiParsed.wikiRegistryByIso["170"]?.conflictTitle, "Colombian conflict");
+  assert.equal(wikiParsed.wikiRegistryByIso["170"]?.severityTier, "war");
+
+  // 4. UCDP GED & UN OCHA ReliefWeb registry payload parsers
+  const ucdpEvents = parseUcdpEventsPayload({
+    Result: [
+      {
+        id: 9001,
+        conflict_name: "Ukraine: Government",
+        side_a: "Government of Ukraine",
+        side_b: "Government of Russia",
+        country: "Ukraine",
+        adm_1: "Donetsk",
+        where_description: "Pokrovsk",
+        where_prec: 2,
+        latitude: 48.28,
+        longitude: 37.18,
+        best: 14,
+        date_end: "2026-12-10",
+      },
+    ],
+  });
+  assert.equal(ucdpEvents.length, 1);
+  assert.equal(ucdpEvents[0].verificationTier, "registry_verified");
+  assert.equal(ucdpEvents[0].geoPrecision, "exact_site");
+  assert.equal(ucdpEvents[0].theaterId, "ukraine-russia");
+
+  const rwEvents = parseReliefWebReportsPayload({
+    data: [
+      {
+        id: "rw-1",
+        fields: {
+          title: "UN condemns drone strike on humanitarian guesthouse in Sudan",
+          url: "https://reliefweb.int/report/sudan/drone-strike",
+          primary_country: { name: "Sudan" },
+          date: { created: "2026-12-10T12:00:00Z" },
+        },
+      },
+      {
+        id: "rw-2",
+        fields: {
+          title: "Honduras Drought 2026 - Operational Update",
+          url: "https://reliefweb.int/report/honduras/drought",
+          primary_country: { name: "Honduras" },
+          date: { created: "2026-12-10T12:00:00Z" },
+        },
+      },
+    ],
+  });
+  assert.equal(rwEvents.length, 1);
+  assert.equal(rwEvents[0].theaterId, "sudan-civil-war");
+  assert.equal(rwEvents[0].verificationTier, "registry_verified");
+
+  // 5. Multi-wire quorum clusters unmatched kinetic events & drops single-wire uncorroborated noise
+  const { promoted, droppedSingleWireCount } = clusterUnmatchedKineticEvents(
+    [
+      {
+        primaryNation: { iso: "484", name: "Mexico", code: "MX" },
+        event: {
+          id: "w1",
+          headline: "Armed gunmen ambush military convoy in Sinaloa Mexico",
+          url: "https://www.bbc.co.uk/news/mexico-1",
+          provenance: "BBC",
+          lat: 24.8,
+          lon: -107.4,
+          involvedNations: [{ iso: "484", name: "Mexico", role: "mentioned" }],
+        },
+      },
+      {
+        primaryNation: { iso: "484", name: "Mexico", code: "MX" },
+        event: {
+          id: "w2",
+          headline: "Military convoy targeted in Sinaloa armed ambush Mexico",
+          url: "https://www.france24.com/en/mexico-2",
+          provenance: "France 24",
+          lat: 24.8,
+          lon: -107.4,
+          involvedNations: [{ iso: "484", name: "Mexico", role: "mentioned" }],
+        },
+      },
+      {
+        primaryNation: { iso: "032", name: "Argentina", code: "AR" },
+        event: {
+          id: "w3",
+          headline: "Single uncorroborated missile rumor in Argentina",
+          url: "https://www.bbc.co.uk/news/arg-1",
+          provenance: "BBC",
+          lat: -34.6,
+          lon: -58.4,
+          involvedNations: [{ iso: "032", name: "Argentina", role: "mentioned" }],
+        },
+      },
+    ],
+    {},
+  );
+  assert.equal(promoted.length, 2);
+  assert.equal(promoted[0].event.verificationTier, "multi_wire");
+  assert.equal(droppedSingleWireCount, 1);
+
+  // 6. Optional cached semantic verifier: pass, low-confidence fail-closed, civil_unrest reclassify, cache hit, error fallback
+  let verifierCalls = 0;
+  const verifier = createConflictVerifier({
+    verifierFn: async (item) => {
+      verifierCalls++;
+      if (item.title.includes("Airstrike")) {
+        return {
+          isArmedConflict: true,
+          conflictDomain: "armed_insurgency",
+          isInternalUnrest: false,
+          geoPrecision: "exact_site",
+          confidence: 0.94,
+        };
+      }
+      if (item.title.includes("Riot")) {
+        return {
+          isArmedConflict: false,
+          conflictDomain: "civil_unrest",
+          isInternalUnrest: true,
+          geoPrecision: "country_centroid",
+          confidence: 0.91,
+        };
+      }
+      if (item.title.includes("Ambiguous")) {
+        return {
+          isArmedConflict: true,
+          conflictDomain: "emerging_crisis",
+          isInternalUnrest: false,
+          geoPrecision: "country_centroid",
+          confidence: 0.62, // below 0.80 -> fail-closed reject!
+        };
+      }
+      throw new Error("Simulated timeout");
+    },
+  });
+  assert.equal(verifier.isConfigured(), true);
+  const vAccept1 = await verifier.verifyDispatch({ title: "Airstrike in northern corridor" }, "fp-airstrike");
+  assert.equal(vAccept1.decision, "accept");
+  assert.equal(vAccept1.cached, false);
+  const vAccept2 = await verifier.verifyDispatch({ title: "Airstrike in northern corridor" }, "fp-airstrike");
+  assert.equal(vAccept2.decision, "accept");
+  assert.equal(vAccept2.cached, true);
+  assert.equal(verifierCalls, 1, "Second call must hit LRU cache without re-invoking model");
+
+  const vUnrest = await verifier.verifyDispatch({ title: "Riot police clash with demonstrators" }, "fp-riot");
+  assert.equal(vUnrest.decision, "civil_unrest");
+
+  const vLowConf = await verifier.verifyDispatch({ title: "Ambiguous border rumor" }, "fp-ambig");
+  assert.equal(vLowConf.decision, "reject");
+  assert.equal(vLowConf.reason, "semantic_verifier_low_confidence");
+
+  const vErr = await verifier.verifyDispatch({ title: "Timeout case" }, "fp-err");
+  assert.equal(vErr.decision, "passthrough");
+  assert.equal(vErr.fallback, true);
+
+  // 7. 3D Visual Tier Differentiation: Wars (hatched+solid+frontline) vs Insurgencies (stipple+dashed) vs Flashpoints (hollow dashed!)
+  const warSpec = getConflictTheaterVisualSpec({ status: "war", conflictDomain: "interstate_war" });
+  assert.equal(warSpec.fillMode, "hatched");
+  assert.equal(warSpec.borderStyle, "solid");
+  assert.equal(warSpec.drawFrontline, true);
+
+  const insSpec = getConflictTheaterVisualSpec({ status: "active", conflictDomain: "armed_insurgency" });
+  assert.equal(insSpec.fillMode, "stipple");
+  assert.equal(insSpec.borderStyle, "dashed");
+  assert.equal(insSpec.drawFrontline, false);
+
+  const flashSpec = getConflictTheaterVisualSpec({
+    status: "flashpoint",
+    conflictDomain: "military_flashpoint",
+    frontline: [[118.4, 22.6], [121.2, 25.9]],
+  });
+  assert.equal(flashSpec.fillMode, "none", "Flashpoints must render hollow dashed watch-boxes with ZERO red fill");
+  assert.equal(flashSpec.borderStyle, "dashed");
+  assert.equal(flashSpec.frontlineStyle, "demarcation");
+
+  // 8. Conflicts Dock renders inline tier filter pills & opt-in Civil Unrest toggle (OFF by default)
+  const conDockHtml = renderLayerTelemetryDock({
+    layers: { conflicts: true },
+    overview: {
+      conflictTheaters: CONFLICT_THEATERS.map((t) => normalizeConflictTheater(t)),
+      conflictEvents: [],
+      conflictUnrestEvents: [{ id: "u1", headline: "Protest" }],
+      conflictMeta: { activeWarsCount: 5, armedConflictsCount: 5, flashpointsCount: 6, updatedAt: Date.now() },
+    },
+    conflictConfig: { filter: "all", showUnrest: false },
+    activeDockTab: "conflicts",
+  });
+  assert.match(conDockHtml, /data-conflict-filter="wars"/);
+  assert.match(conDockHtml, /data-conflict-filter="insurgencies"/);
+  assert.match(conDockHtml, /data-conflict-filter="flashpoints"/);
+  assert.match(conDockHtml, /data-conflict-toggle="showUnrest"/);
+  assert.match(conDockHtml, /\+ Show Civil Unrest \(1 · Non-War\)/);
+  assert.match(conDockHtml, /Flashpoint · No War \(Dashed\)/);
 });

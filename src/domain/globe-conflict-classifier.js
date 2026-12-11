@@ -11,13 +11,213 @@
 // - Never assigns "belligerent" ("Combatant") to unverified live mentions or peacetime flashpoints.
 
 import {
+  CONFLICT_DOMAINS,
   CONFLICT_THEATERS,
+  GEO_PRECISION,
   NATION_BY_CODE,
+  VERIFICATION_TIERS,
   extractMentionedNations,
 } from "./globe-conflicts-catalog.js";
 import { haversineKm, isValidRealCoord } from "./globe-geography.js";
 
-export const CONFLICT_CLASSIFIER_VERSION = 3;
+export const CONFLICT_CLASSIFIER_VERSION = 4;
+export const FLASHPOINT_INTENSITY_CAP = 68;
+export const EMERGING_INTENSITY_CAP = 72;
+
+const ACTIVE_WAR_DOMAINS = new Set([
+  "interstate_war",
+  "civil_war",
+  "maritime_hostility",
+  "armed_insurgency",
+]);
+
+const VERIFIED_ATTRIBUTION_SOURCES = new Set(["curated", "registry"]);
+
+function inferConflictDomain(entity = {}, theater = null) {
+  const explicit = entity.conflictDomain || theater?.conflictDomain;
+  if (explicit && CONFLICT_DOMAINS[explicit]) return explicit;
+  if (entity.eventCategory === "civil_unrest" || entity.conflictKind === "civil_unrest" || entity.type === "civil-unrest") {
+    return "civil_unrest";
+  }
+  if (entity.isDynamic || entity.category === "emerging" || entity.status === "emerging") {
+    return "emerging_crisis";
+  }
+  const cat = entity.category || theater?.category;
+  const st = entity.status || entity.baseStatus || theater?.baseStatus;
+  if (entity.eventCategory === "flashpoint_activity" || cat === "flashpoint" || st === "flashpoint" || st === "escalated") {
+    return "military_flashpoint";
+  }
+  if (cat === "armed_conflict" || st === "active") {
+    return "armed_insurgency";
+  }
+  if (cat === "war" || st === "war") {
+    return "interstate_war";
+  }
+  return "emerging_crisis";
+}
+
+function sanitizeInvolvedNations(nations = [], { conflictDomain, attributionSource }) {
+  const allowBelligerent =
+    ACTIVE_WAR_DOMAINS.has(conflictDomain) && VERIFIED_ATTRIBUTION_SOURCES.has(attributionSource);
+  const allowStandoff =
+    conflictDomain === "military_flashpoint" && VERIFIED_ATTRIBUTION_SOURCES.has(attributionSource);
+
+  return (Array.isArray(nations) ? nations : [])
+    .filter((n) => n && n.iso)
+    .map((n) => {
+      let role = n.role || "mentioned";
+      if (role === "belligerent" && !allowBelligerent) {
+        role = allowStandoff ? "standoff" : "mentioned";
+      }
+      if (conflictDomain === "civil_unrest" || conflictDomain === "emerging_crisis") {
+        role = "mentioned";
+      }
+      return { ...n, role };
+    });
+}
+
+// Canonical Theater Normalizer enforcing hard cross-attribute invariants:
+// - Flashpoints NEVER get status "war"/"active", NEVER assign "belligerent", and are capped <= 68/100
+// - Insurgencies NEVER escalate to "war"
+// - Emerging dynamic alerts NEVER assign "belligerent" and are capped <= 72/100
+// - Derives accurate display labels ("Belligerents" vs "Standoff Parties", "Combat Intensity" vs "Tension Index")
+export function normalizeConflictTheater(theater = {}) {
+  const conflictDomain = inferConflictDomain(theater);
+  const domainMeta = CONFLICT_DOMAINS[conflictDomain] || CONFLICT_DOMAINS.emerging_crisis;
+  const attributionSource = theater.isDynamic
+    ? theater.registryVerified
+      ? "registry"
+      : "live_osint"
+    : theater.attributionSource || "curated";
+
+  let status;
+  if (conflictDomain === "emerging_crisis" || theater.isDynamic) {
+    status = "emerging";
+  } else if (conflictDomain === "military_flashpoint") {
+    status = theater.status === "escalated" || theater.baseStatus === "escalated" ? "escalated" : "flashpoint";
+  } else if (conflictDomain === "armed_insurgency") {
+    status = "active";
+  } else {
+    status = "war";
+  }
+
+  const rawIntensity = Number.isFinite(theater.intensity) ? theater.intensity : theater.baseFloor ?? 50;
+  const maxCap =
+    conflictDomain === "military_flashpoint"
+      ? FLASHPOINT_INTENSITY_CAP
+      : conflictDomain === "emerging_crisis"
+        ? EMERGING_INTENSITY_CAP
+        : 99;
+  const intensity = Math.max(20, Math.min(maxCap, Math.round(rawIntensity)));
+
+  const statusBadge =
+    status === "war"
+      ? "ACTIVE WAR"
+      : status === "active"
+        ? "ARMED CONFLICT"
+        : status === "emerging"
+          ? "EMERGING CRISIS"
+          : status === "escalated"
+            ? "ESCALATED FLASHPOINT"
+            : "FLASHPOINT · NO WAR";
+
+  const involvedNations = sanitizeInvolvedNations(theater.involvedNations, {
+    conflictDomain,
+    attributionSource,
+  });
+
+  const verificationTier =
+    theater.verificationTier && VERIFICATION_TIERS[theater.verificationTier]
+      ? theater.verificationTier
+      : !theater.isDynamic || theater.registryVerified
+        ? "registry_verified"
+        : "multi_wire";
+
+  return {
+    ...theater,
+    conflictDomain,
+    domainLabel: domainMeta.label,
+    status,
+    statusBadge,
+    intensity,
+    actorsLabel: domainMeta.actorsLabel,
+    indexLabel: domainMeta.indexLabel,
+    attributionSource,
+    verificationTier,
+    involvedNations,
+  };
+}
+
+// Canonical Event Normalizer enforcing hard cross-attribute invariants across GDELT, RSS, UCDP, ReliefWeb & Unrest
+export function normalizeConflictEvent(ev = {}, { theater = null } = {}) {
+  const conflictDomain = inferConflictDomain(ev, theater);
+  const domainMeta = CONFLICT_DOMAINS[conflictDomain] || CONFLICT_DOMAINS.emerging_crisis;
+  const attributionSource =
+    ev.attributionSource ||
+    (theater && !theater.isDynamic ? "curated" : ev.registryVerified ? "registry" : "live_osint");
+
+  const geoPrecision =
+    ev.geoPrecision && GEO_PRECISION[ev.geoPrecision]
+      ? ev.geoPrecision
+      : theater
+        ? "theater_area"
+        : "country_centroid";
+
+  const corroboratingSources = Math.max(
+    1,
+    Number(ev.corroboratingSources || ev.numSources || 1) || 1,
+  );
+
+  const verificationTier =
+    ev.verificationTier && VERIFICATION_TIERS[ev.verificationTier]
+      ? ev.verificationTier
+      : attributionSource === "registry" || (theater && !theater.isDynamic && corroboratingSources >= 2)
+        ? "registry_verified"
+        : corroboratingSources >= 2
+          ? "multi_wire"
+          : "single_wire";
+
+  const eventCategory =
+    conflictDomain === "civil_unrest"
+      ? "civil_unrest"
+      : conflictDomain === "military_flashpoint"
+        ? "flashpoint_activity"
+        : "armed_conflict";
+
+  const intType =
+    eventCategory === "civil_unrest"
+      ? "UNREST"
+      : eventCategory === "flashpoint_activity"
+        ? "FLASHPOINT"
+        : "CONFLICT";
+
+  const severity =
+    eventCategory === "civil_unrest"
+      ? "normal"
+      : eventCategory === "flashpoint_activity" && ev.severity === "critical"
+        ? "elevated"
+        : ev.severity || "elevated";
+
+  const involvedNations = sanitizeInvolvedNations(ev.involvedNations, {
+    conflictDomain,
+    attributionSource,
+  });
+
+  return {
+    ...ev,
+    conflictDomain,
+    domainLabel: domainMeta.label,
+    eventCategory,
+    intType,
+    severity,
+    attributionSource,
+    verificationTier,
+    corroboratingSources,
+    geoPrecision,
+    involvedNations,
+    classifierVersion: CONFLICT_CLASSIFIER_VERSION,
+  };
+}
 
 // ── Whole-Word Regex Compiler & Point-in-Polygon Geometry ─────────────────────
 
@@ -592,7 +792,14 @@ function collectActorTypes(cols, startIdx, actorCode) {
 const GDELT_URL_KINETIC_RE =
   /\b(airstrike|airstrikes|air\s+strike|air\s+strikes|missile\s+(?:attack|strike|strikes|barrage|hits?|fired|launch|launched)|ballistic\s+missile|cruise\s+missile|drone\s+(?:attack|attacks|strike|strikes|hits?|barrage)|shahed|kamikaze\s+drone|shelling|artillery|bombardment|frontline|ceasefire\s+(?:violat|collapse|broken|breach)|military\s+offensive|ground\s+offensive|counteroffensive|air\s+defen[cs]e|rocket\s+(?:attack|strike|barrage|fire)|warship\s+(?:attack|struck|hit|sunk)|anti-ship|idf\s+(?:strike|raid|offensive|airstrike)|hamas\s+(?:attack|strike|rocket|fighters?)|hezbollah\s+(?:attack|strike|rocket|drone|clashes?)|houthis?\s+(?:attack|missile|drone|strike|hit)|rsf\s+(?:attack|shelling|drone|strike|offensive|siege)|junta\s+airstrike|tatmadaw|m23\s+(?:rebels?|offensive|clashes?|attack)|boko\s+haram|iswap|al-shabaab|insurgent\s+(?:attack|ambush|raid|clash)|militia\s+(?:attack|clash|offensive)|armed\s+clashes?|heavy\s+fighting|gunbattle|firefight|battlefield|siege\s+of|suicide\s+bomb\w*|car\s+bomb|roadside\s+bomb|ied\s+(?:blast|attack)|killed\s+in\s+(?:strike|airstrike|shelling|bombing)|fighter\s+jet\s+(?:downed|shot\s+down|strikes?)|troops\s+(?:killed|clash|advance|occupy|capture|enter))\b/i;
 
-export function evaluateGdeltRow(cols = [], { cleanTextFn = (s) => String(s || "").trim(), safeLinkFn = (s) => s || null } = {}) {
+export function evaluateGdeltRow(
+  cols = [],
+  {
+    cleanTextFn = (s) => String(s || "").trim(),
+    safeLinkFn = (s) => s || null,
+    curatedActiveOnly = true,
+  } = {},
+) {
   if (!Array.isArray(cols) || cols.length < 61) return null;
 
   const eventCode = String(cols[26] || "").trim();
@@ -602,6 +809,7 @@ export function evaluateGdeltRow(cols = [], { cleanTextFn = (s) => String(s || "
   const goldstein = Number(cols[30]) || 0;
   const mentions = Number(cols[31]) || 1;
   const numSources = Number(cols[32]) || 1;
+  const actionGeoType = Number(cols[51]) || 0;
   const lat = Number(cols[56]);
   const lon = Number(cols[57]);
   const actionCountryFips = String(cols[53] || "").trim().toUpperCase();
@@ -679,10 +887,11 @@ export function evaluateGdeltRow(cols = [], { cleanTextFn = (s) => String(s || "
   }
 
   if (!inActiveWarZone) {
-    // Outside curated active wars/insurgencies: demand strict military actor + multi-source + kinetic slug
+    // GDELT Quarantine: by default, NEVER let GDELT 2.0 NLP invent conflict pins outside curated active wars/insurgencies!
+    if (curatedActiveOnly) return null;
+    // Legacy/opt-in global mode still demands strict military actor + multi-source + kinetic slug
     if (!hasMilitaryActor) return null;
     if (numSources < 2 && mentions < 5) return null;
-    // Military posture alerts outside active theaters are dropped to prevent peacetime drill noise
     if (meta.kind === "military_posture" && (!theater || theater.category !== "flashpoint")) {
       return null;
     }
@@ -715,6 +924,13 @@ export function evaluateGdeltRow(cols = [], { cleanTextFn = (s) => String(s || "
     }));
   }
 
+  const geoPrecision =
+    actionGeoType === 1
+      ? "country_centroid"
+      : actionGeoType >= 2 && actionGeoType <= 5
+        ? "exact_site"
+        : "theater_area";
+
   const score =
     (inActiveWarZone ? 45 : theater ? 25 : 0) +
     (strictMeta ? 30 : 18) +
@@ -730,6 +946,11 @@ export function evaluateGdeltRow(cols = [], { cleanTextFn = (s) => String(s || "
     rootCode: Number(cols[28]) || 0,
     meta,
     eventCategory: theater?.category === "flashpoint" ? "flashpoint_activity" : "armed_conflict",
+    conflictDomain: theater?.conflictDomain || "emerging_crisis",
+    verificationTier: numSources >= 2 ? "multi_wire" : "single_wire",
+    corroboratingSources: Math.max(1, numSources),
+    attributionSource: theater ? "curated" : "live_osint",
+    geoPrecision,
     lat: Number(lat.toFixed(5)),
     lon: Number(lon.toFixed(5)),
     place: place || theater?.name || "Verified Conflict Zone",
@@ -744,4 +965,338 @@ export function evaluateGdeltRow(cols = [], { cleanTextFn = (s) => String(s || "
     score,
     classifierVersion: CONFLICT_CLASSIFIER_VERSION,
   };
+}
+
+// ── Authoritative Conflict Registries (Wikipedia UCDP/ACLED, UCDP GED, ReliefWeb) ─
+
+function cleanWikiTableCell(raw = "") {
+  const cut = String(raw || "").split(/\n?\|\}|\n?\{\||\n==+/)[0];
+  return cut
+    .replace(/<ref[^>]*>[\s\S]*?<\/ref>/gi, "")
+    .replace(/<ref[^>]*\/>/gi, "")
+    .replace(/\{\{nts\|([^}|]+)[^}]*\}\}/gi, (_, num) => {
+      const digits = num.replace(/,/g, "").trim();
+      const parsed = Number(digits);
+      return Number.isFinite(parsed) && parsed >= 1000
+        ? parsed.toLocaleString("en-US")
+        : num;
+    })
+    .replace(/\{\{flag(?:icon|country)?\|([^}|]+)[^}]*\}\}/gi, "$1")
+    .replace(/\{\{[^}]+\}\}/g, "")
+    .replace(/\[\[(?:[^\]|]+\|)?([^\]]+)\]\]/g, "$1")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/['*]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+export function parseWikiOngoingConflicts(wikitext = "") {
+  const text = String(wikitext || "");
+  const wikiStatsByTheater = {};
+  const wikiRegistryByIso = {};
+  let totalConflictsCount = 0;
+  if (!text) return { wikiStatsByTheater, wikiRegistryByIso, totalConflictsCount };
+
+  const headerYears = [...text.matchAll(/!\s*Fatalities\s+in\s+(20\d{2})/gi)].map((m) => m[1]);
+  const prevYearLabel = headerYears[0] || "Prev Yr";
+  const currYearLabel = headerYears[1] || "Current Yr";
+  const sourceUrl = "https://en.wikipedia.org/wiki/List_of_ongoing_armed_conflicts";
+
+  // Split by severity headings so every ongoing conflict gets its exact UCDP/ACLED fatality tier
+  const sectionRe = /^===\s*([^=\n]+?)\s*===/gm;
+  const sections = [];
+  let match;
+  while ((match = sectionRe.exec(text)) !== null) {
+    sections.push({ heading: match[1].trim(), start: match.index + match[0].length });
+  }
+  const chunks = sections.length
+    ? sections.map((sec, idx) => ({
+        heading: sec.heading,
+        body: text.slice(sec.start, idx + 1 < sections.length ? sections[idx + 1].start : text.length),
+      }))
+    : [{ heading: "Ongoing armed conflicts", body: text }];
+
+  const inferTier = (heading = "") => {
+    const h = heading.toLowerCase();
+    if (/major\s+war/.test(h)) return "major_war";
+    if (/minor\s+war|^wars?\b/.test(h)) return "war";
+    if (/conflict/.test(h)) return "minor_conflict";
+    if (/skirmish|clash/.test(h)) return "skirmish";
+    return "ongoing";
+  };
+
+  for (const chunk of chunks) {
+    if (/deaths\s+by\s+country|see\s+also|references|notes/i.test(chunk.heading)) continue;
+    const severityTier = inferTier(chunk.heading);
+    const rows = chunk.body.split(/\n\|-\s*\n/);
+    for (const row of rows) {
+      const cols = row.split(/\n\|(?![-}])/);
+      if (cols.length < 7) continue;
+      const titleCell = cleanWikiTableCell(cols[1]);
+      if (!titleCell || titleCell.length < 4) continue;
+      const locationCell = cleanWikiTableCell(cols[3]);
+      const cumulative = cleanWikiTableCell(cols[4]).replace(/^[^0-9]+/, "").slice(0, 36);
+      const prevYr = cleanWikiTableCell(cols[5]).replace(/^[^0-9]+/, "").slice(0, 28);
+      const currYr = cleanWikiTableCell(cols[6]).replace(/^[^0-9]+/, "").slice(0, 28);
+      totalConflictsCount++;
+
+      const entry = {
+        conflictTitle: titleCell.slice(0, 72),
+        severityTier,
+        location: locationCell.slice(0, 80),
+        cumulative: cumulative || null,
+        prevYearFatalities: prevYr || null,
+        recentFatalities: currYr || prevYr || null,
+        prevYearLabel,
+        currYearLabel,
+        sourceUrl,
+      };
+
+      const matched = CONFLICT_THEATERS.find((t) => t.wikiMatchRe?.test(titleCell));
+      if (matched && !wikiStatsByTheater[matched.id]) {
+        wikiStatsByTheater[matched.id] = entry;
+      }
+
+      // Register every sovereign state named in the conflict's location/title into the live allowlist
+      const nations = extractMentionedNations(`${locationCell} ${titleCell}`, 6);
+      for (const n of nations) {
+        if (!wikiRegistryByIso[n.iso]) {
+          wikiRegistryByIso[n.iso] = entry;
+        }
+      }
+    }
+  }
+
+  return { wikiStatsByTheater, wikiRegistryByIso, totalConflictsCount };
+}
+
+export function parseUcdpEventsPayload(json = {}, { maxEvents = 35 } = {}) {
+  const rows = Array.isArray(json?.Result) ? json.Result : [];
+  const out = [];
+  for (const r of rows) {
+    const lat = Number(r?.latitude);
+    const lon = Number(r?.longitude);
+    if (!isValidRealCoord(lat, lon)) continue;
+    const title = String(r?.conflict_name || r?.dyad_name || "UCDP Armed Conflict Event").trim();
+    const place = String(r?.where_description || r?.adm_2 || r?.adm_1 || r?.country || "").trim();
+    const country = String(r?.country || "").trim();
+    const deaths = Number(r?.best || r?.high || 0) || 0;
+    const dateMs = Date.parse(r?.date_end || r?.date_start || "");
+    const theater = matchConflictTheater(`${title} ${place} ${country}`, "", lat, lon);
+    const nations = theater
+      ? theater.involvedNations
+      : extractMentionedNations(`${country} ${place}`, 2).map((n) => ({
+          iso: n.iso,
+          name: n.name,
+          role: "mentioned",
+          detail: "UCDP GED Verified Event Location",
+          lat: n.lat,
+          lon: n.lon,
+        }));
+    const geoPrecCode = Number(r?.where_prec || 6);
+    const geoPrecision = geoPrecCode <= 3 ? "exact_site" : geoPrecCode <= 5 ? "theater_area" : "country_centroid";
+
+    out.push(
+      normalizeConflictEvent(
+        {
+          id: `ucdp:${r.id || r.relid || out.length}`,
+          type: "conflict-event",
+          conflictKind: r?.type_of_violence === 3 ? "insurgency" : "ground",
+          subType: `UCDP GED · ${r?.side_a || "State"} vs ${r?.side_b || "Armed Group"}`,
+          verificationBasis: `UCDP Georeferenced Event Dataset · ${deaths > 0 ? `${deaths} est. fatalities` : "Verified Incident"}`,
+          verificationTier: "registry_verified",
+          corroboratingSources: 2,
+          attributionSource: "registry",
+          registryVerified: true,
+          geoPrecision,
+          theaterId: theater?.id || null,
+          theaterName: theater?.shortName || country || "UCDP Registry",
+          involvedNations: nations,
+          name: place || country || title,
+          shortName: (place || country || title).slice(0, 22),
+          headline: `${title}${place ? ` — ${place}` : ""}${deaths > 0 ? ` (${deaths} fatalities)` : ""}`,
+          summary: String(r?.source_headline || r?.source_article || `UCDP verified armed-violence event in ${place || country}.`).slice(0, 240),
+          lat: Number(lat.toFixed(5)),
+          lon: Number(lon.toFixed(5)),
+          severity: deaths >= 10 || theater?.category === "war" ? "critical" : "elevated",
+          publishedAt: Number.isFinite(dateMs) ? dateMs : Date.now(),
+          url: "https://ucdp.uu.se/",
+          provenance: "UCDP GED",
+        },
+        { theater },
+      ),
+    );
+    if (out.length >= maxEvents) break;
+  }
+  return out;
+}
+
+export function parseReliefWebReportsPayload(json = {}, { maxEvents = 20 } = {}) {
+  const rows = Array.isArray(json?.data) ? json.data : [];
+  const out = [];
+  for (const row of rows) {
+    const f = row?.fields || {};
+    const title = String(f.title || "").trim();
+    const url = String(f.url || f.url_alias || "").trim() || null;
+    const countryName = f.primary_country?.name || f.country?.[0]?.name || "";
+    const summary = String(f.body || f.headline?.summary || "").slice(0, 240);
+    const cls = classifyConflictDispatch({
+      title,
+      summary: `${countryName} ${summary}`,
+      url: url || "",
+      publisher: "UN OCHA ReliefWeb",
+    });
+    if (cls.verdict !== "armed_conflict") continue;
+    const theater = cls.theater || null;
+    const mentioned = extractMentionedNations(`${countryName} ${title}`, 2);
+    const primaryNation = mentioned[0] || null;
+    const lat = theater?.lat ?? primaryNation?.lat ?? null;
+    const lon = theater?.lon ?? primaryNation?.lon ?? null;
+    if (!isValidRealCoord(lat, lon)) continue;
+    const dateMs = Date.parse(f.date?.created || f.date?.original || "");
+    out.push(
+      normalizeConflictEvent(
+        {
+          id: `rw:${row.id || out.length}`,
+          type: "conflict-event",
+          conflictKind: cls.conflictKind,
+          subType: `UN OCHA ReliefWeb · ${cls.label}`,
+          verificationBasis: `UN OCHA ReliefWeb Verified Situation Report`,
+          verificationTier: "registry_verified",
+          corroboratingSources: 2,
+          attributionSource: theater ? "curated" : "registry",
+          registryVerified: true,
+          geoPrecision: theater ? "theater_area" : "country_centroid",
+          theaterId: theater?.id || null,
+          theaterName: theater?.shortName || primaryNation?.name || countryName || null,
+          involvedNations: theater
+            ? theater.involvedNations
+            : mentioned.map((n) => ({
+                iso: n.iso,
+                name: n.name,
+                role: "mentioned",
+                detail: "UN OCHA ReliefWeb Reported Area",
+                lat: n.lat,
+                lon: n.lon,
+              })),
+          name: theater ? `${theater.shortName} · ${cls.label}` : primaryNation?.name || countryName,
+          shortName: (theater?.shortName || primaryNation?.name || countryName || "ReliefWeb").slice(0, 22),
+          headline: title,
+          summary: summary || `UN OCHA ReliefWeb verified conflict briefing (${countryName || "Regional"}).`,
+          lat: Number(lat.toFixed(5)),
+          lon: Number(lon.toFixed(5)),
+          severity: cls.severity,
+          publishedAt: Number.isFinite(dateMs) ? dateMs : Date.now(),
+          url,
+          provenance: "UN OCHA ReliefWeb",
+        },
+        { theater },
+      ),
+    );
+    if (out.length >= maxEvents) break;
+  }
+  return out;
+}
+
+// ── Multi-Wire Publisher Domain Quorum for Unmatched Global Kinetic Reports ───
+
+export function extractPublisherDomain(rawUrl = "", fallbackPublisher = "") {
+  if (rawUrl) {
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, "");
+      if (host && host !== "news.google.com") {
+        const parts = host.split(".");
+        return parts.length >= 2 ? parts.slice(-2).join(".") : host;
+      }
+    } catch {
+      // fall through
+    }
+  }
+  return String(fallbackPublisher || "unknown")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+}
+
+function incidentTokens(text = "") {
+  return new Set(
+    String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length > 3),
+  );
+}
+
+function jaccardSimilarity(a, b) {
+  if (!a.size || !b.size) return 0;
+  let inter = 0;
+  for (const t of a) if (b.has(t)) inter++;
+  const union = a.size + b.size - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+// Clusters unmatched verified-kinetic RSS candidates by (countryIso, incidentSimilarity)
+// and ONLY promotes incidents that meet EITHER:
+//   (a) Multi-Wire Quorum: >= 2 independent publisher domains covering the same incident
+//   (b) Registry Corroboration: country ISO appears on the live UCDP/ACLED ongoing-conflicts registry
+// Single-wire uncorroborated reports outside curated theaters & registries are dropped!
+export function clusterUnmatchedKineticEvents(candidates = [], wikiRegistryByIso = {}) {
+  const clusters = [];
+  for (const cand of candidates) {
+    if (!cand?.event || !cand?.primaryNation?.iso) continue;
+    const iso = cand.primaryNation.iso;
+    const domain = extractPublisherDomain(cand.event.url, cand.event.provenance);
+    const tokens = incidentTokens(cand.event.headline || cand.event.name);
+    let matchedCluster = null;
+    for (const cl of clusters) {
+      if (cl.iso !== iso) continue;
+      if (jaccardSimilarity(cl.tokens, tokens) >= 0.25) {
+        matchedCluster = cl;
+        break;
+      }
+    }
+    if (matchedCluster) {
+      matchedCluster.domains.add(domain);
+      matchedCluster.publishers.add(cand.event.provenance || domain);
+      matchedCluster.items.push(cand);
+      for (const t of tokens) matchedCluster.tokens.add(t);
+    } else {
+      clusters.push({
+        iso,
+        tokens,
+        domains: new Set([domain]),
+        publishers: new Set([cand.event.provenance || domain]),
+        items: [cand],
+      });
+    }
+  }
+
+  const promoted = [];
+  let droppedSingleWireCount = 0;
+
+  for (const cl of clusters) {
+    const regEntry = wikiRegistryByIso?.[cl.iso] || null;
+    const domainCount = cl.domains.size;
+    if (domainCount >= 2 || regEntry) {
+      const tier = regEntry ? "registry_verified" : "multi_wire";
+      const basisSuffix = regEntry
+        ? `Registry Verified (${regEntry.conflictTitle})`
+        : `Corroborated across ${domainCount} independent publishers`;
+      for (const item of cl.items) {
+        const enriched = normalizeConflictEvent({
+          ...item.event,
+          verificationTier: tier,
+          corroboratingSources: Math.max(domainCount, regEntry ? 2 : 1),
+          registryVerified: Boolean(regEntry),
+          verificationBasis: `${basisSuffix}${item.event.provenance ? ` · ${item.event.provenance}` : ""}`,
+        });
+        promoted.push({ ...item, event: enriched, registryEntry: regEntry });
+      }
+    } else {
+      droppedSingleWireCount += cl.items.length;
+    }
+  }
+
+  return { promoted, droppedSingleWireCount };
 }

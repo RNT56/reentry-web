@@ -10,6 +10,111 @@
 // - Every ISO numeric ID is verified 1:1 against world-atlas countries-50m.json.
 // - All intensity scores, live velocity, timestamps, and emerging conflicts are computed live at runtime.
 
+export const CONFLICT_DOMAINS = Object.freeze({
+  interstate_war: {
+    id: "interstate_war",
+    label: "Interstate War",
+    shortLabel: "Active War",
+    isActiveWar: true,
+    isFlashpoint: false,
+    actorsLabel: "Belligerents",
+    indexLabel: "Combat Intensity",
+  },
+  civil_war: {
+    id: "civil_war",
+    label: "Civil War",
+    shortLabel: "Civil War",
+    isActiveWar: true,
+    isFlashpoint: false,
+    actorsLabel: "Belligerents",
+    indexLabel: "Combat Intensity",
+  },
+  maritime_hostility: {
+    id: "maritime_hostility",
+    label: "Maritime Hostilities",
+    shortLabel: "Maritime War",
+    isActiveWar: true,
+    isFlashpoint: false,
+    actorsLabel: "Belligerents",
+    indexLabel: "Combat Intensity",
+  },
+  armed_insurgency: {
+    id: "armed_insurgency",
+    label: "Armed Insurgency",
+    shortLabel: "Insurgency",
+    isActiveWar: true,
+    isFlashpoint: false,
+    actorsLabel: "Belligerents",
+    indexLabel: "Combat Intensity",
+  },
+  military_flashpoint: {
+    id: "military_flashpoint",
+    label: "Military Flashpoint (No Open War)",
+    shortLabel: "Flashpoint",
+    isActiveWar: false,
+    isFlashpoint: true,
+    actorsLabel: "Standoff Parties",
+    indexLabel: "Tension Index",
+  },
+  emerging_crisis: {
+    id: "emerging_crisis",
+    label: "Emerging Kinetic Crisis",
+    shortLabel: "Emerging",
+    isActiveWar: false,
+    isFlashpoint: false,
+    actorsLabel: "Reported Actors (Unverified)",
+    indexLabel: "Signal Velocity",
+  },
+  civil_unrest: {
+    id: "civil_unrest",
+    label: "Civil Unrest / Turmoil (Non-War)",
+    shortLabel: "Civil Unrest",
+    isActiveWar: false,
+    isFlashpoint: false,
+    actorsLabel: "Reported Location",
+    indexLabel: "Unrest Velocity",
+  },
+});
+
+export const VERIFICATION_TIERS = Object.freeze({
+  registry_verified: {
+    id: "registry_verified",
+    label: "Registry Verified",
+    shortLabel: "REGISTRY",
+    detail: "Corroborated by curated theater or authoritative UCDP / ACLED / UN registry",
+  },
+  multi_wire: {
+    id: "multi_wire",
+    label: "Multi-Wire Corroborated",
+    shortLabel: "CORROBORATED",
+    detail: "Confirmed independently across 2+ distinct news publishers or sources",
+  },
+  single_wire: {
+    id: "single_wire",
+    label: "Single Wire (Theater-Anchored)",
+    shortLabel: "SINGLE WIRE",
+    detail: "Single publisher dispatch anchored inside a verified active conflict theater",
+  },
+});
+
+export const GEO_PRECISION = Object.freeze({
+  exact_site: {
+    id: "exact_site",
+    label: "Exact Site / City",
+    shortLabel: "EXACT SITE",
+  },
+  theater_area: {
+    id: "theater_area",
+    label: "Theater Area (~Regional)",
+    shortLabel: "~THEATER AREA",
+  },
+  country_centroid: {
+    id: "country_centroid",
+    label: "Approx. Country Centroid",
+    shortLabel: "~APPROX. COUNTRY",
+  },
+});
+
 export const INVOLVEMENT_ROLES = Object.freeze({
   belligerent: {
     id: "belligerent",
@@ -172,6 +277,115 @@ export const NATION_BY_CODE = Object.freeze(
   Object.fromEntries(NATION_DIRECTORY.map((n) => [n.code, n])),
 );
 
+// High-precision active-theater & regional city gazetteer so verified kinetic dispatches
+// resolve to exact cities/regions instead of snapping blindly to country capitals or theater centroids.
+export const CONFLICT_CITY_GAZETTEER = Object.freeze([
+  // Ukraine–Russia Theater
+  { name: "Kyiv", theaterId: "ukraine-russia", lat: 50.45, lon: 30.52, re: /\b(kyiv|kiev)\b/i },
+  { name: "Kharkiv", theaterId: "ukraine-russia", lat: 49.99, lon: 36.23, re: /\bkharkiv\b/i },
+  { name: "Odesa", theaterId: "ukraine-russia", lat: 46.48, lon: 30.73, re: /\b(odesa|odessa)\b/i },
+  { name: "Dnipro", theaterId: "ukraine-russia", lat: 48.46, lon: 35.05, re: /\bdnipro\b/i },
+  { name: "Zaporizhzhia", theaterId: "ukraine-russia", lat: 47.84, lon: 35.14, re: /\bzaporizhzhia\b/i },
+  { name: "Kherson", theaterId: "ukraine-russia", lat: 46.64, lon: 32.62, re: /\bkherson\b/i },
+  { name: "Donetsk", theaterId: "ukraine-russia", lat: 48.02, lon: 37.8, re: /\bdonetsk\b/i },
+  { name: "Pokrovsk", theaterId: "ukraine-russia", lat: 48.28, lon: 37.18, re: /\bpokrovsk\b/i },
+  { name: "Kramatorsk", theaterId: "ukraine-russia", lat: 48.74, lon: 37.58, re: /\bkramatorsk\b/i },
+  { name: "Sloviansk", theaterId: "ukraine-russia", lat: 48.85, lon: 37.6, re: /\bsloviansk\b/i },
+  { name: "Kupiansk", theaterId: "ukraine-russia", lat: 49.71, lon: 37.61, re: /\bkupiansk\b/i },
+  { name: "Toretsk", theaterId: "ukraine-russia", lat: 48.4, lon: 37.85, re: /\btoretsk\b/i },
+  { name: "Chasiv Yar", theaterId: "ukraine-russia", lat: 48.59, lon: 37.84, re: /\bchasiv\s+yar\b/i },
+  { name: "Sumy", theaterId: "ukraine-russia", lat: 50.91, lon: 34.8, re: /\bsumy\b/i },
+  { name: "Chernihiv", theaterId: "ukraine-russia", lat: 51.49, lon: 31.29, re: /\bchernihiv\b/i },
+  { name: "Cherkasy", theaterId: "ukraine-russia", lat: 49.44, lon: 32.06, re: /\bcherkasy\b/i },
+  { name: "Kryvyi Rih", theaterId: "ukraine-russia", lat: 47.91, lon: 33.39, re: /\bkryvyi\s+rih\b/i },
+  { name: "Mykolaiv", theaterId: "ukraine-russia", lat: 46.97, lon: 31.99, re: /\bmykolaiv\b/i },
+  { name: "Poltava", theaterId: "ukraine-russia", lat: 49.59, lon: 34.55, re: /\bpoltava\b/i },
+  { name: "Lviv", theaterId: "ukraine-russia", lat: 49.84, lon: 24.03, re: /\blviv\b/i },
+  { name: "Sevastopol", theaterId: "ukraine-russia", lat: 44.62, lon: 33.52, re: /\b(sevastopol|crimea)\b/i },
+  { name: "Belgorod", theaterId: "ukraine-russia", lat: 50.6, lon: 36.59, re: /\bbelgorod\b/i },
+  { name: "Kursk", theaterId: "ukraine-russia", lat: 51.73, lon: 36.19, re: /\bkursk\b/i },
+  { name: "Rostov-on-Don", theaterId: "ukraine-russia", lat: 47.24, lon: 39.72, re: /\brostov\b/i },
+  { name: "Bryansk", theaterId: "ukraine-russia", lat: 53.25, lon: 34.37, re: /\bbryansk\b/i },
+  { name: "Voronezh", theaterId: "ukraine-russia", lat: 51.67, lon: 39.21, re: /\bvoronezh\b/i },
+  { name: "Oryol", theaterId: "ukraine-russia", lat: 52.97, lon: 36.07, re: /\boryol\b/i },
+  { name: "Veliky Novgorod", theaterId: "ukraine-russia", lat: 58.52, lon: 31.27, re: /\bveliky\s+novgorod\b/i },
+  { name: "Ust-Luga", theaterId: "ukraine-russia", lat: 59.68, lon: 28.4, re: /\b(ust-luga|leningrad\s+oblast)\b/i },
+  { name: "Krasnodar", theaterId: "ukraine-russia", lat: 45.04, lon: 38.98, re: /\bkrasnodar\b/i },
+  // Levant / Middle East
+  { name: "Gaza City", theaterId: "gaza-levant", lat: 31.5, lon: 34.47, re: /\bgaza\b/i },
+  { name: "Rafah", theaterId: "gaza-levant", lat: 31.29, lon: 34.25, re: /\brafah\b/i },
+  { name: "Khan Younis", theaterId: "gaza-levant", lat: 31.34, lon: 34.3, re: /\bkhan\s+younis\b/i },
+  { name: "Tel Aviv", theaterId: "gaza-levant", lat: 32.08, lon: 34.78, re: /\btel\s+aviv\b/i },
+  { name: "Haifa", theaterId: "gaza-levant", lat: 32.79, lon: 34.99, re: /\bhaifa\b/i },
+  { name: "Beirut", theaterId: "gaza-levant", lat: 33.89, lon: 35.5, re: /\bbeirut\b/i },
+  { name: "Southern Lebanon", theaterId: "gaza-levant", lat: 33.27, lon: 35.42, re: /\b(southern\s+lebanon|litani|blue\s+line)\b/i },
+  { name: "Damascus", theaterId: "gaza-levant", lat: 33.51, lon: 36.29, re: /\bdamascus\b/i },
+  { name: "Aleppo", theaterId: "gaza-levant", lat: 36.2, lon: 37.13, re: /\baleppo\b/i },
+  { name: "Tehran", theaterId: "gaza-levant", lat: 35.69, lon: 51.39, re: /\btehran\b/i },
+  { name: "Isfahan", theaterId: "gaza-levant", lat: 32.65, lon: 51.67, re: /\bisfahan\b/i },
+  // Red Sea / Yemen
+  { name: "Sanaa", theaterId: "red-sea-yemen", lat: 15.37, lon: 44.19, re: /\bsanaa\b/i },
+  { name: "Hodeidah", theaterId: "red-sea-yemen", lat: 14.8, lon: 42.95, re: /\bhodeidah\b/i },
+  { name: "Aden", theaterId: "red-sea-yemen", lat: 12.78, lon: 45.02, re: /\b(aden|gulf\s+of\s+aden)\b/i },
+  { name: "Bab el-Mandeb", theaterId: "red-sea-yemen", lat: 12.58, lon: 43.33, re: /\bbab\s+el-mandeb\b/i },
+  { name: "Riyadh", theaterId: "red-sea-yemen", lat: 24.71, lon: 46.68, re: /\briyadh\b/i },
+  // Sudan
+  { name: "Khartoum", theaterId: "sudan-civil-war", lat: 15.5, lon: 32.56, re: /\bkhartoum\b/i },
+  { name: "Omdurman", theaterId: "sudan-civil-war", lat: 15.65, lon: 32.48, re: /\bomdurman\b/i },
+  { name: "El Fasher", theaterId: "sudan-civil-war", lat: 13.63, lon: 25.35, re: /\b(el\s+fasher|darfur)\b/i },
+  { name: "Port Sudan", theaterId: "sudan-civil-war", lat: 19.62, lon: 37.22, re: /\bport\s+sudan\b/i },
+  { name: "Kordofan", theaterId: "sudan-civil-war", lat: 13.18, lon: 30.22, re: /\bkordofan\b/i },
+  // DRC, Horn, Sahel, Lake Chad, Haiti
+  { name: "Goma", theaterId: "eastern-drc", lat: -1.68, lon: 29.23, re: /\bgoma\b/i },
+  { name: "Bukavu", theaterId: "eastern-drc", lat: -2.51, lon: 28.86, re: /\bbukavu\b/i },
+  { name: "Ituri", theaterId: "eastern-drc", lat: 1.56, lon: 30.25, re: /\bituri\b/i },
+  { name: "Mogadishu", theaterId: "horn-of-africa", lat: 2.05, lon: 45.32, re: /\bmogadishu\b/i },
+  { name: "Amhara", theaterId: "horn-of-africa", lat: 11.6, lon: 37.39, re: /\bamhara\b/i },
+  { name: "Maiduguri", theaterId: "lake-chad-basin", lat: 11.83, lon: 13.15, re: /\b(maiduguri|borno)\b/i },
+  { name: "Plateau State", theaterId: "lake-chad-basin", lat: 9.22, lon: 9.52, re: /\bplateau\s+state\b/i },
+  { name: "Bamako", theaterId: "sahel-insurgency", lat: 12.64, lon: -8.0, re: /\bbamako\b/i },
+  { name: "Kidal", theaterId: "sahel-insurgency", lat: 18.44, lon: 1.41, re: /\bkidal\b/i },
+  { name: "Ouagadougou", theaterId: "sahel-insurgency", lat: 12.37, lon: -1.52, re: /\bouagadougou\b/i },
+  { name: "Niamey", theaterId: "sahel-insurgency", lat: 13.51, lon: 2.13, re: /\bniamey\b/i },
+  { name: "Port-au-Prince", theaterId: "haiti-caribbean", lat: 18.54, lon: -72.34, re: /\bport-au-prince\b/i },
+  // Myanmar
+  { name: "Mandalay", theaterId: "myanmar-civil-war", lat: 21.97, lon: 96.08, re: /\bmandalay\b/i },
+  { name: "Sagaing", theaterId: "myanmar-civil-war", lat: 21.88, lon: 95.98, re: /\bsagaing\b/i },
+  { name: "Rakhine", theaterId: "myanmar-civil-war", lat: 20.15, lon: 92.9, re: /\brakhine\b/i },
+  { name: "Kachin State", theaterId: "myanmar-civil-war", lat: 25.39, lon: 97.4, re: /\bkachin\b/i },
+  { name: "Shan State", theaterId: "myanmar-civil-war", lat: 21.15, lon: 97.75, re: /\bshan\s+state\b/i },
+  { name: "Yangon", theaterId: "myanmar-civil-war", lat: 16.87, lon: 96.19, re: /\byangon\b/i },
+  // Flashpoints
+  { name: "Bandar Abbas", theaterId: "hormuz-persian-gulf", lat: 27.18, lon: 56.28, re: /\bbandar\s+abbas\b/i },
+  { name: "Taipei", theaterId: "taiwan-strait", lat: 25.03, lon: 121.56, re: /\btaipei\b/i },
+  { name: "Kinmen", theaterId: "taiwan-strait", lat: 24.44, lon: 118.38, re: /\bkinmen\b/i },
+  { name: "Second Thomas Shoal", theaterId: "south-china-sea", lat: 9.75, lon: 115.86, re: /\bsecond\s+thomas\b/i },
+  { name: "Scarborough Shoal", theaterId: "south-china-sea", lat: 15.18, lon: 117.75, re: /\bscarborough\b/i },
+  { name: "Pyongyang", theaterId: "korean-peninsula", lat: 39.03, lon: 125.75, re: /\bpyongyang\b/i },
+  { name: "Srinagar", theaterId: "kashmir-loc", lat: 34.08, lon: 74.8, re: /\bsrinagar\b/i },
+  { name: "Ladakh", theaterId: "kashmir-loc", lat: 34.15, lon: 77.58, re: /\bladakh\b/i },
+  { name: "Balochistan", theaterId: "kashmir-loc", lat: 28.49, lon: 65.1, re: /\bbalochistan\b/i },
+  { name: "Khyber Pakhtunkhwa", theaterId: "kashmir-loc", lat: 34.01, lon: 71.58, re: /\bkhyber\s+pakhtunkhwa\b/i },
+]);
+
+export function geocodeConflictSite(text = "", theater = null) {
+  const hay = String(text || "");
+  if (!hay.trim()) return null;
+  if (theater?.id) {
+    for (const entry of CONFLICT_CITY_GAZETTEER) {
+      if (entry.theaterId === theater.id && entry.re.test(hay)) {
+        return { lat: entry.lat, lon: entry.lon, place: entry.name, geoPrecision: "exact_site" };
+      }
+    }
+  }
+  for (const entry of CONFLICT_CITY_GAZETTEER) {
+    if (entry.re.test(hay)) {
+      return { lat: entry.lat, lon: entry.lon, place: entry.name, geoPrecision: "exact_site" };
+    }
+  }
+  return null;
+}
+
 export const CONFLICT_SOURCE_LINKS = Object.freeze({
   "Kiel Institute Ukraine Support Tracker": "https://www.ifw-kiel.de/topics/war-against-ukraine/ukraine-support-tracker/",
   "EU EEAS": "https://www.eeas.europa.eu/eeas/eu-assistance-ukraine-us-dollars_en",
@@ -249,6 +463,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Ukraine Front",
     region: "Eastern Europe",
     category: "war",
+    conflictDomain: "interstate_war",
     baseStatus: "war",
     baseFloor: 72,
     since: "Feb 2022",
@@ -350,6 +565,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Levant / Gaza",
     region: "Middle East",
     category: "war",
+    conflictDomain: "interstate_war",
     baseStatus: "war",
     baseFloor: 70,
     since: "Oct 2023",
@@ -397,6 +613,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Red Sea / Yemen",
     region: "Red Sea / Arabian Peninsula",
     category: "war",
+    conflictDomain: "maritime_hostility",
     baseStatus: "war",
     baseFloor: 64,
     since: "Nov 2023",
@@ -445,6 +662,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Haiti Crisis",
     region: "Caribbean",
     category: "armed_conflict",
+    conflictDomain: "armed_insurgency",
     baseStatus: "active",
     baseFloor: 56,
     since: "2023 Escalation",
@@ -487,6 +705,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Sudan War",
     region: "Northeast Africa",
     category: "war",
+    conflictDomain: "civil_war",
     baseStatus: "war",
     baseFloor: 68,
     since: "Apr 2023",
@@ -530,6 +749,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Eastern DRC",
     region: "Central Africa",
     category: "armed_conflict",
+    conflictDomain: "armed_insurgency",
     baseStatus: "active",
     baseFloor: 62,
     since: "2022 Resurgence",
@@ -573,6 +793,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Myanmar",
     region: "Southeast Asia",
     category: "war",
+    conflictDomain: "civil_war",
     baseStatus: "war",
     baseFloor: 64,
     since: "Feb 2021",
@@ -615,6 +836,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Sahel Belt",
     region: "West Africa",
     category: "armed_conflict",
+    conflictDomain: "armed_insurgency",
     baseStatus: "active",
     baseFloor: 58,
     since: "2012",
@@ -653,6 +875,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Hormuz Tension",
     region: "Middle East",
     category: "flashpoint",
+    conflictDomain: "military_flashpoint",
     baseStatus: "escalated",
     baseFloor: 56,
     since: "Ongoing",
@@ -693,6 +916,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Taiwan Strait",
     region: "East Asia",
     category: "flashpoint",
+    conflictDomain: "military_flashpoint",
     baseStatus: "flashpoint",
     baseFloor: 54,
     since: "Ongoing",
@@ -733,6 +957,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "South China Sea",
     region: "Indo-Pacific",
     category: "flashpoint",
+    conflictDomain: "military_flashpoint",
     baseStatus: "flashpoint",
     baseFloor: 50,
     since: "Ongoing",
@@ -771,6 +996,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Somalia / Horn",
     region: "East Africa",
     category: "armed_conflict",
+    conflictDomain: "armed_insurgency",
     baseStatus: "active",
     baseFloor: 56,
     since: "Ongoing",
@@ -810,6 +1036,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Korean DMZ",
     region: "East Asia",
     category: "flashpoint",
+    conflictDomain: "military_flashpoint",
     baseStatus: "flashpoint",
     baseFloor: 52,
     since: "1953 Armistice",
@@ -851,6 +1078,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Kashmir / LAC",
     region: "South Asia",
     category: "flashpoint",
+    conflictDomain: "military_flashpoint",
     baseStatus: "flashpoint",
     baseFloor: 50,
     since: "Ongoing",
@@ -887,6 +1115,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "Lake Chad",
     region: "West / Central Africa",
     category: "armed_conflict",
+    conflictDomain: "armed_insurgency",
     baseStatus: "active",
     baseFloor: 54,
     since: "2009",
@@ -924,6 +1153,7 @@ export const CONFLICT_THEATERS = Object.freeze([
     shortName: "South Caucasus",
     region: "Eurasia",
     category: "flashpoint",
+    conflictDomain: "military_flashpoint",
     baseStatus: "flashpoint",
     baseFloor: 42,
     since: "Ongoing",

@@ -31,6 +31,7 @@ import {
   CONFLICT_THEATERS,
   resolveConflictSourceLinks,
 } from "../../src/domain/globe-conflicts-catalog.js";
+import { normalizeConflictTheater } from "../../src/domain/globe-conflict-classifier.js";
 import { basis, qty } from "../../src/domain/portfolio.js";
 import {
   coordinatesForGeography,
@@ -723,7 +724,6 @@ export function createGlobeService({
           Math.min(10, recent24h * 2.5) +
           Math.min(8, criticalHits * 1.6) +
           Math.min(6, uniqueWires * 1.4);
-        const liveIntensityBoost = Math.round(rawLiveBoost);
         const intensity = Math.max(20, Math.min(99, Math.round(floor + rawLiveBoost)));
         const intensitySource =
           matchedEvents.length > 0 || dispatches.length > 0
@@ -787,14 +787,18 @@ export function createGlobeService({
           })
           .slice(0, 4);
 
-        return {
+        const normalizedBase = normalizeConflictTheater({
           ...t,
-          sourceLinks: resolveConflictSourceLinks(t.actorSources),
           status,
-          severity,
           intensity,
+        });
+
+        return {
+          ...normalizedBase,
+          sourceLinks: resolveConflictSourceLinks(t.actorSources),
+          severity,
           baseIntensityFloor: floor,
-          liveIntensityBoost,
+          liveIntensityBoost: Math.max(0, normalizedBase.intensity - floor),
           intensitySource,
           liveEventCount: matchedEvents.length,
           recent24hCount: recent24h,
@@ -808,11 +812,15 @@ export function createGlobeService({
           liveProxies,
         };
       });
-      hydrated.sort(
-        (a, b) =>
+      hydrated.sort((a, b) => {
+        // Active wars & armed insurgencies always rank above peacetime flashpoints
+        const tierRank = (x) => (x.status === "war" ? 3 : x.status === "active" ? 2 : x.status === "emerging" ? 1 : 0);
+        return (
+          tierRank(b) - tierRank(a) ||
           (b.intensity || 0) - (a.intensity || 0) ||
-          (b.liveEventCount || 0) - (a.liveEventCount || 0),
-      );
+          (b.liveEventCount || 0) - (a.liveEventCount || 0)
+        );
+      });
       return hydrated;
     })();
 
