@@ -90,6 +90,7 @@ export async function createApp(options = {}) {
         connectSrc: ["'self'"],
         objectSrc: ["'none'"],
         frameAncestors: ["'none'"],
+        frameSrc: ["'self'", "https://www.youtube-nocookie.com"],
         baseUri: ["'self'"],
         formAction: ["'self'"],
         upgradeInsecureRequests: u.protocol === "https:" ? [] : null,

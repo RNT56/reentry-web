@@ -6712,6 +6712,11 @@ a.globe-evidence-item:hover {
   border-color: rgba(255, 138, 48, 0.45);
 }
 
+.globe-sat-next-row.is-btn.is-orbit:hover {
+  background: rgba(77, 232, 180, 0.14);
+  border-color: rgba(77, 232, 180, 0.48);
+}
+
 .globe-sat-next-row strong {
   color: #e4f4ff;
   font-weight: 600;
@@ -6754,6 +6759,7 @@ a.globe-evidence-item:hover {
   padding: 24px;
   background: rgba(3, 6, 13, 0.82);
   backdrop-filter: blur(14px) saturate(140%);
+  animation: globeSatLightboxFade 160ms ease-out;
 }
 
 .globe-sat-lightbox-card {
@@ -6768,6 +6774,17 @@ a.globe-evidence-item:hover {
   box-shadow:
     0 28px 80px rgba(0, 0, 0, 0.78),
     inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  animation: globeSatLightboxZoom 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes globeSatLightboxFade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes globeSatLightboxZoom {
+  from { opacity: 0; transform: scale(0.96) translateY(6px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
 }
 
 .globe-sat-lightbox-head {
@@ -6823,7 +6840,8 @@ a.globe-evidence-item:hover {
   flex: 1;
   min-height: 240px;
   max-height: calc(90vh - 96px);
-  background: #03060c;
+  background:
+    radial-gradient(circle at 50% 45%, rgba(77, 232, 180, 0.06), rgba(3, 6, 12, 0.98) 72%);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -6843,6 +6861,29 @@ a.globe-evidence-item:hover {
   font-family: "Geist Mono", monospace;
   font-size: 9.5px;
   color: rgba(164, 192, 224, 0.78);
+}
+
+@media (max-width: 640px) {
+  .globe-sat-pass-grid {
+    grid-template-columns: 1fr;
+  }
+  .globe-sat-lightbox {
+    padding: 12px;
+  }
+  .globe-sat-lightbox-card {
+    width: 100%;
+    max-height: 92vh;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .globe-sat-lightbox,
+  .globe-sat-lightbox-card {
+    animation: none;
+  }
+  .globe-sat-scene-thumb {
+    transition: none;
+  }
 }
 
 /* ── Unified Data Provenance Chips & Live Operational Status Banners ─────── */

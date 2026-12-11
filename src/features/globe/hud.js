@@ -3466,12 +3466,18 @@ export function renderDetailModal({
                               <div class="globe-sat-next-title">NEXT ORBITAL OVERPASSES</div>
                               ${satPassesDetail.nextOverpasses
                                 .slice(0, 4)
-                                .map(
-                                  (p) => `<div class="globe-sat-next-row">
-                                    <strong>${esc(p.shortName || p.name)}</strong>
-                                    <span>${esc(p.resolution || p.sensor)} · ${p.isDaylight ? "Day" : "Night"} · ${p.maxElevDeg}° el</span>
-                                    <em>in ${esc(formatPassEta(p.etaMin))}</em>
-                                  </div>`,
+                                .map((p) =>
+                                  p.id
+                                    ? `<button type="button" class="globe-sat-next-row is-btn is-orbit" data-sat-jump="${esc(p.id)}" data-hover-marker="${esc(p.id)}" title="Preview 3D orbit & fly to ${esc(p.name || p.shortName)}">
+                                        <strong>${esc(p.shortName || p.name)}</strong>
+                                        <span>${esc(p.resolution || p.sensor)} · ${p.isDaylight ? "Day" : "Night"} · ${p.maxElevDeg}° el</span>
+                                        <em>in ${esc(formatPassEta(p.etaMin))}</em>
+                                      </button>`
+                                    : `<div class="globe-sat-next-row">
+                                        <strong>${esc(p.shortName || p.name)}</strong>
+                                        <span>${esc(p.resolution || p.sensor)} · ${p.isDaylight ? "Day" : "Night"} · ${p.maxElevDeg}° el</span>
+                                        <em>in ${esc(formatPassEta(p.etaMin))}</em>
+                                      </div>`,
                                 )
                                 .join("")}
                             </div>`

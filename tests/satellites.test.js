@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import sharp from "sharp";
 import { openStore } from "../server/store.js";
 import { createApp } from "../server/app.js";
-import { buildGeosToEquirectLut, geoToFullDiskUv } from "../server/globe/geos-lut.js";
 import {
   CURATED_SATELLITES,
   compileSatrec,
@@ -47,27 +46,6 @@ const SAMPLE_ISS_OMM = {
   MEAN_MOTION_DOT: 7.686e-5,
   MEAN_MOTION_DDOT: 0,
 };
-
-test("CGMS geostationary full-disk projection accurately maps Himawari-9 coordinates and rejects far side", () => {
-  const nadir = geoToFullDiskUv(0, 140.7, 140.7);
-  assert.ok(nadir);
-  assert.ok(Math.abs(nadir.u - 0.5) < 1e-4);
-  assert.ok(Math.abs(nadir.v - 0.5) < 1e-4);
-
-  const tokyo = geoToFullDiskUv(35.68, 139.77, 140.7);
-  assert.ok(tokyo && tokyo.v < 0.28 && tokyo.u < 0.5);
-
-  const sydney = geoToFullDiskUv(-33.86, 151.21, 140.7);
-  assert.ok(sydney && sydney.v > 0.7 && sydney.u > 0.54);
-
-  // Antipodal point (Atlantic / South America) must be rejected as behind Earth's limb
-  assert.equal(geoToFullDiskUv(0, -39.3, 140.7), null);
-
-  const lut = buildGeosToEquirectLut({ outW: 128, outH: 64, srcW: 64, srcH: 64, subLonDeg: 140.7 });
-  assert.ok(lut.colCount > 40 && lut.colCount < 128);
-  const validPixels = lut.srcIndices.filter((v) => v >= 0).length;
-  assert.ok(validPixels > 1000);
-});
 
 test("SGP4 orbital mechanics propagate ISS accurately, compute sunlight phase, tracks, footprints & next passes", () => {
   const issMeta = CURATED_SATELLITES.find((s) => s.noradId === 25544);
@@ -221,7 +199,13 @@ test("satellite HTTP routes enforce strict validation, serve persisted SQLite fr
   assert.equal(sumJson.status, "disabled");
   assert.equal(sumJson.issStream, undefined);
   assert.equal(sumJson.mesoSectors, undefined);
-  assert.ok(!String(summaryRes.headers["content-security-policy"] || "").includes("youtube"));
+  // Journal opt-in video CSP remains intact while satellite API stays 100% embed-free
+  assert.ok(String(summaryRes.headers["content-security-policy"] || "").includes("youtube-nocookie.com"));
+
+  // Server-side /api/globe/search indexes all 19 curated spacecraft natively
+  const satSearchRes = await app.inject({ method: "GET", url: "/api/globe/search?q=Sentinel" });
+  assert.equal(satSearchRes.statusCode, 200);
+  assert.ok(satSearchRes.json().nodes.some((n) => n.id === "sat-s2c"));
 
   const orbRes = await app.inject({ method: "GET", url: "/api/globe/sat/orbits" });
   assert.equal(orbRes.statusCode, 200);
@@ -472,13 +456,15 @@ test("satellite HUD renderers produce hover cards, SAR radar card, Orbital Intel
         bbox: [55.4, 25.9, 57.1, 27.3],
         previewUrl: null,
       },
-      nextOverpasses: [{ shortName: "Sentinel-2C", resolution: "10 m", isDaylight: true, maxElevDeg: 64, etaMin: 22 }],
+      nextOverpasses: [{ id: "sat-s2c", name: "Sentinel-2C", shortName: "Sentinel-2C", resolution: "10 m", isDaylight: true, maxElevDeg: 64, etaMin: 22 }],
       nearbyThermal: [{ id: "firms:77", maxFrp: 88.2, count: 5, distanceKm: 12, latestUtc: "2026-12-11 0900", severity: "elevated" }],
     },
   });
   assert.ok(modalHtml.includes("Optical + SAR Swaths"));
   assert.ok(modalHtml.includes("1080px ⤢"));
   assert.ok(modalHtml.includes("<em>ASC</em>"));
+  assert.ok(modalHtml.includes('data-sat-jump="sat-s2c"'));
+  assert.ok(modalHtml.includes('data-hover-marker="sat-s2c"'));
   assert.ok(modalHtml.includes('data-sat-open-thermal="firms:77"'));
   assert.ok(!modalHtml.includes("youtube"));
 

@@ -6,6 +6,7 @@ import { createIntelFeeds } from "./intel-feeds.js";
 import { createGlobeEventStore } from "./event-store.js";
 import { createWeatherService } from "./weather-service.js";
 import { createSatelliteService } from "./satellite-service.js";
+import { CURATED_SATELLITES } from "../../src/domain/globe-satellites.js";
 import { extractHydroFromMvt } from "./mvt-hydro.js";
 import { buildMacroAnalytics } from "../macro/analytics.js";
 import {
@@ -1844,6 +1845,24 @@ export function createGlobeService({
         status: "elevated",
         hay: `${t.name} ${t.shortName || ""} ${t.region || ""} emerging conflict`.toLowerCase(),
       })),
+      ...CURATED_SATELLITES.map((s) => ({
+        type: "node",
+        id: s.id,
+        title: s.name,
+        subtitle: `${s.agency} · ${s.sensor} (${s.resolution})`,
+        intType: s.role === "sar" ? "MASINT" : "SATELLITE",
+        status: "open",
+        hay: `${s.name} ${s.shortName} ${s.agency} ${s.sensor} ${s.role} ${s.noradId} satellite orbit`.toLowerCase(),
+      })),
+      ...(satelliteService.peek()?.firms?.thermalHubAlerts || []).slice(0, 32).map((t) => ({
+        type: "node",
+        id: t.id,
+        title: t.nearHub ? `Thermal · ${t.nearHub.name}` : `Thermal · ${t.region}`,
+        subtitle: `${t.maxFrp} MW · ${t.count} VIIRS 375m hits · ${t.nearHub?.category || t.region}`,
+        intType: "GEOINT",
+        status: t.severity === "critical" ? "elevated" : "open",
+        hay: `${t.nearHub?.name || ""} ${t.nearHub?.category || ""} ${t.region} ${(t.nearHub?.symbols || []).join(" ")} firms thermal fire`.toLowerCase(),
+      })),
       ...(lastIntelSnapshot?.vessels || []).slice(0, 600).map((v) => ({
         type: "node",
         id: `vessel:${v.mmsi}`,
@@ -2379,7 +2398,6 @@ export function createGlobeService({
       "hydro",
       "viirs-day",
       "viirs-night",
-      "goes-geo",
     ];
     if (!validLayers.includes(layer)) {
       throw Object.assign(Error("Invalid terrain tile layer"), { statusCode: 400 });
@@ -2388,7 +2406,7 @@ export function createGlobeService({
     const x = Number(xNum);
     const y = Number(yNum);
     const maxAllowedZ =
-      layer === "viirs-night" || layer === "goes-geo"
+      layer === "viirs-night"
         ? 7
         : layer === "viirs-day"
           ? 9
@@ -2484,16 +2502,12 @@ export function createGlobeService({
         safeDate = parsedMs > nowMs ? todayIso : rawDate;
       }
     }
-    const goesSlotKey = Math.floor(Date.now() / 600_000);
     const cacheKey =
       layer === "viirs-day" || layer === "viirs-night"
         ? `${layer}/${safeDate}/${z}/${x}/${y}`
-        : layer === "goes-geo"
-          ? `${layer}/${goesSlotKey}/${z}/${x}/${y}`
-          : `${layer}/${z}/${x}/${y}`;
+        : `${layer}/${z}/${x}/${y}`;
 
     return terrainTileCache(cacheKey, async () => {
-      const centerLon = ((x + 0.5) / maxTile) * 360 - 180;
       let urls = [];
       let contentType = "image/jpeg";
 
@@ -2520,24 +2534,6 @@ export function createGlobeService({
           `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_DayNightBand/default/${safeDate}/GoogleMapsCompatible_Level7/${z}/${y}/${x}.png`,
         ];
         contentType = "image/png";
-      } else if (layer === "goes-geo") {
-        if (centerLon >= -106 && centerLon <= 10) {
-          urls = [
-            `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_GeoColor/default/default/GoogleMapsCompatible_Level7/${z}/${y}/${x}.png`,
-          ];
-          contentType = "image/png";
-        } else if (centerLon < -106 || centerLon > 145) {
-          urls = [
-            `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-West_ABI_GeoColor/default/default/GoogleMapsCompatible_Level7/${z}/${y}/${x}.png`,
-          ];
-          contentType = "image/png";
-        } else {
-          // Outside GOES hemispheres fall back cleanly to daily 375m VIIRS True Color
-          urls = [
-            `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA21_CorrectedReflectance_TrueColor/default/${defaultDate}/GoogleMapsCompatible_Level9/${z}/${y}/${x}.jpg`,
-          ];
-          contentType = "image/jpeg";
-        }
       }
 
       let lastErr = null;

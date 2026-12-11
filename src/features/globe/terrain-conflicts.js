@@ -981,12 +981,12 @@ export function createTerrainSystem({
     }
   }
 
-  let imagerySource = "imagery"; // "imagery" | "viirs-day" | "viirs-night" | "goes-geo"
+  let imagerySource = "imagery"; // "imagery" | "viirs-day" | "viirs-night"
   let imageryDate = "";
   let sourceEpoch = 0;
 
   function setImagerySource(nextSource = "imagery", nextDate = "") {
-    const clean = ["imagery", "viirs-day", "viirs-night", "goes-geo"].includes(nextSource)
+    const clean = ["imagery", "viirs-day", "viirs-night"].includes(nextSource)
       ? nextSource
       : "imagery";
     const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(nextDate || "")) ? String(nextDate) : "";
@@ -1133,9 +1133,8 @@ export function createTerrainSystem({
     const reliefBlend = computeTerrainReliefBlend(distance);
     activeReliefScale = TERRAIN_RELIEF_SCALE * reliefBlend;
 
-    // Deep high-resolution LOD ladder (clamped to z7 for VIIRS Night / GOES GeoColor, z9 for VIIRS Day / Esri)
-    const maxZForSource =
-      imagerySource === "viirs-night" || imagerySource === "goes-geo" ? 7 : 9;
+    // Deep high-resolution LOD ladder (clamped to z7 for VIIRS Night, z9 for VIIRS Day / Esri)
+    const maxZForSource = imagerySource === "viirs-night" ? 7 : 9;
     let targetZ = 0;
     if (distance < 1.028) targetZ = Math.min(9, maxZForSource);
     else if (distance < 1.055) targetZ = Math.min(8, maxZForSource);

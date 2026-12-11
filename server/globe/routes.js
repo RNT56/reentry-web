@@ -81,11 +81,9 @@ export function registerGlobeRoutes(app, globe) {
     );
     reply.header("Content-Type", contentType);
     const cacheHeader =
-      layer === "goes-geo"
-        ? "public, max-age=600"
-        : layer === "viirs-day" || layer === "viirs-night"
-          ? "public, max-age=14400"
-          : "public, max-age=604800, immutable";
+      layer === "viirs-day" || layer === "viirs-night"
+        ? "public, max-age=14400"
+        : "public, max-age=604800, immutable";
     reply.header("Cache-Control", cacheHeader);
     return reply.send(buf);
   });

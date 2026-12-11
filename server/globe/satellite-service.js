@@ -473,14 +473,14 @@ export function createSatelliteService({
   ];
 
   let state = {
-    status: enabled ? "initializing" : "disabled",
+    status: enabled ? "warming" : "disabled",
     updatedAt: 0,
     resolution: `${RING_W}×${RING_H}`,
     cadenceMin: 10,
     frames: [], // [{ slotId, validUtcIso, url, sources }] oldest -> newest (calibrated 5-sat IR clouds)
     activeSatellites: [],
     firms: {
-      status: enabled ? "initializing" : "disabled",
+      status: enabled ? "warming" : "disabled",
       updatedAt: 0,
       totalDetections: 0,
       highConfCount: 0,
