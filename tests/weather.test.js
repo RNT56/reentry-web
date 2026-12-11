@@ -6,6 +6,8 @@ import { decodeGrib2Message, resampleEquirectangularGrid } from "../server/globe
 import {
   WEATHER_BOUNDS,
   WEATHER_GRID_H,
+  WEATHER_GRID_HD_H,
+  WEATHER_GRID_HD_W,
   WEATHER_GRID_W,
   assessWeatherRisk,
   beaufortFromKnots,
@@ -20,6 +22,7 @@ import {
   estimateWaveHeightM,
   samplePackedWeatherGrid,
   subsolarLatLon,
+  windFlowArrow,
   windFromDegrees,
 } from "../src/domain/globe-weather.js";
 import {
@@ -175,11 +178,15 @@ test("weather domain math encodes/decodes fields accurately and assesses meteoro
   assert.ok(Math.abs(decodePrecipByte(bPr) - 12.4) < 0.35);
   assert.equal(decodePrecipByte(0), 0);
 
-  // Wind blowing eastward (u=+10, v=0) comes FROM the West (270°)
+  // Wind blowing eastward (u=+10, v=0) comes FROM the West (270°) -> flows East ("→")
   assert.equal(Math.round(windFromDegrees(10, 0)), 270);
   assert.equal(compassLabel(270), "W");
-  // Wind blowing southward (u=0, v=-10) comes FROM the North (0°/360°)
+  assert.equal(windFlowArrow(270), "→");
+  // Wind blowing southward (u=0, v=-10) comes FROM the North (0°/360°) -> flows South ("↓")
   assert.equal(compassLabel(windFromDegrees(0, -10)), "N");
+  assert.equal(windFlowArrow(0), "↓");
+  assert.equal(windFlowArrow(180), "↑");
+  assert.equal(windFlowArrow(90), "←");
 
   assert.equal(beaufortFromKnots(38).force, 8);
   assert.equal(beaufortFromKnots(38).label, "Gale");
@@ -354,6 +361,56 @@ test("weather analytics detects synthetic synoptic H/L pressure centers, global 
   assert.ok(analytics.regionalIndices.some((r) => r.id === "eu-energy"));
   assert.ok(analytics.regionalIndices.some((r) => r.id === "global-grain"));
   assert.ok(analytics.regionalIndices.some((r) => r.id === "mining-belt"));
+
+  // Verify 0.25° HD grid (1440×721) scale-invariant pressure detection & bicubic sampling precision
+  const hdN = WEATHER_GRID_HD_W * WEATHER_GRID_HD_H;
+  const hdFields = {
+    u10: new Float32Array(hdN).fill(12),
+    v10: new Float32Array(hdN).fill(0),
+    u250: new Float32Array(hdN).fill(50),
+    v250: new Float32Array(hdN).fill(0),
+    tcdc: new Float32Array(hdN).fill(60),
+    prate: new Float32Array(hdN).fill(0),
+    tmp2m: new Float32Array(hdN).fill(295.15),
+    prmsl: new Float32Array(hdN).fill(101400),
+    gust: new Float32Array(hdN).fill(15),
+    cape: new Float32Array(hdN).fill(200),
+    rh2m: new Float32Array(hdN).fill(72),
+  };
+  for (let y = 0; y < WEATHER_GRID_HD_H; y++) {
+    const lat = 90 - (y / (WEATHER_GRID_HD_H - 1)) * 180;
+    if (Math.abs(lat - 24) > 10) continue;
+    for (let x = 0; x < WEATHER_GRID_HD_W; x++) {
+      const lon = (x / WEATHER_GRID_HD_W) * 360 - 180;
+      const d = Math.hypot(lat - 24, lon - 126);
+      if (d < 10) {
+        const g = Math.exp(-(d * d) / 18);
+        hdFields.prmsl[y * WEATHER_GRID_HD_W + x] -= g * 5400; // ~960 hPa West Pacific typhoon
+        hdFields.u10[y * WEATHER_GRID_HD_W + x] = 12 + g * 32;
+      }
+    }
+  }
+  const hdPacked = packFieldsToRgba(hdFields, WEATHER_GRID_HD_W, WEATHER_GRID_HD_H);
+  const hdCenters = detectPressureCenters(
+    hdPacked.prmslHpa,
+    hdPacked.windSpeedKt,
+    WEATHER_GRID_HD_W,
+    WEATHER_GRID_HD_H,
+  );
+  const wpTyphoon = hdCenters.find((c) => c.kind === "L" && Math.abs(c.lat - 24) <= 1.5 && Math.abs(c.lon - 126) <= 1.5);
+  assert.ok(wpTyphoon, "Detected 0.25° HD West Pacific typhoon center accurately");
+  assert.ok(wpTyphoon.hpa <= 964);
+  const hdSample = samplePackedWeatherGrid({
+    windRgba: hdPacked.windRgba,
+    atmosRgba: hdPacked.atmosRgba,
+    hazardRgba: hdPacked.hazardRgba,
+    width: WEATHER_GRID_HD_W,
+    height: WEATHER_GRID_HD_H,
+    lat: 24.0,
+    lon: 126.0,
+  });
+  assert.ok(hdSample.mslpHpa <= 964);
+  assert.equal(hdSample.windArrow, "→");
 });
 
 test("weather HTTP routes expose summary, validate params, and persist/serve blobs cleanly", async () => {

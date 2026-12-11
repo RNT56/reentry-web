@@ -16,6 +16,8 @@ import { decodeGrib2Message, resampleEquirectangularGrid } from "./grib2.js";
 import {
   WEATHER_BOUNDS,
   WEATHER_GRID_H,
+  WEATHER_GRID_HD_H,
+  WEATHER_GRID_HD_W,
   WEATHER_GRID_W,
   beaufortFromKnots,
   encodeByteLinear,
@@ -42,9 +44,31 @@ const GFS_MIRRORS = [
   { id: "nomads", label: "NOAA NOMADS", base: "https://nomads.ncep.noaa.gov/pub/data/nccf/com/gfs/prod" },
 ];
 const ECMWF_S3_BASE = "https://ecmwf-forecasts.s3.eu-central-1.amazonaws.com";
-const REALEARTH_WMS =
+const REALEARTH_WMS_1K =
   "https://realearth.ssec.wisc.edu/cgi-bin/mapserv?map=globalir.map&SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=globalir&STYLES=&SRS=EPSG:4326&BBOX=-180,-90,180,90&WIDTH=1024&HEIGHT=512&FORMAT=image/png";
 const REALEARTH_TIMES = "https://realearth.ssec.wisc.edu/api/times?products=globalir";
+
+// Primary 0.25° (28 km, 1-hour cadence) with seamless fallback to 0.50° (55 km, 3-hour cadence)
+const GFS_TIERS = [
+  {
+    id: "0p25",
+    product: "pgrb2.0p25",
+    stepHours: 1,
+    gridW: WEATHER_GRID_HD_W,
+    gridH: WEATHER_GRID_HD_H,
+    resolutionDeg: 0.25,
+    providerLabel: "NOAA GFS 0.25°",
+  },
+  {
+    id: "0p50",
+    product: "pgrb2full.0p50",
+    stepHours: 3,
+    gridW: WEATHER_GRID_W,
+    gridH: WEATHER_GRID_H,
+    resolutionDeg: 0.5,
+    providerLabel: "NOAA GFS 0.50°",
+  },
+];
 
 // Full 72-hour synoptic horizon (6 frames = NOW, +6h, +12h, +24h, +48h, +72h)
 const FORECAST_OFFSETS_H = [0, 6, 12, 24, 48, 72];
@@ -274,12 +298,15 @@ export function chainGeoSegments(features = []) {
 
 /**
  * Detect global High (H) and Low (L) synoptic sea-level pressure centers
- * from the live 720x361 PRMSL grid (hPa) with great-circle non-max suppression.
+ * from the live PRMSL grid (hPa) at any resolution (0.25° or 0.50°) with great-circle non-max suppression.
  */
 export function detectPressureCenters(prmslHpa, windSpeedKt, ni = WEATHER_GRID_W, nj = WEATHER_GRID_H) {
   if (!prmslHpa || prmslHpa.length < ni * nj) return [];
-  const block = 6; // 3° coarse tile to locate exact local extremum without missing odd grid cells
-  const rad = 14; // ±7° confirmation window
+  const degPerCell = 360 / ni;
+  const block = Math.max(4, Math.round(3 / degPerCell)); // 3° coarse tile
+  const rad = Math.max(8, Math.round(7 / degPerCell)); // ±7° confirmation window
+  const checkStep = Math.max(2, Math.round(1 / degPerCell));
+  const windRad = Math.max(6, Math.round(5 / degPerCell));
   const minRow = Math.round(((90 - 74) / 180) * (nj - 1));
   const maxRow = Math.round(((90 - -68) / 180) * (nj - 1));
 
@@ -316,17 +343,17 @@ export function detectPressureCenters(prmslHpa, windSpeedKt, ni = WEATHER_GRID_W
 
       const verify = (cx, cy, val, isLow) => {
         let maxLocalWind = 0;
-        for (let dy = -rad; dy <= rad; dy += 2) {
+        for (let dy = -rad; dy <= rad; dy += checkStep) {
           const ny = cy + dy;
           if (ny < 0 || ny >= nj) continue;
           const rowBase = ny * ni;
-          for (let dx = -rad; dx <= rad; dx += 2) {
+          for (let dx = -rad; dx <= rad; dx += checkStep) {
             if (dx === 0 && dy === 0) continue;
             const nx = (cx + dx + ni) % ni;
             const nv = prmslHpa[rowBase + nx];
             if (isLow && nv < val - 0.05) return null;
             if (!isLow && nv > val + 0.05) return null;
-            if (windSpeedKt && Math.abs(dx) <= 10 && Math.abs(dy) <= 10) {
+            if (windSpeedKt && Math.abs(dx) <= windRad && Math.abs(dy) <= windRad) {
               const w = windSpeedKt[rowBase + nx];
               if (w > maxLocalWind) maxLocalWind = w;
             }
@@ -503,6 +530,27 @@ export function packFieldsToRgba(fields, ni = WEATHER_GRID_W, nj = WEATHER_GRID_
   return { windRgba, atmosRgba, hazardRgba, prmslHpa, windSpeedKt };
 }
 
+// Fast 2x downsample for keeping forecast frames (+6h..+72h) lean in server RAM while WebGL gets full 0.25° PNGs
+function downsampleRgbaToHalf(rgba, srcW, srcH, dstW = WEATHER_GRID_W, dstH = WEATHER_GRID_H) {
+  if (!rgba || (srcW === dstW && srcH === dstH)) return rgba;
+  const out = Buffer.allocUnsafe(dstW * dstH * 4);
+  for (let y = 0; y < dstH; y++) {
+    const sy = Math.min(srcH - 1, Math.round((y / (dstH - 1)) * (srcH - 1)));
+    const sRow = sy * srcW;
+    const dRow = y * dstW;
+    for (let x = 0; x < dstW; x++) {
+      const sx = Math.min(srcW - 1, Math.floor((x / dstW) * srcW));
+      const so = (sRow + sx) * 4;
+      const d = (dRow + x) * 4;
+      out[d] = rgba[so];
+      out[d + 1] = rgba[so + 1];
+      out[d + 2] = rgba[so + 2];
+      out[d + 3] = rgba[so + 3];
+    }
+  }
+  return out;
+}
+
 /**
  * Evaluate live & 72h peak weather stress across strategic infrastructure hubs
  * plus 6 Global Regional Macro-Weather Indices covering all major energy, tech, grain, mining & shipping corridors.
@@ -591,6 +639,8 @@ export function buildWeatherSupplyAnalytics(framesRaw) {
       windRgba: frame0.windRgba,
       atmosRgba: frame0.atmosRgba,
       hazardRgba: frame0.hazardRgba,
+      width: frame0.width || WEATHER_GRID_W,
+      height: frame0.height || WEATHER_GRID_H,
       lat: h.lat,
       lon: h.lon,
       kind: h.kind,
@@ -610,6 +660,8 @@ export function buildWeatherSupplyAnalytics(framesRaw) {
         windRgba: fr.windRgba,
         atmosRgba: fr.atmosRgba,
         hazardRgba: fr.hazardRgba,
+        width: fr.width || WEATHER_GRID_W,
+        height: fr.height || WEATHER_GRID_H,
         lat: h.lat,
         lon: h.lon,
         kind: h.kind,
@@ -676,6 +728,8 @@ export function buildWeatherSupplyAnalytics(framesRaw) {
           windRgba: frame0.windRgba,
           atmosRgba: frame0.atmosRgba,
           hazardRgba: frame0.hazardRgba,
+          width: frame0.width || WEATHER_GRID_W,
+          height: frame0.height || WEATHER_GRID_H,
           lat,
           lon,
           kind,
@@ -932,9 +986,13 @@ export function createWeatherService({
 } = {}) {
   let state = {
     status: enabled ? "initializing" : "disabled",
-    provider: "NOAA GFS 0.50°",
+    provider: "NOAA GFS 0.25°",
     mirrorUsed: "AWS Open Data",
+    gridResolutionDeg: 0.25,
+    gridWidth: WEATHER_GRID_HD_W,
+    gridHeight: WEATHER_GRID_HD_H,
     satelliteProvider: "SSEC RealEarth Global IR",
+    satelliteResolution: "1024×512",
     cycleId: null,
     cycleUtcIso: null,
     satelliteTimeIso: null,
@@ -992,7 +1050,8 @@ export function createWeatherService({
   function savePersistedBlob(key, mime, buf, updatedAt = Date.now()) {
     const val = { mime, buf, updatedAt };
     blobMemCache.set(key, val);
-    if (blobMemCache.size > 36) {
+    // Keep in-memory blob cache bounded (~24 MB max for 0.25° PNGs); SQLite serves older frames in <2ms
+    if (blobMemCache.size > 14) {
       const oldest = blobMemCache.keys().next().value;
       if (oldest) blobMemCache.delete(oldest);
     }
@@ -1028,7 +1087,11 @@ export function createWeatherService({
       const snaps = eventStore.loadFeedSnapshots();
       const saved = snaps.weather?.data;
       if (!saved?.cycleId || !Array.isArray(saved.frames) || !saved.frames.length) return;
-      state = { ...state, ...saved };
+      state = {
+        ...state,
+        ...saved,
+        satelliteUrl: `/api/globe/weather/tex/${encodeURIComponent(saved.cycleId)}/0/sat-ir?t=${encodeURIComponent(saved.satelliteTimeIso || saved.cycleUtcIso || "live")}&v=1k`,
+      };
       lastGfsAt = snaps.weather.fetchedAt || saved.updatedAt || 0;
       const rawFrames = [];
       for (const fr of saved.frames) {
@@ -1036,19 +1099,30 @@ export function createWeatherService({
         const aBlob = loadPersistedBlob(`${saved.cycleId}:${fr.idx}:atmos`);
         const hBlob = loadPersistedBlob(`${saved.cycleId}:${fr.idx}:hazard`);
         if (wBlob && aBlob) {
-          const [wRaw, aRaw, hRaw] = await Promise.all([
-            sharp(wBlob.buf).ensureAlpha().raw().toBuffer(),
-            sharp(aBlob.buf).ensureAlpha().raw().toBuffer(),
-            hBlob ? sharp(hBlob.buf).ensureAlpha().raw().toBuffer() : Promise.resolve(null),
+          const [wObj, aObj, hObj] = await Promise.all([
+            sharp(wBlob.buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+            sharp(aBlob.buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true }),
+            hBlob
+              ? sharp(hBlob.buf).ensureAlpha().raw().toBuffer({ resolveWithObject: true })
+              : Promise.resolve(null),
           ]);
+          const w = wObj.info.width;
+          const h = wObj.info.height;
+          const keepFull = fr.idx === 0 || w <= WEATHER_GRID_W;
           rawFrames.push({
             idx: fr.idx,
             offsetH: fr.offsetH,
             validUtcIso: fr.validUtcIso,
             label: fr.label,
-            windRgba: wRaw,
-            atmosRgba: aRaw,
-            hazardRgba: hRaw,
+            width: keepFull ? w : WEATHER_GRID_W,
+            height: keepFull ? h : WEATHER_GRID_H,
+            windRgba: keepFull ? wObj.data : downsampleRgbaToHalf(wObj.data, w, h),
+            atmosRgba: keepFull ? aObj.data : downsampleRgbaToHalf(aObj.data, w, h),
+            hazardRgba: hObj
+              ? keepFull
+                ? hObj.data
+                : downsampleRgbaToHalf(hObj.data, w, h)
+              : null,
           });
         }
       }
@@ -1106,8 +1180,8 @@ export function createWeatherService({
     throw lastErr || new Error(`All GFS mirrors failed for ${relPath}`);
   }
 
-  // Auto-discover latest complete 72h NOAA GFS 0.50° run across AWS -> GCS -> NOMADS
-  // Checks both baseHour (NOW) and baseHour+72h so we never switch mid-upload to a partial cycle
+  // Auto-discover latest complete 72h NOAA GFS run: 0.25° HD (1-hour steps) first, 0.50° fallback across AWS -> GCS -> NOMADS
+  // Verifies both baseHour (NOW) and baseHour+72h so we never switch mid-upload to a partial NOAA run
   async function discoverLatestGfsCycle() {
     const now = Date.now();
     const anchorMs = now - 3.5 * 3600_000;
@@ -1115,46 +1189,53 @@ export function createWeatherService({
     const maxOffsetH = FORECAST_OFFSETS_H[FORECAST_OFFSETS_H.length - 1] || 72;
     let partialCandidate = null;
 
-    for (let back = 0; back < 6; back++) {
-      const cycleMs = latestSlotMs - back * 6 * 3600_000;
-      const dt = new Date(cycleMs);
-      const ymd = `${dt.getUTCFullYear()}${pad2(dt.getUTCMonth() + 1)}${pad2(dt.getUTCDate())}`;
-      const hh = pad2(dt.getUTCHours());
-      const baseHour = Math.max(3, Math.round((now - cycleMs) / (3 * 3600_000)) * 3);
-      const relIdx = `gfs.${ymd}/${hh}/atmos/gfs.t${hh}z.pgrb2full.0p50.f${pad3(baseHour)}.idx`;
-      const relEndIdx = `gfs.${ymd}/${hh}/atmos/gfs.t${hh}z.pgrb2full.0p50.f${pad3(baseHour + maxOffsetH)}.idx`;
-      for (const mirror of GFS_MIRRORS) {
-        try {
-          const res = await fetchWithRetry(`${mirror.base}/${relIdx}`, { timeoutMs: 7500 }, 1);
-          const text = await res.text();
-          if (text.includes(":UGRD:10 m above ground:") && text.includes(":PRMSL:mean sea level:")) {
-            const candidate = {
-              cycleId: `gfs-${ymd}-${hh}z-f${pad3(baseHour)}`,
-              cycleMs,
-              cycleUtcIso: dt.toISOString(),
-              ymd,
-              hh,
-              baseHour,
-              mirrorId: mirror.id,
-              mirrorLabel: mirror.label,
-              firstIdxText: text,
-            };
-            // Verify +72h horizon is already published before switching away from previous complete run
-            try {
-              const endRes = await fetchWithRetry(
-                `${mirror.base}/${relEndIdx}`,
-                { method: "HEAD", timeoutMs: 4500 },
-                1,
-              );
-              await endRes.body?.cancel?.();
-              return candidate;
-            } catch {
-              if (!partialCandidate) partialCandidate = candidate;
-              break; // Cycle is still mid-upload on NOAA; try previous complete 6h cycle
+    for (const tier of GFS_TIERS) {
+      for (let back = 0; back < 5; back++) {
+        const cycleMs = latestSlotMs - back * 6 * 3600_000;
+        const dt = new Date(cycleMs);
+        const ymd = `${dt.getUTCFullYear()}${pad2(dt.getUTCMonth() + 1)}${pad2(dt.getUTCDate())}`;
+        const hh = pad2(dt.getUTCHours());
+        const stepH = tier.stepHours;
+        const baseHour = Math.max(stepH, Math.round((now - cycleMs) / (stepH * 3600_000)) * stepH);
+        const relIdx = `gfs.${ymd}/${hh}/atmos/gfs.t${hh}z.${tier.product}.f${pad3(baseHour)}.idx`;
+        const relEndIdx = `gfs.${ymd}/${hh}/atmos/gfs.t${hh}z.${tier.product}.f${pad3(baseHour + maxOffsetH)}.idx`;
+        for (const mirror of GFS_MIRRORS) {
+          try {
+            const res = await fetchWithRetry(`${mirror.base}/${relIdx}`, { timeoutMs: 7500 }, 1);
+            const text = await res.text();
+            if (text.includes(":UGRD:10 m above ground:") && text.includes(":PRMSL:mean sea level:")) {
+              const candidate = {
+                cycleId: `gfs-${tier.id}-${ymd}-${hh}z-f${pad3(baseHour)}`,
+                cycleMs,
+                cycleUtcIso: dt.toISOString(),
+                ymd,
+                hh,
+                baseHour,
+                product: tier.product,
+                gridW: tier.gridW,
+                gridH: tier.gridH,
+                resolutionDeg: tier.resolutionDeg,
+                providerLabel: tier.providerLabel,
+                mirrorId: mirror.id,
+                mirrorLabel: mirror.label,
+                firstIdxText: text,
+              };
+              try {
+                const endRes = await fetchWithRetry(
+                  `${mirror.base}/${relEndIdx}`,
+                  { method: "HEAD", timeoutMs: 4500 },
+                  1,
+                );
+                await endRes.body?.cancel?.();
+                return candidate;
+              } catch {
+                if (!partialCandidate) partialCandidate = candidate;
+                break; // Cycle is still mid-upload on NOAA; try previous complete 6h cycle
+              }
             }
+          } catch {
+            // Try next mirror
           }
-        } catch {
-          // Try next mirror
         }
       }
     }
@@ -1180,7 +1261,10 @@ export function createWeatherService({
 
   async function fetchAndBakeGfsFrame({ cycle, frameIdx, offsetH, prefetchedIdx = null }) {
     const fHour = cycle.baseHour + offsetH;
-    const relBase = `gfs.${cycle.ymd}/${cycle.hh}/atmos/gfs.t${cycle.hh}z.pgrb2full.0p50.f${pad3(fHour)}`;
+    const product = cycle.product || "pgrb2.0p25";
+    const gridW = cycle.gridW || WEATHER_GRID_HD_W;
+    const gridH = cycle.gridH || WEATHER_GRID_HD_H;
+    const relBase = `gfs.${cycle.ymd}/${cycle.hh}/atmos/gfs.t${cycle.hh}z.${product}.f${pad3(fHour)}`;
     let idxText = prefetchedIdx;
     if (!idxText) {
       const { res } = await fetchFromGfsMirrors(`${relBase}.idx`, cycle.mirrorId, { timeoutMs: 9000 });
@@ -1197,11 +1281,11 @@ export function createWeatherService({
         batch.map(async (k) => {
           const { res } = await fetchFromGfsMirrors(relBase, cycle.mirrorId, {
             headers: { Range: ranges[k] },
-            timeoutMs: 14_000,
+            timeoutMs: 16_000,
           });
           const buf = Buffer.from(await res.arrayBuffer());
           const g = decodeGrib2Message(buf);
-          decoded[k] = resampleEquirectangularGrid(g.data, g.ni, g.nj, WEATHER_GRID_W, WEATHER_GRID_H);
+          decoded[k] = resampleEquirectangularGrid(g.data, g.ni, g.nj, gridW, gridH);
         }),
       );
     }
@@ -1210,21 +1294,21 @@ export function createWeatherService({
       throw new Error(`Incomplete GFS frame f${pad3(fHour)}`);
     }
 
-    const packed = packFieldsToRgba(decoded, WEATHER_GRID_W, WEATHER_GRID_H);
+    const packed = packFieldsToRgba(decoded, gridW, gridH);
 
     const [windPng, atmosPng, hazardPng] = await Promise.all([
       sharp(packed.windRgba, {
-        raw: { width: WEATHER_GRID_W, height: WEATHER_GRID_H, channels: 4 },
+        raw: { width: gridW, height: gridH, channels: 4 },
       })
         .png({ compressionLevel: 6 })
         .toBuffer(),
       sharp(packed.atmosRgba, {
-        raw: { width: WEATHER_GRID_W, height: WEATHER_GRID_H, channels: 4 },
+        raw: { width: gridW, height: gridH, channels: 4 },
       })
         .png({ compressionLevel: 6 })
         .toBuffer(),
       sharp(packed.hazardRgba, {
-        raw: { width: WEATHER_GRID_W, height: WEATHER_GRID_H, channels: 4 },
+        raw: { width: gridW, height: gridH, channels: 4 },
       })
         .png({ compressionLevel: 6 })
         .toBuffer(),
@@ -1242,6 +1326,8 @@ export function createWeatherService({
       offsetH,
       forecastHour: fHour,
       label,
+      width: gridW,
+      height: gridH,
       validUtcIso: new Date(validMs).toISOString(),
       urls: {
         wind: `/api/globe/weather/tex/${encodeURIComponent(cycle.cycleId)}/${frameIdx}/wind`,
@@ -1250,18 +1336,23 @@ export function createWeatherService({
       },
     };
 
+    const keepFull = frameIdx === 0 || gridW <= WEATHER_GRID_W;
     return {
       meta,
       raw: {
         idx: frameIdx,
         offsetH,
         label,
+        width: keepFull ? gridW : WEATHER_GRID_W,
+        height: keepFull ? gridH : WEATHER_GRID_H,
         validUtcIso: meta.validUtcIso,
-        windRgba: packed.windRgba,
-        atmosRgba: packed.atmosRgba,
-        hazardRgba: packed.hazardRgba,
+        windRgba: keepFull ? packed.windRgba : downsampleRgbaToHalf(packed.windRgba, gridW, gridH),
+        atmosRgba: keepFull ? packed.atmosRgba : downsampleRgbaToHalf(packed.atmosRgba, gridW, gridH),
+        hazardRgba: keepFull ? packed.hazardRgba : downsampleRgbaToHalf(packed.hazardRgba, gridW, gridH),
       },
       decoded,
+      gridW,
+      gridH,
       prmslHpa: packed.prmslHpa,
       windSpeedKt: packed.windSpeedKt,
     };
@@ -1403,7 +1494,7 @@ export function createWeatherService({
       try {
         const [timesRes, imgRes] = await Promise.all([
           fetchWithRetry(REALEARTH_TIMES, { timeoutMs: 8000 }, 1).catch(() => null),
-          fetchWithRetry(REALEARTH_WMS, { timeoutMs: 14_000 }, 2),
+          fetchWithRetry(REALEARTH_WMS_1K, { timeoutMs: 14_000 }, 2),
         ]);
         let satIso = new Date().toISOString();
         if (timesRes) {
@@ -1416,15 +1507,20 @@ export function createWeatherService({
         const ct = imgRes.headers.get("content-type") || "";
         if (!/image/i.test(ct)) throw new Error("RealEarth WMS did not return image");
         const pngBuf = Buffer.from(await imgRes.arrayBuffer());
+        // Full-globe 1024x512 RealEarth IR is 100% watermark-free; GPU cubic B-spline fuses it cleanly with 0.25° GFS
         const webpBuf = await sharp(pngBuf)
           .grayscale()
-          .webp({ quality: 84, effort: 4 })
+          .webp({ quality: 86, effort: 4 })
           .toBuffer();
 
         const now = Date.now();
         savePersistedBlob("sat-ir:latest", "image/webp", webpBuf, now);
         state.hasSatelliteIr = true;
         state.satelliteTimeIso = satIso;
+        state.satelliteResolution = "1024×512";
+        if (state.cycleId) {
+          state.satelliteUrl = `/api/globe/weather/tex/${encodeURIComponent(state.cycleId)}/0/sat-ir?t=${encodeURIComponent(satIso)}&v=1k`;
+        }
         lastSatAt = now;
         return true;
       } catch {
@@ -1795,11 +1891,12 @@ export function createWeatherService({
 
         let primaryFrame = null;
         let cycle = null;
-        let providerLabel = "NOAA GFS 0.50°";
+        let providerLabel = "NOAA GFS 0.25°";
         let mirrorLabel = "AWS Open Data";
 
         try {
           cycle = await discoverLatestGfsCycle();
+          providerLabel = cycle.providerLabel || "NOAA GFS 0.25°";
           mirrorLabel = cycle.mirrorLabel || "AWS Open Data";
           primaryFrame = await fetchAndBakeGfsFrame({
             cycle,
@@ -1811,7 +1908,14 @@ export function createWeatherService({
           const ecmwf = await tryEcmwfFallbackFrame().catch(() => null);
           if (ecmwf) {
             primaryFrame = ecmwf;
-            cycle = { cycleId: ecmwf.cycleId, cycleUtcIso: ecmwf.cycleUtcIso, isFallback: true };
+            cycle = {
+              cycleId: ecmwf.cycleId,
+              cycleUtcIso: ecmwf.cycleUtcIso,
+              gridW: WEATHER_GRID_W,
+              gridH: WEATHER_GRID_H,
+              resolutionDeg: 0.5,
+              isFallback: true,
+            };
             providerLabel = ecmwf.provider;
             mirrorLabel = ecmwf.mirrorLabel;
           } else {
@@ -1824,8 +1928,10 @@ export function createWeatherService({
         const [satOk, alertPack] = await Promise.all([satPromise, alertsPromise]);
         const alerts = alertPack?.alerts || [];
         const cycloneTracks = alertPack?.cycloneTracks || [];
-        const pressureCenters = detectPressureCenters(primaryFrame.prmslHpa, primaryFrame.windSpeedKt);
-        const extremes = computeGlobalExtremes(primaryFrame.decoded);
+        const pW = primaryFrame.gridW || cycle.gridW || WEATHER_GRID_W;
+        const pH = primaryFrame.gridH || cycle.gridH || WEATHER_GRID_H;
+        const pressureCenters = detectPressureCenters(primaryFrame.prmslHpa, primaryFrame.windSpeedKt, pW, pH);
+        const extremes = computeGlobalExtremes(primaryFrame.decoded, pW, pH);
         const framesMeta = [primaryFrame.meta];
         const rawFrames = [primaryFrame.raw];
         const analytics = buildWeatherSupplyAnalytics(rawFrames);
@@ -1839,12 +1945,16 @@ export function createWeatherService({
           status: "live",
           provider: providerLabel,
           mirrorUsed: mirrorLabel,
+          gridResolutionDeg: cycle.resolutionDeg || (pW >= WEATHER_GRID_HD_W ? 0.25 : 0.5),
+          gridWidth: pW,
+          gridHeight: pH,
           satelliteProvider: satOk || state.hasSatelliteIr ? "SSEC RealEarth Global IR" : "NOAA GFS Cloud Model",
+          satelliteResolution: state.satelliteResolution || "1024×512",
           cycleId: cycle.cycleId,
           cycleUtcIso: cycle.cycleUtcIso,
           satelliteTimeIso: state.satelliteTimeIso || primaryFrame.meta.validUtcIso,
           hasSatelliteIr: Boolean(satOk || loadPersistedBlob("sat-ir:latest")),
-          satelliteUrl: `/api/globe/weather/tex/${encodeURIComponent(cycle.cycleId)}/0/sat-ir`,
+          satelliteUrl: `/api/globe/weather/tex/${encodeURIComponent(cycle.cycleId)}/0/sat-ir?t=${encodeURIComponent(state.satelliteTimeIso || primaryFrame.meta.validUtcIso)}&v=1k`,
           updatedAt: lastGfsAt,
           framesTotal: cycle.isFallback ? 1 : FORECAST_OFFSETS_H.length,
           framesReady: 1,
@@ -1990,6 +2100,8 @@ export function createWeatherService({
         windRgba: fr.windRgba,
         atmosRgba: fr.atmosRgba,
         hazardRgba: fr.hazardRgba,
+        width: fr.width || WEATHER_GRID_W,
+        height: fr.height || WEATHER_GRID_H,
         lat,
         lon,
       });

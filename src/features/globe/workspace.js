@@ -880,8 +880,9 @@ export function mountGlobe(
         });
       }
     }
-    if (layers.weather && !stockFocused) {
-      for (const a of (weatherSummary?.alerts || []).slice(0, 24)) {
+    if (layers.weather) {
+      for (const a of (weatherSummary?.alerts || []).slice(0, stockFocused ? 8 : 24)) {
+        if (stockFocused && a.code !== "TC" && a.severity !== "critical") continue;
         list.push({
           id: a.id,
           type: "weather-alert",
@@ -899,7 +900,7 @@ export function mountGlobe(
           data: a,
         });
       }
-      if (weatherConfig.showCenters) {
+      if (weatherConfig.showCenters && !stockFocused) {
         for (const c of weatherSummary?.pressureCenters || []) {
           list.push({
             id: c.id,
@@ -1051,7 +1052,8 @@ export function mountGlobe(
   // ── Optical-Aperture Hover Card with Dot-to-Dot Liquid Glide ──────────────
 
   function activeFlagshipDockCount() {
-    if (timelineOpen || activeStockProfiles().length > 0) return 0;
+    if (timelineOpen) return 0;
+    if (activeStockProfiles().length > 0) return Number(layers.weather);
     return (
       Number(layers.weather) +
       Number(layers.conflicts) +
@@ -1068,11 +1070,13 @@ export function mountGlobe(
 
   function bottomDockClearance() {
     if (timelineOpen) return 168;
-    if (activeDirectory && !activeStockProfiles().length) return 426;
+    if (activeDirectory && (!activeStockProfiles().length || activeDirectory === "weather")) return 426;
     const n = activeFlagshipDockCount();
     if (n === 0) return 78;
     if (dockCollapsed) return 112;
-    if (layers.weather && (activeDockTab === "weather" || !activeDockTab)) return 238;
+    if (layers.weather && (activeDockTab === "weather" || !activeDockTab || activeStockProfiles().length > 0)) {
+      return 238;
+    }
     return 186;
   }
 
@@ -1265,9 +1269,8 @@ export function mountGlobe(
     const showPipes =
       layers.energy && (!stockFocused || activeSectors.has("energy"));
     const activeStorms = (() => {
-      if (stockFocused) return [];
       const base =
-        activeIntFilter === "ALL" || activeIntFilter === "GEOINT"
+        !stockFocused && (activeIntFilter === "ALL" || activeIntFilter === "GEOINT")
           ? overview?.stormTracks || []
           : [];
       if (!layers.weather) return base;
@@ -1318,7 +1321,7 @@ export function mountGlobe(
     });
 
     engine?.setWeatherConfig?.({
-      active: layers.weather && !stockFocused,
+      active: layers.weather,
       ...weatherConfig,
     });
     if (!layers.weather && wxProbeEl) {
@@ -1360,13 +1363,13 @@ export function mountGlobe(
         totalArchived,
       });
     }
-    if (activeDirectory && (!layers[activeDirectory] || timelineOpen || stockFocused)) {
+    if (activeDirectory && (!layers[activeDirectory] || timelineOpen || (stockFocused && activeDirectory !== "weather"))) {
       activeDirectory = null;
     }
     layerDockSlot.innerHTML =
-      !timelineOpen && !stockFocused && !activeDirectory
+      !timelineOpen && !activeDirectory && (!stockFocused || layers.weather)
         ? renderLayerTelemetryDock({
-            layers,
+            layers: stockFocused ? { weather: layers.weather } : layers,
             overview,
             vesselLiveSync,
             surfaceMode,
@@ -1376,11 +1379,11 @@ export function mountGlobe(
             weatherConfig,
             weatherPlaying,
             weatherLoading,
-            activeDockTab,
+            activeDockTab: stockFocused ? "weather" : activeDockTab,
             dockCollapsed,
           })
         : "";
-    if (activeDirectory && !timelineOpen && !stockFocused) {
+    if (activeDirectory && !timelineOpen && (!stockFocused || activeDirectory === "weather")) {
       const frameKey = `${activeDirectory}|${dirSubTab}|${dirSort}`;
       const existingList = directorySlot.querySelector("#globe-dir-list");
       if (existingList && frameKey === lastDirFrameKey) {
@@ -1842,7 +1845,7 @@ export function mountGlobe(
       lat,
       lon,
       data: {
-        subType: "Live NOAA GFS Synoptic Column & 48h Forecast",
+        subType: "Live NOAA GFS Synoptic Column & 72h Forecast",
         current: cur,
       },
     };
@@ -1921,7 +1924,7 @@ export function mountGlobe(
         : `<em>${w.rhPct ?? 60}% RH</em>`;
     wxProbeEl.innerHTML = `<span class="globe-wx-probe-coord">${esc(coord)}</span>
       <strong>${w.tempC > 0 ? "+" : ""}${w.tempC}°C</strong>
-      <span>${Math.round(w.windKt)} kt ${esc(w.windCompass)}</span>
+      <span>${Math.round(w.windKt)} kt ${esc(w.windCompass)}${w.windArrow ? ` ${w.windArrow}` : ""}</span>
       <span>${Math.round(w.mslpHpa)} hPa</span>
       ${precipTag}`;
     wxProbeEl.style.transform = `translate3d(${px.toFixed(0)}px,${py.toFixed(0)}px,0)`;
@@ -3496,10 +3499,17 @@ export function mountGlobe(
       const initialSymbol = params?.get("symbol");
       const initialNode = params?.get("node");
       const initialMode = params?.get("mode");
+      const initialGround = params?.get("ground");
+      if (initialGround === "terrain" || initialGround === "physical" || initialGround === "obsidian") {
+        surfaceMode = initialGround;
+        engine?.setSurfaceMode?.(surfaceMode);
+      }
       if (initialMode === "weather") {
         layers.weather = true;
         activeDockTab = "weather";
         syncWeatherPoller();
+        syncScene();
+      } else if (initialGround && initialGround !== "obsidian") {
         syncScene();
       }
       if (initialSymbol) {

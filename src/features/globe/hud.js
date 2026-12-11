@@ -3173,9 +3173,13 @@ export function renderLayerTelemetryDock({
         ? "Baking NOAA GFS + Sat IR..."
         : "Syncing live weather...";
 
+    const resTag = wx.gridResolutionDeg ? `${wx.gridResolutionDeg.toFixed(2)}°` : "0.25°";
     const cycleTag = wx.cycleId
-      ? wx.cycleId.replace(/^gfs-(\d{4})(\d{2})(\d{2})-(\d{2}z)-.*$/i, "GFS $2/$3 $4").toUpperCase()
-      : "NOAA GFS";
+      ? wx.cycleId
+          .replace(/^gfs-(?:0p\d+-)?(\d{4})(\d{2})(\d{2})-(\d{2}z)-.*$/i, `GFS ${resTag} $2/$3 $4`)
+          .replace(/^ecmwf-(\d{4})(\d{2})(\d{2})-(\d{2}z)-.*$/i, "ECMWF 0.25° $2/$3 $4")
+          .toUpperCase()
+      : `NOAA GFS ${resTag}`;
     const mirrorShort = wx.mirrorUsed
       ? wx.mirrorUsed.includes("Google")
         ? "GCS"
@@ -3185,8 +3189,9 @@ export function renderLayerTelemetryDock({
             ? "ECMWF"
             : "AWS"
       : "";
+    const satResPrefix = wx.satelliteResolution === "2048×1024" ? "2K IR" : "IR";
     const satTag = wx.hasSatelliteIr && wx.satelliteTimeIso
-      ? ` · IR ${wx.satelliteTimeIso.slice(11, 16)}Z`
+      ? ` · ${satResPrefix} ${wx.satelliteTimeIso.slice(11, 16)}Z`
       : "";
 
     const wxLayers = [

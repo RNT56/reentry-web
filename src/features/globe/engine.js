@@ -1285,6 +1285,8 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
   container.append(canvas);
   const ctx = canvas.getContext("2d");
   let markers = [];
+  let weatherSummary = null;
+  let weatherCfg = { active: false, showCenters: true };
   let lonCenter = 32;
   let latCenter = 21;
   let zoom = 1;
@@ -1347,7 +1349,30 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
       ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
       ctx.fill();
     }
-    onFrame?.({ labels: [], hoveredPos: null });
+
+    const projectedWeatherCenters = [];
+    if (weatherCfg.active && weatherSummary) {
+      for (const tr of weatherSummary.cycloneTracks || []) {
+        const pts = (tr.track || []).map(([la, lo]) => project(la, lo, w, h)).filter((p) => p.visible);
+        if (pts.length >= 2) {
+          ctx.strokeStyle = "rgba(255, 114, 92, 0.85)";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(pts[0].x, pts[0].y);
+          for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i].x, pts[i].y);
+          ctx.stroke();
+        }
+      }
+      if (weatherCfg.showCenters) {
+        for (const c of weatherSummary.pressureCenters || []) {
+          const p = project(c.lat, c.lon, w, h);
+          if (!p.visible) continue;
+          projectedWeatherCenters.push({ ...c, screenX: p.x, screenY: p.y });
+        }
+      }
+    }
+
+    onFrame?.({ labels: [], hoveredPos: null, weatherCenters: projectedWeatherCenters });
     raf = requestAnimationFrame(draw);
   }
 
@@ -1420,8 +1445,12 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
     setBorderMode() {},
     setHighlightedNations() {},
     setTerrainTilt() {},
-    setWeatherSummary() {},
-    setWeatherConfig() {},
+    setWeatherSummary(sum) {
+      weatherSummary = sum || null;
+    },
+    setWeatherConfig(cfg = {}) {
+      weatherCfg = { ...weatherCfg, ...cfg };
+    },
     sampleWeatherAt() {
       return null;
     },
@@ -1512,6 +1541,7 @@ export function createGlobeEngine(
     latLonToVec3,
     GLOBE_RADIUS,
     reducedMotion,
+    overlayUniforms: overlayTerrainUniforms,
   });
 
   const nationHighlighter = createNationHighlighter({
@@ -3313,7 +3343,8 @@ export function createGlobeEngine(
 
   const raycaster = new THREE.Raycaster();
   const ndcVec = new THREE.Vector2();
-  const pickSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), GLOBE_RADIUS * 1.004);
+  const pickSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), GLOBE_RADIUS * 1.003);
+  const refinedPickSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), GLOBE_RADIUS * 1.003);
   const hitPt = new THREE.Vector3();
 
   function pickGlobeLatLon(clientX, clientY) {
@@ -3323,6 +3354,15 @@ export function createGlobeEngine(
     ndcVec.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(ndcVec, camera);
     if (!raycaster.ray.intersectSphere(pickSphere, hitPt)) return null;
+    // 2-pass DEM elevation refinement so tilted 3D Topo / 3D Earth mountain peaks probe the exact surface coordinate!
+    if (terrainSystem.getMode() !== "obsidian") {
+      const lifted = terrainSystem.liftPosition(hitPt);
+      const localR = lifted.length();
+      if (localR > GLOBE_RADIUS * 1.0032) {
+        refinedPickSphere.radius = localR;
+        raycaster.ray.intersectSphere(refinedPickSphere, hitPt);
+      }
+    }
     const n = hitPt.normalize();
     const lat = Math.asin(THREE.MathUtils.clamp(n.y, -1, 1)) / DEG2RAD;
     let lon = Math.atan2(n.z, -n.x) / DEG2RAD - 180;
@@ -3533,6 +3573,11 @@ export function createGlobeEngine(
       coolDir: lastCoolDir,
       surfaceMode: terrainSystem.getMode(),
       closeZoom,
+      camLatDeg: camState.lat / DEG2RAD,
+      camLonDeg: camState.lon / DEG2RAD,
+      camDist: camState.distance,
+      viewportW: renderer.domElement.clientWidth || 1440,
+      viewportH: renderer.domElement.clientHeight || 900,
     });
     const orbitalComp = THREE.MathUtils.clamp((camState.distance - 0.85) / 2.25, 0.31, 1.06);
     const closeComp = THREE.MathUtils.clamp(camAlt * 0.54, 0.014, 0.45);

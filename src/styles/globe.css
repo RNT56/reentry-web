@@ -4751,7 +4751,7 @@ a.globe-evidence-item:hover {
 .globe-wx-forecast-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: nowrap;
 }
 
@@ -4801,9 +4801,9 @@ a.globe-evidence-item:hover {
   background: rgba(255, 255, 255, 0.04);
   color: rgba(206, 220, 244, 0.78);
   font-family: "Geist Mono", monospace;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 600;
-  padding: 3px 6px;
+  padding: 3px 5px;
   border-radius: 5px;
   cursor: pointer;
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
@@ -4816,8 +4816,8 @@ a.globe-evidence-item:hover {
 }
 
 .globe-wx-slider {
-  flex: 1 1 110px;
-  min-width: 72px;
+  flex: 1 1 56px;
+  min-width: 42px;
   height: 4px;
   accent-color: #38d9ff;
   cursor: pointer;
@@ -4827,7 +4827,7 @@ a.globe-evidence-item:hover {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  min-width: 204px;
+  min-width: 152px;
   flex-shrink: 0;
 }
 
@@ -4944,6 +4944,20 @@ a.globe-evidence-item:hover {
   border: 1px solid rgba(86, 198, 255, 0.52);
   color: #c2ebff;
   text-shadow: 0 0 8px rgba(56, 178, 255, 0.45);
+}
+
+.globe-shell.is-terrain-active .globe-pin-label.is-wx-low {
+  background: rgba(34, 10, 12, 0.80);
+  border-color: rgba(255, 106, 94, 0.78);
+  color: #ffd0cc;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
+}
+
+.globe-shell.is-terrain-active .globe-pin-label.is-wx-high {
+  background: rgba(8, 20, 36, 0.80);
+  border-color: rgba(102, 206, 255, 0.74);
+  color: #d6f3ff;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55);
 }
 
 /* Hover Card Live Local Weather Enrichment Strip */
