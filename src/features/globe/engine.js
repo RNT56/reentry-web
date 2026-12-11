@@ -11,6 +11,8 @@ import {
   buildConflicts3D,
   createNationHighlighter,
   createTerrainSystem,
+  OVERLAY_DEM_LIFT_GLSL,
+  OVERLAY_HORIZON_GLSL,
   TERRAIN_SHADING_GLSL,
 } from "./terrain-conflicts.js";
 
@@ -302,7 +304,7 @@ function buildEarthTextures(countriesGeo) {
   return { colorMap, oceanMask, resolveOceanPosition };
 }
 
-function buildVectorBorders(topology) {
+function buildVectorBorders(topology, overlayUniforms = null) {
   const meshGeo = topoMesh(topology, topology.objects.countries);
   const positions = [];
   const pushLine = (coords) => {
@@ -330,12 +332,20 @@ function buildVectorBorders(topology) {
       uSunDir: { value: new THREE.Vector3(0.42, 0.80, -0.42).normalize() },
       // 0 = standard obsidian, 1 = quiet terrain ground display, 2 = crisp sovereign conflict borders
       uBorderMode: { value: 0.0 },
+      ...(overlayUniforms || {
+        uDemMap: { value: null },
+        uHasDem: { value: 0.0 },
+        uOverlayRelief: { value: 0.0 },
+      }),
     },
     vertexShader: `
+      ${OVERLAY_DEM_LIFT_GLSL}
+      varying vec3 vWorldPos;
       varying vec3 vNormalWorld;
       varying vec3 vViewDirWorld;
       void main() {
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
+        vec4 worldPos = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+        vWorldPos = worldPos.xyz;
         vNormalWorld = normalize(worldPos.xyz);
         vViewDirWorld = normalize(cameraPosition - worldPos.xyz);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
@@ -344,9 +354,13 @@ function buildVectorBorders(topology) {
     fragmentShader: `
       uniform vec3 uSunDir;
       uniform float uBorderMode;
+      varying vec3 vWorldPos;
       varying vec3 vNormalWorld;
       varying vec3 vViewDirWorld;
+      ${OVERLAY_HORIZON_GLSL}
       void main() {
+        float vis = earthHorizonVisibility(vWorldPos);
+        if (vis < 0.01) discard;
         vec3 N = normalize(vNormalWorld);
         vec3 V = normalize(vViewDirWorld);
         float ndotv = dot(N, V);
@@ -381,11 +395,12 @@ function buildVectorBorders(topology) {
         float t01 = clamp(uBorderMode, 0.0, 1.0);
         float t12 = clamp(uBorderMode - 1.0, 0.0, 1.0);
         vec3 col = mix(mix(obsidianCol, terrainCol, t01), conflictCol, t12);
-        float alpha = mix(mix(obsidianAlpha, terrainAlpha, t01), conflictAlpha, t12);
+        float alpha = mix(mix(obsidianAlpha, terrainAlpha, t01), conflictAlpha, t12) * vis;
         gl_FragColor = vec4(col, alpha);
       }
     `,
     transparent: true,
+    depthTest: false,
     depthWrite: false,
   });
   const lines = new THREE.LineSegments(geometry, material);
@@ -756,7 +771,7 @@ function createAnalyticalCoronaMaterial() {
 // Aerospace GLSL Optical Precision Beacon with 4 distinct geometric signatures:
 // uStyle 0 = Circular Aerospace Reticle, 1 = Hexagonal AI Supercluster Dome,
 // 2 = Diamond Subsea Landing Prism, 3 = Dual-Ring Thermal Energy Hub
-function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style = 0 }) {
+function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style = 0, overlayUniforms = null }) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(color) },
@@ -766,16 +781,30 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
       uPulsing: { value: pulsing ? 1.0 : 0.0 },
       uOrigin: { value: isOrigin ? 1.0 : 0.0 },
       uStyle: { value: style },
+      ...(overlayUniforms || {
+        uDemMap: { value: null },
+        uHasDem: { value: 0.0 },
+        uOverlayRelief: { value: 0.0 },
+      }),
     },
     vertexShader: `
+      ${OVERLAY_DEM_LIFT_GLSL}
       varying vec2 vUv;
       varying float vHorizonFade;
       void main() {
         vUv = uv;
+        vec3 centerWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+        vec3 liftedCenter = liftByTerrainDem(centerWorld);
+        vec3 liftDelta = liftedCenter - centerWorld;
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        vec3 N = normalize(mat3(modelMatrix) * vec3(0.0, 0.0, 1.0));
-        vec3 V = normalize(cameraPosition - worldPos.xyz);
-        vHorizonFade = smoothstep(0.06, 0.34, clamp(dot(N, V), 0.0, 1.0));
+        worldPos.xyz += liftDelta;
+        vec3 N = normalize(liftedCenter);
+        vec3 V = normalize(cameraPosition - liftedCenter);
+        float camDist = max(1.004, length(cameraPosition));
+        float horizonCos = min(0.992, 1.0 / camDist);
+        float cosAng = dot(N, normalize(cameraPosition));
+        float geomVis = smoothstep(horizonCos - 0.004, horizonCos + 0.04, cosAng);
+        vHorizonFade = geomVis * smoothstep(0.02, 0.22, clamp(dot(N, V), 0.0, 1.0));
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
@@ -866,6 +895,7 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
       }
     `,
     transparent: true,
+    depthTest: false,
     depthWrite: false,
     side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
@@ -930,7 +960,7 @@ function buildArcPoints(fromLat, fromLon, toLat, toLon, maxLift = 0.052, steps =
   return { pts, progress };
 }
 
-function createAnimatedLine(pts, progress, { color, opacity = 0.72, speed = 0.22, pulseColor = 0xffffff }) {
+function createAnimatedLine(pts, progress, { color, opacity = 0.72, speed = 0.22, pulseColor = 0xffffff, overlayUniforms = null }) {
   const positions = new Float32Array(pts.length * 3);
   const aProgress = new Float32Array(pts.length);
   for (let i = 0; i < pts.length; i++) {
@@ -951,13 +981,22 @@ function createAnimatedLine(pts, progress, { color, opacity = 0.72, speed = 0.22
       uOpacity: { value: opacity },
       uSpeed: { value: speed },
       uPhase: { value: Math.random() },
+      ...(overlayUniforms || {
+        uDemMap: { value: null },
+        uHasDem: { value: 0.0 },
+        uOverlayRelief: { value: 0.0 },
+      }),
     },
     vertexShader: `
+      ${OVERLAY_DEM_LIFT_GLSL}
       attribute float aProgress;
       varying float vProgress;
+      varying vec3 vWorldPos;
       void main() {
         vProgress = aProgress;
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vec4 wp = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
     fragmentShader: `
@@ -968,26 +1007,33 @@ function createAnimatedLine(pts, progress, { color, opacity = 0.72, speed = 0.22
       uniform float uSpeed;
       uniform float uPhase;
       varying float vProgress;
+      varying vec3 vWorldPos;
+      ${OVERLAY_HORIZON_GLSL}
       void main() {
+        float vis = earthHorizonVisibility(vWorldPos);
+        if (vis < 0.01) discard;
         float wave = fract(vProgress * 1.8 - uTime * uSpeed + uPhase);
         float head = smoothstep(0.86, 1.0, wave);
         float tail = smoothstep(0.42, 0.96, wave) * 0.34;
         float edgeFade = smoothstep(0.0, 0.05, vProgress) * smoothstep(1.0, 0.95, vProgress);
         vec3 col = mix(uColor, uPulseColor, head * 0.92 + tail);
-        float alpha = uOpacity * edgeFade * (0.50 + 0.50 * head + tail * 0.45);
+        float alpha = uOpacity * vis * edgeFade * (0.50 + 0.50 * head + tail * 0.45);
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
       }
     `,
     transparent: true,
+    depthTest: false,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
 
-  return new THREE.Line(geometry, material);
+  const line = new THREE.Line(geometry, material);
+  line.renderOrder = 6;
+  return line;
 }
 
 // Single-draw-call GPU Batched Bi-Directional Photon-Packet Subsea Fiber Mesh (renders 140+ real cables @ 60fps!)
-function createBatchedSubseaMesh(cables = [], opacity = 0.76) {
+function createBatchedSubseaMesh(cables = [], opacity = 0.76, overlayUniforms = null) {
   const posList = [];
   const progList = [];
   const phaseList = [];
@@ -1040,23 +1086,27 @@ function createBatchedSubseaMesh(cables = [], opacity = 0.76) {
     uniforms: {
       uTime: { value: 0 },
       uOpacity: { value: opacity },
+      ...(overlayUniforms || {
+        uDemMap: { value: null },
+        uHasDem: { value: 0.0 },
+        uOverlayRelief: { value: 0.0 },
+      }),
     },
     vertexShader: `
+      ${OVERLAY_DEM_LIFT_GLSL}
       attribute float aProgress;
       attribute float aPhase;
       attribute float aFlagship;
       varying float vProgress;
       varying float vPhase;
       varying float vFlagship;
-      varying float vHorizon;
+      varying vec3 vWorldPos;
       void main() {
         vProgress = aProgress;
         vPhase = aPhase;
         vFlagship = aFlagship;
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        vec3 N = normalize(worldPos.xyz);
-        vec3 V = normalize(cameraPosition - worldPos.xyz);
-        vHorizon = smoothstep(-0.04, 0.24, dot(N, V));
+        vec4 worldPos = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+        vWorldPos = worldPos.xyz;
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
@@ -1066,9 +1116,11 @@ function createBatchedSubseaMesh(cables = [], opacity = 0.76) {
       varying float vProgress;
       varying float vPhase;
       varying float vFlagship;
-      varying float vHorizon;
+      varying vec3 vWorldPos;
+      ${OVERLAY_HORIZON_GLSL}
       void main() {
-        if (vHorizon <= 0.01) discard;
+        float vis = earthHorizonVisibility(vWorldPos);
+        if (vis <= 0.01) discard;
         // Bi-directional high-speed laser photon packets streaming along each submarine fiber
         float fwd = fract(vProgress * 2.4 - uTime * (0.34 + vFlagship * 0.16) + vPhase);
         float rev = fract(vProgress * 1.9 + uTime * 0.26 + vPhase * 1.7);
@@ -1080,22 +1132,25 @@ function createBatchedSubseaMesh(cables = [], opacity = 0.76) {
         vec3 baseCol = mix(vec3(0.16, 0.72, 0.96), vec3(0.30, 0.94, 1.0), vFlagship);
         vec3 col = mix(baseCol, vec3(0.96, 1.0, 1.0), pulse * 0.92);
         float baseAlpha = mix(0.36, 0.70, vFlagship);
-        float alpha = uOpacity * vHorizon * (baseAlpha + pulse * 0.74);
+        float alpha = uOpacity * vis * (baseAlpha + pulse * 0.74);
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
       }
     `,
     transparent: true,
+    depthTest: false,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
 
-  return new THREE.LineSegments(geometry, material);
+  const mesh = new THREE.LineSegments(geometry, material);
+  mesh.renderOrder = 6;
+  return mesh;
 }
 
 // Single-draw-call GPU Point Constellation for 1,930 Subsea Landing Stations & 249 PeeringDB Data Centers
 function createGeoPointCloud(
   points = [],
-  { colorHex = 0x38e4ff, baseSize = 4.2, opacity = 0.72, dpr = 1 } = {},
+  { colorHex = 0x38e4ff, baseSize = 4.2, opacity = 0.72, dpr = 1, overlayUniforms = null } = {},
 ) {
   if (!points.length) return null;
   const positions = new Float32Array(points.length * 3);
@@ -1142,18 +1197,23 @@ function createGeoPointCloud(
       uTime: { value: 0 },
       uColor: { value: new THREE.Color(colorHex) },
       uOpacity: { value: opacity },
+      ...(overlayUniforms || {
+        uDemMap: { value: null },
+        uHasDem: { value: 0.0 },
+        uOverlayRelief: { value: 0.0 },
+      }),
     },
     vertexShader: `
+      ${OVERLAY_DEM_LIFT_GLSL}
+      ${OVERLAY_HORIZON_GLSL}
       attribute float aSize;
       attribute float aPhase;
       varying float vHorizon;
       varying float vPhase;
       void main() {
         vPhase = aPhase;
-        vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        vec3 N = normalize(worldPos.xyz);
-        vec3 V = normalize(cameraPosition - worldPos.xyz);
-        vHorizon = smoothstep(-0.02, 0.22, dot(N, V));
+        vec4 worldPos = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+        vHorizon = earthHorizonVisibility(worldPos.xyz);
         vec4 mvPos = viewMatrix * worldPos;
         gl_PointSize = aSize * (2.6 / max(1.0, -mvPos.z));
         gl_Position = projectionMatrix * mvPos;
@@ -1179,11 +1239,14 @@ function createGeoPointCloud(
       }
     `,
     transparent: true,
+    depthTest: false,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
 
-  return new THREE.Points(geometry, material);
+  const pts = new THREE.Points(geometry, material);
+  pts.renderOrder = 7;
+  return pts;
 }
 
 // Graceful 2D fallback if WebGL is unavailable
@@ -1387,11 +1450,26 @@ export function createGlobeEngine(
   const earthMaterial = createEarthMaterial(colorMap, oceanMask);
   scene.add(new THREE.Mesh(earthGeometry, earthMaterial));
 
+  const overlayTerrainUniforms = {
+    uDemMap: { value: null },
+    uHasDem: { value: 0.0 },
+    uOverlayRelief: { value: 0.0 },
+  };
+  const makeAnimatedLine = (pts, progress, opts = {}) =>
+    createAnimatedLine(pts, progress, { ...opts, overlayUniforms: overlayTerrainUniforms });
+  const makeBeaconMaterial = (opts = {}) =>
+    createBeaconMaterial({ ...opts, overlayUniforms: overlayTerrainUniforms });
+  const makeGeoPointCloud = (points, opts = {}) =>
+    createGeoPointCloud(points, { ...opts, overlayUniforms: overlayTerrainUniforms });
+  const makeBatchedSubseaMesh = (cables, opacity) =>
+    createBatchedSubseaMesh(cables, opacity, overlayTerrainUniforms);
+
   const terrainSystem = createTerrainSystem({
     scene,
     earthMaterial,
     latLonToVec3,
     GLOBE_RADIUS,
+    overlayUniforms: overlayTerrainUniforms,
   });
 
   const nationHighlighter = createNationHighlighter({
@@ -1399,12 +1477,13 @@ export function createGlobeEngine(
     scene,
     latLonToVec3,
     GLOBE_RADIUS,
-    createAnimatedLine,
+    createAnimatedLine: makeAnimatedLine,
+    overlayUniforms: overlayTerrainUniforms,
   });
 
   let borderLines = null;
   if (topology) {
-    borderLines = buildVectorBorders(topology);
+    borderLines = buildVectorBorders(topology, overlayTerrainUniforms);
     scene.add(borderLines);
   }
 
@@ -1450,7 +1529,7 @@ export function createGlobeEngine(
   let selectedId = null;
 
   const beaconPlaneGeo = new THREE.PlaneGeometry(1, 1);
-  const hoverReticleMat = createBeaconMaterial({
+  const hoverReticleMat = makeBeaconMaterial({
     color: 0x38e4ff,
     pulsing: true,
     isOrigin: false,
@@ -1458,6 +1537,7 @@ export function createGlobeEngine(
   });
   hoverReticleMat.uniforms.uHighlight.value = 1.0;
   const hoverReticleMesh = new THREE.Mesh(beaconPlaneGeo, hoverReticleMat);
+  hoverReticleMesh.renderOrder = 9;
   hoverReticleMesh.visible = false;
   scene.add(hoverReticleMesh);
   const hoveredColorMap = new Map();
@@ -1660,8 +1740,10 @@ export function createGlobeEngine(
       uniforms: {
         uTime: { value: 0 },
         uOpacity: { value: opacity },
+        ...overlayTerrainUniforms,
       },
       vertexShader: `
+        ${OVERLAY_DEM_LIFT_GLSL}
         attribute vec3 aColor;
         attribute float aProgress;
         attribute float aSpeed;
@@ -1670,16 +1752,14 @@ export function createGlobeEngine(
         varying float vProgress;
         varying float vSpeed;
         varying float vPhase;
-        varying float vHorizon;
+        varying vec3 vWorldPos;
         void main() {
           vColor = aColor;
           vProgress = aProgress;
           vSpeed = aSpeed;
           vPhase = aPhase;
-          vec4 worldPos = modelMatrix * vec4(position, 1.0);
-          vec3 N = normalize(worldPos.xyz);
-          vec3 V = normalize(cameraPosition - worldPos.xyz);
-          vHorizon = smoothstep(-0.02, 0.20, dot(N, V));
+          vec4 worldPos = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+          vWorldPos = worldPos.xyz;
           gl_Position = projectionMatrix * viewMatrix * worldPos;
         }
       `,
@@ -1690,24 +1770,29 @@ export function createGlobeEngine(
         varying float vProgress;
         varying float vSpeed;
         varying float vPhase;
-        varying float vHorizon;
+        varying vec3 vWorldPos;
+        ${OVERLAY_HORIZON_GLSL}
         void main() {
-          if (vHorizon <= 0.01 || vSpeed < 1.1) discard;
+          float vis = earthHorizonVisibility(vWorldPos);
+          if (vis <= 0.01 || vSpeed < 1.1) discard;
           // Speed-proportional luminous forward velocity packet along true ship heading
           float rate = 0.26 + clamp(vSpeed, 1.0, 26.0) * 0.034;
           float wave = fract(vProgress * 1.05 - uTime * rate + vPhase);
           float pulse = smoothstep(0.74, 1.0, wave);
           float taper = (1.0 - vProgress * 0.84) * smoothstep(0.0, 0.06, vProgress);
           vec3 col = mix(vColor, vec3(1.0), pulse * 0.72);
-          float alpha = uOpacity * vHorizon * (taper * 0.56 + pulse * (1.0 - vProgress * 0.45) * 0.78);
+          float alpha = uOpacity * vis * (taper * 0.56 + pulse * (1.0 - vProgress * 0.45) * 0.78);
           gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.96));
         }
       `,
       transparent: true,
+      depthTest: false,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
-    return new THREE.LineSegments(geometry, material);
+    const segs = new THREE.LineSegments(geometry, material);
+    segs.renderOrder = 6;
+    return segs;
   }
 
   function createRefineryPointCloud(refineries = [], { opacity = 0.94, dpr = 1 } = {}) {
@@ -1757,8 +1842,11 @@ export function createGlobeEngine(
         uTime: { value: 0 },
         uOpacity: { value: opacity },
         uPixelRatio: { value: dpr },
+        ...overlayTerrainUniforms,
       },
       vertexShader: `
+        ${OVERLAY_DEM_LIFT_GLSL}
+        ${OVERLAY_HORIZON_GLSL}
         attribute vec3 aColor;
         attribute float aSize;
         attribute float aPhase;
@@ -1769,13 +1857,12 @@ export function createGlobeEngine(
         varying float vPulse;
 
         void main() {
-          vec3 worldNormal = normalize((modelMatrix * vec4(position, 0.0)).xyz);
-          vec3 worldPos = (modelMatrix * vec4(position, 1.0)).xyz;
-          vec3 viewDir = normalize(cameraPosition - worldPos);
-          vFacing = dot(worldNormal, viewDir);
+          vec3 lifted = liftByTerrainDem(position);
+          vec3 worldPos = (modelMatrix * vec4(lifted, 1.0)).xyz;
+          vFacing = earthHorizonVisibility(worldPos);
           vColor = aColor;
           vPulse = 0.82 + 0.18 * sin(uTime * 2.2 + aPhase);
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vec4 mv = modelViewMatrix * vec4(lifted, 1.0);
           gl_PointSize = aSize * uPixelRatio * clamp(3.0 / max(1.1, -mv.z), 0.72, 2.2);
           gl_Position = projectionMatrix * mv;
         }
@@ -1787,24 +1874,27 @@ export function createGlobeEngine(
         varying float vPulse;
 
         void main() {
-          if (vFacing < 0.06) discard;
+          if (vFacing < 0.02) discard;
           vec2 p = gl_PointCoord - vec2(0.5);
           // Crisp faceted industrial diamond/hexagon SDF
           float hex = max(abs(p.x) * 0.866 + abs(p.y) * 0.5, abs(p.y));
           float core = smoothstep(0.28, 0.16, hex);
           float ring = smoothstep(0.39, 0.33, hex) * smoothstep(0.24, 0.30, hex);
           float halo = exp(-dot(p, p) * 20.0) * 0.28;
-          float alpha = clamp((core * 0.95 + ring * 0.65 + halo) * vPulse * uOpacity * smoothstep(0.06, 0.22, vFacing), 0.0, 0.96);
+          float alpha = clamp((core * 0.95 + ring * 0.65 + halo) * vPulse * uOpacity * vFacing, 0.0, 0.96);
           if (alpha < 0.04) discard;
           vec3 col = mix(vColor, vec3(1.0), core * 0.42);
           gl_FragColor = vec4(col, alpha);
         }
       `,
       transparent: true,
+      depthTest: false,
       depthWrite: false,
       blending: THREE.NormalBlending,
     });
-    return new THREE.Points(geometry, material);
+    const refPts = new THREE.Points(geometry, material);
+    refPts.renderOrder = 7;
+    return refPts;
   }
 
   function createFabMineralPointCloud(items = [], { opacity = 0.94, dpr = 1 } = {}) {
@@ -1857,8 +1947,11 @@ export function createGlobeEngine(
         uTime: { value: 0 },
         uOpacity: { value: opacity },
         uPixelRatio: { value: dpr },
+        ...overlayTerrainUniforms,
       },
       vertexShader: `
+        ${OVERLAY_DEM_LIFT_GLSL}
+        ${OVERLAY_HORIZON_GLSL}
         attribute vec3 aColor;
         attribute float aSize;
         attribute float aPhase;
@@ -1871,14 +1964,13 @@ export function createGlobeEngine(
         varying float vShape;
 
         void main() {
-          vec3 worldNormal = normalize((modelMatrix * vec4(position, 0.0)).xyz);
-          vec3 worldPos = (modelMatrix * vec4(position, 1.0)).xyz;
-          vec3 viewDir = normalize(cameraPosition - worldPos);
-          vFacing = dot(worldNormal, viewDir);
+          vec3 lifted = liftByTerrainDem(position);
+          vec3 worldPos = (modelMatrix * vec4(lifted, 1.0)).xyz;
+          vFacing = earthHorizonVisibility(worldPos);
           vColor = aColor;
           vShape = aShape;
           vPulse = 0.84 + 0.16 * sin(uTime * 2.4 + aPhase);
-          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          vec4 mv = modelViewMatrix * vec4(lifted, 1.0);
           gl_PointSize = aSize * uPixelRatio * clamp(3.0 / max(1.1, -mv.z), 0.72, 2.2);
           gl_Position = projectionMatrix * mv;
         }
@@ -1891,7 +1983,7 @@ export function createGlobeEngine(
         varying float vShape;
 
         void main() {
-          if (vFacing < 0.06) discard;
+          if (vFacing < 0.02) discard;
           vec2 p = gl_PointCoord - vec2(0.5);
           // Silicon Die Square SDF for Fabs vs Faceted Crystal Diamond SDF for Critical Mines
           float sq = max(abs(p.x), abs(p.y));
@@ -1900,17 +1992,20 @@ export function createGlobeEngine(
           float core = smoothstep(0.25, 0.14, d);
           float ring = smoothstep(0.38, 0.31, d) * smoothstep(0.23, 0.29, d);
           float halo = exp(-dot(p, p) * 20.0) * 0.26;
-          float alpha = clamp((core * 0.96 + ring * 0.68 + halo) * vPulse * uOpacity * smoothstep(0.06, 0.22, vFacing), 0.0, 0.96);
+          float alpha = clamp((core * 0.96 + ring * 0.68 + halo) * vPulse * uOpacity * vFacing, 0.0, 0.96);
           if (alpha < 0.04) discard;
           vec3 col = mix(vColor, vec3(1.0), core * 0.44);
           gl_FragColor = vec4(col, alpha);
         }
       `,
       transparent: true,
+      depthTest: false,
       depthWrite: false,
       blending: THREE.NormalBlending,
     });
-    return new THREE.Points(geometry, material);
+    const fabPts = new THREE.Points(geometry, material);
+    fabPts.renderOrder = 7;
+    return fabPts;
   }
 
   function createVesselFleetCloud(vessels = [], { opacity = 0.94, dpr = 1 } = {}) {
@@ -1976,8 +2071,11 @@ export function createGlobeEngine(
         uOpacity: { value: opacity },
         uPixelRatio: { value: dpr },
         uRadius: { value: R },
+        ...overlayTerrainUniforms,
       },
       vertexShader: `
+        ${OVERLAY_DEM_LIFT_GLSL}
+        ${OVERLAY_HORIZON_GLSL}
         attribute vec3 aDir;
         attribute vec3 aColor;
         attribute float aSize;
@@ -1993,11 +2091,9 @@ export function createGlobeEngine(
         varying float vPulse;
 
         void main() {
-          vec3 livePos = position;
-          vec3 worldNormal = normalize((modelMatrix * vec4(livePos, 0.0)).xyz);
+          vec3 livePos = liftByTerrainDem(position);
           vec3 worldPos = (modelMatrix * vec4(livePos, 1.0)).xyz;
-          vec3 viewDir = normalize(cameraPosition - worldPos);
-          vFacing = dot(worldNormal, viewDir);
+          vFacing = earthHorizonVisibility(worldPos);
           vColor = aColor;
           vMoving = step(0.5, aSpeed);
           vPulse = 0.84 + 0.16 * sin(uTime * 2.8 + aPhase);
@@ -2023,7 +2119,7 @@ export function createGlobeEngine(
         varying float vPulse;
 
         void main() {
-          if (vFacing < 0.06) discard;
+          if (vFacing < 0.02) discard;
           vec2 uv = gl_PointCoord - vec2(0.5);
           // Flip Y so +Y is screen-up matching NDC atan()
           vec2 p = vec2(uv.x, -uv.y);
@@ -2051,17 +2147,20 @@ export function createGlobeEngine(
           }
 
           float halo = exp(-dot(p, p) * 26.0) * 0.22;
-          float alpha = clamp((shape * 0.95 + wake * 0.72 + halo) * vPulse * uOpacity * smoothstep(0.06, 0.24, vFacing), 0.0, 0.96);
+          float alpha = clamp((shape * 0.95 + wake * 0.72 + halo) * vPulse * uOpacity * vFacing, 0.0, 0.96);
           if (alpha < 0.04) discard;
           vec3 col = mix(vColor, vec3(1.0), shape * 0.28);
           gl_FragColor = vec4(col, alpha);
         }
       `,
       transparent: true,
+      depthTest: false,
       depthWrite: false,
       blending: THREE.NormalBlending,
     });
-    return new THREE.Points(geometry, material);
+    const vesselPts = new THREE.Points(geometry, material);
+    vesselPts.renderOrder = 7;
+    return vesselPts;
   }
 
   function setVesselTrack(trackCoords = [], accentHex = 0x38e4ff) {
@@ -2070,7 +2169,7 @@ export function createGlobeEngine(
     if (!Array.isArray(trackCoords) || trackCoords.length < 2) return;
     const ptsData = interpolateWaypoints(trackCoords);
     if (ptsData.pts.length < 2) return;
-    const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
+    const line = makeAnimatedLine(ptsData.pts, ptsData.progress, {
       color: accentHex,
       pulseColor: 0xffffff,
       opacity: 0.96,
@@ -2095,7 +2194,7 @@ export function createGlobeEngine(
       let color = 0x4de8b4;
       if (arc.direction === "headwind" || arc.stressed) color = 0xff6b52;
       else if (arc.direction === "mixed") color = 0xf5b864;
-      const line = createAnimatedLine(pts, progress, {
+      const line = makeAnimatedLine(pts, progress, {
         color,
         pulseColor: 0xffffff,
         opacity: 0.78,
@@ -2155,7 +2254,7 @@ export function createGlobeEngine(
         (c.from === selectedId ||
           c.to === selectedId ||
           c.chokepoints?.includes(selectedId));
-      const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
+      const line = makeAnimatedLine(ptsData.pts, ptsData.progress, {
         color: touchesSelection ? 0xffb366 : 0xcf8444,
         pulseColor: touchesSelection ? 0xffffff : 0xffe4bc,
         opacity: dimCorridors ? 0.1 : touchesSelection ? 0.88 : 0.34,
@@ -2176,16 +2275,17 @@ export function createGlobeEngine(
         GLOBE_RADIUS,
         dpr,
         animatedLines,
-        createAnimatedLine,
-        createGeoPointCloud,
+        createAnimatedLine: makeAnimatedLine,
+        createGeoPointCloud: makeGeoPointCloud,
         interactivePoints,
         hoveredPosMap,
         hoveredColorMap,
+        overlayUniforms: overlayTerrainUniforms,
       });
     }
 
     if (subseaCables.length) {
-      const subseaMesh = createBatchedSubseaMesh(
+      const subseaMesh = makeBatchedSubseaMesh(
         subseaCables,
         dimCorridors ? 0.48 : 0.84,
       );
@@ -2196,7 +2296,7 @@ export function createGlobeEngine(
     }
     // 1b-ii. Live 1,930-Point Global TeleGeography Landing Station Constellation (100% hoverable & clickable!)
     if (subseaLandingPoints.length) {
-      const lpCloud = createGeoPointCloud(subseaLandingPoints, {
+      const lpCloud = makeGeoPointCloud(subseaLandingPoints, {
         colorHex: 0x56f0ff,
         baseSize: 3.8,
         opacity: dimCorridors ? 0.34 : 0.72,
@@ -2228,7 +2328,7 @@ export function createGlobeEngine(
     }
     // 1b-iii. Live 1,130-Facility PeeringDB Global Colocation Data Center Constellation (100% hoverable & clickable!)
     if (dcFacilities.length) {
-      const dcCloud = createGeoPointCloud(dcFacilities, {
+      const dcCloud = makeGeoPointCloud(dcFacilities, {
         colorHex: 0x72b6ff,
         baseSize: 4.8,
         opacity: dimCorridors ? 0.38 : 0.82,
@@ -2260,7 +2360,7 @@ export function createGlobeEngine(
     }
     // 1b-iv. Live 634 Measured PCH Global Internet Exchange Constellation (100% hoverable & clickable!)
     if (ixpPoints.length) {
-      const ixpCloud = createGeoPointCloud(ixpPoints, {
+      const ixpCloud = makeGeoPointCloud(ixpPoints, {
         colorHex: 0x2cf2d6,
         baseSize: 5.4,
         opacity: dimCorridors ? 0.42 : 0.86,
@@ -2296,7 +2396,7 @@ export function createGlobeEngine(
     }
     // 1b-v. Live 117 Individual GIE European LNG Terminals & Underground Gas Storage Facilities (100% hoverable & clickable!)
     if (energyFacilities.length) {
-      const enCloud = createGeoPointCloud(energyFacilities, {
+      const enCloud = makeGeoPointCloud(energyFacilities, {
         colorHex: 0xffd066,
         baseSize: 5.2,
         opacity: dimCorridors ? 0.42 : 0.84,
@@ -2535,7 +2635,7 @@ export function createGlobeEngine(
       if (ptsData.pts.length < 2) continue;
       const isOil = pipe.commodity === "oil";
       const isPower = pipe.commodity === "power";
-      const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
+      const line = makeAnimatedLine(ptsData.pts, ptsData.progress, {
         color: isPower ? 0x3dffb2 : isOil ? 0xff7d2e : 0xffd66b,
         pulseColor: isPower ? 0xe6fff6 : isOil ? 0xffdfb8 : 0xffffff,
         opacity: dimCorridors ? 0.44 : isPower ? 0.92 : isOil ? 0.82 : 0.86,
@@ -2565,7 +2665,7 @@ export function createGlobeEngine(
       if (!Array.isArray(storm.track) || storm.track.length < 2) continue;
       const ptsData = interpolateWaypoints(storm.track);
       if (ptsData.pts.length < 2) continue;
-      const line = createAnimatedLine(ptsData.pts, ptsData.progress, {
+      const line = makeAnimatedLine(ptsData.pts, ptsData.progress, {
         color: 0xff5242,
         pulseColor: 0xffffff,
         opacity: 0.92,
@@ -2590,7 +2690,7 @@ export function createGlobeEngine(
         if (arc.direction === "tailwind") color = 0x4de8b4;
         else if (arc.stressed) color = 0xff493b;
       }
-      const line = createAnimatedLine(pts, progress, {
+      const line = makeAnimatedLine(pts, progress, {
         color,
         pulseColor: 0xffffff,
         opacity: 0.9,
@@ -2647,13 +2747,14 @@ export function createGlobeEngine(
         normal,
       );
 
-      const mat = createBeaconMaterial({
+      const mat = makeBeaconMaterial({
         color: hexColor,
         pulsing: isHighSev || isSelected || m.intType === "AI",
         isOrigin,
         style,
       });
       const mesh = new THREE.Mesh(beaconPlaneGeo, mat);
+      mesh.renderOrder = 8;
       mesh.position.copy(pos);
       mesh.quaternion.copy(quat);
       mesh.scale.setScalar(baseSize);
@@ -2934,16 +3035,17 @@ export function createGlobeEngine(
   let lastX = 0;
   let lastY = 0;
 
-  function projectToScreen(vec3, rect) {
+  function projectToScreen(vec3, rect, { alreadyLifted = false } = {}) {
+    const pos = alreadyLifted ? vec3 : terrainSystem.liftPosition(vec3);
     const camDist = camera.position.length();
     const camDir = camera.position.clone().normalize();
-    const ptNorm = vec3.clone().normalize();
+    const ptNorm = pos.clone().normalize();
     const cosAngle = ptNorm.dot(camDir);
     // Exact geometric spherical horizon cutoff from altitude camDist: cos(horizon) = R / camDist
     const horizonCos = Math.min(0.992, GLOBE_RADIUS / Math.max(1.005, camDist));
     const facing = (cosAngle - horizonCos) / Math.max(0.015, 1.0 - horizonCos);
     if (facing < 0.08) return null;
-    const p = vec3.clone().project(camera);
+    const p = pos.clone().project(camera);
     if (p.z < -1 || p.z > 1) return null;
     return {
       screenX: ((p.x + 1) / 2) * rect.width,
@@ -3376,7 +3478,7 @@ export function createGlobeEngine(
       const landformLabels = terrainSystem.getVisibleLandformLabels(
         camState.distance,
         rect,
-        projectToScreen,
+        (pos, r) => projectToScreen(pos, r, { alreadyLifted: true }),
       );
       const nationLabels = nationHighlighter.getProjectedLabels(rect, projectToScreen);
       const terrainTelemetry = terrainSystem.getTelemetry(camState.distance);

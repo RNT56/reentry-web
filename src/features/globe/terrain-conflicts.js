@@ -13,6 +13,42 @@ import * as THREE from "three";
 const DEG2RAD = Math.PI / 180;
 const EARTH_RADIUS_KM = 6371;
 const MAX_MERC_LAT = 85.05112878;
+export const TERRAIN_RELIEF_SCALE = 0.00000058;
+
+// Shared GPU DEM elevation-draping helper for every overlay (nodes, lines, borders, arcs, zones)
+export const OVERLAY_DEM_LIFT_GLSL = `
+  uniform sampler2D uDemMap;
+  uniform float uHasDem;
+  uniform float uOverlayRelief;
+
+  vec3 liftByTerrainDem(vec3 pos) {
+    if (uHasDem < 0.5 || uOverlayRelief <= 0.0) return pos;
+    vec3 d = normalize(pos);
+    float u = fract(atan(d.z, -d.x) / 6.28318530718 + 1.0);
+    float v = clamp(asin(clamp(d.y, -1.0, 1.0)) / 3.14159265359 + 0.5, 0.001, 0.999);
+    vec3 rgb = texture2D(uDemMap, vec2(u, v)).rgb;
+    float h = (rgb.r * 255.0 * 256.0 + rgb.g * 255.0 + rgb.b * 255.0 / 256.0) - 32768.0;
+    return pos + d * (max(0.0, h) * uOverlayRelief + 0.0008);
+  }
+`;
+
+// Exact geometric Earth-sphere horizon occlusion (prevents far-side bleed-through while
+// letting front-facing overlays bypass 3D mountain Z-buffer slicing completely!)
+export const OVERLAY_HORIZON_GLSL = `
+  float earthHorizonVisibility(vec3 worldPos) {
+    float camDist = max(1.004, length(cameraPosition));
+    float ptR = max(1.0001, length(worldPos));
+    vec3 camDir = cameraPosition / camDist;
+    vec3 ptDir = worldPos / ptR;
+    float cosAng = dot(ptDir, camDir);
+    float cCam = 1.0 / camDist;
+    float sCam = sqrt(max(0.0, 1.0 - cCam * cCam));
+    float cPt = min(1.0, 1.0 / ptR);
+    float sPt = sqrt(max(0.0, 1.0 - cPt * cPt));
+    float minCos = cCam * cPt - sCam * sPt;
+    return smoothstep(minCos - 0.003, minCos + 0.022, cosAng);
+  }
+`;
 
 function lonToTileX(lon, z) {
   const n = 1 << z;
@@ -344,8 +380,8 @@ function createTerrainTileMaterial(demTex, { mode = 1, tileZoom = 5, sunDir, rel
     transparent: true,
     depthWrite: true,
     polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -2,
+    polygonOffsetFactor: 2,
+    polygonOffsetUnits: 4,
   });
 }
 
@@ -437,8 +473,8 @@ function buildRiverTiers(riversData, latLonToVec3, GLOBE_RADIUS) {
   return { meshes, riverLabels };
 }
 
-// Build crisp 3D lake outlines + fills from Natural Earth 50m Lakes
-function buildLakesMesh(lakesData, latLonToVec3, GLOBE_RADIUS) {
+// Build DEM-draped 3D lake outlines + fills from Natural Earth 50m Lakes
+function buildLakesMesh(lakesData, latLonToVec3, GLOBE_RADIUS, overlayUniforms) {
   const outlinePos = [];
   const fillPos = [];
   const R = GLOBE_RADIUS * 1.0022;
@@ -472,31 +508,57 @@ function buildLakesMesh(lakesData, latLonToVec3, GLOBE_RADIUS) {
     }
   }
 
+  const makeLakeMat = (colorHex, opacity) =>
+    new THREE.ShaderMaterial({
+      uniforms: {
+        uColor: { value: new THREE.Color(colorHex) },
+        uOpacity: { value: opacity },
+        ...(overlayUniforms || {
+          uDemMap: { value: null },
+          uHasDem: { value: 0.0 },
+          uOverlayRelief: { value: TERRAIN_RELIEF_SCALE },
+        }),
+      },
+      vertexShader: `
+        ${OVERLAY_DEM_LIFT_GLSL}
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uColor;
+        uniform float uOpacity;
+        varying vec3 vWorldPos;
+        ${OVERLAY_HORIZON_GLSL}
+        void main() {
+          float vis = earthHorizonVisibility(vWorldPos);
+          if (vis < 0.01) discard;
+          gl_FragColor = vec4(uColor, uOpacity * vis);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -4,
+    });
+
   const group = new THREE.Group();
   if (fillPos.length) {
     const fGeo = new THREE.BufferGeometry();
     fGeo.setAttribute("position", new THREE.Float32BufferAttribute(fillPos, 3));
-    const fMat = new THREE.MeshBasicMaterial({
-      color: 0x16527c,
-      transparent: true,
-      opacity: 0.48,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const fMesh = new THREE.Mesh(fGeo, fMat);
+    const fMesh = new THREE.Mesh(fGeo, makeLakeMat(0x16527c, 0.48));
     fMesh.renderOrder = 2;
     group.add(fMesh);
   }
   if (outlinePos.length) {
     const oGeo = new THREE.BufferGeometry();
     oGeo.setAttribute("position", new THREE.Float32BufferAttribute(outlinePos, 3));
-    const oMat = new THREE.LineBasicMaterial({
-      color: 0x62dcff,
-      transparent: true,
-      opacity: 0.42,
-      depthWrite: false,
-    });
-    const oLines = new THREE.LineSegments(oGeo, oMat);
+    const oLines = new THREE.LineSegments(oGeo, makeLakeMat(0x62dcff, 0.42));
     oLines.renderOrder = 3;
     group.add(oLines);
   }
@@ -508,6 +570,7 @@ export function createTerrainSystem({
   earthMaterial,
   latLonToVec3,
   GLOBE_RADIUS,
+  overlayUniforms = null,
 }) {
   const terrainGroup = new THREE.Group();
   terrainGroup.visible = false;
@@ -523,11 +586,43 @@ export function createTerrainSystem({
   let assetsPromise = null;
   let assetsLoaded = false;
   let demTexture = null;
+  let demPixels = null;
+  let demWidth = 0;
+  let demHeight = 0;
   let globalImageryTex = null;
   let globalHillshadeTex = null;
   let riverMeshes = [];
   let lakesObj = null;
   let landforms = [];
+
+  function sampleElevationMetersAtVec3(vec3) {
+    if (!demPixels || !demWidth || !demHeight || !vec3) return 0;
+    const len = vec3.length();
+    if (len < 0.0001) return 0;
+    const dx = vec3.x / len;
+    const dy = Math.max(-1, Math.min(1, vec3.y / len));
+    const dz = vec3.z / len;
+    let u = Math.atan2(dz, -dx) / (Math.PI * 2);
+    if (u < 0) u += 1;
+    const v = Math.max(0, Math.min(1, Math.asin(dy) / Math.PI + 0.5));
+    const px = Math.min(demWidth - 1, Math.max(0, Math.floor(u * demWidth)));
+    // Canvas row 0 is top (+90N, v=1), row height-1 is bottom (-90S, v=0)
+    const py = Math.min(demHeight - 1, Math.max(0, Math.floor((1 - v) * demHeight)));
+    const idx = (py * demWidth + px) * 4;
+    const r = demPixels[idx];
+    const g = demPixels[idx + 1];
+    const b = demPixels[idx + 2];
+    return r * 256 + g + b / 256 - 32768;
+  }
+
+  function liftPosition(vec3) {
+    if (!vec3 || mode === "obsidian" || !demPixels) return vec3;
+    const h = sampleElevationMetersAtVec3(vec3);
+    const lift = Math.max(0, h) * TERRAIN_RELIEF_SCALE + 0.0008;
+    const len = vec3.length();
+    if (len < 0.0001) return vec3;
+    return vec3.clone().multiplyScalar((len + lift) / len);
+  }
 
   // Live Zoom-In Multi-Layer Tile Cache (DEM + Imagery + Hillshade, LRU max 110 GPU tiles)
   const tileCache = new Map();
@@ -591,6 +686,27 @@ export function createTerrainSystem({
           earthMaterial.uniforms.uDemMap.value = dem;
           earthMaterial.uniforms.uHasDem.value = 1.0;
         }
+        if (overlayUniforms) {
+          overlayUniforms.uDemMap.value = dem;
+          overlayUniforms.uHasDem.value = 1.0;
+        }
+        try {
+          const img = dem.image;
+          if (img && img.width && img.height) {
+            const c = document.createElement("canvas");
+            c.width = img.width;
+            c.height = img.height;
+            const cx = c.getContext("2d", { willReadFrequently: true });
+            if (cx) {
+              cx.drawImage(img, 0, 0);
+              demPixels = cx.getImageData(0, 0, img.width, img.height).data;
+              demWidth = img.width;
+              demHeight = img.height;
+            }
+          }
+        } catch {
+          // Canvas pixel read optional; GPU DEM draping still works
+        }
       }
       if (imagery) {
         imagery.wrapS = THREE.RepeatWrapping;
@@ -623,7 +739,7 @@ export function createTerrainSystem({
         landforms = landformsData.items;
       }
       if (lakesData) {
-        lakesObj = buildLakesMesh(lakesData, latLonToVec3, GLOBE_RADIUS);
+        lakesObj = buildLakesMesh(lakesData, latLonToVec3, GLOBE_RADIUS, overlayUniforms);
         hydroGroup.add(lakesObj);
       }
       assetsLoaded = true;
@@ -642,6 +758,9 @@ export function createTerrainSystem({
     const modeNum = clean === "physical" ? 2.0 : clean === "terrain" ? 1.0 : 0.0;
     if (earthMaterial.uniforms.uSurfaceMode) {
       earthMaterial.uniforms.uSurfaceMode.value = modeNum;
+    }
+    if (overlayUniforms) {
+      overlayUniforms.uOverlayRelief.value = clean === "obsidian" ? 0.0 : TERRAIN_RELIEF_SCALE;
     }
     terrainGroup.visible = clean !== "obsidian";
     for (const entry of tileCache.values()) {
@@ -951,27 +1070,32 @@ export function createTerrainSystem({
     update,
     getVisibleLandformLabels,
     getTelemetry,
+    liftPosition,
     dispose,
   };
 }
 
 // ── Sovereign Involved-Nation 3D Highlighter (Hover/Select Conflict -> Light Up Nations!) ──
 
-function createNationFillMaterial(colorHex, opacity = 0.26) {
+function createNationFillMaterial(colorHex, opacity = 0.26, overlayUniforms = null) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(colorHex) },
       uOpacity: { value: opacity },
       uFade: { value: 0.0 },
       uTime: { value: 0 },
+      ...(overlayUniforms || {
+        uDemMap: { value: null },
+        uHasDem: { value: 0.0 },
+        uOverlayRelief: { value: 0.0 },
+      }),
     },
     vertexShader: `
-      varying vec3 vNormalWorld;
-      varying vec3 vViewDir;
+      ${OVERLAY_DEM_LIFT_GLSL}
+      varying vec3 vWorldPos;
       void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
-        vNormalWorld = normalize(wp.xyz);
-        vViewDir = normalize(cameraPosition - wp.xyz);
+        vec4 wp = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+        vWorldPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -980,22 +1104,57 @@ function createNationFillMaterial(colorHex, opacity = 0.26) {
       uniform float uOpacity;
       uniform float uFade;
       uniform float uTime;
-      varying vec3 vNormalWorld;
-      varying vec3 vViewDir;
+      varying vec3 vWorldPos;
+      ${OVERLAY_HORIZON_GLSL}
       void main() {
-        float ndotv = dot(normalize(vNormalWorld), normalize(vViewDir));
-        if (ndotv < 0.03) discard;
+        float vis = earthHorizonVisibility(vWorldPos);
+        if (vis < 0.01) discard;
         float pulse = 0.90 + 0.10 * sin(uTime * 2.6);
-        float alpha = uOpacity * uFade * pulse * smoothstep(0.03, 0.22, ndotv);
+        float alpha = uOpacity * uFade * pulse * vis;
         gl_FragColor = vec4(uColor, alpha);
       }
     `,
     transparent: true,
+    depthTest: false,
     depthWrite: false,
     side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -2,
-    polygonOffsetUnits: -4,
+  });
+}
+
+function createNationBorderMaterial(colorHex, overlayUniforms = null) {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(colorHex) },
+      uOpacity: { value: 0.0 },
+      ...(overlayUniforms || {
+        uDemMap: { value: null },
+        uHasDem: { value: 0.0 },
+        uOverlayRelief: { value: 0.0 },
+      }),
+    },
+    vertexShader: `
+      ${OVERLAY_DEM_LIFT_GLSL}
+      varying vec3 vWorldPos;
+      void main() {
+        vec4 wp = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      varying vec3 vWorldPos;
+      ${OVERLAY_HORIZON_GLSL}
+      void main() {
+        float vis = earthHorizonVisibility(vWorldPos);
+        if (vis < 0.01) discard;
+        gl_FragColor = vec4(uColor, uOpacity * vis);
+      }
+    `,
+    transparent: true,
+    depthTest: false,
+    depthWrite: false,
   });
 }
 
@@ -1143,6 +1302,7 @@ export function createNationHighlighter({
   latLonToVec3,
   GLOBE_RADIUS,
   createAnimatedLine,
+  overlayUniforms = null,
 }) {
   const group = new THREE.Group();
   scene.add(group);
@@ -1241,9 +1401,9 @@ export function createNationHighlighter({
                 : 0.10;
 
       if (geo?.fillGeo) {
-        const mat = createNationFillMaterial(fillHex, fillOp);
+        const mat = createNationFillMaterial(fillHex, fillOp, overlayUniforms);
         const mesh = new THREE.Mesh(geo.fillGeo, mat);
-        mesh.renderOrder = 4;
+        mesh.renderOrder = 5;
         group.add(mesh);
         activeMaterials.push(mat);
       }
@@ -1256,12 +1416,7 @@ export function createNationHighlighter({
               : largeCoalition && !n.primary
                 ? 0.56
                 : 0.74;
-        const bMat = new THREE.LineBasicMaterial({
-          color: borderHex,
-          transparent: true,
-          opacity: 0.0,
-          depthWrite: false,
-        });
+        const bMat = createNationBorderMaterial(borderHex, overlayUniforms);
         const lines = new THREE.LineSegments(geo.borderGeo, bMat);
         lines.renderOrder = 6;
         group.add(lines);
@@ -1315,7 +1470,7 @@ export function createNationHighlighter({
       }
     }
     for (let i = 0; i < activeBorders.length; i++) {
-      activeBorders[i].mat.opacity = activeBorders[i].target * eased;
+      activeBorders[i].mat.uniforms.uOpacity.value = activeBorders[i].target * eased;
     }
   }
 
@@ -1368,22 +1523,24 @@ export function createNationHighlighter({
 
 // ── Global Conflicts 3D Layer Builder ─────────────────────────────────────────
 
-function createHatchedZoneMaterial(colorHex, severity = "critical") {
+function createHatchedZoneMaterial(colorHex, severity = "critical", overlayUniforms = null) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uColor: { value: new THREE.Color(colorHex) },
       uTime: { value: 0 },
       uIntensity: { value: severity === "critical" ? 1.0 : 0.65 },
+      ...(overlayUniforms || {
+        uDemMap: { value: null },
+        uHasDem: { value: 0.0 },
+        uOverlayRelief: { value: 0.0 },
+      }),
     },
     vertexShader: `
+      ${OVERLAY_DEM_LIFT_GLSL}
       varying vec3 vWorldPos;
-      varying vec3 vNormalWorld;
-      varying vec3 vViewDir;
       void main() {
-        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vec4 wp = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
         vWorldPos = wp.xyz;
-        vNormalWorld = normalize(wp.xyz);
-        vViewDir = normalize(cameraPosition - wp.xyz);
         gl_Position = projectionMatrix * viewMatrix * wp;
       }
     `,
@@ -1392,20 +1549,20 @@ function createHatchedZoneMaterial(colorHex, severity = "critical") {
       uniform float uTime;
       uniform float uIntensity;
       varying vec3 vWorldPos;
-      varying vec3 vNormalWorld;
-      varying vec3 vViewDir;
+      ${OVERLAY_HORIZON_GLSL}
 
       void main() {
-        float ndotv = dot(normalize(vNormalWorld), normalize(vViewDir));
-        if (ndotv < 0.04) discard;
+        float vis = earthHorizonVisibility(vWorldPos);
+        if (vis < 0.01) discard;
         float diag = (vWorldPos.x * 115.0 + vWorldPos.y * 115.0 + vWorldPos.z * 75.0) - uTime * 1.1;
         float hatch = smoothstep(0.62, 0.92, sin(diag));
         float pulse = 0.85 + 0.15 * sin(uTime * 2.2);
-        float alpha = (0.14 + hatch * 0.17) * uIntensity * pulse * smoothstep(0.04, 0.25, ndotv);
+        float alpha = (0.14 + hatch * 0.17) * uIntensity * pulse * vis;
         gl_FragColor = vec4(uColor * (0.95 + hatch * 0.45), alpha);
       }
     `,
     transparent: true,
+    depthTest: false,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
@@ -1439,6 +1596,7 @@ export function buildConflicts3D({
   interactivePoints,
   hoveredPosMap,
   hoveredColorMap,
+  overlayUniforms = null,
 }) {
   if (!theaters.length && !events.length && !arcs.length) return;
 
@@ -1465,21 +1623,30 @@ export function buildConflicts3D({
       }
       const fillGeo = new THREE.BufferGeometry();
       fillGeo.setAttribute("position", new THREE.Float32BufferAttribute(triPos, 3));
-      const fillMat = createHatchedZoneMaterial(colorHex, t.severity);
+      const fillMat = createHatchedZoneMaterial(colorHex, t.severity, overlayUniforms);
       const fillMesh = new THREE.Mesh(fillGeo, fillMat);
-      fillMesh.renderOrder = 4;
+      fillMesh.renderOrder = 5;
       conflictsGroup.add(fillMesh);
       animatedLines.push(fillMat);
 
       const ringPts = [];
       const ringProg = [];
       const closed = [...t.polygon, t.polygon[0]];
-      const total = closed.length - 1;
-      for (let i = 0; i < closed.length; i++) {
-        const [lon, lat] = closed[i];
-        ringPts.push(latLonToVec3(lat, lon, borderR));
-        ringProg.push(i / Math.max(1, total));
+      const segSub = 5;
+      const totalPts = Math.max(1, (closed.length - 1) * segSub);
+      let rIdx = 0;
+      for (let i = 0; i < closed.length - 1; i++) {
+        const [lon1, lat1] = closed[i];
+        const [lon2, lat2] = closed[i + 1];
+        for (let s = 0; s < segSub; s++) {
+          const u = s / segSub;
+          ringPts.push(latLonToVec3(lat1 + (lat2 - lat1) * u, lon1 + (lon2 - lon1) * u, borderR));
+          ringProg.push(rIdx++ / totalPts);
+        }
       }
+      const lastRing = closed[closed.length - 1];
+      ringPts.push(latLonToVec3(lastRing[1], lastRing[0], borderR));
+      ringProg.push(1);
       const perim = createAnimatedLine(ringPts, ringProg, {
         color: colorHex,
         pulseColor: 0xffe6d6,
