@@ -31,14 +31,14 @@ export function createMarketService({
       checkSymbol(symbol);
       return provider.returnHistory(symbol);
     },
-    search(query = "") {
+    search(query = "", { includeBenchmarks = false } = {}) {
       if (typeof query !== "string" || query.length > 80)
         throw invalid("Search is too long.");
       query = query.trim();
       return query.length < 2
         ? { results: featuredAssets }
-        : cache("search:" + query, async () => ({
-            results: await provider.search(query),
+        : cache((includeBenchmarks ? "globe-search:" : "search:") + query, async () => ({
+            results: await provider.search(query, { includeBenchmarks }),
           }));
     },
     history(symbol, range = "1mo", targetCurrency, before) {

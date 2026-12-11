@@ -7,6 +7,15 @@ import { COUNTRY_COORDS } from "../../src/domain/globe-geography.js";
 import { publishedAssetFilter } from "../journal/assets.js";
 import { createIntelFeeds } from "./intel-feeds.js";
 import { createGlobeEventStore } from "./event-store.js";
+import { featuredAssets } from "../../src/domain/assets.js";
+import { globeSymbol, rankGlobeStocks } from "../../src/domain/globe-search.js";
+import {
+  optionalData,
+  stockDisclosures,
+  stockEvents,
+  stockSources,
+  tickerHeadlines,
+} from "./stock-evidence.js";
 import { createGlobeFacade } from "./facade.js";
 import { createWeatherService } from "./weather-service.js";
 import { createSatelliteService } from "./satellite-service.js";
@@ -125,6 +134,7 @@ export function createGlobeService({
   connectors,
   fetcher = fetch,
   enableLiveFeeds = true,
+  stockTimeoutMs = 4200,
 } = {}) {
   let activeConnectors = connectors;
   function setConnectors(next) {
@@ -153,7 +163,6 @@ export function createGlobeService({
     fetcher,
     enabled: enableLiveFeeds,
   });
-  const stockCache = createRequestCache({ ttl: 3 * 60 * 1000, limit: 60 });
   const entityCache = createRequestCache({ ttl: 12 * 60 * 60 * 1000, limit: 250 });
   const vesselTrackCache = createRequestCache({ ttl: 90 * 1000, limit: 120 });
   const terrainTileCache = createRequestCache({ ttl: 24 * 60 * 60 * 1000, limit: 640, maxPending: 192 });
@@ -605,6 +614,7 @@ export function createGlobeService({
           `SELECT id, title, branches, updated_at
            FROM scenario_sets
            WHERE user_id = ? AND symbol = ?
+             AND id NOT IN (SELECT set_id FROM article_revisions)
            ORDER BY updated_at DESC
            LIMIT 8`,
         )
@@ -1785,114 +1795,116 @@ export function createGlobeService({
     };
   }
 
-  async function stockFocus(userId, rawSymbol, rawName = "") {
-    const sym = String(rawSymbol || "")
-      .trim()
-      .toUpperCase();
-    if (!/^[A-Z0-9.^=:_/-]{1,40}$/.test(sym)) {
-      throw Object.assign(Error("Invalid symbol."), { statusCode: 400 });
-    }
+  async function stockFocus(userId, rawSymbol, rawName = "", { snapshot = false } = {}) {
+    const sym = globeSymbol(rawSymbol);
+    if (!sym) throw Object.assign(Error("Invalid symbol."), { statusCode: 400 });
 
     const userAssets = readUserAssets(userId);
     const knownAsset = [
       ...userAssets.holdings,
       ...userAssets.watchlist,
       ...userAssets.research,
+      ...featuredAssets,
     ].find((a) => a.symbol === sym);
+    const name = [knownAsset?.name, rawName].find((n) => n && n !== sym);
+    const asset = { symbol: sym, name: name || sym };
 
-    const cacheKey = `stock:${userId || "public"}:${sym}`;
-    const [liveData, intel] = await Promise.all([
-      stockCache(cacheKey, async () => {
-        const storedSources = readStockSources(userId, sym);
-        const [quoteRes, historyRes, politicsRes] = await Promise.allSettled([
-          market?.quote
-            ? Promise.resolve().then(() => market.quote(sym))
-            : Promise.resolve(null),
-          market?.history
-            ? Promise.resolve().then(() => market.history(sym, "1y"))
-            : Promise.resolve(null),
-          politics?.evidence
-            ? Promise.resolve().then(() =>
-                politics.evidence({
-                  symbol: sym,
-                  name: rawName || knownAsset?.name || sym,
-                }),
-              )
-            : Promise.resolve([]),
+    // Market and connector caches already coalesce requests. Keep user-owned
+    // research, holdings and scenarios outside those caches and read them fresh.
+    // On slow connections the UI can render the local footprint and archive
+    // first. The snapshot path must not initiate any provider calls.
+    const deadline = Date.now() + stockTimeoutMs;
+    const prefetchHeadlines = /[.^=-]/.test(sym);
+    const [quote, history, disclosures, collected, intel, tickerFeed] = snapshot
+      ? [null, null, null, null, lastIntelSnapshot, null]
+      : await Promise.all([
+          optionalData(() => market?.rawQuote ? market.rawQuote(sym) : market?.quote(sym), stockTimeoutMs),
+          optionalData(() => market?.history?.(sym, "1y"), stockTimeoutMs),
+          optionalData(() => politics?.evidence?.(asset), stockTimeoutMs),
+          optionalData(() => activeConnectors?.collect?.(asset, {
+            only: name ? ["news", "gdelt", "sec"] : ["news", "sec"],
+            timeoutMs: Math.min(2300, stockTimeoutMs),
+          }), stockTimeoutMs + 100),
+          lastIntelSnapshot || optionalData(() => intelFeeds.collectAll(), Math.min(1200, stockTimeoutMs)),
+          // International listings and benchmarks often have no search news.
+          prefetchHeadlines ? optionalData(() => intelFeeds.readStockHeadlines(sym), stockTimeoutMs) : null,
         ]);
 
-        const quote = quoteRes.status === "fulfilled" ? quoteRes.value : null;
-        const history =
-          historyRes.status === "fulfilled"
-            ? historyRes.value?.points || []
-            : [];
-        const politicalDisclosures =
-          politicsRes.status === "fulfilled" && Array.isArray(politicsRes.value)
-            ? politicsRes.value
-            : [];
-
-        let sources = storedSources;
-        if (sources.length < 4 && activeConnectors?.collect) {
-          try {
-            const collected = await Promise.race([
-              activeConnectors.collect({
-                symbol: sym,
-                name: rawName || knownAsset?.name || quote?.name || sym,
-              }),
-              new Promise((resolve) => setTimeout(() => resolve(null), 4200)),
-            ]);
-            if (collected?.sources?.length) {
-              const seenTitles = new Set(sources.map((s) => s.title));
-              for (const item of collected.sources) {
-                if (!seenTitles.has(item.title)) {
-                  sources = [...sources, item];
-                  seenTitles.add(item.title);
-                }
-              }
-            }
-          } catch {
-            // Graceful degradation.
-          }
-        }
-
-        return { quote, history, sources, politicalDisclosures };
-      }),
-      intelFeeds.collectAll(),
-    ]);
-
-    const journalArticles = readStockJournal(sym);
-    const scenarios = readStockScenarios(userId, sym);
-    const inPortfolio = userAssets.holdings.find((h) => h.symbol === sym) || null;
-    const inWatchlist = userAssets.watchlist.some((w) => w.symbol === sym);
-    const secFilings = (liveData.sources || [])
-      .filter((s) => s.kind === "filing" || s.connector === "sec")
-      .slice(0, 6);
-
+    const stored = readStockSources(userId, sym);
+    const current = Array.isArray(collected?.sources) ? collected.sources : [];
+    const hasNews = current.some((s) => s?.kind === "headline" && s.connector === "news");
+    let fallback = [];
+    if (!snapshot && !hasNews) {
+      // For ordinary tickers only spend the remaining budget if search missed.
+      const remaining = deadline - Date.now();
+      const items = !prefetchHeadlines && remaining > 0
+        ? await optionalData(() => intelFeeds.readStockHeadlines(sym), remaining)
+        : tickerFeed;
+      fallback = tickerHeadlines(items, sym, quote?.name || name);
+    }
+    const { news, secFilings, headlines, filings } = stockSources([...current, ...fallback, ...stored]);
+    const politicalDisclosures = stockDisclosures(
+      Array.isArray(disclosures) && disclosures.length ? disclosures :
+        stored.filter((s) => s.connector === "politics"),
+    );
+    const lastBar = history?.points?.at?.(-1);
+    const hasQuote = Number.isFinite(quote?.price) && quote.price > 0;
+    const historyQuote = Number.isFinite(lastBar?.price) && lastBar.price > 0 &&
+      Number.isFinite(lastBar.time) && history.currency
+      ? { symbol: sym, price: lastBar.price, time: lastBar.time, currency: history.currency,
+          assetType: knownAsset?.assetType, historical: true }
+      : null;
     const profile = buildStockGlobalProfile({
       symbol: sym,
-      name: rawName || knownAsset?.name || liveData.quote?.name || sym,
-      exchange: knownAsset?.exchange || liveData.quote?.exchange || "",
-      quote: liveData.quote,
-      history: liveData.history,
-      sources: liveData.sources,
-      journalArticles,
-      scenarios,
-      politicalDisclosures: liveData.politicalDisclosures,
-      cyberAlerts: intel.cyberEvents,
-      geointAlerts: [...intel.seismicEvents, ...intel.earthEvents],
-      osintByNode: intel.headlinesByNode,
+      name: quote?.name || name || sym,
+      exchange: knownAsset?.exchange || quote?.exchange || history?.exchange || "",
+      quote: hasQuote ? quote : historyQuote,
+      history: history?.points,
+      sources: headlines,
+      journalArticles: readStockJournal(sym),
+      scenarios: readStockScenarios(userId, sym),
+      politicalDisclosures,
+      cyberAlerts: intel?.cyberEvents || [],
+      geointAlerts: [...(intel?.seismicEvents || []), ...(intel?.earthEvents || [])],
+      osintByNode: intel?.headlinesByNode || {},
       liveNodesById: lastLiveNodesById,
     });
-
+    const recentEvents = stockEvents(eventStore, profile, news);
+    const inPortfolio = userAssets.holdings.find((h) => h.symbol === sym);
+    const inWatchlist = userAssets.watchlist.some((w) => w.symbol === sym);
+    const coverage = Array.isArray(collected?.coverage) ? collected.coverage : [];
+    const identified = Boolean(
+      knownAsset || profile.quote || profile.history.length || profile.curated ||
+      news.some((n) => n.connector !== "gdelt") || secFilings.length ||
+      profile.journalArticles.length || profile.scenarios.length || politicalDisclosures.length ||
+      recentEvents.some((e) => e.scope === "asset"),
+    );
     return {
       ...profile,
+      snapshot,
       ownership: inPortfolio
         ? { status: "portfolio", qty: inPortfolio.qty, basisEur: inPortfolio.basisEur }
         : inWatchlist
           ? { status: "watchlist" }
           : { status: "external" },
+      news,
+      recentEvents,
+      marketActions: (Array.isArray(history?.actions) ? history.actions : [])
+        .filter((action) => action?.time * 1000 <= Date.now() &&
+          action.time * 1000 >= Date.now() - 366 * 86_400_000)
+        .slice(0, 12),
+      marketTimeZone: history?.timeZone || "UTC",
+      marketSource: history?.source || quote?.source,
       secFilings,
-      filingGeoSplits: extractFilingGeoSplits(liveData.sources || []),
+      filingGeoSplits: extractFilingGeoSplits(filings),
+      coverage: {
+        identified,
+        quote: hasQuote,
+        history: profile.history.length > 1,
+        news: fallback.length > 0 || (!!collected &&
+          !coverage.some((c) => c?.connector === "news" && c.status === "unavailable")),
+        filings: coverage.find((c) => c?.connector === "sec")?.status,
+      },
     };
   }
 
@@ -2149,43 +2161,37 @@ export function createGlobeService({
           a.symbol.toLowerCase().includes(ql) ||
           a.name.toLowerCase().includes(ql),
       )
-      .slice(0, 8)
       .map((a) => ({
         type: "stock",
         symbol: a.symbol,
+        name: a.name,
         title: a.symbol,
         subtitle: `${a.name}${a.exchange ? ` · ${a.exchange}` : ""}`,
         tracked: true,
       }));
 
-    let marketStocks = [];
-    if (q.length >= 2 && market?.search) {
-      try {
-        const found = await Promise.race([
-          Promise.resolve().then(() => market.search(q)),
-          new Promise((resolve) => setTimeout(() => resolve([]), 3500)),
-        ]);
-        const list = Array.isArray(found) ? found : found?.results || [];
-        const localSet = new Set(localStocks.map((s) => s.symbol));
-        marketStocks = list
-          .filter((item) => item?.symbol && !localSet.has(item.symbol))
-          .slice(0, 8)
-          .map((item) => ({
-            type: "stock",
-            symbol: item.symbol,
-            title: item.symbol,
-            subtitle: `${item.name || item.symbol}${item.exchange ? ` · ${item.exchange}` : ""}`,
-            exchange: item.exchange || "",
-            tracked: false,
-          }));
-      } catch {
-        marketStocks = [];
-      }
-    }
+    const found = q.length >= 2 && market?.search
+      ? await optionalData(() => market.search(q, { includeBenchmarks: true }), 3500)
+      : null;
+    const list = Array.isArray(found) ? found : found?.results;
+    const marketStocks = (Array.isArray(list) ? list : [])
+      .filter((item) => item?.symbol)
+      .map((item) => ({
+        type: "stock",
+        symbol: item.symbol,
+        name: item.name || "",
+        title: item.symbol,
+        subtitle: `${item.name || item.symbol}${item.exchange ? ` · ${item.exchange}` : ""}`,
+        exchange: item.exchange || "",
+        tracked: false,
+      }));
 
     return {
       query: q,
-      stocks: [...localStocks, ...marketStocks],
+      stocks: rankGlobeStocks(q, [
+        ...rankGlobeStocks(q, localStocks).slice(0, 8),
+        ...marketStocks,
+      ]).slice(0, 16),
       nodes,
       corridors,
     };

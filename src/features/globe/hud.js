@@ -6,6 +6,10 @@
 // - In-depth Multi-INT Glass Dossier modals (OSINT, FININT, GEOINT, MASINT, CYBINT, TECHINT, HUMINT)
 
 import { esc } from "../../shared/format.js";
+import { globeSymbol, rankGlobeStocks } from "../../domain/globe-search.js";
+import { renderSparklineSVG } from "./sparkline.js";
+export { renderSparklineSVG };
+import { formatPrice, renderAssetDossier, pricePerformance } from "./asset-dossier.js";
 import {
   renderMaritimeFlagSvg,
   resolveVesselFlag,
@@ -216,44 +220,6 @@ export function resolveEntityProvenance(type, d = {}, overview = null) {
   return null;
 }
 
-export function renderSparklineSVG(
-  values = [],
-  { accent = "#f5a352", height = 46, width = 232, animate = false } = {},
-) {
-  const pts = values.filter((v) => Number.isFinite(Number(v))).map(Number);
-  if (pts.length < 2) return "";
-  const min = Math.min(...pts);
-  const max = Math.max(...pts);
-  const span = Math.max(0.0001, max - min);
-  const padX = 3;
-  const padY = 5;
-  const coords = pts.map((v, i) => {
-    const x = padX + (i / (pts.length - 1)) * (width - padX * 2);
-    const y = padY + (1 - (v - min) / span) * (height - padY * 2);
-    return [x, y];
-  });
-  const line = coords
-    .map(([x, y], i) => `${i === 0 ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`)
-    .join("");
-  const area = `${line} L${coords.at(-1)[0].toFixed(1)},${height} L${coords[0][0].toFixed(1)},${height} Z`;
-  const [lx, ly] = coords.at(-1);
-  const gradId =
-    "sp-" + Math.abs(Math.round(min * 37 + max * 19 + pts.length * 11 + width));
-
-  return `<svg class="globe-spark-svg ${animate ? "is-animated" : ""}" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" aria-hidden="true">
-    <defs>
-      <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${esc(accent)}" stop-opacity="0.34"/>
-        <stop offset="100%" stop-color="${esc(accent)}" stop-opacity="0"/>
-      </linearGradient>
-    </defs>
-    <path class="globe-spark-area" d="${area}" fill="url(#${gradId})"/>
-    <path class="globe-spark-line" d="${line}" fill="none" stroke="${esc(accent)}" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round" pathLength="100"/>
-    <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4" fill="${esc(accent)}" opacity="0.3"/>
-    <circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="2" fill="${esc(accent)}"/>
-  </svg>`;
-}
-
 export function intMeta(intType, severity = "normal") {
   if (intType === "ORIGIN")
     return { label: "HQ / LISTING", cls: "is-origin", color: "#ffffff" };
@@ -401,20 +367,6 @@ function resolveConflictActorsLabel(d = {}) {
   return "Belligerents";
 }
 
-function formatPrice(quote) {
-  if (!quote) return "—";
-  const useOrig = Number.isFinite(quote.originalPrice) && quote.originalCurrency;
-  const price = useOrig ? quote.originalPrice : quote.price;
-  if (!Number.isFinite(price)) return "—";
-  const cur = useOrig ? quote.originalCurrency : quote.currency || "USD";
-  const sym =
-    cur === "EUR" ? "€" : cur === "GBP" ? "£" : cur === "USD" ? "$" : `${cur} `;
-  return `${sym}${Number(price).toLocaleString("en-US", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
-
 function formatProxyVal(p) {
   if (!p) return "—";
   const val = Number.isFinite(p.value) ? p.value : p.price;
@@ -555,7 +507,7 @@ export function renderLeftHUD({
       ? `${overview.wireCount} live wires`
       : "live global wires";
     return `<div class="globe-hud-left">
-      <div class="globe-hud-kicker">CORRELATING MULTI-INT SIGNALS</div>
+      <div class="globe-hud-kicker">Loading asset</div>
       <div class="globe-hud-big">${esc(loadingStock)}</div>
       <p class="globe-hud-sub">Linking live quote, 1Y history, SEC EDGAR, CISA CYBINT, USGS/NASA GEOINT, ${esc(wireText)} & Journal coverage...</p>
     </div>`;
@@ -570,7 +522,7 @@ export function renderLeftHUD({
         ${compareProfiles
           .map(
             (p, i) => `<span class="globe-compare-badge" style="--cmp:${compareColors[i % 3]}">
-              <i></i><strong>${esc(p.symbol)}</strong>
+              <i></i><button type="button" data-open-dossier="${esc(p.symbol)}" aria-label="Open ${esc(p.symbol)} dossier">${esc(p.symbol)}</button>
               <button type="button" data-remove-compare="${esc(p.symbol)}" aria-label="Remove ${esc(p.symbol)}">${icon("close")}</button>
             </span>`,
           )
@@ -612,12 +564,7 @@ export function renderLeftHUD({
   // 2. Single-Asset Deep Focus Mode
   if (stockProfile) {
     const histPrices = (stockProfile.history || []).map((p) => p.price);
-    const firstP = histPrices[0];
-    const lastP = histPrices.at(-1);
-    const pct =
-      Number.isFinite(firstP) && Number.isFinite(lastP) && firstP > 0
-        ? ((lastP - firstP) / firstP) * 100
-        : null;
+    const { pct, period } = pricePerformance(stockProfile.history);
     const accent = pct !== null && pct >= 0 ? "#4de8b4" : "#ff6b4a";
     const own = stockProfile.ownership?.status;
     const ownBadge =
@@ -627,28 +574,28 @@ export function renderLeftHUD({
           ? `<span class="globe-int-pill is-cybint">WATCHLIST</span>`
           : `<span class="globe-int-pill is-finint">EXTERNAL</span>`;
 
-    return `<div class="globe-hud-left">
+    return `<div class="globe-hud-left is-asset">
       <div class="globe-hud-kicker-row">
-        <span class="globe-hud-kicker">FININT · ${esc(stockProfile.symbol)}</span>
+        <span class="globe-hud-kicker">${stockProfile.quote?.historical ? "LAST CLOSE" : "FININT"} · ${esc(stockProfile.symbol)}</span>
         ${ownBadge}
       </div>
       <div class="globe-hud-metric-row">
         <span class="globe-hud-big">${esc(formatPrice(stockProfile.quote))}</span>
         ${
           pct !== null
-            ? `<span class="globe-hud-delta ${pct >= 0 ? "is-pos" : "is-neg"}">${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% 1Y</span>`
+            ? `<span class="globe-hud-delta ${pct >= 0 ? "is-pos" : "is-neg"}">${pct >= 0 ? "+" : ""}${pct.toFixed(1)}% ${period}</span>`
             : ""
         }
       </div>
       <div class="globe-hud-meta-line">
         <span>${esc(stockProfile.origin.label)}</span>
-        <span>${stockProfile.liveSignalCount} live signals</span>
+        <span>${esc(stockProfile.modelLabel || "Exposure model")}</span>
       </div>
       ${
         histPrices.length >= 2
           ? `<div class="globe-spark-wrap">
               ${renderSparklineSVG(histPrices, { accent, animate: true })}
-              <div class="globe-spark-axis"><span>1Y Market Path</span><span>Now</span></div>
+              <div class="globe-spark-axis"><span>${period} price history</span><span>${esc(stockProfile.marketSource || "")}</span></div>
             </div>`
           : ""
       }
@@ -668,7 +615,7 @@ export function renderLeftHUD({
             </div>`
           : ""
       }
-      <div class="globe-hud-section-title">Active ${activeIntFilter !== "ALL" ? `${esc(activeIntFilter)} ` : "Global "}Exposure Nodes</div>
+      <div class="globe-hud-section-title">${activeIntFilter !== "ALL" ? `${esc(activeIntFilter)} ` : "Global "}Exposure Nodes</div>
       <div class="globe-signal-list">
         ${(() => {
           const exps = (stockProfile.exposures || []).filter((e) =>
@@ -681,19 +628,15 @@ export function renderLeftHUD({
             .slice(0, 6)
             .map((e) => {
               const im = intMeta(e.intType, e.status);
-              const count =
-                e.headlines.length +
-                e.journalRefs.length +
-                e.disclosures.length +
-                e.cyberRefs.length +
-                e.geointRefs.length;
+              const count = [e.headlines, e.journalRefs, e.disclosures, e.cyberRefs, e.geointRefs]
+                .reduce((n, items) => n + (items?.length || 0), 0);
               return `<button type="button" class="globe-signal-row" data-focus-marker="${esc(e.id)}" data-hover-marker="${esc(e.id)}">
                 <span class="globe-sig-dot" style="background:${im.color}"></span>
                 <span class="globe-sig-body">
                   <strong>${esc(e.shortName || e.name)}</strong>
                   <span>${esc(e.channel)}</span>
                 </span>
-                <span class="globe-dir-tag is-${esc(e.direction)}">${count > 0 ? `${count} live` : esc(e.direction)}</span>
+                <span class="globe-dir-tag is-${esc(e.direction)}">${count > 0 ? `${count} refs` : esc(e.direction)}</span>
               </button>`;
             })
             .join("");
@@ -2089,6 +2032,9 @@ export function renderDetailModal({
   animate = true,
 }) {
   if (!selection) return "";
+  if (selection.type === "stock-origin") {
+    return renderAssetDossier({ selection, overview, authenticated, animate });
+  }
   const d = selection.data || {};
   const im = intMeta(
     selection.intType || d.intType,
@@ -2672,7 +2618,7 @@ export function renderDetailModal({
         stockExposure
           ? `<div class="globe-stock-callout">
               <div class="globe-stock-callout-top">
-                <span>${esc(stockProfile.symbol)} · <strong>${stockExposure.weight}% exposure</strong></span>
+                <span>${esc(stockProfile.symbol)} · <strong>Score ${esc(stockExposure.weight)}/100</strong></span>
                 <span class="globe-dir-tag is-${esc(stockExposure.direction)}">${esc(stockExposure.direction)}</span>
                 <span class="globe-prov-tag">${esc(stockExposure.provenanceLabel)}</span>
               </div>
@@ -3773,6 +3719,7 @@ export function renderDetailModal({
       }
 
       <div class="globe-modal-actions">
+        ${stockProfile ? `<button type="button" class="globe-cta-secondary" data-open-dossier>Back to ${esc(stockProfile.symbol)} dossier</button>` : ""}
         ${
           selection.type === "journal" && d.slug
             ? `<a class="globe-cta-btn is-light" href="${authenticated ? `#/journal?article=${encodeURIComponent(d.slug)}` : `/journal/${encodeURIComponent(d.slug)}`}">Open Journal Edition</a>`
@@ -3803,6 +3750,8 @@ export function renderSearchDropdown({
   results,
   trackedStocks = [],
   portfolioHoldings = [],
+  comparing = false,
+  activeSymbols = [],
   animate = true,
 }) {
   if (!open) return "";
@@ -3813,6 +3762,7 @@ export function renderSearchDropdown({
   const featuredStocks = [
     ...portfolioHoldings.slice(0, 5).map((h) => ({
       symbol: h.symbol,
+      name: h.name,
       title: h.symbol,
       subtitle: `${h.name} · ${h.weightPct}% of portfolio`,
       inPortfolio: true,
@@ -3822,6 +3772,7 @@ export function renderSearchDropdown({
       .slice(0, 3)
       .map((s) => ({
         symbol: s.symbol,
+        name: s.name,
         title: s.symbol,
         subtitle: `${s.name} · Tracked`,
         tracked: true,
@@ -3842,29 +3793,23 @@ export function renderSearchDropdown({
   ];
 
   const trimmed = query.trim();
-  const upperTicker = trimmed.toUpperCase();
-  const isDirectTicker = /^[A-Z0-9][A-Z0-9.^=-]{0,11}$/.test(upperTicker);
-  const rawStockList = trimmed ? stocks : featuredStocks;
-  const stockList =
-    trimmed &&
-    isDirectTicker &&
-    !rawStockList.some((s) => s.symbol?.toUpperCase() === upperTicker)
-      ? [
-          ...rawStockList,
-          {
-            symbol: upperTicker,
-            title: upperTicker,
-            subtitle: `Inspect ${upperTicker} globally (live Yahoo + Multi-INT)`,
-            tracked: false,
-          },
-        ]
-      : rawStockList;
+  const upperTicker = globeSymbol(trimmed);
+  const stockList = rankGlobeStocks(trimmed, trimmed ? stocks : featuredStocks)
+    .filter((s) => !comparing || !activeSymbols.includes(s.symbol)).slice(0, 7);
+  if (upperTicker && !stockList.some((s) => s.symbol === upperTicker)) {
+    const literal = { symbol: upperTicker, title: upperTicker, subtitle: "Look up symbol" };
+    if (!comparing || !activeSymbols.includes(upperTicker)) {
+      if (stockList.length === 7) stockList.pop();
+      if (upperTicker.length === 1) stockList.unshift(literal);
+      else stockList.push(literal);
+    }
+  }
 
-  return `<div class="globe-search-dropdown${animate ? "" : " is-static"}" role="listbox" aria-label="Search results">
+  return `<div class="globe-search-dropdown${animate ? "" : " is-static"}" id="globe-search-list" role="listbox" aria-label="Search results">
     <div class="globe-search-list">
       ${
         stockList.length
-          ? `<div class="globe-search-group-label">Assets · Portfolio & Global Market Search</div>
+          ? `<div class="globe-search-group-label">${comparing ? "Compare with " + esc(activeSymbols.join(" + ")) : "Assets · Portfolio & global markets"}</div>
              ${stockList
                .slice(0, 7)
                .map((s) => {
@@ -3872,11 +3817,12 @@ export function renderSearchDropdown({
                    s.inPortfolio ||
                    portfolioHoldings.some((p) => p.symbol === s.symbol);
                  return `<div class="globe-search-row-wrap">
-                   <button type="button" class="globe-search-row" data-select-stock="${esc(s.symbol)}">
+                   <button type="button" class="globe-search-row" data-select-stock="${esc(s.symbol)}" data-stock-name="${esc(s.name)}">
                      <div><strong>${esc(s.title)}</strong><span>${esc(s.subtitle)}</span></div>
                      <span class="globe-int-pill ${isPf ? "is-humint" : s.tracked ? "is-cybint" : "is-finint"}">${isPf ? "PORTFOLIO" : s.tracked ? "TRACKED" : "GLOBAL"}</span>
                    </button>
-                   <button type="button" class="globe-search-cmp" data-add-compare="${esc(s.symbol)}" title="Pin ${esc(s.symbol)} to Compare">${icon("plus")}</button>
+                   ${activeSymbols.includes(s.symbol) || activeSymbols.length >= 3 ? "" :
+                     `<button type="button" class="globe-search-cmp" data-add-compare="${esc(s.symbol)}" data-stock-name="${esc(s.name)}" title="Pin ${esc(s.symbol)} to Compare">${icon("plus")}</button>`}
                  </div>`;
                })
                .join("")}`

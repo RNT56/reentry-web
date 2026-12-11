@@ -286,14 +286,20 @@ export function buildStockGlobalProfile({
 }) {
   const cleanSymbol = String(symbol || "").trim().toUpperCase();
   const known = KNOWN_STOCK_PROFILES[cleanSymbol] || null;
-  const sector = inferSector(cleanSymbol, name);
+  const financialMarket = ["CRYPTOCURRENCY", "CURRENCY", "INDEX"].includes(quote?.assetType) ||
+    /^\^|=X$|-(?:USD|EUR|GBP|USDT)$/.test(cleanSymbol);
+  const basket = !known && !financialMarket && quote?.assetType !== "EQUITY" && matchEtfBasket(cleanSymbol, name);
+  const sector = basket ? "etf" : financialMarket ? "financials" :
+    /^(CL|BZ|NG|HO|TTF)=F$/.test(cleanSymbol) ? "energy" : inferSector(cleanSymbol, name);
+  const modelLabel = known ? "Structural model" : basket ? "Basket estimate" :
+    financialMarket || sector === "general" ? "Macro context" : "Sector model";
   const listingLoc = inferListingLocation(cleanSymbol, exchange || quote?.exchange);
   const hqCodeMatch = known?.hq?.city?.match(/,\s*([A-Z]{2})\s*$/);
   const hqCode =
     hqCodeMatch && COUNTRY_COORDS[hqCodeMatch[1]]
       ? hqCodeMatch[1]
       : listingLoc.code;
-  const origin = known?.hq
+  const origin = basket?.origin || (known?.hq
     ? {
         lat: known.hq.lat,
         lon: known.hq.lon,
@@ -303,14 +309,16 @@ export function buildStockGlobalProfile({
     : {
         lat: listingLoc.lat,
         lon: listingLoc.lon,
-        label: `${listingLoc.name}${exchange ? ` · ${exchange}` : ""}`,
+        label: financialMarket || (!exchange && !cleanSymbol.includes("."))
+          ? `${listingLoc.name} · market reference`
+          : `${listingLoc.name} · ${exchange || "listing region"}`,
         code: listingLoc.code,
-      };
+      });
 
   const exposureMap = new Map();
 
   // 1. Structural supply-chain / macro transmission channels
-  const baseChannels = known?.channels || SECTOR_TEMPLATES[sector] || SECTOR_TEMPLATES.general;
+  const baseChannels = known?.channels || basket?.channels || SECTOR_TEMPLATES[sector] || SECTOR_TEMPLATES.general;
   for (const ch of baseChannels) {
     const baseNode = NODE_BY_ID.get(ch.nodeId);
     if (!baseNode) continue;
@@ -329,8 +337,8 @@ export function buildStockGlobalProfile({
       weight: ch.weight,
       channel: ch.channel,
       direction: ch.direction,
-      provenance: known ? "curated-model" : "sector-model",
-      provenanceLabel: known ? "Structural Model" : "Sector Model",
+      provenance: known ? "curated-model" : basket ? "etf-basket" : "sector-model",
+      provenanceLabel: modelLabel,
       isStaticModel: true,
       status: node.status,
       statusSource: node.statusSource || "curated-baseline",
@@ -440,7 +448,7 @@ export function buildStockGlobalProfile({
   // 5. Direct OSINT / FININT: Geocoded Yahoo, GDELT & SEC sources for this stock
   const geocodedNews = [];
   for (const src of sources) {
-    if (!src || src.kind === "quote" || src.kind === "fundamentals") continue;
+    if (!src || src.connector === "globe" || (src.kind && !["headline", "filing"].includes(src.kind))) continue;
     const geo = geocodeHeadlineText(`${src.title || ""} ${src.content || ""}`);
     if (!geo) continue;
     geocodedNews.push({ ...src, ...geo });
@@ -549,10 +557,12 @@ export function buildStockGlobalProfile({
     symbol: cleanSymbol,
     name: name || cleanSymbol,
     sector,
+    modelLabel,
+    curated: Boolean(known),
     exchange: exchange || quote?.exchange || "",
     origin,
     quote,
-    history: Array.isArray(history) ? history.slice(-90) : [],
+    history: Array.isArray(history) ? history.filter((p) => Number.isFinite(p?.price)).slice(-366) : [],
     criticalCount,
     elevatedCount,
     liveSignalCount,
@@ -573,11 +583,11 @@ const ETF_BASKETS = [
   {
     re: /\b(vwce|vwrl|iwda|eunl|swda|acwi|vt\b|urth|ftse all-world|msci world|msci acwi)\b/i,
     label: "Global Equity Basket",
-    origin: { lat: 40.71, lon: -74.01, label: "Global Basket · 63% US / 16% EU / 14% APAC", code: "US" },
+    origin: { lat: 40.71, lon: -74.01, label: "Global equities · basket estimate", code: "US" },
     channels: [
-      { nodeId: "wall-street", weight: 92, channel: "FININT · 63% North America equity weight", direction: "mixed" },
-      { nodeId: "frankfurt-ecb", weight: 64, channel: "FININT · 16% European equity weight", direction: "mixed" },
-      { nodeId: "tokyo-precision", weight: 58, channel: "FININT · 14% Japan & Asia-Pacific weight", direction: "mixed" },
+      { nodeId: "wall-street", weight: 92, channel: "FININT · North American equity markets", direction: "mixed" },
+      { nodeId: "frankfurt-ecb", weight: 64, channel: "FININT · European equity markets", direction: "mixed" },
+      { nodeId: "tokyo-precision", weight: 58, channel: "FININT · Japan & Asia-Pacific equity markets", direction: "mixed" },
       { nodeId: "hsinchu-tsmc", weight: 52, channel: "TECHINT · Global mega-cap silicon reliance", direction: "headwind" },
       { nodeId: "hormuz", weight: 56, channel: "GEOINT · Global energy & inflation sensitivity", direction: "headwind" },
     ],
@@ -665,37 +675,7 @@ export function buildPortfolioGlobalConstellation({
       liveNodesById,
     });
 
-    const origin = etf ? etf.origin : baseProfile.origin;
-    const exposures = etf
-      ? etf.channels.map((ch) => {
-          const baseNode = NODE_BY_ID.get(ch.nodeId);
-          const node = liveNodesById?.get?.(ch.nodeId) || baseNode;
-          return {
-            id: ch.nodeId,
-            nodeId: ch.nodeId,
-            name: node?.name || ch.nodeId,
-            shortName: node?.shortName || ch.nodeId,
-            kind: node?.kind || "hub",
-            intType: ch.channel.split("·")[0].trim(),
-            region: node?.region || "Global",
-            lat: node?.lat ?? 0,
-            lon: node?.lon ?? 0,
-            weight: ch.weight,
-            channel: ch.channel,
-            direction: ch.direction,
-            provenance: "etf-basket",
-            provenanceLabel: `${etf.label} (Est.)`,
-            isStaticModel: true,
-            status: node?.status || "open",
-            statusSource: node?.statusSource || "curated-baseline",
-            headlines: (osintByNode[ch.nodeId] || []).slice(0, 3),
-            journalRefs: [],
-            disclosures: [],
-            cyberRefs: [],
-            geointRefs: [],
-          };
-        })
-      : baseProfile.exposures;
+    const { origin, exposures } = baseProfile;
 
     const arcs = exposures.map((exp) => ({
       id: `pf-arc-${h.symbol}-${exp.id}`,

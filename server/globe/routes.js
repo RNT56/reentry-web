@@ -33,17 +33,20 @@ export function registerGlobeRoutes(app, globe) {
     return data;
   });
 
-  app.get("/api/globe/stock/:symbol", async (req) => {
+  app.get("/api/globe/stock/:symbol", async (req, reply) => {
     const userId = await optionalUserId(req);
+    reply.header("Cache-Control", "private, no-store");
     return globe.stockFocus(
       userId,
       req.params.symbol,
       String(req.query?.name || "").slice(0, 120),
+      { snapshot: req.query?.snapshot === "1" },
     );
   });
 
-  app.get("/api/globe/search", async (req) => {
+  app.get("/api/globe/search", async (req, reply) => {
     const userId = await optionalUserId(req);
+    reply.header("Cache-Control", "private, no-store");
     return globe.search(userId, String(req.query?.q || "").slice(0, 100));
   });
 

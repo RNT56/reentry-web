@@ -90,6 +90,8 @@ export function createGlobeEventStore(db, userDb = db) {
          ON CONFLICT(id) DO UPDATE SET
            severity=excluded.severity,
            title=excluded.title,
+           symbol=COALESCE(excluded.symbol, globe_events.symbol),
+           node_id=COALESCE(excluded.node_id, globe_events.node_id),
            seen_at=excluded.seen_at,
            payload=excluded.payload`,
       );
@@ -115,7 +117,7 @@ export function createGlobeEventStore(db, userDb = db) {
           lat,
           lon,
           ev.nodeId ? String(ev.nodeId).slice(0, 64) : null,
-          ev.symbol ? String(ev.symbol).slice(0, 24) : null,
+          ev.symbol ? String(ev.symbol).trim().toUpperCase().slice(0, 40) : null,
           Number.isFinite(ev.publishedAt) ? ev.publishedAt : now,
           now,
           compactEventPayload(ev),

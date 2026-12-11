@@ -34,7 +34,7 @@ export function yahooProvider({ fetcher = fetch } = {}) {
         symbol,
       );
     },
-    async search(query) {
+    async search(query, { includeBenchmarks = false } = {}) {
       const payload = await get(
         "/v1/finance/search?q=" +
           encodeURIComponent(query) +
@@ -43,9 +43,8 @@ export function yahooProvider({ fetcher = fetch } = {}) {
       return (payload.quotes || [])
         .slice(0, 20)
         .filter((q) =>
-          ["EQUITY", "ETF", "MUTUALFUND", "CRYPTOCURRENCY"].includes(
-            q.quoteType,
-          ),
+          ["EQUITY", "ETF", "MUTUALFUND", "CRYPTOCURRENCY"].includes(q.quoteType) ||
+          (includeBenchmarks && ["INDEX", "FUTURE", "CURRENCY"].includes(q.quoteType)),
         )
         .map((q) =>
           assetInfo({
@@ -84,6 +83,7 @@ export function yahooProvider({ fetcher = fetch } = {}) {
           : null;
       return {
         symbol,
+        ...(m.longName || m.shortName ? { name: m.longName || m.shortName } : {}),
         price: m.regularMarketPrice,
         previousClose: prevClose,
         currency: m.currency,

@@ -144,7 +144,7 @@ export function createConnectors({
             }),
         );
         return (d.news || [])
-          .filter((n) => n.relatedTickers?.includes(asset.symbol))
+          .filter((n) => Array.isArray(n?.relatedTickers) && n.relatedTickers.includes(asset.symbol))
           .slice(0, 8)
           .map((n) =>
             source(
@@ -395,29 +395,36 @@ export function createConnectors({
         label: d.label,
         configured: d.configured !== false,
       })),
-    async collect(asset) {
+    async collect(asset, { only, timeoutMs } = {}) {
+      const selected = only ? definitions.filter((d) => only.includes(d.id)) : definitions;
+      // A caller can stop waiting without cancelling the shared cache fill.
+      let timer;
+      const deadline = timeoutMs && new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error("Connector timed out")), timeoutMs);
+      });
       const results = await Promise.allSettled(
-        definitions.map((d) =>
-          cache(
+        selected.map((d) => {
+          const pending = cache(
             d.id +
               ":" +
               asset.symbol +
               (d.id === "gdelt" ? ":" + asset.name : ""),
             () => d.collect(asset),
-          ),
-        ),
-      );
+          );
+          return deadline ? Promise.race([pending, deadline]) : pending;
+        }),
+      ).finally(() => clearTimeout(timer));
       return {
         sources: results.flatMap((r, i) =>
           r.status === "fulfilled"
-            ? r.value.map((s) => ({ ...s, connector: definitions[i].id }))
+            ? r.value.map((s) => ({ ...s, connector: selected[i].id }))
             : [],
         ),
         coverage: results.map((r, i) => ({
-          connector: definitions[i].id,
-          label: definitions[i].label,
+          connector: selected[i].id,
+          label: selected[i].label,
           status:
-            definitions[i].configured === false
+            selected[i].configured === false
               ? "not-configured"
               : r.status === "rejected"
                 ? "unavailable"

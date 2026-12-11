@@ -11,6 +11,8 @@ import {
 } from "../../shared/globe-skeleton.js";
 import { request } from "../../shared/http.js";
 import { icon } from "../../shared/ui.js";
+import { featuredAssets } from "../../domain/assets.js";
+import { globeSymbol, rankGlobeStocks } from "../../domain/globe-search.js";
 import { buildMultiAssetComparison } from "../../domain/globe-comparison.js";
 import { haversineKm } from "../../domain/globe-geography.js";
 import { STRESS_TEST_SCENARIOS } from "../../domain/globe-stress-test.js";
@@ -79,7 +81,9 @@ export function mountGlobe(
   let stockProfile = null;
   let compareProfiles = [];
   let loadingStock = null;
-  let stockToken = 0;
+  let stockRequest = null;
+  const dossierViews = new Map();
+  let inspectedSymbol = "";
 
   let activeIntFilter = "ALL";
   let timeWindow = "ALL"; // "24H" | "7D" | "ALL"
@@ -213,6 +217,10 @@ export function mountGlobe(
   let searchQuery = "";
   let searchResults = null;
   let searchTimer = null;
+  let searchRequest = null;
+  let searchTask = null;
+  let searchHighlight = "";
+  let comparing = false;
 
   let solarLighting = false;
   let rulerActive = false;
@@ -473,7 +481,7 @@ export function mountGlobe(
     <div class="globe-top-right">
       <div class="globe-search-box" id="globe-search-box">
         ${icon("research", "globe-search-icon")}
-        <input id="globe-search-input" type="text" role="searchbox" placeholder="Search any stock, event, or hub..." autocomplete="off" spellcheck="false" aria-label="Search any stock, event, or global hub" />
+        <input id="globe-search-input" type="text" role="combobox" aria-expanded="false" aria-controls="globe-search-list" aria-autocomplete="list" placeholder="Search assets, events or hubs" autocomplete="off" spellcheck="false" aria-label="Search any stock, event, or global hub" />
         <kbd class="globe-kbd" aria-hidden="true">/</kbd>
       </div>
       <div class="globe-int-bar" id="globe-int-bar" role="tablist" aria-label="Intelligence discipline filter">
@@ -1333,7 +1341,7 @@ export function mountGlobe(
         colorHex: activeProfiles.length >= 2 ? COMPARE_HEX[idx % 3] : 0xffffff,
         name: `${p.symbol} · ${p.name}`,
         shortName: p.symbol,
-        subtitle: `Primary HQ / Listing · ${p.origin.label}`,
+        subtitle: p.origin.label,
         lat: p.origin.lat,
         lon: p.origin.lon,
         pinLabel: true,
@@ -1378,12 +1386,15 @@ export function mountGlobe(
         <div class="globe-brand-sub">Shared vulnerabilities & geopolitical hedges</div>
         <div class="globe-brand-actions">
           <button type="button" class="globe-mini-pill" data-clear-stock>${icon("close")} Exit Compare</button>
+          ${compareProfiles.length < 3 ? '<button type="button" class="globe-mini-pill" data-start-compare>Add asset</button>' : ""}
+          ${compareProfiles.map((p) => `<button type="button" class="globe-mini-pill" data-open-dossier="${esc(p.symbol)}">${esc(p.symbol)}</button>`).join("")}
         </div>`;
     } else if (stockProfile) {
       brandEl.innerHTML = `<div class="globe-brand-title">${esc(stockProfile.symbol)} <span>Global Intelligence</span></div>
         <div class="globe-brand-sub">${esc(stockProfile.name)} · ${esc(stockProfile.origin.label)}</div>
         <div class="globe-brand-actions">
           <button type="button" class="globe-mini-pill" data-clear-stock>${icon("close")} Back</button>
+          ${selection?.type !== "stock-origin" ? '<button type="button" class="globe-mini-pill" data-open-dossier>Dossier</button>' : ""}
           <button type="button" class="globe-mini-pill" data-start-compare="${esc(stockProfile.symbol)}">${icon("plus")} Compare</button>
           ${isSignedIn() ? `<a class="globe-mini-pill" href="#/explore?symbol=${encodeURIComponent(stockProfile.symbol)}">Research ${icon("arrowRight")}</a>` : ""}
           ${isAuthor ? `<button type="button" class="globe-mini-pill" data-draft-in-studio="stock">${icon("plus")} Draft in Studio</button>` : ""}
@@ -1951,15 +1962,17 @@ export function mountGlobe(
       stockProfile,
       compareProfiles,
       comparison,
-      loadingStock,
+      loadingStock: stockProfile ? null : loadingStock,
       activeIntFilter,
       timeWindow,
     });
+    saveDossierPosition();
     shellEl.classList.toggle("has-dossier", Boolean(selection));
     if (selection) {
       clearTimeout(dossierCloseTimer);
       const existingModal = modalSlot.querySelector(".globe-modal:not(.is-closing)");
       const sameModal = Boolean(existingModal && lastRenderedModalId === selection.id);
+      const activeTab = sameModal && document.activeElement?.dataset?.assetJump;
       const prevBodyScroll = sameModal
         ? existingModal.querySelector(".globe-modal-body")?.scrollTop || 0
         : 0;
@@ -1986,14 +1999,17 @@ export function mountGlobe(
         followSatId,
         countriesGeo: engine?.countriesGeo,
         corridors: overview?.corridors || [],
-        stockProfile,
+        stockProfile: stockProfile || compareProfiles.find((p) => p.symbol === inspectedSymbol),
         trackedStocks: overview?.trackedStocks || [],
         overview,
         authenticated: isSignedIn(),
         isAuthor,
         animate: !sameModal,
       });
-      if (sameModal && prevBodyScroll > 0) {
+      if (selection.profile && selection.type === "stock-origin") {
+        restoreDossierPosition();
+        if (activeTab) modalSlot.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+      } else if (sameModal && prevBodyScroll > 0) {
         const newBody = modalSlot.querySelector(".globe-modal-body");
         if (newBody) newBody.scrollTop = prevBodyScroll;
       }
@@ -2324,11 +2340,13 @@ export function mountGlobe(
 
     if (marker.type === "portfolio-hub") {
       const first = marker.data?.members?.[0];
-      if (first?.symbol) selectStock(first.symbol, "", { preserveZoom });
+      if (first?.symbol) selectStock(first.symbol, first.name, { preserveZoom });
       return;
     }
 
+    leavePendingStock();
     if (marker.type === "stock-origin") {
+      showStockDossier(marker.data);
       engine?.flyTo(marker.lat, marker.lon, preserveZoom ? null : 2.5);
       return;
     }
@@ -2505,6 +2523,7 @@ export function mountGlobe(
     autoOrbit = false;
     engine?.setAutoOrbit(false);
     updateOrbitBtn();
+    leavePendingStock();
     selection = {
       id: `wx-probe:${lat.toFixed(2)}:${lon.toFixed(2)}`,
       type: "weather-probe",
@@ -2626,6 +2645,7 @@ export function mountGlobe(
     } else {
       engine?.setStarlinkGroundTarget?.(null);
     }
+    leavePendingStock();
     selection = {
       id: `sat-probe:${lat.toFixed(2)}:${lon.toFixed(2)}`,
       type: "sat-probe",
@@ -2957,6 +2977,11 @@ export function mountGlobe(
 
   function focusMarkerById(id, { preserveZoom = false } = {}) {
     const openOpts = { preserveZoom };
+    if (!markerById.has(id) && activeStockProfiles().some((profile) =>
+      profile.exposures.some((e) => (e.nodeId || e.id) === id))) {
+      activeIntFilter = "ALL";
+      syncScene();
+    }
     const existing = markerById.get(id);
     if (existing) {
       openMarker(existing, openOpts);
@@ -3446,7 +3471,8 @@ export function mountGlobe(
     const c = (overview?.corridors || []).find((item) => item.id === corridorId);
     if (!c) return;
     scheduleHideHover(true);
-    searchOpen = false;
+    leavePendingStock();
+    closeSearchSmooth(true);
     const mid = c.waypoints[Math.floor(c.waypoints.length / 2)];
     selection = {
       id: c.id,
@@ -3465,99 +3491,238 @@ export function mountGlobe(
     syncScene();
   }
 
-  async function fetchStockProfile(symbol, name = "") {
-    const clean = String(symbol || "")
-      .trim()
-      .toUpperCase();
+  function cancelStockRequest() {
+    stockRequest?.abort();
+    stockRequest = null;
+    loadingStock = null;
+  }
+
+  function leavePendingStock() {
+    if (selection?.type === "stock-origin" && !selection.profile) {
+      cancelStockRequest();
+      if (!selection.compare) writeContext?.("globe", {}, { replace: true });
+    }
+  }
+
+  async function fetchStockProfile(symbol, name, signal, snapshot = false) {
     const qs = new URLSearchParams();
-    if (name) qs.set("name", name);
-    return request(
-      `/api/globe/stock/${encodeURIComponent(clean)}${qs.size ? "?" + qs : ""}`,
+    if (snapshot) qs.set("snapshot", "1");
+    if (name && name !== symbol) qs.set("name", name);
+    const profile = await request(
+      `/api/globe/stock/${encodeURIComponent(symbol)}${qs.size ? "?" + qs : ""}`,
+      "GET", undefined, { signal, timeout: 10000 },
     );
+    if (profile?.symbol !== symbol || !Number.isFinite(profile.origin?.lat) ||
+        !Number.isFinite(profile.origin?.lon) || !Array.isArray(profile.exposures) ||
+        profile.exposures.some((e) => !e?.id || typeof e.direction !== "string")) {
+      throw Error("Incomplete asset response");
+    }
+    return profile;
+  }
+
+  function saveDossierPosition() {
+    const active = modalSlot.querySelector('.globe-asset [role="tab"][aria-selected="true"]');
+    if (!active || !lastRenderedModalId?.startsWith("stock-origin:")) return;
+    const symbol = lastRenderedModalId.slice("stock-origin:".length);
+    const view = dossierViews.get(symbol);
+    if (view) view.scroll[active.dataset.assetJump] = modalSlot.querySelector(".globe-modal-body").scrollTop;
+  }
+
+  function restoreDossierPosition() {
+    const active = modalSlot.querySelector('.globe-asset [role="tab"][aria-selected="true"]');
+    if (!active) return;
+    const view = dossierViews.get(selection.symbol);
+    modalSlot.querySelector(".globe-modal-body").scrollTop = view?.scroll[active.dataset.assetJump] || 0;
+  }
+
+  function switchAssetTab(button) {
+    if (!button || !selection?.profile) return;
+    saveDossierPosition();
+    const tab = button.dataset.assetJump;
+    selection.tab = tab;
+    dossierViews.get(selection.symbol).tab = tab;
+    for (const item of modalSlot.querySelectorAll("[data-asset-jump]")) {
+      item.setAttribute("aria-selected", String(item === button));
+      item.tabIndex = item === button ? 0 : -1;
+    }
+    for (const panel of modalSlot.querySelectorAll("[data-asset-section]")) {
+      panel.hidden = panel.dataset.assetSection !== tab;
+    }
+    restoreDossierPosition();
+    button.focus({ preventScroll: true });
+  }
+
+  function assetSelection(profile) {
+    inspectedSymbol = profile.symbol;
+    if (!dossierViews.has(profile.symbol)) dossierViews.set(profile.symbol, { scroll: {} });
+    return {
+      id: `stock-origin:${profile.symbol}`, type: "stock-origin",
+      tab: dossierViews.get(profile.symbol).tab,
+      symbol: profile.symbol, name: profile.name, profile,
+      lat: profile.origin.lat, lon: profile.origin.lon,
+    };
+  }
+
+  function prepareStockDossier() {
+    clearTimeout(dossierCloseTimer);
+    entityToken++;
+    weatherPointToken++;
+    satPassesToken++;
+    engine?.setVesselTrack?.([]);
+    engine?.setSatStacFootprint?.(null);
+    engine?.setStarlinkGroundTarget?.(null);
+  }
+
+  function showStockDossier(profile) {
+    prepareStockDossier();
+    selection = assetSelection(profile);
+    syncScene();
   }
 
   async function selectStock(symbol, name = "", { preserveZoom = false } = {}) {
-    const clean = String(symbol || "")
-      .trim()
-      .toUpperCase();
-    if (!clean) return;
-    const token = ++stockToken;
-    loadingStock = clean;
+    const clean = globeSymbol(symbol);
+    if (!preserveZoom) dossierViews.clear();
+    cancelStockRequest();
+    prepareStockDossier();
+    stockProfile = null;
     compareProfiles = [];
     closeSearchSmooth(true);
     searchQuery = "";
     searchInput.value = "";
+    searchInput.blur();
     hoverCardLocked = false;
-    selection = null;
     scheduleHideHover(true);
-    syncScene();
+    autoOrbit = false;
+    engine?.setAutoOrbit(false);
+    updateOrbitBtn();
+
+    const pending = {
+      id: `stock-origin:${clean}`, type: "stock-origin",
+      symbol: clean || "Asset", name,
+    };
+    selection = pending;
     writeContext?.("globe", { symbol: clean }, { replace: true });
-    try {
-      const profile = await fetchStockProfile(clean, name);
-      if (destroyed || token !== stockToken) return;
-      loadingStock = null;
-      stockProfile = profile;
-      autoOrbit = false;
-      engine?.setAutoOrbit(false);
-      updateOrbitBtn();
-      engine?.flyTo(profile.origin.lat, profile.origin.lon, preserveZoom ? null : 2.75);
+    if (!clean) {
+      pending.invalid = true;
+      pending.error = "Invalid symbol. Search for a ticker or company name.";
       syncScene();
-    } catch {
-      if (destroyed || token !== stockToken) return;
-      loadingStock = null;
-      syncScene();
+      return;
     }
+    stockRequest = new AbortController();
+    const { signal } = stockRequest;
+    loadingStock = clean;
+    syncScene();
+
+    // Avoid a second round-trip for fast lookups. A slow provider shouldn't
+    // prevent inspection of the locally available footprint and event archive.
+    const previewTimer = setTimeout(async () => {
+      const preview = await fetchStockProfile(clean, name, signal, true).catch(() => null);
+      if (!preview || signal.aborted || selection !== pending || loadingStock !== clean) return;
+      if (!preview.coverage?.identified) return;
+      stockProfile = preview;
+      Object.assign(pending, assetSelection(preview), { loading: true });
+      syncScene();
+    }, 400);
+
+    let profile;
+    try {
+      profile = await fetchStockProfile(clean, name, signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      pending.error = error.status === 400
+        ? "Invalid symbol. Check the ticker or select a search result."
+        : "Couldn’t load the latest data. Try again or search for another asset.";
+    } finally {
+      clearTimeout(previewTimer);
+    }
+    if (signal.aborted) return;
+    loadingStock = null;
+    stockRequest = null;
+    pending.loading = false;
+    if (profile?.coverage?.identified === false) {
+      // An unknown ticker should not acquire a fictional location or footprint.
+      stockProfile = null;
+      if (selection === pending) {
+        delete pending.profile;
+        pending.error = "Couldn’t verify this ticker. Check the symbol or retry when market data is available.";
+      }
+      syncScene();
+      return;
+    }
+    if (profile) {
+      stockProfile = profile;
+      if (selection?.type === "stock-origin" && selection.symbol === clean) {
+        selection = assetSelection(profile);
+        engine?.flyTo(profile.origin.lat, profile.origin.lon, preserveZoom ? null : 2.75);
+      }
+    }
+    syncScene();
   }
 
-  async function addToCompare(symbol) {
-    const clean = String(symbol || "")
-      .trim()
-      .toUpperCase();
+  async function addToCompare(symbol, name = "") {
+    const clean = globeSymbol(symbol);
     if (!clean) return;
-    const base =
-      compareProfiles.length > 0
-        ? compareProfiles
-        : stockProfile
-          ? [stockProfile]
-          : [];
-    if (base.some((p) => p.symbol === clean)) return;
-    if (base.length >= 3) return;
+    const base = compareProfiles.length ? compareProfiles : stockProfile ? [stockProfile] : [];
+    if (base.some((p) => p.symbol === clean) || base.length >= 3) return;
+    if (!base.length) {
+      await selectStock(clean, name);
+      if (!destroyed && stockProfile?.symbol === clean) searchInput.focus();
+      return;
+    }
     closeSearchSmooth(true);
     searchQuery = "";
     searchInput.value = "";
-    hoverCardLocked = false;
+    searchInput.blur();
     scheduleHideHover(true);
+    cancelStockRequest();
+    stockRequest = new AbortController();
+    const { signal } = stockRequest;
+    let profile;
     try {
-      const profile = await fetchStockProfile(clean);
-      if (destroyed) return;
-      compareProfiles = [...base, profile];
-      if (compareProfiles.length === 1) {
-        stockProfile = profile;
-        searchInput.focus();
-        searchOpen = true;
-        runSearch("");
-      } else {
-        stockProfile = null;
-        engine?.resetView();
-      }
-      syncScene();
+      profile = await fetchStockProfile(clean, name, signal);
     } catch {
-      // Ignore transient error.
+      if (signal.aborted) return;
+      stockRequest = null;
+      selection = { type: "stock-origin", id: `stock-origin:${clean}`, symbol: clean,
+        name, error: "Couldn’t add this asset to the comparison.", compare: true };
+      syncScene();
+      return;
     }
+    if (signal.aborted) return;
+    stockRequest = null;
+    if (profile.coverage?.identified === false) {
+      selection = { type: "stock-origin", id: `stock-origin:${clean}`, symbol: clean,
+        name, error: "Couldn’t verify this ticker for comparison.", compare: true };
+      syncScene();
+      return;
+    }
+    compareProfiles = [...base, profile];
+    stockProfile = null;
+    selection = null;
+    engine?.resetView();
+    syncScene();
   }
 
   function removeFromCompare(symbol) {
+    cancelStockRequest();
+    dossierViews.delete(symbol);
     compareProfiles = compareProfiles.filter((p) => p.symbol !== symbol);
+    selection = null;
     if (compareProfiles.length === 1) {
       stockProfile = compareProfiles[0];
       compareProfiles = [];
+      writeContext?.("globe", { symbol: stockProfile.symbol }, { replace: true });
+      showStockDossier(stockProfile);
+      return;
     }
     syncScene();
   }
 
   function clearStock() {
-    stockToken++;
-    loadingStock = null;
+    cancelStockRequest();
+    dossierViews.clear();
+    inspectedSymbol = "";
+    clearTimeout(dossierCloseTimer);
     stockProfile = null;
     compareProfiles = [];
     selection = null;
@@ -3918,6 +4083,7 @@ export function mountGlobe(
       ...pfHoldings.map((h) => ({
         type: "stock",
         symbol: h.symbol,
+        name: h.name,
         title: h.symbol,
         subtitle: `${h.name} · ${h.weightPct}% of portfolio`,
         inPortfolio: true,
@@ -3927,10 +4093,20 @@ export function mountGlobe(
         .map((s) => ({
           type: "stock",
           symbol: s.symbol,
+          name: s.name,
           title: s.symbol,
           subtitle: `${s.name} · Tracked`,
           tracked: true,
         })),
+      ...featuredAssets.map((a) => ({
+        type: "stock",
+        symbol: a.symbol,
+        title: a.symbol,
+        name: a.name,
+        isin: a.isin,
+        subtitle: `${a.name} · ${a.exchange}`,
+        tracked: false,
+      })),
       ...DEFAULT_BELLWETHERS.filter(
         (sym) =>
           !pfHoldings.some((p) => p.symbol === sym) &&
@@ -3946,9 +4122,36 @@ export function mountGlobe(
       (s) =>
         !ql ||
         s.symbol.toLowerCase().includes(ql) ||
-        s.subtitle.toLowerCase().includes(ql),
+        s.isin?.toLowerCase() === ql ||
+        s.name?.toLowerCase().includes(ql),
     );
     return { query: q, stocks: knownStocks, nodes, corridors };
+  }
+
+  function searchOptionKey(row) {
+    const { selectStock, focusMarker, focusCorridor } = row.dataset;
+    return selectStock ? "asset:" + selectStock : focusMarker ? "marker:" + focusMarker : "corridor:" + focusCorridor;
+  }
+
+  function highlightOption(step = 0) {
+    const rows = [...searchDropdownSlot.querySelectorAll(".globe-search-row")];
+    if (!rows.length) return;
+    const current = rows.findIndex((row) => searchOptionKey(row) === searchHighlight);
+    const index = step ? (current === -1 && step < 0 ? rows.length - 1
+      : (current + step + rows.length) % rows.length) : current;
+    const active = rows[index];
+    rows.forEach((row, i) => {
+      row.id = "globe-result-" + i;
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", String(i === index));
+    });
+    if (active) {
+      searchHighlight = searchOptionKey(active);
+      searchInput.setAttribute("aria-activedescendant", active.id);
+      active.scrollIntoView({ block: "nearest" });
+    } else {
+      searchInput.removeAttribute?.("aria-activedescendant");
+    }
   }
 
   function renderSearchSlot() {
@@ -3962,17 +4165,25 @@ export function mountGlobe(
       open: true,
       query: searchQuery,
       results: searchResults,
+      comparing,
+      activeSymbols: activeStockProfiles().map((p) => p.symbol),
       trackedStocks: overview?.trackedStocks || [],
       portfolioHoldings: overview?.portfolio?.holdings || [],
       animate: !lastSearchMounted,
     });
+    highlightOption();
     lastSearchMounted = true;
   }
 
   function closeSearchSmooth(immediate = false) {
     clearTimeout(searchTimer);
+    searchRequest?.abort();
     clearTimeout(searchCloseTimer);
     searchOpen = false;
+    comparing = false;
+    searchHighlight = "";
+    searchInput.setAttribute("aria-expanded", "false");
+    searchInput.removeAttribute?.("aria-activedescendant");
     const dd = searchDropdownSlot.querySelector(".globe-search-dropdown");
     if (immediate || !dd) {
       lastSearchMounted = false;
@@ -3987,36 +4198,93 @@ export function mountGlobe(
     }, 150);
   }
 
-  async function runSearch(q) {
-    if (!searchOpen) return;
+  function runSearch(q, debounce = false) {
+    clearTimeout(searchTimer);
+    searchRequest?.abort();
+    searchRequest = new AbortController();
+    searchTask = null;
+    searchHighlight = "";
+    searchInput.setAttribute("aria-expanded", "true");
+    searchQuery = q;
+    searchOpen = true;
     searchResults = localSearchSnapshot(q);
     renderSearchSlot();
-    try {
-      const data = await request(
-        "/api/globe/search?" + new URLSearchParams({ q }),
-      );
-      if (destroyed || !searchOpen || q !== searchQuery) return;
-      const seenSyms = new Set((data.stocks || []).map((s) => s.symbol));
-      const seenNodeIds = new Set((data.nodes || []).map((n) => n.id));
+    if (debounce) searchTimer = setTimeout(startMarketSearch, 150);
+    else startMarketSearch();
+  }
+
+  function startMarketSearch() {
+    clearTimeout(searchTimer);
+    const q = searchQuery;
+    const { signal } = searchRequest;
+    searchTask = request("/api/globe/search?" + new URLSearchParams({ q }),
+      "GET", undefined, { signal, timeout: 5000 }).then((data) => {
+      if (destroyed || signal.aborted || !searchOpen || q !== searchQuery) return;
+      const mergedNodes = [...(data.nodes || []), ...searchResults.nodes];
+      const highlighted = searchResults.stocks.find((s) => "asset:" + s.symbol === searchHighlight);
+      const mergedStocks = rankGlobeStocks(q, [...(data.stocks || []), ...searchResults.stocks]);
+      if (highlighted && !mergedStocks.slice(0, 6).some((s) => s.symbol === highlighted.symbol)) {
+        mergedStocks.splice(5, 0, highlighted);
+      }
       searchResults = {
         ...searchResults,
         ...data,
-        nodes: [
-          ...(data.nodes || []),
-          ...(searchResults.nodes || []).filter((n) => !seenNodeIds.has(n.id)),
-        ].slice(0, 12),
-        stocks: [
-          ...(data.stocks || []),
-          ...searchResults.stocks.filter((s) => !seenSyms.has(s.symbol)),
-        ],
+        nodes: [...new Map(mergedNodes.map((n) => [n.id, n])).values()].slice(0, 12),
+        stocks: mergedStocks,
       };
       renderSearchSlot();
-    } catch {
-      // Retain instant local results.
+    }).catch(() => {
+      // Instant local results and explicit symbol lookup remain available.
+    });
+  }
+
+  async function submitSearch() {
+    const q = searchInput.value;
+    if (searchOpen && q === searchQuery && searchHighlight) {
+      const chosen = searchDropdownSlot.querySelector('.globe-search-row[aria-selected="true"]');
+      if (chosen) chosen.click();
+      return;
+    }
+    if (!q.trim()) return;
+    if (!searchOpen || q !== searchQuery) runSearch(q);
+    const { signal } = searchRequest;
+    const symbol = globeSymbol(q);
+    // Exact local tickers never have to wait. For company names, submit the
+    // current query immediately even if the debounce hasn't fired yet.
+    if (!searchResults.stocks.some((s) => s.symbol === symbol)) {
+      if (!searchTask) startMarketSearch();
+      await searchTask;
+    }
+    if (destroyed || signal.aborted || q !== searchQuery || !searchOpen) return;
+    const stock = rankGlobeStocks(q, searchResults.stocks).find((s) =>
+      !comparing || !activeStockProfiles().some((p) => p.symbol === s.symbol));
+    const node = searchResults.nodes?.[0];
+    const corridor = searchResults.corridors?.[0];
+    if (!stock && !node && !corridor && !symbol) return;
+    const choose = comparing ? addToCompare : selectStock;
+    if (comparing && activeStockProfiles().some((p) => p.symbol === symbol)) return;
+    closeSearchSmooth(true);
+    searchInput.blur();
+    if (/^\d{7,9}$/.test(symbol) && searchResults.nodes?.some((n) => n.id === "ais:" + symbol)) {
+      focusMarkerById("ais:" + symbol);
+    } else if (stock && (stock.symbol === symbol || symbol.length !== 1)) {
+      choose(stock.symbol, stock.name);
+    } else if (node?.id && symbol.length !== 1) {
+      focusMarkerById(node.id);
+    } else if (corridor?.id && symbol.length !== 1) {
+      focusCorridorById(corridor.id);
+    } else if (symbol) {
+      choose(symbol);
     }
   }
 
   function closeDossierSmooth() {
+    saveDossierPosition();
+    if (loadingStock && selection?.type === "stock-origin") {
+      clearStock();
+      return;
+    }
+    leavePendingStock();
     clearTimeout(dossierCloseTimer);
     engine?.setVesselTrack?.([]);
     engine?.setSatStacFootprint?.(null);
@@ -4029,27 +4297,19 @@ export function mountGlobe(
       viirsDate: resolveViirsDateStr(satConfig.viirsDateOffset),
     });
     const modalEl = modalSlot.querySelector(".globe-modal");
+    // Close logically before animating. A simultaneous refresh must not
+    // remount the dismissed selection while the old panel is fading out.
+    selection = null;
+    lastRenderedModalId = null;
+    entityDetail = null;
+    entityLoading = false;
     if (!modalEl) {
-      selection = null;
-      lastRenderedModalId = null;
-      entityDetail = null;
-      entityLoading = false;
-      engine?.setVesselTrack?.([]);
-      engine?.setSatStacFootprint?.(null);
-      engine?.setStarlinkGroundTarget?.(null);
       syncScene();
       return;
     }
     modalEl.classList.add("is-closing");
     dossierCloseTimer = setTimeout(() => {
-      if (destroyed) return;
-      selection = null;
-      lastRenderedModalId = null;
-      entityDetail = null;
-      entityLoading = false;
-      engine?.setVesselTrack?.([]);
-      engine?.setSatStacFootprint?.(null);
-      syncScene();
+      if (!destroyed && !selection) syncScene();
     }, 165);
   }
 
@@ -4214,6 +4474,25 @@ export function mountGlobe(
       );
       if (destroyed) return;
       overview = next;
+      // Refresh the focused dossier too, without reopening a dismissed panel,
+      // stealing the camera from a node or losing a good response on failure.
+      if (stockProfile && !stockRequest) {
+        const previous = stockProfile;
+        stockRequest = new AbortController();
+        const { signal } = stockRequest;
+        const updated = await fetchStockProfile(previous.symbol, previous.name, signal).catch(() => null);
+        if (signal.aborted) return;
+        stockRequest = null;
+        if (stockProfile !== previous) return;
+        if (!updated || updated.coverage?.identified === false) {
+          if (selection?.profile === previous) {
+            selection.error = "Refresh failed. Showing the last available data.";
+          }
+          return;
+        }
+        stockProfile = updated;
+        if (selection?.profile === previous) selection = assetSelection(updated);
+      }
     } catch {
       // Keep last known good state.
     } finally {
@@ -4240,6 +4519,22 @@ export function mountGlobe(
     }
     if (e.target.closest("[data-refresh-feeds]")) {
       refreshOverview({ force: true });
+      return;
+    }
+    if (e.target.closest("[data-retry-stock]") && selection?.type === "stock-origin") {
+      if (selection.compare) addToCompare(selection.symbol, selection.name);
+      else selectStock(selection.symbol, selection.name, { preserveZoom: true });
+      return;
+    }
+    const reopen = e.target.closest("[data-open-dossier]");
+    if (reopen) {
+      const profile = stockProfile || compareProfiles.find((p) => p.symbol === (reopen.dataset.openDossier || inspectedSymbol));
+      if (profile) showStockDossier(profile);
+      return;
+    }
+    const jump = e.target.closest("[data-asset-jump]");
+    if (jump) {
+      switchAssetTab(jump);
       return;
     }
     if (e.target.closest("[data-close-modal]")) {
@@ -4362,14 +4657,14 @@ export function mountGlobe(
     }
     const startCmp = e.target.closest("[data-start-compare]");
     if (startCmp) {
-      searchOpen = true;
+      comparing = true;
+      searchInput.value = "";
       searchInput.focus();
-      runSearch("");
       return;
     }
     const addCmp = e.target.closest("[data-add-compare]");
     if (addCmp) {
-      addToCompare(addCmp.dataset.addCompare);
+      addToCompare(addCmp.dataset.addCompare, addCmp.dataset.stockName);
       return;
     }
     const remCmp = e.target.closest("[data-remove-compare]");
@@ -4379,7 +4674,8 @@ export function mountGlobe(
     }
     const stockBtn = e.target.closest("[data-select-stock]");
     if (stockBtn) {
-      selectStock(stockBtn.dataset.selectStock);
+      const choose = comparing ? addToCompare : selectStock;
+      choose(stockBtn.dataset.selectStock, stockBtn.dataset.stockName);
       return;
     }
     const vesselBtn = e.target.closest("[data-open-vessel]");
@@ -5167,6 +5463,16 @@ export function mountGlobe(
   }
 
   function onKeyDown(e) {
+    if (e.target?.dataset?.assetJump && ["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
+      e.preventDefault();
+      const tabs = [...modalSlot.querySelectorAll("[data-asset-jump]")];
+      const index = tabs.indexOf(e.target);
+      const next = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1
+        : (index + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+      switchAssetTab(tabs[next]);
+      return;
+    }
+    if (e.key !== "Escape" && e.target?.closest?.(".globe-asset")) return;
     if (
       e.key === "/" &&
       document.activeElement !== searchInput &&
@@ -5288,40 +5594,23 @@ export function mountGlobe(
   }
 
   searchInput.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" || e.code === "Escape") {
+    if (e.isComposing) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!searchOpen) runSearch(searchInput.value);
+      highlightOption(e.key === "ArrowDown" ? 1 : -1);
+    } else if (e.key === "Escape" || e.code === "Escape") {
       e.preventDefault();
       e.stopPropagation();
       closeSearchSmooth();
       searchInput.blur();
-    } else if (e.key === "Enter") {
+    } else if (e.key === "Enter" && !e.isComposing) {
       e.preventDefault();
-      const firstStock = searchResults?.stocks?.[0];
-      const firstNode = searchResults?.nodes?.[0];
-      const firstCorridor = searchResults?.corridors?.[0];
-      const q = searchInput.value.trim().toUpperCase();
-      closeSearchSmooth(true);
-      searchInput.blur();
-      if (firstStock?.symbol) {
-        selectStock(firstStock.symbol, firstStock.subtitle || "");
-      } else if (firstNode?.id) {
-        focusMarkerById(firstNode.id);
-      } else if (firstCorridor?.id) {
-        focusCorridorById(firstCorridor.id);
-      } else if (/^[A-Z0-9][A-Z0-9.^=-]{0,11}$/.test(q)) {
-        selectStock(q);
-      }
+      submitSearch();
     }
   });
-  searchInput.addEventListener("focus", () => {
-    searchOpen = true;
-    runSearch(searchQuery);
-  });
-  searchInput.addEventListener("input", () => {
-    searchQuery = searchInput.value;
-    searchOpen = true;
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => runSearch(searchQuery), 150);
-  });
+  searchInput.addEventListener("focus", () => runSearch(searchInput.value));
+  searchInput.addEventListener("input", () => runSearch(searchInput.value, true));
 
   root.addEventListener("input", (e) => {
     if (e.target?.id === "globe-sat-frame-range") {
@@ -5566,6 +5855,8 @@ export function mountGlobe(
   return {
     destroy() {
       destroyed = true;
+      cancelStockRequest();
+      searchRequest?.abort();
       clearTimeout(searchTimer);
       clearTimeout(hoverLeaveTimer);
       clearTimeout(hoverClearTimer);

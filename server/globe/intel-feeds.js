@@ -10,6 +10,7 @@
 
 import { inflateRawSync } from "node:zlib";
 import { safeURL } from "../platform/util.js";
+import { createRequestCache } from "../market/cache.js";
 import { resolveVesselFlag } from "../../src/shared/maritime-flags.js";
 import {
   COUNTRY_COORDS,
@@ -690,6 +691,24 @@ export function createIntelFeeds({
       : null;
   const saveSnap = (slot, data, status, ts) =>
     eventStore?.saveFeedSnapshot?.(slot, data, status, ts);
+
+  const tickerCache = createRequestCache({ ttl: 300_000, limit: 120 });
+  async function readStockHeadlines(symbol) {
+    if (!enabled) return [];
+    return tickerCache(symbol, async () => {
+      const query = new URLSearchParams({ s: symbol, region: "US", lang: "en-US" });
+      const xml = await fetchBoundedText(
+        "https://feeds.finance.yahoo.com/rss/2.0/headline?" + query,
+        256_000,
+        2500,
+      );
+      // Unknown symbols can return HTTP 200 with an empty or generic channel.
+      const channel = xml.split(/<item\b/i, 1)[0];
+      const description = channel.match(/<description>([^<]*)<\/description>/i)?.[1];
+      if (description?.trim() !== `Latest Financial News for ${symbol}`) return [];
+      return parseRssItems(xml, "Yahoo Finance");
+    });
+  }
 
   async function fetchBoundedText(url, limit = 2_800_000, timeoutMs = 4800) {
     const res = await fetcher(url, {
@@ -4716,5 +4735,5 @@ export function createIntelFeeds({
     };
   }
 
-  return { collectAll, readVessels, startBackgroundRefresh, stop };
+  return { collectAll, readStockHeadlines, readVessels, startBackgroundRefresh, stop };
 }
