@@ -785,6 +785,7 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
         uDemMap: { value: null },
         uHasDem: { value: 0.0 },
         uOverlayRelief: { value: 0.0 },
+        uCloseZoom: { value: 0.0 },
       }),
     },
     vertexShader: `
@@ -816,6 +817,7 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
       uniform float uPulsing;
       uniform float uOrigin;
       uniform float uStyle;
+      uniform float uCloseZoom;
       varying vec2 vUv;
       varying float vHorizonFade;
 
@@ -837,6 +839,7 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
         float r = length(p);
         if (r > 1.0) discard;
         float ang = atan(p.y, p.x);
+        float cz = clamp(uCloseZoom, 0.0, 1.0);
 
         // Select geometric metric based on infrastructure signature
         float shapeD = r;
@@ -846,41 +849,63 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
           shapeD = sdDiamond(p);
         }
 
-        // 1. Razor-crisp incandescent core
-        float coreR = mix(0.13, 0.19, uHighlight + uOrigin * 0.45);
-        float core = 1.0 - smoothstep(coreR * 0.38, coreR, shapeD);
-        float hotCenter = exp(-r * r * 115.0);
+        // 1. Razor-crisp core (orbital incandescent dot -> surgical pinpoint on close-in zoom)
+        float coreR = mix(
+          mix(0.13, 0.19, uHighlight + uOrigin * 0.45),
+          mix(0.055, 0.078, uHighlight),
+          cz
+        );
+        float core = 1.0 - smoothstep(coreR * 0.35, coreR, shapeD);
+        float hotCenter = exp(-r * r * mix(115.0, 260.0, cz)) * mix(1.0, 0.28, cz);
 
-        // 2. Smooth optical Gaussian bloom halo
-        float bloom = exp(-r * r * mix(11.0, 6.2, uHighlight)) * mix(0.58, 0.96, uHighlight);
+        // 2. Optical bloom halo (rich orbital glow -> whisper-subtle precision rim on close-in zoom)
+        float bloomDecay = mix(mix(11.0, 6.2, uHighlight), mix(24.0, 18.0, uHighlight), cz);
+        float bloomAmp = mix(mix(0.58, 0.96, uHighlight), mix(0.10, 0.17, uHighlight), cz);
+        float bloom = exp(-r * r * bloomDecay) * bloomAmp;
 
-        // 3. Precision signature ring (Hexagonal AI / Diamond Subsea / Dual-Ring Thermal / Circular)
-        float ringR = mix(0.30, 0.42, uHighlight);
-        float ring = exp(-pow((shapeD - ringR) / 0.025, 2.0)) * mix(0.50, 0.98, uHighlight + uOrigin * 0.42);
+        // 3. Precision signature ring (hairline tactical ring when zoomed in)
+        float strokeW = mix(0.025, 0.0135, cz);
+        float ringR = mix(mix(0.30, 0.42, uHighlight), mix(0.28, 0.36, uHighlight), cz);
+        float ring = exp(-pow((shapeD - ringR) / strokeW, 2.0)) * mix(
+          mix(0.50, 0.98, uHighlight + uOrigin * 0.42),
+          mix(0.45, 0.82, uHighlight),
+          cz
+        );
+
         float extraRing = 0.0;
         if (uStyle > 0.5 && uStyle < 1.5) {
           // Hexagonal AI Supercluster dual counter-rotating neural energy segments
           float neural = smoothstep(0.25, 0.78, cos(ang * 6.0 - uTime * 1.1 + uPhase));
-          extraRing = exp(-pow((shapeD - 0.54) / 0.022, 2.0)) * (0.42 + 0.58 * neural);
+          extraRing = exp(-pow((shapeD - 0.54) / mix(0.022, 0.013, cz), 2.0)) * (0.42 + 0.58 * neural) * mix(1.0, 0.65, cz);
         } else if (uStyle >= 2.5) {
           // Thermal Energy concentric pressure ring
-          extraRing = exp(-pow((r - 0.48) / 0.020, 2.0)) * 0.52;
+          extraRing = exp(-pow((r - 0.48) / mix(0.020, 0.012, cz), 2.0)) * mix(0.52, 0.36, cz);
         }
 
+        // Precision aerospace crosshair hairlines + micro targeting brackets on close-in zoom
         float ticks = 0.0;
         if (uHighlight > 0.05) {
-          float arcSeg = smoothstep(0.35, 0.72, cos(ang * 4.0 + uTime * 1.4));
-          float outerR = exp(-pow((r - 0.64) / 0.022, 2.0));
-          ticks = outerR * arcSeg * uHighlight * 0.88;
+          float rotSpd = mix(1.4, 0.55, cz);
+          float arcSeg = smoothstep(mix(0.35, 0.52, cz), mix(0.72, 0.82, cz), cos(ang * 4.0 + uTime * rotSpd));
+          float outerR = exp(-pow((r - mix(0.64, 0.54, cz)) / mix(0.022, 0.013, cz), 2.0));
+          ticks = outerR * arcSeg * uHighlight * mix(0.88, 0.68, cz);
+
+          if (cz > 0.02) {
+            float axisLine = max(
+              exp(-pow(p.x / 0.012, 2.0)) * smoothstep(0.14, 0.19, abs(p.y)) * smoothstep(0.47, 0.42, abs(p.y)),
+              exp(-pow(p.y / 0.012, 2.0)) * smoothstep(0.14, 0.19, abs(p.x)) * smoothstep(0.47, 0.42, abs(p.x))
+            );
+            ticks += axisLine * uHighlight * cz * 0.58;
+          }
         }
 
-        // 4. Slow expanding radar ripple on critical live alerts, AI superclusters, HQ, or hover
+        // 4. Slow expanding radar ripple (delicate & understated up close)
         float wave = 0.0;
         if (uPulsing > 0.5 || uHighlight > 0.12) {
-          float t = fract(uTime * 0.40 + uPhase);
-          float wR = 0.24 + t * 0.72;
-          float wRing = exp(-pow((shapeD - wR) / 0.023, 2.0));
-          wave = wRing * pow(1.0 - t, 1.9) * mix(0.60, 0.95, uHighlight);
+          float t = fract(uTime * mix(0.40, 0.28, cz) + uPhase);
+          float wR = mix(0.24, 0.32, cz) + t * mix(0.72, 0.52, cz);
+          float wRing = exp(-pow((shapeD - wR) / mix(0.023, 0.012, cz), 2.0));
+          wave = wRing * pow(1.0 - t, 2.1) * mix(0.60, 0.95, uHighlight) * mix(1.0, 0.40, cz);
         }
 
         vec3 accentCol = uColor;
@@ -889,8 +914,9 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
           accentCol = mix(uColor, vec3(0.34, 0.88, 1.0), 0.35 + 0.25 * sin(uTime * 1.6 + uPhase));
         }
 
-        vec3 col = accentCol * (bloom + ring + extraRing + ticks + wave) + mix(accentCol, vec3(1.0), 0.82) * (core + hotCenter * 0.94);
-        float alpha = clamp(core + bloom * 0.84 + ring * 0.88 + extraRing * 0.82 + ticks * 0.85 + wave * 0.78, 0.0, 1.0) * vHorizonFade;
+        vec3 coreTint = mix(accentCol, vec3(1.0), mix(0.82, 0.65, cz));
+        vec3 col = accentCol * (bloom + ring + extraRing + ticks + wave) + coreTint * (core * mix(1.0, 0.86, cz) + hotCenter * 0.94);
+        float alpha = clamp(core * mix(1.0, 0.88, cz) + bloom * 0.84 + ring * 0.88 + extraRing * 0.82 + ticks * 0.85 + wave * 0.78, 0.0, 1.0) * vHorizonFade;
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -1454,6 +1480,7 @@ export function createGlobeEngine(
     uDemMap: { value: null },
     uHasDem: { value: 0.0 },
     uOverlayRelief: { value: 0.0 },
+    uCloseZoom: { value: 0.0 },
   };
   const makeAnimatedLine = (pts, progress, opts = {}) =>
     createAnimatedLine(pts, progress, { ...opts, overlayUniforms: overlayTerrainUniforms });
@@ -3402,18 +3429,26 @@ export function createGlobeEngine(
 
     stepLiveFleetKinematics(Date.now());
 
-    // Zoom-adaptive de-congestion: beacons smoothly tighten as you zoom into dense hubs like Europe!
-    const zoomComp = THREE.MathUtils.clamp((camState.distance - 0.85) / 2.25, 0.24, 1.06);
+    // Zoom-adaptive de-congestion: keeps orbital nodes iconic while refining close-in nodes
+    // into crisp altitude-proportional precision tactical reticles (never giant blinding flares!)
+    const camAlt = Math.max(0.018, camState.distance - GLOBE_RADIUS);
+    const closeZoom = THREE.MathUtils.clamp((0.55 - camAlt) / 0.45, 0, 1);
+    overlayTerrainUniforms.uCloseZoom.value = closeZoom;
+    const orbitalComp = THREE.MathUtils.clamp((camState.distance - 0.85) / 2.25, 0.31, 1.06);
+    const closeComp = THREE.MathUtils.clamp(camAlt * 0.54, 0.014, 0.45);
+    const zoomComp = Math.min(orbitalComp, closeComp);
+    const highlightBoost = 0.42 - closeZoom * 0.24;
+
     for (const [id, entry] of beaconEntries) {
       if (!reducedMotion) entry.material.uniforms.uTime.value = elapsed;
       const targetH = id === activeHoverId || id === selectedId ? 1 : 0;
       entry.highlight += (targetH - entry.highlight) * (1 - Math.exp(-12 * dt));
       entry.material.uniforms.uHighlight.value = entry.highlight;
-      const scale = entry.baseSize * zoomComp * (1 + entry.highlight * 0.42);
+      const scale = entry.baseSize * zoomComp * (1 + entry.highlight * highlightBoost);
       entry.mesh.scale.setScalar(scale);
     }
 
-    // Optical 3D lock-on reticle for hovered/selected point-cloud targets (vessels, DCs, IXPs, landings)
+    // Optical 3D lock-on reticle for hovered/selected point-cloud targets (vessels, refineries, fabs, DCs, IXPs, landings)
     const reticleId =
       (activeHoverId && !beaconEntries.has(activeHoverId) && hoveredPosMap.has(activeHoverId)
         ? activeHoverId
@@ -3426,7 +3461,8 @@ export function createGlobeEngine(
       const rNormal = rPos.clone().normalize();
       hoverReticleMesh.position.copy(rPos).multiplyScalar(1.0012);
       hoverReticleMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), rNormal);
-      hoverReticleMesh.scale.setScalar(0.068 * zoomComp);
+      const reticleBase = 0.068 - closeZoom * 0.020;
+      hoverReticleMesh.scale.setScalar(reticleBase * zoomComp);
       hoverReticleMat.uniforms.uColor.value.setHex(hoveredColorMap.get(reticleId) || 0x38e4ff);
       if (!reducedMotion) hoverReticleMat.uniforms.uTime.value = elapsed;
       hoverReticleMesh.visible = true;
