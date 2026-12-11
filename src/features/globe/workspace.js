@@ -87,6 +87,7 @@ export function mountGlobe(
   let activeIntFilter = "ALL";
   let timeWindow = "ALL"; // "24H" | "7D" | "ALL"
   const layers = {
+    weather: false,
     conflicts: false,
     subsea: false,
     energy: false,
@@ -96,6 +97,25 @@ export function mountGlobe(
     fabs: false,
     cloud: false,
     catalysts: false,
+  };
+  let weatherSummary = null;
+  let weatherLoading = false;
+  let weatherFollowUpTimer = null;
+  let weatherPollTimer = null;
+  let weatherPointDetail = null;
+  let weatherPointLoading = false;
+  let weatherPointToken = 0;
+  let weatherPlaying = false;
+  let weatherPlayRaf = 0;
+  let weatherPlayLastTs = 0;
+  const weatherConfig = {
+    layer: "composite", // composite | wind | jet | precip | temp | clouds
+    showIsobars: true,
+    showClouds: true,
+    showStreams: true,
+    showCenters: true,
+    showTerminator: false,
+    forecastPos: 0,
   };
   let surfaceMode = "obsidian"; // "obsidian" | "terrain" | "physical"
   let terrainTilt = true;
@@ -140,6 +160,7 @@ export function mountGlobe(
   root.innerHTML = `<div class="globe-shell">
     <div class="globe-stage" id="globe-stage"></div>
     <div class="globe-labels-layer" id="globe-labels" aria-hidden="true"></div>
+    <div class="globe-wx-probe" id="globe-wx-probe" aria-hidden="true"></div>
 
     <div class="globe-hover-layer" id="globe-hover-layer">
       <svg class="globe-leader-svg" id="globe-leader-svg" aria-hidden="true">
@@ -199,6 +220,7 @@ export function mountGlobe(
         <button type="button" data-surface-mode="physical" title="High-Fidelity 3D Earth: real satellite imagery + Swiss hillshade + 3D relief & rivers">3D Earth</button>
       </div>
       <div class="globe-layer-pill" role="group" aria-label="Intelligence layers and timeline">
+        <button type="button" class="globe-dock-layer-btn is-weather" data-toggle-layer="weather" title="Toggle Global Weather Intel mode: live NOAA GFS atmospheric winds, geostationary satellite IR clouds, precipitation, isobars, cyclones & 48h forecast"><i></i>Weather</button>
         <button type="button" class="globe-dock-layer-btn is-conflicts" data-toggle-layer="conflicts" title="Toggle Global Conflicts intel mode: real-time theaters, sovereign borders, involved nations & live wires"><i></i>Conflicts</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
         <button type="button" class="globe-dock-layer-btn is-subsea" data-toggle-layer="subsea" title="Toggle live TeleGeography 736 subsea fiber cables & 1,930 landing stations"><i></i>Subsea</button>
@@ -222,6 +244,7 @@ export function mountGlobe(
 
   const stageEl = root.querySelector("#globe-stage");
   const labelsEl = root.querySelector("#globe-labels");
+  const wxProbeEl = root.querySelector("#globe-wx-probe");
   const leaderSvg = root.querySelector("#globe-leader-svg");
   const leaderLine = root.querySelector("#globe-leader-line");
   const leaderRing = root.querySelector("#globe-leader-ring");
@@ -857,6 +880,44 @@ export function mountGlobe(
         });
       }
     }
+    if (layers.weather && !stockFocused) {
+      for (const a of (weatherSummary?.alerts || []).slice(0, 24)) {
+        list.push({
+          id: a.id,
+          type: "weather-alert",
+          intType: "WEATHER",
+          severity: a.severity || "elevated",
+          name: a.name,
+          shortName: a.shortName || a.name.slice(0, 16),
+          subtitle: `${a.provenance} · ${a.category}`,
+          lat: a.lat,
+          lon: a.lon,
+          publishedAt: a.publishedAt,
+          liveEvent: true,
+          highlighted: a.code === "TC" || a.severity === "critical",
+          pinLabel: a.code === "TC" || a.severity === "critical",
+          data: a,
+        });
+      }
+      if (weatherConfig.showCenters) {
+        for (const c of weatherSummary?.pressureCenters || []) {
+          list.push({
+            id: c.id,
+            type: "weather-center",
+            intType: "WEATHER",
+            severity: c.severity || "normal",
+            name: c.name,
+            shortName: c.shortName,
+            subtitle: `${c.kind === "L" ? "Low-Pressure Cyclone" : "High-Pressure Ridge"} · ${c.hpa} hPa · Max ${c.maxWindKt} kt`,
+            lat: c.lat,
+            lon: c.lon,
+            highlighted: c.kind === "L" && c.hpa <= 980,
+            pinLabel: false, // Rendered as dedicated meteorological H/L glyphs in handleFrame
+            data: c,
+          });
+        }
+      }
+    }
     if (layers.catalysts) {
       for (const cat of overview?.macroCatalysts || []) {
         if (!matchesSelectedStock(cat)) continue;
@@ -992,6 +1053,7 @@ export function mountGlobe(
   function activeFlagshipDockCount() {
     if (timelineOpen || activeStockProfiles().length > 0) return 0;
     return (
+      Number(layers.weather) +
       Number(layers.conflicts) +
       Number(surfaceMode !== "obsidian") +
       Number(layers.subsea) +
@@ -1009,7 +1071,9 @@ export function mountGlobe(
     if (activeDirectory && !activeStockProfiles().length) return 426;
     const n = activeFlagshipDockCount();
     if (n === 0) return 78;
-    return dockCollapsed ? 112 : 186;
+    if (dockCollapsed) return 112;
+    if (layers.weather && (activeDockTab === "weather" || !activeDockTab)) return 238;
+    return 186;
   }
 
   function positionHoverVisuals(screenX, screenY, marker, animateDraw = false) {
@@ -1115,7 +1179,11 @@ export function mountGlobe(
       } else {
         hoverCardEl.classList.remove("is-visible");
       }
-      hoverCardEl.innerHTML = renderHoverCardContent(marker);
+      const localWeather =
+        layers.weather && Number.isFinite(marker.lat) && Number.isFinite(marker.lon)
+          ? engine?.sampleWeatherAt?.(marker.lat, marker.lon)
+          : null;
+      hoverCardEl.innerHTML = renderHoverCardContent(marker, { localWeather });
     }
     if (Number.isFinite(marker.screenX) && Number.isFinite(marker.screenY)) {
       positionHoverVisuals(marker.screenX, marker.screenY, marker, switched);
@@ -1196,10 +1264,17 @@ export function mountGlobe(
         activeSectors.has("semis"));
     const showPipes =
       layers.energy && (!stockFocused || activeSectors.has("energy"));
-    const activeStorms =
-      !stockFocused && (activeIntFilter === "ALL" || activeIntFilter === "GEOINT")
-        ? overview?.stormTracks || []
-        : [];
+    const activeStorms = (() => {
+      if (stockFocused) return [];
+      const base =
+        activeIntFilter === "ALL" || activeIntFilter === "GEOINT"
+          ? overview?.stormTracks || []
+          : [];
+      if (!layers.weather) return base;
+      const globalTracks = weatherSummary?.cycloneTracks || [];
+      const seenTrack = new Set(base.map((s) => s.id));
+      return [...base, ...globalTracks.filter((t) => !seenTrack.has(t.id))];
+    })();
 
     const energyFacilities =
       layers.energy && !stockFocused
@@ -1241,6 +1316,14 @@ export function mountGlobe(
       selectedMarkerId: selection?.id || null,
       dimCorridors: stockFocused,
     });
+
+    engine?.setWeatherConfig?.({
+      active: layers.weather && !stockFocused,
+      ...weatherConfig,
+    });
+    if (!layers.weather && wxProbeEl) {
+      wxProbeEl.classList.remove("is-visible");
+    }
 
     engine?.setBorderMode?.(
       layers.conflicts
@@ -1289,6 +1372,10 @@ export function mountGlobe(
             surfaceMode,
             terrainTilt,
             terrainTelemetry: lastTerrainTelemetry,
+            weatherSummary,
+            weatherConfig,
+            weatherPlaying,
+            weatherLoading,
             activeDockTab,
             dockCollapsed,
           })
@@ -1304,6 +1391,7 @@ export function mountGlobe(
           query: dirQuery,
           sortBy: dirSort,
           overview,
+          weatherSummary,
           selectedId: selection?.id || null,
         });
         existingList.scrollTop = prevScroll;
@@ -1315,6 +1403,7 @@ export function mountGlobe(
           query: dirQuery,
           sortBy: dirSort,
           overview,
+          weatherSummary,
           selectedId: selection?.id || null,
         });
       }
@@ -1337,6 +1426,8 @@ export function mountGlobe(
       selection,
       entityDetail,
       entityLoading,
+      weatherPointDetail,
+      weatherPointLoading,
       countriesGeo: engine?.countriesGeo,
       corridors: overview?.corridors || [],
       stockProfile,
@@ -1368,6 +1459,7 @@ export function mountGlobe(
     hoveredPos,
     landformLabels = [],
     nationLabels = [],
+    weatherCenters = [],
     terrainTelemetry = null,
   }) {
     if (terrainTelemetry) {
@@ -1474,22 +1566,45 @@ export function mountGlobe(
         screenY: lf.screenY,
       });
     }
+    // Append crisp meteorological H / L synoptic pressure center glyphs in Weather mode
+    for (const wc of weatherCenters) {
+      if (
+        wc.screenX < 38 ||
+        wc.screenX > rect.width - 78 ||
+        wc.screenY < 58 ||
+        wc.screenY > rect.height - bottomClamp ||
+        (wc.screenX < 360 && wc.screenY < 148) ||
+        (wc.screenX > rect.width - 430 && wc.screenY < 130) ||
+        (selection && wc.screenX > rect.width - 410)
+      ) {
+        continue;
+      }
+      placed.push({
+        id: `wx-glyph:${wc.id}`,
+        shortName: `${wc.kind} ${wc.hpa}`,
+        wxCenterKind: wc.kind,
+        screenX: wc.screenX - 14,
+        screenY: wc.screenY,
+      });
+    }
     // Zero-trash keyed DOM label reconciler (eliminates 60fps innerHTML text morphing & GC)
     const activeIds = new Set();
     for (const p of placed) {
       activeIds.add(p.id);
       let el = labelNodes.get(p.id);
-      const cls = p.nationRole
-        ? `is-nation is-nat-${p.nationRole}`
-        : p.landformKind
-          ? `is-landform is-lf-${p.landformKind}`
-          : p.intType === "ORIGIN"
-            ? "is-origin"
-            : p.intType === "PORTFOLIO"
-              ? "is-portfolio"
-              : p.severity === "critical"
-                ? "is-critical"
-                : "";
+      const cls = p.wxCenterKind
+        ? `is-wx-center is-wx-${p.wxCenterKind === "L" ? "low" : "high"}`
+        : p.nationRole
+          ? `is-nation is-nat-${p.nationRole}`
+          : p.landformKind
+            ? `is-landform is-lf-${p.landformKind}`
+            : p.intType === "ORIGIN"
+              ? "is-origin"
+              : p.intType === "PORTFOLIO"
+                ? "is-portfolio"
+                : p.severity === "critical"
+                  ? "is-critical"
+                  : "";
       const fullClass = `globe-pin-label ${cls} ${p.isSelected ? "is-selected" : ""}`;
       if (!el) {
         el = document.createElement("span");
@@ -1627,10 +1742,190 @@ export function mountGlobe(
     };
     entityDetail = null;
     entityLoading = false;
+    weatherPointDetail = null;
+    weatherPointLoading = false;
     if (marker.type !== "vessel") engine?.setVesselTrack?.([]);
     engine?.flyTo(marker.lat, marker.lon, marker.type === "vessel" ? 1.72 : 2.42);
     syncScene();
     hydrateEntityDetail(selection);
+    if (
+      layers.weather ||
+      marker.type === "weather-probe" ||
+      marker.type === "weather-center" ||
+      marker.type === "weather-alert"
+    ) {
+      hydrateWeatherPoint(marker.lat, marker.lon);
+    }
+  }
+
+  // ── Global Weather Intelligence Controller (NOAA GFS + Satellite IR + 48h Player) ──
+
+  async function loadWeatherSummary({ force = false } = {}) {
+    if (weatherLoading && !force) return;
+    weatherLoading = true;
+    syncScene();
+    try {
+      const data = await request(
+        force ? "/api/globe/weather/summary?refresh=1" : "/api/globe/weather/summary",
+      );
+      if (destroyed) return;
+      weatherSummary = data;
+      engine?.setWeatherSummary?.(data);
+      // If forecast frames (+6h..+72h) are still baking in the background on cold start, poll once more
+      clearTimeout(weatherFollowUpTimer);
+      const targetFrames = data?.framesTotal || 6;
+      if (data?.status === "live" && (data.frames?.length || 0) < targetFrames) {
+        weatherFollowUpTimer = setTimeout(() => {
+          if (!destroyed && layers.weather) loadWeatherSummary({ force: false });
+        }, 9000);
+      }
+    } catch {
+      // Keep previous cached summary if present
+    } finally {
+      if (!destroyed) {
+        weatherLoading = false;
+        syncScene();
+      }
+    }
+  }
+
+  function syncWeatherPoller() {
+    clearInterval(weatherPollTimer);
+    weatherPollTimer = null;
+    if (!layers.weather) {
+      stopWeatherPlayback();
+      return;
+    }
+    loadWeatherSummary({ force: false });
+    weatherPollTimer = setInterval(() => {
+      if (!document.hidden && !destroyed && layers.weather) {
+        loadWeatherSummary({ force: false });
+      }
+    }, 10 * 60_000);
+  }
+
+  async function hydrateWeatherPoint(lat, lon) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    const token = ++weatherPointToken;
+    weatherPointLoading = true;
+    syncScene();
+    try {
+      const data = await request(
+        `/api/globe/weather/point?lat=${encodeURIComponent(lat.toFixed(3))}&lon=${encodeURIComponent(lon.toFixed(3))}`,
+      );
+      if (destroyed || token !== weatherPointToken) return;
+      weatherPointDetail = data;
+      weatherPointLoading = false;
+      syncScene();
+    } catch {
+      if (destroyed || token !== weatherPointToken) return;
+      weatherPointLoading = false;
+      syncScene();
+    }
+  }
+
+  function openWeatherProbe({ lat, lon, name = "", dist = 1.85, weather = null }) {
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+    if (wxProbeEl) wxProbeEl.classList.remove("is-visible");
+    const coordLabel = `${Math.abs(lat).toFixed(2)}°${lat >= 0 ? "N" : "S"}, ${Math.abs(lon).toFixed(2)}°${lon >= 0 ? "E" : "W"}`;
+    const cur = weather || engine?.sampleWeatherAt?.(lat, lon) || null;
+    scheduleHideHover(true);
+    autoOrbit = false;
+    engine?.setAutoOrbit(false);
+    updateOrbitBtn();
+    selection = {
+      id: `wx-probe:${lat.toFixed(2)}:${lon.toFixed(2)}`,
+      type: "weather-probe",
+      intType: "WEATHER",
+      severity: cur?.riskLevel === "critical" ? "critical" : cur?.riskLevel === "elevated" ? "elevated" : "normal",
+      name: name || `Atmospheric Probe · ${coordLabel}`,
+      lat,
+      lon,
+      data: {
+        subType: "Live NOAA GFS Synoptic Column & 48h Forecast",
+        current: cur,
+      },
+    };
+    entityDetail = null;
+    entityLoading = false;
+    weatherPointDetail = null;
+    if (dist) engine?.flyTo(lat, lon, dist);
+    syncScene();
+    hydrateWeatherPoint(lat, lon);
+  }
+
+  function updateWeatherLiveHud() {
+    const frames = weatherSummary?.frames || [];
+    const maxPos = Math.max(0, frames.length - 1);
+    const curIdx = Math.min(maxPos, Math.round(weatherConfig.forecastPos));
+    const curFrame = frames[curIdx];
+    const validEl = root.querySelector("#globe-wx-valid");
+    if (validEl && curFrame?.validUtcIso) {
+      validEl.textContent = `${curFrame.label} · ${curFrame.validUtcIso.slice(11, 16)}Z`;
+    }
+    const slider = root.querySelector("#globe-wx-forecast-range");
+    if (slider) slider.value = String(Math.round(weatherConfig.forecastPos * 100));
+    root.querySelectorAll("[data-wx-step]").forEach((btn) => {
+      btn.classList.toggle("is-active", Number(btn.dataset.wxStep) === curIdx);
+    });
+  }
+
+  function stopWeatherPlayback() {
+    weatherPlaying = false;
+    if (weatherPlayRaf) {
+      cancelAnimationFrame(weatherPlayRaf);
+      weatherPlayRaf = 0;
+    }
+  }
+
+  function startWeatherPlayback() {
+    const count = weatherSummary?.frames?.length || 0;
+    if (count < 2) return;
+    weatherPlaying = true;
+    weatherPlayLastTs = performance.now();
+    const maxPos = count - 1;
+    const step = (ts) => {
+      if (!weatherPlaying || destroyed || !layers.weather) {
+        weatherPlayRaf = 0;
+        return;
+      }
+      const dt = Math.min(0.08, Math.max(0.001, (ts - weatherPlayLastTs) / 1000));
+      weatherPlayLastTs = ts;
+      weatherConfig.forecastPos = (weatherConfig.forecastPos + dt * 0.42) % (maxPos + 0.0001);
+      engine?.setWeatherConfig?.({ active: true, ...weatherConfig });
+      updateWeatherLiveHud();
+      weatherPlayRaf = requestAnimationFrame(step);
+    };
+    weatherPlayRaf = requestAnimationFrame(step);
+  }
+
+  function handleSurfaceHover(info) {
+    if (!wxProbeEl) return;
+    if (!info || !layers.weather || !info.weather) {
+      wxProbeEl.classList.remove("is-visible");
+      return;
+    }
+    const w = info.weather;
+    const rect = stageEl.getBoundingClientRect();
+    const rightBound = selection ? rect.width - 396 - 265 : rect.width - 265;
+    if (selection && info.screenX > rect.width - 396) {
+      wxProbeEl.classList.remove("is-visible");
+      return;
+    }
+    const px = Math.min(Math.max(14, rightBound), Math.max(14, info.screenX + 18));
+    const py = Math.min(rect.height - bottomDockClearance() - 56, Math.max(72, info.screenY - 18));
+    const coord = `${Math.abs(info.lat).toFixed(1)}°${info.lat >= 0 ? "N" : "S"} ${Math.abs(info.lon).toFixed(1)}°${info.lon >= 0 ? "E" : "W"}`;
+    const precipTag =
+      w.precipMmh >= 0.1
+        ? `<em class="${w.precipPhase === "Snow" ? "is-snow" : "is-rain"}">${esc(w.precipPhase === "Snow" ? "Snow" : "Rain")} ${w.precipMmh.toFixed(1)} mm/h</em>`
+        : `<em>${w.rhPct ?? 60}% RH</em>`;
+    wxProbeEl.innerHTML = `<span class="globe-wx-probe-coord">${esc(coord)}</span>
+      <strong>${w.tempC > 0 ? "+" : ""}${w.tempC}°C</strong>
+      <span>${Math.round(w.windKt)} kt ${esc(w.windCompass)}</span>
+      <span>${Math.round(w.mslpHpa)} hPa</span>
+      ${precipTag}`;
+    wxProbeEl.style.transform = `translate3d(${px.toFixed(0)}px,${py.toFixed(0)}px,0)`;
+    wxProbeEl.classList.add("is-visible");
   }
 
   function openVesselMmsi(mmsi, name = "") {
@@ -1695,6 +1990,48 @@ export function mountGlobe(
       return;
     }
     // Auto-enable physical infrastructure or catalyst layers when focused from search or telemetry dock
+    const wxAlertMatch = (weatherSummary?.alerts || []).find((a) => a.id === id);
+    if (wxAlertMatch) {
+      layers.weather = true;
+      activeDockTab = "weather";
+      timelineOpen = false;
+      updateTimeButtons();
+      syncScene();
+      openMarker({
+        id: wxAlertMatch.id,
+        type: "weather-alert",
+        intType: "WEATHER",
+        severity: wxAlertMatch.severity || "elevated",
+        name: wxAlertMatch.name,
+        shortName: wxAlertMatch.shortName,
+        lat: wxAlertMatch.lat,
+        lon: wxAlertMatch.lon,
+        data: wxAlertMatch,
+      });
+      engine?.flyTo(wxAlertMatch.lat, wxAlertMatch.lon, 1.62);
+      return;
+    }
+    const wxCenterMatch = (weatherSummary?.pressureCenters || []).find((c) => c.id === id);
+    if (wxCenterMatch) {
+      layers.weather = true;
+      activeDockTab = "weather";
+      timelineOpen = false;
+      updateTimeButtons();
+      syncScene();
+      openMarker({
+        id: wxCenterMatch.id,
+        type: "weather-center",
+        intType: "WEATHER",
+        severity: wxCenterMatch.severity || "normal",
+        name: wxCenterMatch.name,
+        shortName: wxCenterMatch.shortName,
+        lat: wxCenterMatch.lat,
+        lon: wxCenterMatch.lon,
+        data: wxCenterMatch,
+      });
+      engine?.flyTo(wxCenterMatch.lat, wxCenterMatch.lon, 1.88);
+      return;
+    }
     const conflictTheaterMatch = (overview?.conflictTheaters || []).find(
       (t) => `conflict:${t.id}` === id || t.id === id,
     );
@@ -2784,7 +3121,9 @@ export function mountGlobe(
         surfaceMode = next;
         engine?.setSurfaceMode?.(surfaceMode);
         if (surfaceMode !== "obsidian") {
-          activeDockTab = "terrain";
+          if (!layers.weather) {
+            activeDockTab = "terrain";
+          }
           timelineOpen = false;
           updateTimeButtons();
         }
@@ -2836,6 +3175,55 @@ export function mountGlobe(
       }
       return;
     }
+    const wxLayerBtn = e.target.closest("[data-wx-layer]");
+    if (wxLayerBtn) {
+      weatherConfig.layer = wxLayerBtn.dataset.wxLayer || "composite";
+      engine?.setWeatherConfig?.({ active: layers.weather, ...weatherConfig });
+      syncScene();
+      return;
+    }
+    const wxToggleBtn = e.target.closest("[data-wx-toggle]");
+    if (wxToggleBtn) {
+      const k = wxToggleBtn.dataset.wxToggle;
+      if (k in weatherConfig) {
+        weatherConfig[k] = !weatherConfig[k];
+        engine?.setWeatherConfig?.({ active: layers.weather, ...weatherConfig });
+        syncScene();
+      }
+      return;
+    }
+    const wxStepBtn = e.target.closest("[data-wx-step]");
+    if (wxStepBtn) {
+      stopWeatherPlayback();
+      weatherConfig.forecastPos = Number(wxStepBtn.dataset.wxStep) || 0;
+      engine?.setWeatherConfig?.({ active: layers.weather, ...weatherConfig });
+      syncScene();
+      return;
+    }
+    if (e.target.closest("[data-wx-play]")) {
+      if (weatherPlaying) stopWeatherPlayback();
+      else startWeatherPlayback();
+      syncScene();
+      return;
+    }
+    const wxFlyBtn = e.target.closest("[data-wx-fly]");
+    if (wxFlyBtn) {
+      const [latS, lonS, distS, ...nameParts] = String(wxFlyBtn.dataset.wxFly || "").split(",");
+      const lat = Number(latS);
+      const lon = Number(lonS);
+      const dist = Number(distS) || 1.72;
+      const label = nameParts.join(",").trim();
+      if (Number.isFinite(lat) && Number.isFinite(lon)) {
+        activeDirectory = null;
+        if (!layers.weather) {
+          layers.weather = true;
+          activeDockTab = "weather";
+          syncWeatherPoller();
+        }
+        openWeatherProbe({ lat, lon, name: label, dist });
+      }
+      return;
+    }
     const layerBtn = e.target.closest("[data-toggle-layer]");
     if (layerBtn) {
       const key = layerBtn.dataset.toggleLayer;
@@ -2846,7 +3234,8 @@ export function mountGlobe(
         }
         if (
           layers[key] &&
-          (key === "conflicts" ||
+          (key === "weather" ||
+            key === "conflicts" ||
             key === "subsea" ||
             key === "energy" ||
             key === "cloud" ||
@@ -2863,6 +3252,9 @@ export function mountGlobe(
         }
         if (key === "vessels") {
           syncVesselPoller();
+        }
+        if (key === "weather") {
+          syncWeatherPoller();
         }
         if (!layers[key] && activeDirectory === key) {
           activeDirectory = null;
@@ -2963,6 +3355,27 @@ export function mountGlobe(
       } else if (stockProfile || compareProfiles.length) {
         clearStock();
       }
+    } else if (layers.weather && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const frameCount = weatherSummary?.frames?.length || 0;
+      if (e.code === "Space" && frameCount >= 2) {
+        e.preventDefault();
+        if (weatherPlaying) stopWeatherPlayback();
+        else startWeatherPlayback();
+        syncScene();
+      } else if ((e.key === "[" || e.key === "]") && frameCount >= 2) {
+        e.preventDefault();
+        stopWeatherPlayback();
+        const cur = Math.round(weatherConfig.forecastPos);
+        const next =
+          e.key === "]"
+            ? Math.min(frameCount - 1, cur + 1)
+            : Math.max(0, cur - 1);
+        weatherConfig.forecastPos = next;
+        engine?.setWeatherConfig?.({ active: true, ...weatherConfig });
+        syncScene();
+      }
     }
   }
 
@@ -3004,6 +3417,18 @@ export function mountGlobe(
   });
 
   root.addEventListener("input", (e) => {
+    if (e.target?.id === "globe-wx-forecast-range") {
+      stopWeatherPlayback();
+      weatherConfig.forecastPos = (Number(e.target.value) || 0) / 100;
+      engine?.setWeatherConfig?.({ active: layers.weather, ...weatherConfig });
+      updateWeatherLiveHud();
+      const playBtn = root.querySelector("[data-wx-play]");
+      if (playBtn) {
+        playBtn.classList.remove("is-playing");
+        playBtn.textContent = "▶ Play 72h";
+      }
+      return;
+    }
     if (e.target?.id === "globe-timeline-range") {
       timelineScrubPct = Number(e.target.value) || 100;
       syncScene({ preserveTimelineSlider: true });
@@ -3017,6 +3442,7 @@ export function mountGlobe(
           query: dirQuery,
           sortBy: dirSort,
           overview,
+          weatherSummary,
           selectedId: selection?.id || null,
         });
         listEl.scrollTop = 0;
@@ -3043,10 +3469,20 @@ export function mountGlobe(
       engine = createGlobeEngine(stageEl, {
         topology,
         onHover: (marker, { immediate } = {}) => {
-          if (marker) showHoverCard(marker);
-          else scheduleHideHover(immediate);
+          if (marker) {
+            if (wxProbeEl) wxProbeEl.classList.remove("is-visible");
+            showHoverCard(marker);
+          } else {
+            scheduleHideHover(immediate);
+          }
         },
         onSelect: openMarker,
+        onSurfaceHover: handleSurfaceHover,
+        onSurfaceClick: (surf) => {
+          if (layers.weather && surf) {
+            openWeatherProbe({ lat: surf.lat, lon: surf.lon, dist: null, weather: surf.weather });
+          }
+        },
         onFrame: handleFrame,
       });
 
@@ -3059,6 +3495,13 @@ export function mountGlobe(
 
       const initialSymbol = params?.get("symbol");
       const initialNode = params?.get("node");
+      const initialMode = params?.get("mode");
+      if (initialMode === "weather") {
+        layers.weather = true;
+        activeDockTab = "weather";
+        syncWeatherPoller();
+        syncScene();
+      }
       if (initialSymbol) {
         selectStock(initialSymbol);
       } else if (initialNode) {
@@ -3082,6 +3525,9 @@ export function mountGlobe(
       clearTimeout(glideTimer);
       clearInterval(autoRefreshTimer);
       clearInterval(vesselPollTimer);
+      clearInterval(weatherPollTimer);
+      clearTimeout(weatherFollowUpTimer);
+      stopWeatherPlayback();
       labelNodes.clear();
       root.removeEventListener("click", onRootClick);
       root.removeEventListener("pointerover", onRootPointerOver);

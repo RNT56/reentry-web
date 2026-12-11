@@ -10,6 +10,7 @@ RUN npm run build
 FROM node:24-bookworm-slim AS runtime
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=4173 DATABASE_PATH=/data/reentry.sqlite
 WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends libeccodes-tools && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force && mkdir /data && chown node:node /data
 COPY --from=build --chown=node:node /app/dist ./dist

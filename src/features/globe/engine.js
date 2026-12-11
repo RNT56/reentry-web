@@ -15,6 +15,7 @@ import {
   OVERLAY_HORIZON_GLSL,
   TERRAIN_SHADING_GLSL,
 } from "./terrain-conflicts.js";
+import { createWeatherSystem } from "./weather-layer.js";
 
 const DEG2RAD = Math.PI / 180;
 const GLOBE_RADIUS = 1;
@@ -79,6 +80,8 @@ export function colorForIntType(intType, severity = "normal") {
       return 0xffe17d;
     case "CONFLICT":
       return 0xff4236;
+    case "WEATHER":
+      return 0x38d9ff;
     case "GEOINT":
     case "MASINT":
       return 0xff7b42;
@@ -1417,6 +1420,11 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
     setBorderMode() {},
     setHighlightedNations() {},
     setTerrainTilt() {},
+    setWeatherSummary() {},
+    setWeatherConfig() {},
+    sampleWeatherAt() {
+      return null;
+    },
     destroy() {
       cancelAnimationFrame(raf);
       ro.disconnect();
@@ -1427,7 +1435,7 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame }) {
 
 export function createGlobeEngine(
   container,
-  { topology, onHover, onSelect, onFrame } = {},
+  { topology, onHover, onSelect, onFrame, onSurfaceHover, onSurfaceClick } = {},
 ) {
   const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
@@ -1497,6 +1505,13 @@ export function createGlobeEngine(
     latLonToVec3,
     GLOBE_RADIUS,
     overlayUniforms: overlayTerrainUniforms,
+  });
+
+  const weatherSystem = createWeatherSystem({
+    scene,
+    latLonToVec3,
+    GLOBE_RADIUS,
+    reducedMotion,
   });
 
   const nationHighlighter = createNationHighlighter({
@@ -1617,6 +1632,7 @@ export function createGlobeEngine(
   const MAX_CAM_DIST = 3.7;
   let terrainTiltEnabled = true;
   let lastSunDir = new THREE.Vector3(0.42, 0.80, -0.42).normalize();
+  let lastCoolDir = new THREE.Vector3(-0.72, -0.42, 0.55).normalize();
 
   function applyCamera() {
     camState.lat = THREE.MathUtils.clamp(camState.lat, -1.35, 1.35);
@@ -1679,6 +1695,7 @@ export function createGlobeEngine(
       .normalize();
 
     lastSunDir.copy(sunDir);
+    lastCoolDir.copy(coolDir);
     earthMaterial.uniforms.uSunDir.value.copy(sunDir);
     earthMaterial.uniforms.uCoolFillDir.value.copy(coolDir);
     coronaMat.uniforms.uSunDir.value.copy(sunDir);
@@ -2689,19 +2706,44 @@ export function createGlobeEngine(
       });
     }
 
-    // 1d. Live NOAA Active Tropical Cyclone Forecast Tracks
+    // 1d. Live Global Active Tropical Cyclone Tracks (NOAA NHC + UN/EC GDACS + JMA) + Eyewall Rings
     for (const storm of stormTracks) {
       if (!Array.isArray(storm.track) || storm.track.length < 2) continue;
       const ptsData = interpolateWaypoints(storm.track);
       if (ptsData.pts.length < 2) continue;
+      const stormHex = storm.severity === "critical" ? 0xff493b : 0xff9f43;
       const line = makeAnimatedLine(ptsData.pts, ptsData.progress, {
-        color: 0xff5242,
+        color: stormHex,
         pulseColor: 0xffffff,
-        opacity: 0.92,
-        speed: 0.48,
+        opacity: 0.94,
+        speed: 0.52,
       });
       stormsGroup.add(line);
       animatedLines.push(line.material);
+
+      // Luminous concentric cyclone wind-field ring around active storm eye
+      if (Number.isFinite(storm.lat) && Number.isFinite(storm.lon)) {
+        const ringPts = [];
+        const ringProg = [];
+        const segs = 40;
+        const degR = storm.severity === "critical" ? 2.6 : 1.9;
+        const cosLat = Math.max(0.25, Math.cos(storm.lat * DEG2RAD));
+        for (let s = 0; s <= segs; s++) {
+          const ang = (s / segs) * Math.PI * 2;
+          const rLat = THREE.MathUtils.clamp(storm.lat + Math.sin(ang) * degR, -84, 84);
+          const rLon = storm.lon + (Math.cos(ang) * degR) / cosLat;
+          ringPts.push(latLonToVec3(rLat, rLon, GLOBE_RADIUS + 0.0052));
+          ringProg.push(s / segs);
+        }
+        const eyeRing = makeAnimatedLine(ringPts, ringProg, {
+          color: stormHex,
+          pulseColor: 0x9ef0ff,
+          opacity: 0.78,
+          speed: 0.9,
+        });
+        stormsGroup.add(eyeRing);
+        animatedLines.push(eyeRing.material);
+      }
     }
 
     // 2. Smoothly curved upper-atmosphere Stock Exposure / Compare Arcs
@@ -3269,6 +3311,26 @@ export function createGlobeEngine(
     renderer.domElement.setPointerCapture?.(e.pointerId);
   }
 
+  const raycaster = new THREE.Raycaster();
+  const ndcVec = new THREE.Vector2();
+  const pickSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), GLOBE_RADIUS * 1.004);
+  const hitPt = new THREE.Vector3();
+
+  function pickGlobeLatLon(clientX, clientY) {
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) return null;
+    ndcVec.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    ndcVec.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(ndcVec, camera);
+    if (!raycaster.ray.intersectSphere(pickSphere, hitPt)) return null;
+    const n = hitPt.normalize();
+    const lat = Math.asin(THREE.MathUtils.clamp(n.y, -1, 1)) / DEG2RAD;
+    let lon = Math.atan2(n.z, -n.x) / DEG2RAD - 180;
+    while (lon < -180) lon += 360;
+    while (lon > 180) lon -= 360;
+    return { lat, lon, screenX: clientX - rect.left, screenY: clientY - rect.top };
+  }
+
   function onPointerMove(e) {
     if (dragging) {
       const dx = e.clientX - lastX;
@@ -3288,15 +3350,31 @@ export function createGlobeEngine(
         hoveredId = null;
         onHover?.(null, { immediate: true });
       }
+      if (weatherSystem.isActive()) onSurfaceHover?.(null);
       return;
     }
 
     const hit = pickAt(e.clientX, e.clientY);
-    renderer.domElement.style.cursor = hit ? "pointer" : "grab";
     const nextId = hit?.id || null;
     if (nextId !== hoveredId) {
       hoveredId = nextId;
       onHover?.(hit, { immediate: false });
+    }
+    if (!hit && weatherSystem.isActive()) {
+      const surf = pickGlobeLatLon(e.clientX, e.clientY);
+      if (surf) {
+        renderer.domElement.style.cursor = "crosshair";
+        onSurfaceHover?.({
+          ...surf,
+          weather: weatherSystem.sampleAt(surf.lat, surf.lon),
+        });
+      } else {
+        renderer.domElement.style.cursor = "grab";
+        onSurfaceHover?.(null);
+      }
+    } else {
+      renderer.domElement.style.cursor = hit ? "pointer" : "grab";
+      if (weatherSystem.isActive()) onSurfaceHover?.(null);
     }
   }
 
@@ -3306,7 +3384,17 @@ export function createGlobeEngine(
     renderer.domElement.releasePointerCapture?.(e.pointerId);
     if (movedDist < 6) {
       const hit = pickAt(e.clientX, e.clientY);
-      if (hit) onSelect?.(hit);
+      if (hit) {
+        onSelect?.(hit);
+      } else if (weatherSystem.isActive()) {
+        const surf = pickGlobeLatLon(e.clientX, e.clientY);
+        if (surf) {
+          onSurfaceClick?.({
+            ...surf,
+            weather: weatherSystem.sampleAt(surf.lat, surf.lon),
+          });
+        }
+      }
     }
   }
 
@@ -3316,6 +3404,7 @@ export function createGlobeEngine(
       hoveredId = null;
       onHover?.(null, { immediate: false });
     }
+    if (weatherSystem.isActive()) onSurfaceHover?.(null);
   }
 
   function onWheel(e) {
@@ -3436,6 +3525,15 @@ export function createGlobeEngine(
     const camAlt = Math.max(0.018, camState.distance - GLOBE_RADIUS);
     const closeZoom = THREE.MathUtils.clamp((0.55 - camAlt) / 0.45, 0, 1);
     overlayTerrainUniforms.uCloseZoom.value = closeZoom;
+
+    weatherSystem.update({
+      dt,
+      elapsed,
+      sunDir: lastSunDir,
+      coolDir: lastCoolDir,
+      surfaceMode: terrainSystem.getMode(),
+      closeZoom,
+    });
     const orbitalComp = THREE.MathUtils.clamp((camState.distance - 0.85) / 2.25, 0.31, 1.06);
     const closeComp = THREE.MathUtils.clamp(camAlt * 0.54, 0.014, 0.45);
     const zoomComp = Math.min(orbitalComp, closeComp);
@@ -3519,9 +3617,10 @@ export function createGlobeEngine(
         (pos, r) => projectToScreen(pos, r, { alreadyLifted: true }),
       );
       const nationLabels = nationHighlighter.getProjectedLabels(rect, projectToScreen);
+      const weatherCenters = weatherSystem.getProjectedPressureCenters(rect, projectToScreen);
       const terrainTelemetry = terrainSystem.getTelemetry(camState.distance);
 
-      onFrame({ labels, hoveredPos, landformLabels, nationLabels, terrainTelemetry });
+      onFrame({ labels, hoveredPos, landformLabels, nationLabels, weatherCenters, terrainTelemetry });
     }
   }
 
@@ -3539,6 +3638,9 @@ export function createGlobeEngine(
     setBorderMode,
     setHighlightedNations,
     setTerrainTilt,
+    setWeatherSummary: (sum) => weatherSystem.setSummary(sum),
+    setWeatherConfig: (cfg) => weatherSystem.setConfig(cfg),
+    sampleWeatherAt: (lat, lon, kind) => weatherSystem.sampleAt(lat, lon, kind),
     flyTo,
     zoomBy,
     resetView,
@@ -3565,6 +3667,7 @@ export function createGlobeEngine(
       clearGroup(previewArcsGroup);
       clearGroup(markersGroup);
       terrainSystem.dispose();
+      weatherSystem.destroy();
       nationHighlighter.dispose();
       earthGeometry.dispose();
       earthMaterial.dispose();

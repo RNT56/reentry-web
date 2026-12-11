@@ -105,6 +105,8 @@ export function intMeta(intType, severity = "normal") {
       return { label: "CATALYST", cls: "is-finint", color: "#ffe17d" };
     case "CONFLICT":
       return { label: "CONFLICT", cls: "is-critical", color: "#ff4236" };
+    case "WEATHER":
+      return { label: "WEATHER INTEL", cls: "is-weather", color: "#38d9ff" };
     case "GEOINT":
     case "MASINT":
       return { label: "GEOINT", cls: "is-geoint", color: "#ff7b42" };
@@ -640,7 +642,7 @@ function formatHeadingCardinal(deg) {
   return `${Math.round(deg)} deg ${dirs[idx]}`;
 }
 
-export function renderHoverCardContent(marker) {
+export function renderHoverCardContent(marker, { localWeather = null } = {}) {
   const im = intMeta(marker.intType, marker.severity);
   const d = marker.data || {};
   const recency = formatRelativeTime(marker.publishedAt || d.publishedAt);
@@ -1196,6 +1198,22 @@ export function renderHoverCardContent(marker) {
     }
 
     ${
+      localWeather
+        ? `<div class="globe-hover-wx-strip is-${esc(localWeather.riskLevel || "nominal")} globe-stagger" style="--stagger:2">
+            <div class="globe-hover-wx-head">
+              <span>LIVE WEATHER · ${esc(localWeather.beaufortLabel || "Nominal")}</span>
+              <strong>${localWeather.tempC > 0 ? "+" : ""}${localWeather.tempC}°C · ${Math.round(localWeather.mslpHpa)} hPa</strong>
+            </div>
+            <div class="globe-hover-wx-metrics">
+              <span>Wind <strong>${Math.round(localWeather.windKt)} kt ${esc(localWeather.windCompass || "")}</strong>${localWeather.gustKt > localWeather.windKt + 4 ? ` (G${Math.round(localWeather.gustKt)})` : ""}</span>
+              <span>${esc(localWeather.precipPhase === "Snow" ? "Snow" : localWeather.precipPhase === "Wintry Mix" ? "Mix" : "Rain")} <strong>${localWeather.precipMmh >= 0.1 ? `${localWeather.precipMmh.toFixed(1)} mm/h` : "Dry"}</strong></span>
+              <span>${marker.type === "vessel" || marker.type === "chokepoint" ? `Waves <strong>${localWeather.waveHeightM || 0.5}m</strong>` : `RH <strong>${localWeather.rhPct ?? 60}%</strong>`}</span>
+            </div>
+          </div>`
+        : ""
+    }
+
+    ${
       proxies.length
         ? `<div class="globe-hover-proxies globe-stagger" style="--stagger:2">
             ${proxies
@@ -1290,10 +1308,189 @@ export function renderHoverCardContent(marker) {
 
 // ── In-Depth Multi-INT Frosted-Glass Dossier Modal ───────────────────────────
 
+// ── 48-Hour Synoptic Meteogram SVG & Atmospheric Dossier Block ───────────────
+
+function renderWeatherMeteogramSVG(meteogram = []) {
+  if (!Array.isArray(meteogram) || meteogram.length < 2) return "";
+  const W = 336;
+  const H = 104;
+  const padL = 28;
+  const padR = 26;
+  const padT = 14;
+  const padB = 22;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+
+  const temps = meteogram.map((m) => Number(m.tempC) || 0);
+  const winds = meteogram.map((m) => Number(m.windKt) || 0);
+  const precips = meteogram.map((m) => Number(m.precipMmh) || 0);
+
+  const minT = Math.min(...temps) - 2;
+  const maxT = Math.max(...temps) + 2;
+  const spanT = Math.max(4, maxT - minT);
+  const maxW = Math.max(30, ...winds) * 1.15;
+  const maxP = Math.max(4, ...precips) * 1.15;
+
+  const xAt = (i) => padL + (i / Math.max(1, meteogram.length - 1)) * plotW;
+  const yTemp = (v) => padT + (1 - (v - minT) / spanT) * plotH;
+  const yWind = (v) => padT + (1 - v / maxW) * plotH;
+
+  const tempPath = meteogram
+    .map((m, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yTemp(m.tempC).toFixed(1)}`)
+    .join("");
+  const windPath = meteogram
+    .map((m, i) => `${i === 0 ? "M" : "L"}${xAt(i).toFixed(1)},${yWind(m.windKt).toFixed(1)}`)
+    .join("");
+
+  const zeroY = minT < 0 && maxT > 0 ? yTemp(0) : null;
+
+  return `<svg class="globe-wx-meteogram-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="72-hour forecast meteogram">
+    <line x1="${padL}" y1="${padT}" x2="${W - padR}" y2="${padT}" stroke="rgba(160,185,220,0.12)" stroke-width="1"/>
+    <line x1="${padL}" y1="${padT + plotH * 0.5}" x2="${W - padR}" y2="${padT + plotH * 0.5}" stroke="rgba(160,185,220,0.09)" stroke-dasharray="2,3" stroke-width="1"/>
+    <line x1="${padL}" y1="${padT + plotH}" x2="${W - padR}" y2="${padT + plotH}" stroke="rgba(160,185,220,0.18)" stroke-width="1"/>
+    ${
+      zeroY !== null
+        ? `<line x1="${padL}" y1="${zeroY.toFixed(1)}" x2="${W - padR}" y2="${zeroY.toFixed(1)}" stroke="rgba(125,240,255,0.45)" stroke-dasharray="3,2" stroke-width="1"/>`
+        : ""
+    }
+    ${meteogram
+      .map((m, i) => {
+        const bw = Math.max(8, Math.min(20, plotW / meteogram.length * 0.36));
+        const bh = Math.max(0, (m.precipMmh / maxP) * (plotH * 0.65));
+        const x = xAt(i) - bw / 2;
+        const y = padT + plotH - bh;
+        return bh > 0.8
+          ? `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${bw.toFixed(1)}" height="${bh.toFixed(1)}" rx="2" fill="rgba(56,217,255,0.42)"/>`
+          : "";
+      })
+      .join("")}
+    <path d="${windPath}" fill="none" stroke="#4de8b4" stroke-width="1.5" stroke-dasharray="3.5,2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="${tempPath}" fill="none" stroke="#ffbe55" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    ${meteogram
+      .map((m, i) => {
+        const x = xAt(i);
+        const yt = yTemp(m.tempC);
+        return `<circle cx="${x.toFixed(1)}" cy="${yt.toFixed(1)}" r="2.7" fill="#ffbe55"/>
+          <text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="rgba(182,202,232,0.78)" font-size="8.5" font-family="var(--mono,monospace)">${esc(m.label || `+${m.offsetH}h`)}</text>`;
+      })
+      .join("")}
+    <text x="${padL - 4}" y="${padT + 4}" text-anchor="end" fill="#ffbe55" font-size="8" font-family="var(--mono,monospace)">${Math.round(maxT)}°</text>
+    <text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" fill="#ffbe55" font-size="8" font-family="var(--mono,monospace)">${Math.round(minT)}°</text>
+    <text x="${W - padR + 4}" y="${padT + 4}" text-anchor="start" fill="#4de8b4" font-size="8" font-family="var(--mono,monospace)">${Math.round(maxW)}kt</text>
+  </svg>`;
+}
+
+function renderWeatherDossierSection({ weatherPointDetail, weatherPointLoading, selection }) {
+  const isWxEntity =
+    selection?.type === "weather-probe" ||
+    selection?.type === "weather-center" ||
+    selection?.type === "weather-alert";
+  if (!weatherPointDetail && !weatherPointLoading && !isWxEntity) return "";
+
+  const cur = weatherPointDetail?.current || selection?.data?.current || null;
+  const meteogram = weatherPointDetail?.meteogram || [];
+  const nearbyAssets = weatherPointDetail?.nearbyAssets || [];
+  const nearbyAlerts = weatherPointDetail?.nearbyAlerts || [];
+
+  if (weatherPointLoading && !cur) {
+    return `<div class="globe-dossier-block">
+      <div class="globe-hud-section-title">LIVE SYNOPTIC METEOGRAM · LOADING</div>
+      <div class="globe-entity-loading">Sampling NOAA GFS 72-hour atmospheric column...</div>
+    </div>`;
+  }
+  if (!cur) return "";
+
+  const nearbySymbols = [
+    ...new Set(nearbyAssets.flatMap((a) => a.symbols || []).filter(Boolean)),
+  ].slice(0, 6);
+
+  return `<div class="globe-dossier-block">
+    <div class="globe-hud-section-title">LIVE ATMOSPHERIC PROFILE · ${esc(weatherPointDetail?.provider || "NOAA GFS 0.50°")}</div>
+    ${
+      cur.riskReasons?.length
+        ? `<div class="globe-wx-risk-banner is-${esc(cur.riskLevel || "nominal")}">
+            <strong>${esc((cur.riskLevel || "nominal").toUpperCase())} RISK · ${cur.riskScore}/100</strong>
+            <span>${esc(cur.riskReasons.join(" · "))}</span>
+          </div>`
+        : ""
+    }
+    <div class="globe-hover-spec-bar" style="margin-bottom:8px">
+      <div class="globe-spec-line is-wrap"><strong>Surface Wind (10m)</strong><span>${cur.windKt} kt ${esc(cur.windCompass)} (${cur.windDirDeg}°) · Gusts ${cur.gustKt} kt · BF ${cur.beaufortForce} ${esc(cur.beaufortLabel)}</span></div>
+      <div class="globe-spec-line is-wrap"><strong>250 hPa Jet & Sea</strong><span>Jet ${cur.jetKt} kt ${esc(cur.jetCompass)} · ${esc(cur.seaState)} (~${cur.waveHeightM ?? 0.5}m Hs)</span></div>
+      <div class="globe-spec-line is-wrap"><strong>Thermal & Moisture</strong><span>${cur.tempC > 0 ? "+" : ""}${cur.tempC}°C${Number.isFinite(cur.feelsLikeC) ? ` (Feels ${cur.feelsLikeC > 0 ? "+" : ""}${cur.feelsLikeC}°)` : ""} · Dew ${cur.dewpointC ?? "—"}°C · RH ${cur.rhPct ?? "—"}%</span></div>
+      <div class="globe-spec-line is-wrap"><strong>Pressure & Precip</strong><span>${cur.mslpHpa} hPa · Cloud ${cur.cloudPct}% · ${esc(cur.precipPhase || "Dry")}${cur.precipMmh >= 0.05 ? ` (${cur.precipMmh.toFixed(2)} mm/h)` : ""} · CAPE ${cur.cape}</span></div>
+    </div>
+    ${
+      meteogram.length >= 2
+        ? `<div class="globe-wx-meteogram-wrap">
+            <div class="globe-wx-meteogram-legend">
+              <span class="is-temp"><i></i>Temp (°C)</span>
+              <span class="is-wind"><i></i>Wind (kt)</span>
+              <span class="is-rain"><i></i>${cur.tempC <= 0 ? "Snow/Rain" : "Precip"} (mm/h)</span>
+            </div>
+            ${renderWeatherMeteogramSVG(meteogram)}
+            <div class="globe-wx-meteogram-table">
+              ${meteogram
+                .map(
+                  (m) => `<div class="globe-wx-m-col">
+                    <em>${esc(m.label)}</em>
+                    <strong>${m.tempC > 0 ? "+" : ""}${m.tempC}°</strong>
+                    <span>${Math.round(m.windKt)}kt</span>
+                    <small>${m.precipMmh >= 0.05 ? `${m.precipMmh.toFixed(1)}mm` : "0.0mm"}</small>
+                  </div>`,
+                )
+                .join("")}
+            </div>
+          </div>`
+        : ""
+    }
+    ${
+      nearbySymbols.length
+        ? `<div class="globe-stock-chips" style="margin-top:8px">
+            ${nearbySymbols
+              .map((sym) => `<button type="button" class="globe-stock-chip" data-select-stock="${esc(sym)}">${esc(sym)}</button>`)
+              .join("")}
+          </div>`
+        : ""
+    }
+    ${
+      nearbyAssets.length
+        ? `<div class="globe-wx-nearby-list">
+            <div class="globe-hud-section-title" style="margin-top:8px">NEARBY STRATEGIC INFRASTRUCTURE (${nearbyAssets.length})</div>
+            ${nearbyAssets
+              .slice(0, 4)
+              .map(
+                (a) => `<button type="button" class="globe-wx-nearby-row" data-wx-fly="${a.lat},${a.lon},1.55,${esc(a.name)}">
+                  <span><strong>${esc(a.shortName || a.name)}</strong><em>${esc(a.category)} · ${a.distanceKm} km</em></span>
+                  <b class="is-${esc(a.riskLevel)}">${a.riskScore}/100</b>
+                </button>`,
+              )
+              .join("")}
+          </div>`
+        : ""
+    }
+    ${
+      nearbyAlerts.length
+        ? `<div class="globe-wx-nearby-list">
+            <div class="globe-hud-section-title" style="margin-top:8px">PROXIMATE SEVERE WEATHER ALERTS</div>
+            ${nearbyAlerts
+              .slice(0, 3)
+              .map(
+                (a) => `<div class="globe-spec-line is-wrap"><strong>${esc(a.provenance)}</strong><span>${esc(a.headline || a.name)} (${a.distanceKm} km)</span></div>`,
+              )
+              .join("")}
+          </div>`
+        : ""
+    }
+  </div>`;
+}
+
 export function renderDetailModal({
   selection,
   entityDetail = null,
   entityLoading = false,
+  weatherPointDetail = null,
+  weatherPointLoading = false,
   countriesGeo,
   corridors = [],
   stockProfile,
@@ -1373,6 +1570,28 @@ export function renderDetailModal({
     kpis.push({ val: d.windKt ? `${d.windKt} kt` : "Active", label: "Max Winds" });
     kpis.push({ val: d.pressureMb ? `${d.pressureMb} mb` : "—", label: "Pressure" });
     kpis.push({ val: "NOAA NHC", label: "Source" });
+  } else if (selection.type === "weather-probe") {
+    const cur = weatherPointDetail?.current || d.current || {};
+    kpis.push({
+      val: Number.isFinite(cur.tempC) ? `${cur.tempC > 0 ? "+" : ""}${cur.tempC}°C` : "—",
+      label: "2m Air Temp",
+    });
+    kpis.push({
+      val: Number.isFinite(cur.windKt) ? `${Math.round(cur.windKt)} kt ${cur.windCompass || ""}` : "—",
+      label: cur.beaufortLabel || "10m Wind",
+    });
+    kpis.push({
+      val: Number.isFinite(cur.mslpHpa) ? `${Math.round(cur.mslpHpa)} hPa` : "—",
+      label: "Sea-Level Press.",
+    });
+  } else if (selection.type === "weather-center") {
+    kpis.push({ val: `${d.hpa || "—"} hPa`, label: d.kind === "L" ? "Cyclone Core" : "High Core" });
+    kpis.push({ val: `${d.maxWindKt || 0} kt`, label: "Surrounding Max" });
+    kpis.push({ val: d.region || "Global", label: "Synoptic Basin" });
+  } else if (selection.type === "weather-alert") {
+    kpis.push({ val: d.code || "WX", label: d.category || "Hazard" });
+    kpis.push({ val: d.alertLevel || String(d.severity || "Alert").toUpperCase(), label: "Alert Level" });
+    kpis.push({ val: d.provenance || "Agency", label: "Authority" });
   } else if (selection.type === "volcano") {
     kpis.push({ val: "Active", label: "Volcano" });
   } else if (selection.type === "conflict-theater") {
@@ -1728,6 +1947,8 @@ export function renderDetailModal({
               .join("")}</div>`
           : ""
       }
+
+      ${renderWeatherDossierSection({ weatherPointDetail, weatherPointLoading, selection })}
 
       ${
         selection.type === "infra-energy" && Number.isFinite(d.storageFillPct)
@@ -2564,6 +2785,7 @@ export function renderFeedLedger({
     ["SEC", feeds.sec8k],
     ["OSINT", feeds.osint],
     ["CONF", feeds.conflicts],
+    ["WX", feeds.weather],
   ];
   const updated = refreshedAt ? formatRelativeTime(refreshedAt) : "Live";
   const countLine = scopeLabel
@@ -2876,6 +3098,10 @@ export function renderLayerTelemetryDock({
   surfaceMode = "obsidian",
   terrainTilt = true,
   terrainTelemetry = null,
+  weatherSummary = null,
+  weatherConfig = null,
+  weatherPlaying = false,
+  weatherLoading = false,
   activeDockTab = null,
   dockCollapsed = false,
 } = {}) {
@@ -2923,6 +3149,176 @@ export function renderLayerTelemetryDock({
         <span class="is-ter-river"><i></i>DEM-Draped Rivers</span>
       </div>
       ${renderQuickJumpRail(terrainJumps)}
+    </div>`,
+    });
+  }
+
+  if (layers.weather) {
+    const wx = weatherSummary || {};
+    const cfg = weatherConfig || {
+      layer: "composite",
+      showIsobars: true,
+      showClouds: true,
+      showStreams: true,
+      showCenters: true,
+      forecastPos: 0,
+    };
+    const frames = wx.frames || [];
+    const maxPos = Math.max(0, frames.length - 1);
+    const curIdx = Math.min(maxPos, Math.round(cfg.forecastPos || 0));
+    const curFrame = frames[curIdx] || null;
+    const validLabel = curFrame?.validUtcIso
+      ? `${curFrame.label} · ${curFrame.validUtcIso.slice(11, 16)}Z`
+      : weatherLoading
+        ? "Baking NOAA GFS + Sat IR..."
+        : "Syncing live weather...";
+
+    const cycleTag = wx.cycleId
+      ? wx.cycleId.replace(/^gfs-(\d{4})(\d{2})(\d{2})-(\d{2}z)-.*$/i, "GFS $2/$3 $4").toUpperCase()
+      : "NOAA GFS";
+    const mirrorShort = wx.mirrorUsed
+      ? wx.mirrorUsed.includes("Google")
+        ? "GCS"
+        : wx.mirrorUsed.includes("NOMADS")
+          ? "NOMADS"
+          : wx.mirrorUsed.includes("ECMWF")
+            ? "ECMWF"
+            : "AWS"
+      : "";
+    const satTag = wx.hasSatelliteIr && wx.satelliteTimeIso
+      ? ` · IR ${wx.satelliteTimeIso.slice(11, 16)}Z`
+      : "";
+
+    const wxLayers = [
+      ["composite", "Composite"],
+      ["wind", "Wind 10m"],
+      ["jet", "Jet 250hPa"],
+      ["precip", "Precip & CAPE"],
+      ["temp", "Temp & 0°C"],
+      ["clouds", "Sat Clouds"],
+    ];
+
+    const scaleMeta =
+      cfg.layer === "temp"
+        ? {
+            cls: "is-temp",
+            ticks: ["-40°", "-15°", "0°C", "+15°", "+38°"],
+          }
+        : cfg.layer === "jet"
+          ? {
+              cls: "is-jet",
+              ticks: ["40", "80", "120", "160+ kt"],
+            }
+          : cfg.layer === "precip"
+            ? {
+                cls: "is-precip",
+                ticks: ["0.2", "2", "6", "15", "30+ mm/h"],
+              }
+            : cfg.layer === "clouds"
+              ? {
+                  cls: "is-clouds",
+                  ticks: ["Clear", "Low", "Mid", "Storm IR"],
+                }
+              : {
+                  cls: "is-wind",
+                  ticks: ["0", "15", "30", "45", "64+ kt"],
+                };
+
+    const wxJumps = [];
+    for (const a of (wx.alerts || []).filter((x) => x.code === "TC" || x.severity === "critical").slice(0, 2)) {
+      wxJumps.push({
+        label: a.shortName || a.name.slice(0, 18),
+        metric: a.windKt ? `${a.windKt}kt` : a.code,
+        alert: true,
+        attr: `data-focus-marker="${esc(a.id)}"`,
+      });
+    }
+    if (wx.extremes?.deepestLowHpa) {
+      const low = wx.extremes.deepestLowHpa;
+      wxJumps.push({
+        label: `Deep Low · ${low.region.split("/")[0].trim()}`,
+        metric: `${low.value}hPa`,
+        alert: low.value <= 975,
+        attr: `data-wx-fly="${low.lat},${low.lon},1.95,Deepest Low (${low.value} hPa)"`,
+      });
+    }
+    if (wx.extremes?.peakJetKt) {
+      const jet = wx.extremes.peakJetKt;
+      wxJumps.push({
+        label: `Jet Core · ${jet.region.split("/")[0].trim()}`,
+        metric: `${jet.value}kt`,
+        attr: `data-wx-fly="${jet.lat},${jet.lon},2.05,Peak Jet Core (${jet.value} kt)"`,
+      });
+    }
+    for (const imp of (wx.assetImpacts || []).slice(0, 3)) {
+      wxJumps.push({
+        label: imp.shortName || imp.name.slice(0, 18),
+        metric: `${imp.now?.tempC > 0 ? "+" : ""}${imp.now?.tempC}° · ${Math.round(imp.now?.windKt || 0)}kt`,
+        alert: imp.riskLevel === "critical" || imp.riskLevel === "elevated",
+        attr: `data-wx-fly="${imp.lat},${imp.lon},1.6,${esc(imp.name)}"`,
+      });
+    }
+    const euIdx = (wx.regionalIndices || []).find((r) => r.id === "eu-energy");
+    if (euIdx) {
+      wxJumps.push({
+        label: "EU Gas & Wind",
+        metric: euIdx.headlineMetric.split("·")[0].trim(),
+        alert: euIdx.severity !== "normal",
+        attr: `data-wx-fly="${euIdx.lat},${euIdx.lon},1.68,NW Europe Gas & Wind"`,
+      });
+    }
+
+    const totalWxIntel =
+      (wx.assetImpacts?.length || 0) +
+      (wx.alerts?.length || 0) +
+      (wx.pressureCenters?.length || 0);
+
+    strips.push({
+      id: "weather",
+      label: "Weather",
+      badge: wx.status === "live" ? `${wx.stats?.activeAlerts || 0}` : "…",
+      cls: "is-weather",
+      html: `<div class="globe-dock-strip is-weather" data-dock-layer="weather">
+      <div class="globe-dock-strip-head">
+        <span class="globe-dock-badge is-weather">GLOBAL WEATHER · ${wx.status === "live" ? "LIVE" : "SYNC"}</span>
+        <strong class="globe-dock-stat" id="globe-wx-valid">${esc(validLabel)}</strong>
+        <span class="globe-dock-meta" title="Space: Play/Pause 72h · [ / ]: Step · Click anywhere on globe for 72h meteogram">${esc(cycleTag)}${mirrorShort ? ` (${esc(mirrorShort)})` : ""}${esc(satTag)} · ${wx.stats?.lowCenters || 0}L/${wx.stats?.highCenters || 0}H · ${wx.stats?.activeAlerts || 0} alerts</span>
+        <button type="button" class="globe-dock-explore-btn is-weather" data-open-directory="weather">Weather Intel (${totalWxIntel}) ${icon("arrowRight")}</button>
+      </div>
+      <div class="globe-wx-controls-row">
+        <div class="globe-wx-mode-pills" role="group" aria-label="Weather atmospheric layer">
+          ${wxLayers
+            .map(
+              ([id, lbl]) =>
+                `<button type="button" class="${cfg.layer === id ? "is-active" : ""}" data-wx-layer="${id}">${esc(lbl)}</button>`,
+            )
+            .join("")}
+        </div>
+        <div class="globe-wx-toggles" role="group" aria-label="Weather overlays">
+          <button type="button" class="${cfg.showIsobars ? "is-active" : ""}" data-wx-toggle="showIsobars" title="Toggle 4/16 hPa Sea-Level Pressure Isobars">Isobars</button>
+          <button type="button" class="${cfg.showClouds ? "is-active" : ""}" data-wx-toggle="showClouds" title="Toggle 3D Observed Satellite IR & Forecast Cloud Shell">Clouds</button>
+          <button type="button" class="${cfg.showStreams ? "is-active" : ""}" data-wx-toggle="showStreams" title="Toggle Animated Spherical Wind Streamlines">Streams</button>
+          <button type="button" class="${cfg.showCenters ? "is-active" : ""}" data-wx-toggle="showCenters" title="Toggle Synoptic High/Low Pressure Centers">H/L</button>
+          <button type="button" class="${cfg.showTerminator ? "is-active" : ""}" data-wx-toggle="showTerminator" title="Toggle real-time astronomical Day/Night Solar Terminator synced to forecast UTC">Day/Night</button>
+        </div>
+      </div>
+      <div class="globe-wx-forecast-row">
+        <button type="button" class="globe-wx-play-btn ${weatherPlaying ? "is-playing" : ""}" data-wx-play title="${weatherPlaying ? "Pause 72h forecast animation (Space)" : "Play smooth 72h global weather animation (Space)"}" ${frames.length < 2 ? "disabled" : ""}>${weatherPlaying ? "❚❚ Pause" : "▶ Play 72h"}</button>
+        <div class="globe-wx-steps" role="group" aria-label="Forecast horizon steps">
+          ${(frames.length ? frames : [{ idx: 0, label: "NOW" }])
+            .map(
+              (fr) =>
+                `<button type="button" class="${curIdx === fr.idx ? "is-active" : ""}" data-wx-step="${fr.idx}">${esc(fr.label)}</button>`,
+            )
+            .join("")}
+        </div>
+        <input id="globe-wx-forecast-range" class="globe-wx-slider" type="range" min="0" max="${Math.max(100, maxPos * 100)}" value="${Math.round((cfg.forecastPos || 0) * 100)}" ${frames.length < 2 ? "disabled" : ""} aria-label="Scrub 72-hour forecast timeline" />
+        <div class="globe-wx-scale">
+          <div class="globe-wx-scale-bar ${scaleMeta.cls}"></div>
+          <div class="globe-wx-scale-ticks">${scaleMeta.ticks.map((t) => `<span>${esc(t)}</span>`).join("")}</div>
+        </div>
+      </div>
+      ${renderQuickJumpRail(wxJumps.slice(0, 7))}
     </div>`,
     });
   }
@@ -3276,6 +3672,7 @@ export function renderLayerTelemetryDock({
 const DIR_ROW_CAP = 120;
 
 function dirDefaultSubTab(layer) {
+  if (layer === "weather") return "impacts";
   if (layer === "conflicts") return "theaters";
   if (layer === "refineries") return "all";
   if (layer === "fabs") return "all";
@@ -3305,7 +3702,16 @@ function isRussiaOrArctic(item) {
   );
 }
 
-function getDirectorySubTabs(layer, overview) {
+function getDirectorySubTabs(layer, overview, weatherSummary = null) {
+  if (layer === "weather") {
+    const wx = weatherSummary || {};
+    return [
+      ["impacts", `Supply Risk (${(wx.assetImpacts || []).length})`],
+      ["alerts", `Storms & Alerts (${(wx.alerts || []).length})`],
+      ["centers", `Pressure H/L (${(wx.pressureCenters || []).length})`],
+      ["macro", `Regional Macro (${(wx.regionalIndices || []).length})`],
+    ];
+  }
   if (layer === "conflicts") {
     const theaters = overview?.conflictTheaters || [];
     const events = overview?.conflictEvents || [];
@@ -3436,12 +3842,113 @@ function buildDirectoryRows({
   query = "",
   sortBy = "",
   overview = null,
+  weatherSummary = null,
   selectedId = null,
 }) {
   const ql = String(query || "").trim().toLowerCase();
   const activeTab = subTab || dirDefaultSubTab(layer);
   const activeSort = sortBy || dirDefaultSort(layer);
   const rows = [];
+
+  if (layer === "weather") {
+    const wx = weatherSummary || {};
+    if (activeTab === "macro") {
+      for (const r of wx.regionalIndices || []) {
+        if (ql && !`${r.name} ${r.regime} ${r.detail} ${(r.symbols || []).join(" ")}`.toLowerCase().includes(ql)) {
+          continue;
+        }
+        const tagCls = r.severity === "critical" ? "is-critical" : r.severity === "elevated" ? "is-oil" : "is-subsea";
+        rows.push({
+          html: `<button type="button" class="globe-dir-row" data-wx-fly="${r.lat},${r.lon},1.68,${esc(r.name)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(r.name)}</strong>
+                <span class="globe-dir-sub-tag ${tagCls}">${esc(r.regime)}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(r.detail)} · Tickers: ${esc((r.symbols || []).join(", "))}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${esc(r.headlineMetric)}</strong>
+              </div>
+              <div class="globe-dir-metric-sub">72h Meteogram</div>
+            </div>
+          </button>`,
+        });
+      }
+    } else if (activeTab === "alerts") {
+      for (const a of wx.alerts || []) {
+        if (ql && !`${a.name} ${a.category} ${a.headline} ${a.country || ""} ${a.provenance}`.toLowerCase().includes(ql)) {
+          continue;
+        }
+        const tagCls = a.severity === "critical" ? "is-critical" : a.severity === "elevated" ? "is-oil" : "is-subsea";
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === a.id ? "is-selected" : ""}" data-focus-marker="${esc(a.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(a.name)}</strong>
+                <span class="globe-dir-sub-tag ${tagCls}">${esc(a.code || a.category)}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(a.provenance)} · ${esc(a.headline || a.summary || "")}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${esc(a.alertLevel || (a.windKt ? `${a.windKt} kt` : "Active"))}</strong>
+              </div>
+              <div class="globe-dir-metric-sub">${esc(formatCoords(a.lat, a.lon))}</div>
+            </div>
+          </button>`,
+        });
+      }
+    } else if (activeTab === "centers") {
+      for (const c of wx.pressureCenters || []) {
+        if (ql && !`${c.name} ${c.region} ${c.kind} ${c.hpa}`.toLowerCase().includes(ql)) continue;
+        const tagCls = c.kind === "L" ? "is-critical" : "is-subsea";
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${selectedId === c.id ? "is-selected" : ""}" data-focus-marker="${esc(c.id)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(c.name)}</strong>
+                <span class="globe-dir-sub-tag ${tagCls}">${c.kind === "L" ? "LOW CYCLONE" : "HIGH RIDGE"}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(c.region)} · Max surrounding wind ${c.maxWindKt} kt</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${c.hpa} hPa</strong>
+              </div>
+              <div class="globe-dir-metric-sub">${esc(formatCoords(c.lat, c.lon))}</div>
+            </div>
+          </button>`,
+        });
+      }
+    } else {
+      // Supply Risk (default)
+      for (const a of wx.assetImpacts || []) {
+        if (ql && !`${a.name} ${a.category} ${a.region} ${(a.symbols || []).join(" ")} ${(a.reasons || []).join(" ")}`.toLowerCase().includes(ql)) {
+          continue;
+        }
+        const tagCls = a.riskLevel === "critical" ? "is-critical" : a.riskLevel === "elevated" ? "is-oil" : a.riskLevel === "advisory" ? "is-gas" : "is-subsea";
+        rows.push({
+          html: `<button type="button" class="globe-dir-row" data-wx-fly="${a.lat},${a.lon},1.55,${esc(a.name)}">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(a.name)}</strong>
+                <span class="globe-dir-sub-tag ${tagCls}">${esc(a.category)}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(a.reasons?.[0] || "Nominal")} · Now ${a.now?.tempC > 0 ? "+" : ""}${a.now?.tempC}°C, ${Math.round(a.now?.windKt || 0)} kt ${esc(a.now?.windCompass || "")} · 72h peak ${Math.round(a.peak48h?.windKt || 0)} kt${a.symbols?.length ? ` · ${esc(a.symbols.slice(0, 3).join(", "))}` : ""}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${a.riskScore}/100</strong>
+              </div>
+              <div class="globe-dir-metric-sub">${esc(a.riskLevel.toUpperCase())}</div>
+            </div>
+          </button>`,
+        });
+      }
+    }
+  }
 
   if (layer === "conflicts") {
     if (activeTab === "events") {
@@ -4173,14 +4680,21 @@ export function renderInfrastructureDirectory({
   query = "",
   sortBy = "",
   overview = null,
+  weatherSummary = null,
   selectedId = null,
 } = {}) {
   if (!layer || !overview) return "";
   const activeTab = subTab || dirDefaultSubTab(layer);
   const activeSort = sortBy || dirDefaultSort(layer);
-  const subTabs = getDirectorySubTabs(layer, overview);
+  const subTabs = getDirectorySubTabs(layer, overview, weatherSummary);
+
+  const weatherTotalCount =
+    (weatherSummary?.assetImpacts?.length || 0) +
+    (weatherSummary?.alerts?.length || 0) +
+    (weatherSummary?.pressureCenters?.length || 0);
 
   const layerSwitchers = [
+    ["weather", "Weather", weatherTotalCount, "is-weather"],
     [
       "conflicts",
       "Conflicts",
@@ -4226,7 +4740,9 @@ export function renderInfrastructureDirectory({
   const fabTotalCount = (overview.fabMinerals || []).length;
 
   const placeholder =
-    layer === "conflicts"
+    layer === "weather"
+      ? "Filter weather-impacted hubs, cyclones, alerts, pressure centers, or tickers..."
+      : layer === "conflicts"
       ? `Filter ${(overview.conflictTheaters || []).length} theaters & ${(overview.conflictEvents || []).length} live conflict dispatches...`
       : layer === "refineries"
       ? `Filter ${refineryTotalCount.toLocaleString("en-US")} oil, petrochem, gas, REE & metal refineries...`
@@ -4304,6 +4820,7 @@ export function renderInfrastructureDirectory({
         query,
         sortBy: activeSort,
         overview,
+        weatherSummary,
         selectedId,
       })}
     </div>

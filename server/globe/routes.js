@@ -93,4 +93,43 @@ export function registerGlobeRoutes(app, globe) {
     reply.header("Cache-Control", "public, max-age=604800, immutable");
     return reply.send(buf);
   });
+
+  let lastPublicWeatherForceAt = 0;
+  app.get("/api/globe/weather/summary", async (req, reply) => {
+    const userId = await optionalUserId(req);
+    let force = req.query?.refresh === "1";
+    if (force && !userId) {
+      const now = Date.now();
+      if (now - lastPublicWeatherForceAt < 90_000) force = false;
+      else lastPublicWeatherForceAt = now;
+    }
+    const data = await globe.weatherSummary({ force });
+    const etag = `W/"${data.cycleId || "init"}-${data.framesReady || 0}-${data.satelliteTimeIso || "nosat"}-${data.stats?.activeAlerts || 0}"`;
+    reply.header("ETag", etag);
+    reply.header("Cache-Control", "public, max-age=45, stale-while-revalidate=240");
+    if (!force && req.headers["if-none-match"] === etag) {
+      return reply.code(304).send();
+    }
+    return data;
+  });
+
+  app.get("/api/globe/weather/tex/:cycle/:frame/:kind", tileRateConfig, async (req, reply) => {
+    const { buf, mime } = await globe.weatherTexture(
+      req.params.cycle,
+      req.params.frame,
+      String(req.params.kind || "").replace(/\.(png|webp)$/i, ""),
+    );
+    reply.header("Content-Type", mime);
+    reply.header(
+      "Cache-Control",
+      req.params.kind === "sat-ir"
+        ? "public, max-age=1800"
+        : "public, max-age=86400, immutable",
+    );
+    return reply.send(buf);
+  });
+
+  app.get("/api/globe/weather/point", tileRateConfig, async (req) =>
+    globe.weatherPoint(req.query?.lat, req.query?.lon),
+  );
 }

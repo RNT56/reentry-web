@@ -4,6 +4,7 @@ import { resolvedArticleGeography } from "../journal/geography.js";
 import { publishedAssetFilter } from "../journal/assets.js";
 import { createIntelFeeds } from "./intel-feeds.js";
 import { createGlobeEventStore } from "./event-store.js";
+import { createWeatherService } from "./weather-service.js";
 import {
   buildUpcomingMacroCatalysts,
   CLOUD_AI_REGIONS,
@@ -85,6 +86,12 @@ export function createGlobeService({
   enableLiveFeeds = true,
 } = {}) {
   const eventStore = createGlobeEventStore(db);
+  const weatherService = createWeatherService({
+    db,
+    eventStore,
+    fetcher,
+    enabled: enableLiveFeeds,
+  });
   const intelFeeds = createIntelFeeds({
     fetcher,
     enabled: enableLiveFeeds,
@@ -1127,6 +1134,7 @@ export function createGlobeService({
         refineries: intel.status.refineries,
         mining: intel.status.mining,
         conflicts: intel.status.conflicts,
+        weather: weatherService.peek().status,
         journal: journalPins.length > 0 ? "live" : "ready",
         capitol: capitolRecent.length > 0 ? "live" : "ready",
       },
@@ -1755,6 +1763,7 @@ export function createGlobeService({
   function start() {
     if (!enableLiveFeeds) return;
     intelFeeds.startBackgroundRefresh();
+    weatherService.start();
     refreshMacroInBackground().catch(() => {});
     fetchLiveBenchmarks().catch(() => {});
     if (!macroTimer) {
@@ -1768,6 +1777,7 @@ export function createGlobeService({
 
   function stop() {
     intelFeeds.stop();
+    weatherService.stop();
     if (macroTimer) {
       clearInterval(macroTimer);
       macroTimer = null;
@@ -1776,6 +1786,18 @@ export function createGlobeService({
 
   async function vessels({ force = false } = {}) {
     return intelFeeds.readVessels({ force });
+  }
+
+  async function weatherSummary({ force = false } = {}) {
+    return weatherService.summary({ force });
+  }
+
+  async function weatherTexture(cycleId, frameIdx, kind) {
+    return weatherService.getTexture(cycleId, frameIdx, kind);
+  }
+
+  function weatherPoint(lat, lon) {
+    return weatherService.samplePoint(lat, lon);
   }
 
   async function terrainTile(rawLayer, rawZ, rawX, rawY) {
@@ -1842,6 +1864,9 @@ export function createGlobeService({
     history,
     entityDetail,
     vessels,
+    weatherSummary,
+    weatherTexture,
+    weatherPoint,
     terrainTile,
     start,
     stop,

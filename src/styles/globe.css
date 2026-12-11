@@ -3509,6 +3509,15 @@ a.globe-evidence-item:hover {
   font-size: 9.5px;
 }
 
+.globe-dir-metric-sub {
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  font-weight: 500;
+  color: rgba(176, 194, 224, 0.72);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
 .globe-dir-delta {
   padding: 0.5px 4.5px;
   border-radius: 4px;
@@ -4639,5 +4648,546 @@ a.globe-evidence-item:hover {
 @media (max-width: 1120px) {
   .globe-ground-pill-lbl {
     display: none;
+  }
+}
+
+/* ── Global Weather Intelligence Mode Styles ──────────────────────────────── */
+
+.globe-dock-layer-btn.is-weather i,
+.globe-deck-tab.is-weather i {
+  background: #38d9ff;
+  box-shadow: 0 0 8px rgba(56, 217, 255, 0.78);
+}
+
+.globe-dock-layer-btn.is-weather.is-active {
+  background: rgba(56, 217, 255, 0.2);
+  border-color: rgba(84, 224, 255, 0.56);
+  color: #c2f4ff;
+}
+
+.globe-dock-strip.is-weather {
+  border-color: rgba(56, 217, 255, 0.34);
+}
+
+.globe-dock-badge.is-weather,
+.globe-int-pill.is-weather {
+  background: rgba(56, 217, 255, 0.16);
+  color: #8eeaff;
+  border-color: rgba(56, 217, 255, 0.42);
+}
+
+.globe-dock-explore-btn.is-weather {
+  color: #9beeff;
+  border-color: rgba(56, 217, 255, 0.38);
+  background: rgba(56, 217, 255, 0.12);
+}
+
+.globe-dock-explore-btn.is-weather:hover {
+  background: rgba(56, 217, 255, 0.24);
+  color: #ffffff;
+}
+
+.globe-dir-layer-btn.is-weather.is-active {
+  background: rgba(56, 217, 255, 0.2);
+  border-color: rgba(56, 217, 255, 0.48);
+  color: #c4f4ff;
+}
+
+/* Weather sub-layer switcher & overlay toggle bar */
+.globe-wx-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px 6px;
+  flex-wrap: wrap;
+}
+
+.globe-wx-mode-pills,
+.globe-wx-toggles {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.globe-wx-mode-pills button,
+.globe-wx-toggles button {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(210, 224, 246, 0.78);
+  font-family: "Geist", sans-serif;
+  font-size: 10px;
+  font-weight: 560;
+  padding: 3px 7px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.globe-wx-mode-pills button:hover,
+.globe-wx-toggles button:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.globe-wx-mode-pills button.is-active {
+  background: rgba(56, 217, 255, 0.22);
+  border-color: rgba(84, 224, 255, 0.48);
+  color: #dbf8ff;
+}
+
+.globe-wx-toggles button.is-active {
+  background: rgba(77, 232, 180, 0.16);
+  border-color: rgba(77, 232, 180, 0.38);
+  color: #bdfae3;
+}
+
+/* 48h Forecast Player & Calibrated Color Scale Row */
+.globe-wx-forecast-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+}
+
+.globe-wx-play-btn {
+  appearance: none;
+  flex-shrink: 0;
+  border: 1px solid rgba(56, 217, 255, 0.38);
+  background: rgba(56, 217, 255, 0.14);
+  color: #b8f2ff;
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  padding: 4px 9px;
+  border-radius: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.globe-wx-play-btn:hover:not(:disabled) {
+  background: rgba(56, 217, 255, 0.26);
+  color: #ffffff;
+}
+
+.globe-wx-play-btn.is-playing {
+  background: rgba(255, 190, 85, 0.22);
+  border-color: rgba(255, 190, 85, 0.5);
+  color: #ffe3b0;
+}
+
+.globe-wx-play-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.globe-wx-steps {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.globe-wx-steps button {
+  appearance: none;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(206, 220, 244, 0.78);
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 3px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.globe-wx-steps button.is-active {
+  background: rgba(56, 217, 255, 0.24);
+  border-color: rgba(56, 217, 255, 0.52);
+  color: #ffffff;
+}
+
+.globe-wx-slider {
+  flex: 1 1 110px;
+  min-width: 72px;
+  height: 4px;
+  accent-color: #38d9ff;
+  cursor: pointer;
+}
+
+.globe-wx-scale {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 204px;
+  flex-shrink: 0;
+}
+
+.globe-wx-scale-bar {
+  height: 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.globe-wx-scale-bar.is-wind {
+  background: linear-gradient(90deg, #0b2447 0%, #1585b8 22%, #33d6b2 44%, #f5c238 64%, #fc5c29 82%, #f238c7 100%);
+}
+
+.globe-wx-scale-bar.is-jet {
+  background: linear-gradient(90deg, #0d143d 0%, #245cdc 22%, #38d6fa 44%, #ad61fc 66%, #fa52bd 84%, #ffc75c 100%);
+}
+
+.globe-wx-scale-bar.is-precip {
+  background: linear-gradient(90deg, #248ff5 0%, #29dbc2 24%, #52eb70 46%, #fad638 66%, #fc6124 84%, #fa33c7 100%);
+}
+
+.globe-wx-scale-bar.is-temp {
+  background: linear-gradient(90deg, #4729a8 0%, #1a57db 22%, #3dc7fa 42%, #33cc94 58%, #c2e04d 72%, #fa8a29 86%, #f02942 100%);
+}
+
+.globe-wx-scale-bar.is-clouds {
+  background: linear-gradient(90deg, rgba(20, 30, 48, 0.8) 0%, #52709e 35%, #adc2df 70%, #fcfaf5 100%);
+}
+
+.globe-wx-scale-ticks {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: "Geist Mono", monospace;
+  font-size: 8.5px;
+  color: rgba(192, 208, 234, 0.78);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+/* Floating Live Atmospheric Cursor Probe Pill */
+.globe-wx-probe {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 26;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: rgba(8, 12, 21, 0.86);
+  backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid rgba(56, 217, 255, 0.34);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.52);
+  color: rgba(232, 240, 255, 0.94);
+  font-family: "Geist Mono", monospace;
+  font-size: 10.5px;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 110ms ease;
+}
+
+.globe-wx-probe.is-visible {
+  opacity: 1;
+}
+
+.globe-wx-probe-coord {
+  color: rgba(152, 186, 224, 0.78);
+  font-size: 9.5px;
+}
+
+.globe-wx-probe strong {
+  color: #ffcf70;
+  font-weight: 700;
+}
+
+.globe-wx-probe em {
+  font-style: normal;
+  color: rgba(182, 204, 232, 0.82);
+}
+
+.globe-wx-probe em.is-rain {
+  color: #5ee6ff;
+  font-weight: 600;
+}
+
+.globe-wx-probe em.is-snow {
+  color: #e4f4ff;
+  font-weight: 600;
+}
+
+/* Meteorological Synoptic H / L Pressure Center Glyphs */
+.globe-pin-label.is-wx-center {
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 6px;
+  backdrop-filter: blur(6px);
+}
+
+.globe-pin-label.is-wx-low {
+  background: rgba(255, 68, 56, 0.22);
+  border: 1px solid rgba(255, 92, 82, 0.56);
+  color: #ffb8b2;
+  text-shadow: 0 0 8px rgba(255, 68, 56, 0.5);
+}
+
+.globe-pin-label.is-wx-high {
+  background: rgba(56, 178, 255, 0.2);
+  border: 1px solid rgba(86, 198, 255, 0.52);
+  color: #c2ebff;
+  text-shadow: 0 0 8px rgba(56, 178, 255, 0.45);
+}
+
+/* Hover Card Live Local Weather Enrichment Strip */
+.globe-hover-wx-strip {
+  margin: 6px 0 2px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: rgba(56, 217, 255, 0.08);
+  border: 1px solid rgba(56, 217, 255, 0.24);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.globe-hover-wx-strip.is-elevated {
+  background: rgba(255, 169, 64, 0.11);
+  border-color: rgba(255, 169, 64, 0.34);
+}
+
+.globe-hover-wx-strip.is-critical {
+  background: rgba(255, 73, 59, 0.14);
+  border-color: rgba(255, 73, 59, 0.44);
+}
+
+.globe-hover-wx-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: rgba(176, 224, 248, 0.88);
+}
+
+.globe-hover-wx-head strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.globe-hover-wx-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: rgba(202, 218, 242, 0.84);
+}
+
+.globe-hover-wx-metrics strong {
+  color: #eef6ff;
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+}
+
+/* 48h Meteogram & Weather Risk Dossier Block */
+.globe-wx-risk-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  margin-bottom: 8px;
+  background: rgba(56, 217, 255, 0.1);
+  border: 1px solid rgba(56, 217, 255, 0.3);
+  font-size: 11px;
+  color: rgba(226, 238, 255, 0.92);
+}
+
+.globe-wx-risk-banner strong {
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  color: #8ce9ff;
+}
+
+.globe-wx-risk-banner.is-elevated {
+  background: rgba(255, 169, 64, 0.14);
+  border-color: rgba(255, 169, 64, 0.42);
+}
+
+.globe-wx-risk-banner.is-elevated strong {
+  color: #ffd18c;
+}
+
+.globe-wx-risk-banner.is-critical {
+  background: rgba(255, 66, 54, 0.16);
+  border-color: rgba(255, 76, 64, 0.48);
+}
+
+.globe-wx-risk-banner.is-critical strong {
+  color: #ffa69e;
+}
+
+.globe-wx-meteogram-wrap {
+  padding: 8px 9px;
+  border-radius: 10px;
+  background: rgba(8, 13, 24, 0.72);
+  border: 1px solid rgba(154, 186, 232, 0.14);
+}
+
+.globe-wx-meteogram-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 4px;
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  color: rgba(196, 212, 238, 0.8);
+}
+
+.globe-wx-meteogram-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.globe-wx-meteogram-legend i {
+  width: 8px;
+  height: 3px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.globe-wx-meteogram-legend .is-temp i { background: #ffbe55; }
+.globe-wx-meteogram-legend .is-wind i { background: #4de8b4; }
+.globe-wx-meteogram-legend .is-rain i { background: #38d9ff; }
+
+.globe-wx-meteogram-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.globe-wx-meteogram-table {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.globe-wx-m-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  font-family: "Geist Mono", monospace;
+  min-width: 0;
+}
+
+.globe-wx-m-col em {
+  font-style: normal;
+  font-size: 8px;
+  color: rgba(164, 188, 224, 0.72);
+}
+
+.globe-wx-m-col strong {
+  font-size: 9.5px;
+  color: #ffcf78;
+}
+
+.globe-wx-m-col span {
+  font-size: 9px;
+  color: #6bf0c2;
+}
+
+.globe-wx-m-col small {
+  font-size: 8px;
+  color: rgba(176, 214, 246, 0.78);
+}
+
+.globe-wx-nearby-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.globe-wx-nearby-row {
+  appearance: none;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.035);
+  color: rgba(226, 236, 252, 0.92);
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.globe-wx-nearby-row:hover {
+  background: rgba(56, 217, 255, 0.12);
+  border-color: rgba(56, 217, 255, 0.34);
+}
+
+.globe-wx-nearby-row span {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.globe-wx-nearby-row strong {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.globe-wx-nearby-row em {
+  font-style: normal;
+  font-size: 9.5px;
+  color: rgba(172, 192, 224, 0.75);
+}
+
+.globe-wx-nearby-row b {
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(56, 217, 255, 0.14);
+  color: #9beeff;
+}
+
+.globe-wx-nearby-row b.is-elevated {
+  background: rgba(255, 169, 64, 0.18);
+  color: #ffd08a;
+}
+
+.globe-wx-nearby-row b.is-critical {
+  background: rgba(255, 66, 54, 0.22);
+  color: #ffaaa3;
+}
+
+@media (max-width: 1180px) {
+  .globe-wx-forecast-row {
+    flex-wrap: wrap;
+  }
+  .globe-wx-scale {
+    min-width: 164px;
   }
 }
