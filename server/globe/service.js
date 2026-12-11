@@ -1813,8 +1813,6 @@ export function createGlobeService({
     // research, holdings and scenarios outside those caches and read them fresh.
     // On slow connections the UI can render the local footprint and archive
     // first. The snapshot path must not initiate any provider calls.
-    const deadline = Date.now() + stockTimeoutMs;
-    const prefetchHeadlines = /[.^=-]/.test(sym);
     const [quote, history, disclosures, collected, intel, tickerFeed] = snapshot
       ? [null, null, null, null, lastIntelSnapshot, null]
       : await Promise.all([
@@ -1826,23 +1824,17 @@ export function createGlobeService({
             timeoutMs: Math.min(2300, stockTimeoutMs),
           }), stockTimeoutMs + 100),
           lastIntelSnapshot || optionalData(() => intelFeeds.collectAll(), Math.min(1200, stockTimeoutMs)),
-          // International listings and benchmarks often have no search news.
-          prefetchHeadlines ? optionalData(() => intelFeeds.readStockHeadlines(sym), stockTimeoutMs) : null,
+          // A successful search can still return only broad market roundups.
+          optionalData(() => intelFeeds.readStockHeadlines(sym), Math.min(1800, stockTimeoutMs)),
         ]);
 
     const stored = readStockSources(userId, sym);
     const current = Array.isArray(collected?.sources) ? collected.sources : [];
-    const hasNews = current.some((s) => s?.kind === "headline" && s.connector === "news");
-    let fallback = [];
-    if (!snapshot && !hasNews) {
-      // For ordinary tickers only spend the remaining budget if search missed.
-      const remaining = deadline - Date.now();
-      const items = !prefetchHeadlines && remaining > 0
-        ? await optionalData(() => intelFeeds.readStockHeadlines(sym), remaining)
-        : tickerFeed;
-      fallback = tickerHeadlines(items, sym, quote?.name || name);
-    }
-    const { news, secFilings, headlines, filings } = stockSources([...current, ...fallback, ...stored]);
+    const listingName = quote?.name || name || sym;
+    const feedStories = tickerHeadlines(tickerFeed, sym, listingName);
+    const { news, secFilings, headlines, filings } = stockSources(
+      [...current, ...feedStories, ...stored], sym, listingName,
+    );
     const politicalDisclosures = stockDisclosures(
       Array.isArray(disclosures) && disclosures.length ? disclosures :
         stored.filter((s) => s.connector === "politics"),
@@ -1856,7 +1848,7 @@ export function createGlobeService({
       : null;
     const profile = buildStockGlobalProfile({
       symbol: sym,
-      name: quote?.name || name || sym,
+      name: listingName,
       exchange: knownAsset?.exchange || quote?.exchange || history?.exchange || "",
       quote: hasQuote ? quote : historyQuote,
       history: history?.points,
@@ -1901,7 +1893,7 @@ export function createGlobeService({
         identified,
         quote: hasQuote,
         history: profile.history.length > 1,
-        news: fallback.length > 0 || (!!collected &&
+        news: feedStories.length > 0 || (!!collected &&
           !coverage.some((c) => c?.connector === "news" && c.status === "unavailable")),
         filings: coverage.find((c) => c?.connector === "sec")?.status,
       },

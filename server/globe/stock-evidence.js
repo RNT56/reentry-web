@@ -39,26 +39,44 @@ function distinct(items, limit) {
   return result;
 }
 
+function mentionMatcher(symbol, name) {
+  const normalize = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  let company = normalize(name).replace(/(?:\s+(?:inc|se|ag|corp|corporation|plc|limited|ltd|holdings|group|sa|nv))+$/, "");
+  const pair = symbol.match(/^([A-Z0-9]+)-(USD|EUR|GBP|USDT|CAD|JPY|AUD|CHF)$/);
+  if (pair && company.endsWith(" " + pair[2].toLowerCase())) {
+    company = company.slice(0, -pair[2].length - 1);
+  }
+  const terms = [symbol, symbol.split(".")[0], company, pair?.[1]].map(normalize)
+    .filter((term) => term.length >= 3 && !/^\d+$/.test(term));
+  return (value) => {
+    const text = " " + normalize(value) + " ";
+    return terms.some((term) => text.includes(" " + term + " "));
+  };
+}
+
 // Yahoo's symbol-specific RSS channels can include broad market roundups.
 // Require a mention in the headline or summary in addition to the channel ID.
 export function tickerHeadlines(items, symbol, name) {
-  const normalize = (s) => String(s || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  const company = normalize(name).replace(/(?:\s+(?:inc|se|ag|corp|corporation|plc|limited|ltd|holdings|group|sa|nv))+$/, "");
-  const terms = [symbol, symbol.split(".")[0], company].map(normalize)
-    .filter((term) => term.length >= 3 && !/^\d+$/.test(term));
-  return (items || []).filter((item) => {
-    const text = " " + normalize(item.title + " " + item.summary) + " ";
-    return item.url && terms.some((term) => text.includes(" " + term + " "));
-  }).slice(0, 8).map(({ title, url, publishedAt, publisher }) => ({
+  const mentions = mentionMatcher(symbol, name);
+  return (items || []).filter((item) => item?.url && (mentions(item.title) || mentions(item.summary)))
+    .map(({ title, url, publishedAt, publisher }) => ({
     title, url, publishedAt, publisher, kind: "headline", connector: "ticker-feed",
   }));
 }
 
-export function stockSources(sources) {
+export function stockSources(sources, symbol, name) {
   // Synthetic summaries from the Globe connector must never feed back into
   // geocoding. A filing from the politics connector isn't an SEC filing either.
   const usable = sources.filter((s) => typeof s?.title === "string" && s.connector !== "globe");
-  const headlines = distinct(usable.filter((s) => s.kind === "headline"), 16);
+  const mentions = mentionMatcher(symbol, name);
+  const candidates = distinct(usable.filter((s) => s.kind === "headline"), 64);
+  // Keep the time ordering within each group. A related-ticker tag alone
+  // shouldn't turn an unrelated company's location into an asset exposure.
+  const ranked = candidates.map((s) => ({
+    ...s,
+    related: ["news", "ticker-feed"].includes(s.connector) && !mentions(s.title),
+  })).sort((a, b) => Number(a.related) - Number(b.related)).slice(0, 16);
+  const headlines = ranked.filter((s) => !s.related);
   const filings = distinct(usable.filter((s) => s.kind === "filing" &&
     (!s.connector || s.connector === "sec")), 6);
   const summary = (s) => ({
@@ -67,9 +85,10 @@ export function stockSources(sources) {
     publishedAt: s.publishedAt,
     published_at: s.publishedAt,
     connector: s.connector,
+    related: s.related,
     publisher: s.publisher || s.content?.match?.(/Publisher: ([^\n]+?)\. (?:Headline|Name-matched)/)?.[1],
   });
-  return { headlines, filings, news: headlines.map(summary), secFilings: filings.map(summary) };
+  return { headlines, filings, news: ranked.map(summary), secFilings: filings.map(summary) };
 }
 
 export function stockDisclosures(items) {

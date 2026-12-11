@@ -116,6 +116,10 @@ export function renderAssetDossier({ selection, overview, authenticated, animate
   const { news = [], recentEvents = [], marketActions = [], journalArticles = [], secFilings = [],
     politicalDisclosures = [], exposures, coverage = {} } = profile;
   const direct = recentEvents.filter((e) => e.scope === "asset");
+  const newsRow = (n) => row(n.title, [
+    n.publisher || (["news", "ticker-feed"].includes(n.connector) ? "Yahoo Finance" : n.connector),
+    n.connector === "gdelt" && "Name match", n.connector === "ticker-feed" && "Ticker feed", dateLabel(n.publishedAt),
+  ], { url: n.url });
   const regionalNews = recentEvents.filter((e) => e.scope === "node" && e.isHeadline);
   const context = recentEvents.filter((e) => e.scope === "node" && !e.isHeadline);
   const nodes = new Set(exposures.map((e) => e.nodeId).filter(Boolean));
@@ -159,11 +163,13 @@ export function renderAssetDossier({ selection, overview, authenticated, animate
     ${notice ? `<div class="globe-asset-notice" role="status"><span>${esc(notice)}</span>${loading ? "" : retry}</div>` : ""}
     <div class="globe-modal-body">
       ${panel("news",
-        section("Asset news", news.map((n) => row(n.title, [
-          n.publisher || (["news", "ticker-feed"].includes(n.connector) ? "Yahoo Finance" : n.connector),
-          n.connector === "gdelt" && "Name match", n.connector === "ticker-feed" && "Ticker feed", dateLabel(n.publishedAt),
-        ], { url: n.url })), { empty: loading ? "Checking headlines…" : coverage.news === false
-          ? "No saved headlines for this symbol." : "No matching headlines found for " + symbol + "." }) +
+        section("Asset news", news.filter((n) => !n.related).map(newsRow), {
+          empty: loading ? "Checking headlines…" : coverage.news === false
+            ? "No saved headlines for this symbol." : "No direct headlines found for " + symbol + ".",
+        }) +
+        section("Related market coverage", news.filter((n) => n.related).map(newsRow), {
+          note: "The provider linked these stories to " + symbol + " through tags or article summaries.",
+        }) +
         section("News near exposure nodes", regionalNews.map(eventRow), {
           note: "These stories concern locations on the map and may have no direct link to " + symbol + ".",
         }))}

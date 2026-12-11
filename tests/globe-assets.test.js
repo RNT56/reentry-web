@@ -4,7 +4,7 @@ import { openStore } from "../server/store.js";
 import { migratePlatform } from "../server/platform/schema.js";
 import { createGlobeService } from "../server/globe/service.js";
 import { createIntelFeeds } from "../server/globe/intel-feeds.js";
-import { tickerHeadlines } from "../server/globe/stock-evidence.js";
+import { stockSources, tickerHeadlines } from "../server/globe/stock-evidence.js";
 import { createGlobeEventStore } from "../server/globe/event-store.js";
 import { createConnectors } from "../server/intelligence/connectors.js";
 import { createMarketService } from "../server/market/service.js";
@@ -158,6 +158,30 @@ test("a chosen dossier tab survives fresh headlines and distinguishes coverage a
   assert.match(html, /id="globe-tab-news" aria-selected="false"/);
   assert.match(html, /Asset news[\s\S]+Fund news[\s\S]+News near exposure nodes[\s\S]+Regional story/);
   assert.doesNotMatch(html, /63% US/);
+});
+
+test("direct headlines win over market roundups and crypto matching understands quoted currency pairs", () => {
+  const tickerFeed = tickerHeadlines([
+    { title: "Bitcoin market update", url: "https://example.org/1" },
+    { title: "BTC weekly flows", url: "https://example.org/2" },
+    { title: "USD rallies", url: "https://example.org/3" },
+    { title: "Semiconductors in Taiwan", summary: "Bitcoin mentioned in passing", url: "https://example.org/4" },
+  ], "BTC-USD", "Bitcoin USD");
+  const { news, headlines } = stockSources([
+    { kind: "headline", title: "Stock market wrap", connector: "news", publishedAt: Date.now() },
+    ...tickerFeed,
+  ], "BTC-USD", "Bitcoin USD");
+  assert.deepEqual(news.map((n) => n.title), [
+    "Bitcoin market update", "BTC weekly flows", "Stock market wrap", "Semiconductors in Taiwan",
+  ]);
+  assert.deepEqual(news.map((n) => n.related), [false, false, true, true]);
+  assert.equal(headlines.length, 2);
+  const profile = buildStockGlobalProfile({ symbol: "BTC-USD", sources: headlines });
+  assert.equal(profile.geocodedNews.length, 0);
+  const html = renderDetailModal({
+    selection: { symbol: profile.symbol, type: "stock-origin", profile: { ...profile, news } },
+  });
+  assert.match(html, /Bitcoin market update[\s\S]+Related market coverage[\s\S]+Stock market wrap/);
 });
 
 test("international news fallback requires the exact feed and a matching company or ticker mention", async () => {
