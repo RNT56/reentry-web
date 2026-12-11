@@ -577,3 +577,37 @@
   display: block;
   font-family: "Geist Mono", monospace;
 }
+
+.macro-analytics-slot {
+  display: grid;
+  gap: 0.65rem;
+  margin-bottom: 0.9rem;
+}
+.macro-catalyst-rail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-top: 0.65rem;
+}
+.macro-catalyst-chip {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.45rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.22));
+  background: var(--surface-2, rgba(255, 255, 255, 0.03));
+  text-decoration: none;
+  color: inherit;
+  font-size: 0.82rem;
+}
+.macro-catalyst-chip strong {
+  font-weight: 600;
+}
+.macro-catalyst-chip span {
+  font-size: 0.75rem;
+  opacity: 0.78;
+}
+.macro-catalyst-chip:hover {
+  border-color: var(--accent, #ff7849);
+}

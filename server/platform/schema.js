@@ -169,6 +169,21 @@ export const platformMigrations = [
       );
     `,
   },
+  {
+    version: 18,
+    sql: `
+      CREATE TABLE IF NOT EXISTS journal_draft_globe(
+        id TEXT PRIMARY KEY REFERENCES articles(id) ON DELETE CASCADE,
+        globe TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS journal_edition_globe(
+        id TEXT PRIMARY KEY REFERENCES article_revisions(id) ON DELETE CASCADE,
+        globe TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS globe_events_node ON globe_events(node_id, published_at DESC);
+      CREATE INDEX IF NOT EXISTS globe_events_symbol ON globe_events(symbol, published_at DESC);
+    `,
+  },
 ];
 export function migratePlatform(db) {
   db.exec(

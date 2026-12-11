@@ -11,6 +11,36 @@ bindLogos();
 installTooltips();
 installArticleMedia();
 
+const liveGlobeHost = document.querySelector("[data-journal-live-globe]");
+if (liveGlobeHost && !document.body.classList.contains("journal-preview")) {
+  const slug = liveGlobeHost.getAttribute("data-journal-live-globe");
+  if (slug) {
+    fetch(`/api/public/journal/${encodeURIComponent(slug)}/live-context`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((ctx) => {
+        if (!ctx) return;
+        const items = [];
+        for (const n of (ctx.nodes || []).slice(0, 3)) {
+          items.push(
+            `<a class="journal-live-chip status-${n.status || "open"}" href="/#/globe?node=${encodeURIComponent(n.id)}"><b>${n.name}</b><span>${n.status || "open"}</span></a>`,
+          );
+        }
+        for (const c of (ctx.conflicts || []).slice(0, 2)) {
+          items.push(
+            `<a class="journal-live-chip status-elevated" href="/#/globe?node=${encodeURIComponent(`conflict:${c.id}`)}"><b>${c.name}</b><span>${c.status || "active"}${c.intensity != null ? ` · ${c.intensity}` : ""}</span></a>`,
+          );
+        }
+        if (!items.length) return;
+        const globeHref = ctx.symbol
+          ? `/#/globe?symbol=${encodeURIComponent(ctx.symbol)}`
+          : "/#/globe";
+        liveGlobeHost.innerHTML = `<div class="journal-live-head"><span>${language === "de" ? "Aktuelle Lage (Globe)" : "Live conditions (Globe)"}</span><a href="${globeHref}">${language === "de" ? "Auf Globe öffnen" : "Inspect on Globe"} ${icon("globe")}</a></div><div class="journal-live-chips">${items.join("")}</div>`;
+        liveGlobeHost.hidden = false;
+      })
+      .catch(() => {});
+  }
+}
+
 // srcdoc inherits the workspace URL, so preview passage links need local scrolling.
 document.addEventListener("click", (event) => {
   const link = event.target.closest('a[href^="#"]');

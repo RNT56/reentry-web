@@ -765,13 +765,19 @@ export function startWorkspace(boot) {
         duringImport(request(url, "GET", undefined, { signal }));
       if (model.page === "portfolio" && h) {
         const planning = !!$("#sellqty");
-        const [price, context, plan] = await Promise.all([
+        const [price, context, riskStripMod, plan] = await Promise.all([
           import("../features/charts/price-chart.js"),
           $("#asset-context") &&
             import("../features/portfolio/asset-context.js"),
+          $("#portfolio-risk-strip") &&
+            import("../features/portfolio/risk-strip.js"),
           planning && !planner && import("../features/planner/controller.js"),
         ]);
         if (!live()) return;
+        if (riskStripMod && $("#portfolio-risk-strip") && !$("#portfolio-risk-strip").dataset.mounted) {
+          $("#portfolio-risk-strip").dataset.mounted = "1";
+          riskStripMod.mountPortfolioRiskStrip($("#portfolio-risk-strip"));
+        }
         if (context)
           assetContext = context.mountAssetContext($("#asset-context"), h);
         priceChart = price.mountPriceChart(
@@ -901,6 +907,10 @@ export function startWorkspace(boot) {
           const job = model.pendingMap;
           model.pendingMap = null;
           await editor.apply(job);
+        } else if (model.pendingDraft) {
+          const seed = model.pendingDraft;
+          model.pendingDraft = null;
+          await editor.createFromSeed(seed);
         }
       } else if (model.page === "owner" && model.currentUser.author) {
         const initialPage = read("/api/admin");

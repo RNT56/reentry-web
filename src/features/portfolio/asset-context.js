@@ -37,6 +37,7 @@ export function mountAssetContext(root, { symbol, name = symbol }) {
     research: assetRoute("explore", symbol),
     scenarios: assetRoute("explore", symbol, { tab: "scenarios" }),
     capitol: assetRoute("politics", symbol),
+    exposure: contextDestination(symbol, "exposure", "", language),
   };
   root.classList.add("asset-context");
   root.setAttribute("aria-label", symbol + " context");
@@ -45,6 +46,7 @@ export function mountAssetContext(root, { symbol, name = symbol }) {
     ["research", "Research", "Private"],
     ["scenarios", "Scenarios", "Private"],
     ["capitol", "Capitol", "Filed · 90 days"],
+    ["exposure", "Exposure", "Globe · Multi-INT"],
   ]
     .map(
       ([key, label, scope]) =>
@@ -54,6 +56,7 @@ export function mountAssetContext(root, { symbol, name = symbol }) {
   function paint(key, data, error, markup) {
     if (!alive || !root.isConnected) return;
     const card = root.querySelector(`[data-context="${key}"]`);
+    if (!card) return;
     const count = card.querySelector("[data-context-count]");
     count.textContent = data && !error ? number(data.count) : "—";
     count.removeAttribute("aria-label");
@@ -62,11 +65,25 @@ export function mountAssetContext(root, { symbol, name = symbol }) {
     preview.innerHTML = error
       ? `<button class="asset-context-retry" data-context-retry="${key === "capitol" ? "capitol" : "context"}">Unavailable · Retry ${icon("refresh")}</button>`
       : markup ||
-        `<a aria-haspopup="dialog" class="asset-context-empty" href="${esc(hrefs[key])}">${key === "journal" ? "No published articles" : key === "research" ? "Open research" : key === "scenarios" ? "Open scenario trees" : "No filings in 90 days"}${icon("eye")}</a>`;
+        `<a aria-haspopup="dialog" class="asset-context-empty" href="${esc(hrefs[key])}">${key === "journal" ? "No published articles" : key === "research" ? "Open research" : key === "scenarios" ? "Open scenario trees" : key === "exposure" ? "Inspect Globe map" : "No filings in 90 days"}${icon("eye")}</a>`;
   }
   function paintContext() {
-    for (const key of ["journal", "research", "scenarios"]) {
+    for (const key of ["journal", "research", "scenarios", "exposure"]) {
       const data = context?.[key];
+      if (key === "exposure") {
+        const exp = data?.exposure;
+        const elevated = exp?.elevatedNodes?.length || 0;
+        const top = data?.items?.[0];
+        const markup = top
+          ? item(
+              hrefs.exposure,
+              top.title,
+              `${elevated ? `${elevated} elevated hub${elevated === 1 ? "" : "s"} · ` : ""}${exp?.sector || "Global"}`,
+            )
+          : "";
+        paint("exposure", data, contextError, markup);
+        continue;
+      }
       paint(
         key,
         data,

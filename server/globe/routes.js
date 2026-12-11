@@ -51,7 +51,55 @@ export function registerGlobeRoutes(app, globe) {
     const userId = await optionalUserId(req);
     return globe.history(userId, {
       days: Number(req.query?.days) || 30,
+      intType: String(req.query?.int_type || req.query?.intType || "").slice(0, 24),
+      nodeId: String(req.query?.node_id || req.query?.nodeId || "").slice(0, 64),
+      symbol: String(req.query?.symbol || "").slice(0, 40),
+      limit: Number(req.query?.limit) || 300,
     });
+  });
+
+  app.get("/api/globe/brief", async (req, reply) => {
+    const data = globe.facade.getBrief({
+      window: req.query?.window === "7d" ? "7d" : "24h",
+      intType: String(req.query?.int_type || req.query?.intType || "ALL").slice(0, 24),
+      limit: Number(req.query?.limit) || 25,
+    });
+    reply.header("Cache-Control", "public, max-age=30, stale-while-revalidate=120");
+    return data;
+  });
+
+  app.get("/api/globe/portfolio-risk", async (req, reply) => {
+    const userId = await optionalUserId(req);
+    if (!userId) return reply.code(401).send({ error: "Sign in required." });
+    const watchlistId = String(req.query?.list || req.query?.watchlistId || "").trim().slice(0, 64) || null;
+    reply.header("Cache-Control", "private, no-store");
+    return globe.facade.getPortfolioConstellation(userId, { watchlistId });
+  });
+
+  app.get("/api/globe/chart-markers", async (req, reply) => {
+    const sym = String(req.query?.symbol || "").trim().toUpperCase();
+    if (!/^[A-Z0-9.^=:_/-]{1,40}$/.test(sym)) {
+      return reply.code(400).send({ error: "Invalid symbol." });
+    }
+    const days = Math.min(90, Math.max(1, Number(req.query?.days) || 90));
+    reply.header("Cache-Control", "public, max-age=60");
+    return globe.facade.getEventsForAsset(sym, { days });
+  });
+
+  app.get("/api/globe/dataset/:kind", async (req, reply) => {
+    const kind = String(req.params?.kind || "").trim().toLowerCase();
+    const nodes = String(req.query?.nodes || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const data = globe.facade.getDataset(kind, {
+      symbol: String(req.query?.symbol || "").slice(0, 40),
+      days: Number(req.query?.days) || 30,
+      nodes,
+    });
+    if (!data) return reply.code(404).send({ error: "Unknown globe dataset." });
+    reply.header("Cache-Control", "public, max-age=60");
+    return data;
   });
 
   app.get("/api/globe/entity/:kind/:id", async (req) =>

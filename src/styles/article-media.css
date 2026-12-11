@@ -843,3 +843,31 @@
     margin-left: auto;
   }
 }
+
+.media-map-frame {
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.22));
+  background: #080a0f;
+}
+.media-map-frame svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.media-map-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.78rem;
+  color: rgba(233, 238, 247, 0.84);
+  background: rgba(12, 16, 24, 0.92);
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+.media-map-bar a {
+  color: #ff9f6c;
+  text-decoration: none;
+  white-space: nowrap;
+}

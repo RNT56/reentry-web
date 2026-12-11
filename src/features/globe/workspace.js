@@ -60,6 +60,8 @@ const INT_FILTERS = [
 export function mountGlobe(
   root,
   {
+    model,
+    go,
     initialPage,
     params,
     writeContext,
@@ -68,6 +70,7 @@ export function mountGlobe(
     onSignIn = null,
   } = {},
 ) {
+  const isAuthor = Boolean(model?.currentUser?.author);
   let destroyed = false;
   let engine = null;
   let overview = null;
@@ -509,6 +512,7 @@ export function mountGlobe(
         <button type="button" class="globe-layer-item" data-open-hydro-gauges><span class="globe-layer-dot" style="background:#4de8b4"></span><span>River &amp; Canal Hydro Gauges</span><em>Live</em></button>
         <button type="button" class="globe-layer-item" data-open-stress-test><span class="globe-layer-dot" style="background:#ff5c7a"></span><span>Portfolio Supply-Chain Stress Test</span><em>Sim</em></button>
         <button type="button" class="globe-layer-item" data-copy-permalink><span class="globe-layer-dot" style="background:#5ce1ff"></span><span>Copy Exact View Permalink</span><em data-permalink-badge>Link</em></button>
+        <button type="button" class="globe-layer-item" data-globe-snapshot><span class="globe-layer-dot" style="background:#a78bfa"></span><span>${isAuthor ? "Capture Snapshot (PNG + Studio)" : "Download High-Res PNG Snapshot"}</span><em data-snapshot-badge>PNG</em></button>
       </div>
       <div class="globe-control-pill">
         <button type="button" data-zoom="0.34" title="Zoom out (-)" aria-label="Zoom out">${icon("minus")}</button>
@@ -1382,6 +1386,7 @@ export function mountGlobe(
           <button type="button" class="globe-mini-pill" data-clear-stock>${icon("close")} Back</button>
           <button type="button" class="globe-mini-pill" data-start-compare="${esc(stockProfile.symbol)}">${icon("plus")} Compare</button>
           ${isSignedIn() ? `<a class="globe-mini-pill" href="#/explore?symbol=${encodeURIComponent(stockProfile.symbol)}">Research ${icon("arrowRight")}</a>` : ""}
+          ${isAuthor ? `<button type="button" class="globe-mini-pill" data-draft-in-studio="stock">${icon("plus")} Draft in Studio</button>` : ""}
         </div>`;
     } else {
       const liveCount = Object.values(overview?.feeds || {}).filter(
@@ -1985,6 +1990,7 @@ export function mountGlobe(
         trackedStocks: overview?.trackedStocks || [],
         overview,
         authenticated: isSignedIn(),
+        isAuthor,
         animate: !sameModal,
       });
       if (sameModal && prevBodyScroll > 0) {
@@ -4161,6 +4167,7 @@ export function mountGlobe(
             trackedStocks: overview?.trackedStocks || [],
             overview,
             authenticated: isSignedIn(),
+            isAuthor,
           });
         }
       }
@@ -4239,8 +4246,97 @@ export function mountGlobe(
       closeDossierSmooth();
       return;
     }
+    if (e.target.closest("[data-globe-snapshot]")) {
+      const badge = root.querySelector("[data-snapshot-badge]");
+      void (async () => {
+        try {
+          const dataUrl = engine?.captureSnapshot?.({ width: 1920, height: 1080 });
+          if (!dataUrl) return;
+          const a = document.createElement("a");
+          a.href = dataUrl;
+          a.download = `reentry-globe-${new Date().toISOString().slice(0, 10)}.png`;
+          a.click();
+          if (isAuthor) {
+            const base64 = dataUrl.split(",")[1];
+            if (base64) {
+              if (badge) badge.textContent = "Saving…";
+              await request("/api/journal/media/upload", "POST", {
+                data: base64,
+                symbol: stockProfile?.symbol || "",
+                name: stockProfile
+                  ? `${stockProfile.symbol} Globe Snapshot`
+                  : `Reentry Globe Snapshot (${new Date().toISOString().slice(0, 10)})`,
+                provenanceKind: "globe",
+              });
+              if (badge) badge.textContent = "Saved";
+            }
+          } else if (badge) {
+            badge.textContent = "Done";
+          }
+          setTimeout(() => {
+            if (badge) badge.textContent = "PNG";
+          }, 2500);
+        } catch {
+          if (badge) badge.textContent = "Err";
+        }
+      })();
+      return;
+    }
     if (e.target.closest("[data-clear-stock]")) {
       clearStock();
+      return;
+    }
+    const draftBtn = e.target.closest("[data-draft-in-studio]");
+    if (draftBtn && isAuthor && model) {
+      const mode = draftBtn.dataset.draftInStudio;
+      if (mode === "stock" && stockProfile) {
+        const exposedNodes = (stockProfile.exposures || [])
+          .map((x) => x.nodeId || x.id)
+          .filter(Boolean)
+          .slice(0, 6);
+        model.pendingDraft = {
+          coverage: "asset",
+          symbol: stockProfile.symbol,
+          assets: [
+            {
+              symbol: stockProfile.symbol,
+              name: stockProfile.name || stockProfile.symbol,
+              exchange: stockProfile.origin?.exchange || "",
+            },
+          ],
+          title: `${stockProfile.name || stockProfile.symbol}: Global Supply-Chain & Geopolitical Exposure`,
+          body: "",
+          globe: exposedNodes.length ? { nodes: exposedNodes, theaters: [] } : null,
+          sources: (stockProfile.secFilings || [])
+            .filter((s) => s.url)
+            .slice(0, 6)
+            .map((s) => ({ title: s.title || "Filing", url: s.url })),
+        };
+      } else if (selection) {
+        const d = selection.data || {};
+        const isConflict = selection.type === "conflict" || String(selection.id || "").startsWith("conflict:");
+        const theaterId = isConflict ? String(d.id || selection.id || "").replace(/^conflict:/, "") : "";
+        const nodeId = !isConflict && d.canonicalNodeId ? d.canonicalNodeId : !isConflict ? String(selection.id || "") : "";
+        const srcUrl = entityDetail?.sourceUrl || d.url || "";
+        model.pendingDraft = {
+          coverage: "macro",
+          symbol: "",
+          assets: [],
+          title: `${selection.name || d.name || "Global Intelligence"}: Impact Brief`,
+          body: "",
+          globe: {
+            nodes: nodeId && overview?.nodes?.some((n) => n.id === nodeId) ? [nodeId] : [],
+            theaters: theaterId ? [theaterId] : [],
+          },
+          sources: srcUrl && srcUrl.startsWith("https://")
+            ? [{ title: selection.name || "Primary source", url: srcUrl }]
+            : [],
+        };
+      }
+      if (model.pendingDraft) {
+        if (typeof go === "function") go("#/studio");
+        else location.hash = "#/studio";
+      }
       return;
     }
     if (e.target.closest("[data-open-hovered]") && activeHoverMarker) {

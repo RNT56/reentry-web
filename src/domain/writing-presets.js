@@ -71,6 +71,38 @@ export const writingPresets = Object.freeze({
     prompt:
       "Use the attached asset context and draft to help me develop the following idea:\n\n",
   },
+  chokepointBrief: {
+    label: "Chokepoint & supply-chain brief",
+    words: 450,
+    format: "text",
+    coverage: "macro",
+    prompt:
+      "Write a concise supply-chain and maritime chokepoint disruption brief grounded in the attached Globe telemetry and draft. Quantify transit deltas, reroute exposure, affected sectors, and proxy markets strictly from supplied data. Separate confirmed telemetry from market interpretation, cite supplied HTTPS primary URLs, and note any missing evidence.",
+  },
+  conflictImpact: {
+    label: "Conflict impact assessment",
+    words: 500,
+    format: "text",
+    coverage: "macro",
+    prompt:
+      "Write a geopolitical conflict impact assessment using the attached Globe intelligence packet and draft. Separate verified kinetic or disruption reports from commodity, energy, shipping, and equity transmission mechanisms. Preserve dates and source URLs, state key assumptions, and identify what telemetry would escalate or de-escalate the scenario.",
+  },
+  macroCatalyst: {
+    label: "Macro catalyst preview",
+    words: 400,
+    format: "text",
+    coverage: "macro",
+    prompt:
+      "Write a macro catalyst preview focused on upcoming central bank decisions, inflation releases, or policy events in the attached context. Ground the discussion in supplied real rates, monetary stance, sovereign spreads, and official calendar dates. Keep competing rate paths clearly separated and cite supplied primary URLs.",
+  },
+  gridStress: {
+    label: "Energy, grid & weather stress note",
+    words: 400,
+    format: "text",
+    coverage: "macro",
+    prompt:
+      "Write an energy, power grid, and supply-chain weather stress note using the attached Globe telemetry (EU gas storage, European grid prices, regional weather risk indices, and affected hubs). Explain the physical bottleneck, transmission into input costs or industrial output, and observable indicators to monitor next.",
+  },
 });
 
 // Editing one preset does not discard edits made to another during this session.

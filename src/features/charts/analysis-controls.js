@@ -44,6 +44,7 @@ export function chartControlsMarkup(state, drawerId) {
         <button type="button" data-ta-type aria-label="Candlestick chart" aria-pressed="false">Candles</button>
         <button type="button" data-ta-currency aria-label="Switch chart currency">${state.currency}</button>
         <button type="button" data-ta-scale aria-pressed="${state.scale === "log"}" title="Equal distances show equal percentage changes. Positive values only.">Log scale</button>
+        <button type="button" data-ta-globe-events aria-pressed="false" title="Toggle Globe geopolitical events &amp; macro catalysts on the timeline">Globe events</button>
       </div>
       <span class="ta-toolbar-expand"></span>
       ${chartHelpMarkup({ drawings: true, touch: false })}

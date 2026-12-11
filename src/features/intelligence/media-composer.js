@@ -34,7 +34,11 @@ const empty = (type) => ({
   chart: "line",
   transform: "raw",
   aggregate: "latest",
-  nodes: [{ label: "", detail: "", tag: "" }],
+  nodes: type === "map" ? ["hormuz"] : [{ label: "", detail: "", tag: "" }],
+  corridors: [],
+  theaters: [],
+  markers: [],
+  accent: "#ff7849",
   alt: "",
   credit: "",
   ratio: "original",
@@ -103,8 +107,25 @@ export function openMediaComposer({ getDraft, initial, onInsert, context }) {
   }
   function dataTools() {
     const d = getDraft();
-    if (!d.assets?.length && !d.symbol) return "";
-    return `<details><summary data-tooltip="Take a dated snapshot of price history, or inspect stored research for this article's assets">Asset data</summary>${select("Asset", "asset", Object.fromEntries((d.assets || [{ symbol: d.symbol }]).map((a) => [a.symbol, a.symbol])), d.symbol)}<div class="form-row">${select("Period", "range", { "1mo": "1 month", "3mo": "3 months", "1y": "1 year", "5y": "5 years" }, "3mo")}${select("Currency", "currency", { USD: "USD", EUR: "EUR" }, "USD")}</div><div class="media-actions"><button type="button" data-media-action="prices">Use price history</button><button type="button" data-media-action="sources">Stored sources</button><button type="button" data-media-action="refresh">Refresh sources</button></div><div data-asset-sources>${sourcesMarkup()}</div></details>`;
+    const assetSection =
+      d.assets?.length || d.symbol
+        ? `<details><summary data-tooltip="Take a dated snapshot of price history, or inspect stored research for this article's assets">Asset data</summary>${select("Asset", "asset", Object.fromEntries((d.assets || [{ symbol: d.symbol }]).map((a) => [a.symbol, a.symbol])), d.symbol)}<div class="form-row">${select("Period", "range", { "1mo": "1 month", "3mo": "3 months", "1y": "1 year", "5y": "5 years" }, "3mo")}${select("Currency", "currency", { USD: "USD", EUR: "EUR" }, "USD")}</div><div class="media-actions"><button type="button" data-media-action="prices">Use price history</button><button type="button" data-media-action="sources">Stored sources</button><button type="button" data-media-action="refresh">Refresh sources</button></div><div data-asset-sources>${sourcesMarkup()}</div></details>`
+        : "";
+    const globeSection = `<details><summary data-tooltip="Import live, source-attributed telemetry from Reentry Globe (works for both macro and asset drafts)">Globe telemetry data</summary>${select(
+      "Dataset",
+      "globe-dataset-kind",
+      {
+        chokepoints: "Maritime chokepoints (PortWatch 7d delta)",
+        "eu-gas": "EU gas storage fill (GIE AGSI+)",
+        "power-grids": "European power grids (Fraunhofer)",
+        "conflict-activity": "Conflict theater intensity",
+        "weather-indices": "Regional macro-weather risk indices",
+        "central-banks": "Central bank policy & real rates",
+        "events-timeline": "90d Multi-INT event timeline",
+      },
+      "chokepoints",
+    )}<div class="media-actions"><button type="button" data-media-action="globe-dataset">Import Globe dataset</button></div></details>`;
+    return assetSection + globeSection;
   }
   function sourcesMarkup() {
     return sources
@@ -130,14 +151,16 @@ export function openMediaComposer({ getDraft, initial, onInsert, context }) {
       if (block.type === "youtube")
         specific = `${field("YouTube URL", "video", block.videoId ? "https://www.youtube.com/watch?v=" + block.videoId : "", "url")}${field("Start at (seconds)", "start", block.start || 0, "number", 'min="0" max="86400"')}`;
       if (["diagram", "timeline"].includes(block.type))
-        specific = `${block.nodes.map((n, i) => `<fieldset data-node="${i}"><legend>Step ${i + 1}</legend>${field("Label", `node-label-${i}`, n.label, "text", 'maxlength="100"')}${field("Detail", `node-detail-${i}`, n.detail, "text", 'maxlength="600"')}${field("Date or marker", `node-tag-${i}`, n.tag, "text", 'maxlength="60"')}<button type="button" data-remove-node="${i}">Remove step</button></fieldset>`).join("")}<div class="media-actions"><button type="button" data-media-action="node">+ Step</button>${getDraft().branches?.length ? '<button type="button" data-media-action="scenario">Use scenario map</button>' : ""}</div>`;
+        specific = `${block.nodes.map((n, i) => `<fieldset data-node="${i}"><legend>Step ${i + 1}</legend>${field("Label", `node-label-${i}`, n.label, "text", 'maxlength="100"')}${field("Detail", `node-detail-${i}`, n.detail, "text", 'maxlength="600"')}${field("Date or marker", `node-tag-${i}`, n.tag, "text", 'maxlength="60"')}<button type="button" data-remove-node="${i}">Remove step</button></fieldset>`).join("")}<div class="media-actions"><button type="button" data-media-action="node">+ Step</button>${getDraft().branches?.length ? '<button type="button" data-media-action="scenario">Use scenario map</button>' : ""}</div>${block.type === "timeline" ? dataTools() : ""}`;
+      if (block.type === "map")
+        specific = `${field("Globe node IDs (comma-separated)", "map-nodes", Array.isArray(block.nodes) ? block.nodes.join(", ") : "", "text", 'placeholder="hormuz, suez, taiwan-strait"')}${field("Corridor IDs (optional)", "map-corridors", Array.isArray(block.corridors) ? block.corridors.join(", ") : "", "text", 'placeholder="asia-europe-suez"')}${field("Conflict theater IDs (optional)", "map-theaters", Array.isArray(block.theaters) ? block.theaters.join(", ") : "", "text", 'placeholder="red-sea-yemen, taiwan-strait"')}${field("Accent color", "accent", block.accent || "#ff7849", "text", 'maxlength="7" placeholder="#ff7849"')}`;
       controls.innerHTML = `${select("Visual", "type", mediaTypes, block.type)}${specific}${common()}`;
     } else if (tab === "library")
       controls.innerHTML = `<div class="media-library">${images.length ? images.map((im, i) => `<article><button type="button" data-library="${i}"><img src="${esc(im.url)}" alt="${esc(im.name)}" loading="lazy"><b>${esc(im.name)}</b><small>${im.width} × ${im.height}</small></button><button type="button" data-archive="${i}" aria-label="Remove ${esc(im.name)} from library" data-tooltip="Hide from your library. Existing article images remain available.">×</button></article>`).join("") : '<p class="media-empty">No images yet</p>'}</div><button type="button" data-media-action="upload-tab">Upload image</button>`;
     else if (tab === "find")
       controls.innerHTML = `<label>Wikimedia Commons<input name="image-query" type="search" value="${esc(imageQuery)}" placeholder="Search images"></label><button type="button" data-media-action="search">Search</button><div class="media-library">${matches.map((im, i) => `<article><img src="${esc(im.thumbnail)}" alt="${esc(im.title)}" loading="lazy"><b>${esc(im.title.replace(/^File:/, ""))}</b><small>${esc(im.license)}</small><a href="${esc(im.source)}" target="_blank" rel="noopener noreferrer">Source ${icon("arrow")}</a><button type="button" data-commons="${i}">Import image</button></article>`).join("")}</div>`;
     else
-      controls.innerHTML = `${select("Create with AI", "task", { suggest: "Suggest visuals", chart: "Chart", table: "Table", statistics: "Statistics", diagram: "Diagram", timeline: "Timeline", image: "Generate image" }, task)}<label>Your instructions<textarea class="media-prompt" name="prompt" maxlength="4000">${esc(prompt)}</textarea></label><button type="button" class="link" data-media-action="reset-prompt">Reset preset</button>${task === "image" ? select("Aspect ratio", "aspect", { "16:9": "Landscape", "1:1": "Square", "4:3": "4:3", "3:4": "Portrait" }, aspect) : ""}<p class="media-ai-scope">${esc(task === "image" ? "Generate an image" : "Propose " + task)} for ${esc(mediaScope())}. Review the model, scope and spending cap before generation.</p><div class="media-actions"><button type="button" data-media-action="prepare">Review request & cost</button><button type="button" class="primary" data-media-action="generate" disabled>Generate</button></div><div data-request-review></div><details><summary>Recent generations</summary><div data-media-history>${historyMarkup()}</div></details>`;
+      controls.innerHTML = `${select("Create with AI", "task", { suggest: "Suggest visuals", chart: "Chart", table: "Table", statistics: "Statistics", diagram: "Diagram", timeline: "Timeline", map: "Vector map", image: "Generate image" }, task)}<label>Your instructions<textarea class="media-prompt" name="prompt" maxlength="4000">${esc(prompt)}</textarea></label><button type="button" class="link" data-media-action="reset-prompt">Reset preset</button>${task === "image" ? select("Aspect ratio", "aspect", { "16:9": "Landscape", "1:1": "Square", "4:3": "4:3", "3:4": "Portrait" }, aspect) : ""}<p class="media-ai-scope">${esc(task === "image" ? "Generate an image" : "Propose " + task)} for ${esc(mediaScope())}. Review the model, scope and spending cap before generation.</p><div class="media-actions"><button type="button" data-media-action="prepare">Review request & cost</button><button type="button" class="primary" data-media-action="generate" disabled>Generate</button></div><div data-request-review></div><details><summary>Recent generations</summary><div data-media-history>${historyMarkup()}</div></details>`;
     preview();
   }
   function historyMarkup() {
@@ -212,7 +235,17 @@ export function openMediaComposer({ getDraft, initial, onInsert, context }) {
       }
       block.start = Number(value("start"));
     }
-    if (block.nodes)
+    if (block.type === "map") {
+      const splitIds = (raw) =>
+        String(raw || "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      block.nodes = splitIds(value("map-nodes"));
+      block.corridors = splitIds(value("map-corridors"));
+      block.theaters = splitIds(value("map-theaters"));
+      if (value("accent")) block.accent = value("accent").trim();
+    } else if (["diagram", "timeline"].includes(block.type) && block.nodes)
       block.nodes = block.nodes.map((n, i) => ({
         label: value(`node-label-${i}`) ?? n.label,
         detail: value(`node-detail-${i}`) ?? n.detail,
@@ -579,6 +612,40 @@ export function openMediaComposer({ getDraft, initial, onInsert, context }) {
         );
         await loadJobs();
         status("Cancelled");
+        return;
+      }
+      if (a === "globe-dataset") {
+        const ds = await api("globe-dataset", "POST", {
+          kind: value("globe-dataset-kind") || "chokepoints",
+          symbol: getDraft().symbol || "",
+          nodes: getDraft().globe?.nodes || [],
+          days: 30,
+        });
+        if (ds.recommendedType === "timeline" && Array.isArray(ds.nodes)) {
+          block = {
+            ...empty("timeline"),
+            title: ds.title || block.title,
+            asOf: ds.asOf || "",
+            nodes: ds.nodes.length ? ds.nodes : [{ label: "No recent events", detail: "", tag: ds.asOf || "" }],
+            sources: ds.sources || [],
+          };
+        } else {
+          block = {
+            ...block,
+            type: ["chart", "table", "statistics"].includes(block.type)
+              ? block.type
+              : ds.recommendedType || "table",
+            title: ds.title || block.title,
+            unit: ds.unit || "",
+            asOf: ds.asOf || "",
+            chart: ds.chart || block.chart,
+            columns: ds.columns || block.columns,
+            rows: ds.rows?.length ? ds.rows : [["No live rows", null]],
+            sources: ds.sources || [],
+          };
+        }
+        render();
+        status("Imported Globe telemetry dataset.");
         return;
       }
       if (["sources", "refresh"].includes(a)) {

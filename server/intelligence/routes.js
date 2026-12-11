@@ -35,7 +35,7 @@ import {
 import { validateBranches } from "../ai/contract.js";
 export function registerIntelligenceRoutes(
   app,
-  { db, engine, market, portfolioSources },
+  { db, engine, market, globe, portfolioSources },
 ) {
   initializeResearchOrder(db);
   const auth = { preHandler: app.requireUser },
@@ -342,7 +342,7 @@ export function registerIntelligenceRoutes(
   });
   app.post("/api/scenarios/:id/check", limited, async (req) => {
     const row = ownedSet(db, req.auth.user_id, req.params.id);
-    await observePrice(db, market, row);
+    await observePrice(db, market, row, Date.now(), { globe });
     return setView(db, ownedSet(db, req.auth.user_id, req.params.id));
   });
   app.post("/api/scenarios/:id/events", auth, async (req) => {
@@ -452,6 +452,16 @@ export function registerIntelligenceRoutes(
     result.journal_edition_geography = db
       .prepare(
         "SELECT g.* FROM journal_edition_geography g JOIN article_revisions r ON r.id=g.id JOIN articles a ON a.id=r.article_id WHERE a.user_id=?",
+      )
+      .all(user);
+    result.journal_draft_globe = db
+      .prepare(
+        "SELECT g.* FROM journal_draft_globe g JOIN articles a ON g.id=a.id WHERE a.user_id=?",
+      )
+      .all(user);
+    result.journal_edition_globe = db
+      .prepare(
+        "SELECT g.* FROM journal_edition_globe g JOIN article_revisions r ON r.id=g.id JOIN articles a ON a.id=r.article_id WHERE a.user_id=?",
       )
       .all(user);
     result.journal_draft_translations = db

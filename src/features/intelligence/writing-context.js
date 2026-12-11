@@ -26,7 +26,11 @@ export function writingContextMarkup(context) {
   const scope = geography
     ? `<p class="writing-ai-note">${geography.source === "manual" ? "Geographic coverage" : "Suggested geographic coverage"} · ${esc(geography.labels.join(", ") || "None selected")}<br><small>${esc(geography.epistemic)}</small></p>`
     : "";
-  return `${scope}<p class="writing-ai-note">Snapshot · ${esc(context.asOf)}</p>${context.assets
+  const g = context.globe;
+  const globeBlock = g
+    ? `<details class="writing-context-group"><summary>Globe intelligence <span>${(g.events?.length || 0) + (g.nodes?.length || 0) + (g.conflicts?.length || 0)} signals</span></summary><p class="writing-ai-note">${esc(g.epistemic || "Reentry Globe multi-INT telemetry")}</p>${(g.nodes || []).length ? `<p class="writing-ai-note"><strong>Nodes:</strong> ${esc(g.nodes.map((n) => `${n.name} (${n.status})`).join(", "))}</p>` : ""}${(g.conflicts || []).length ? `<p class="writing-ai-note"><strong>Conflicts:</strong> ${esc(g.conflicts.map((c) => `${c.name} (${c.status})`).join(", "))}</p>` : ""}${(g.events || []).slice(0, 6).map((ev) => `<article><strong>${esc(ev.title)}</strong><small>${esc(ev.intType || "OSINT")}${ev.date ? ` · ${esc(ev.date)}` : ""}</small>${safe(ev.url) ? `<a href="${esc(safe(ev.url))}" target="_blank" rel="noopener noreferrer">Open source</a>` : ""}</article>`).join("")}</details>`
+    : "";
+  return `${scope}${globeBlock}<p class="writing-ai-note">Snapshot · ${esc(context.asOf)}</p>${context.assets
     .map(
       (asset) =>
         `<section class="writing-context-asset"><h4>${esc(asset.symbol)} <span>${esc(asset.role)}</span></h4><p>${esc(asset.name)}</p>${Object.entries(
@@ -59,6 +63,7 @@ export function createWritingContextPanel(root, { getDraft, articleId }) {
       draft.symbol,
       draft.assets,
       draft.geography,
+      draft.globe,
       draft.manuscript || draft.translations,
       draft.title,
       draft.body,
@@ -67,7 +72,13 @@ export function createWritingContextPanel(root, { getDraft, articleId }) {
   function render(context) {
     const totals = context.assets.flatMap((a) => Object.values(a.groups));
     const assets = context.assets.map((asset) => asset.symbol).join(", ");
-    count.textContent = `${totals.reduce((n, g) => n + g.included, 0)} records${assets ? " · " + assets : ""}`;
+    const globeSignals = context.globe
+      ? (context.globe.events?.length || 0) +
+        (context.globe.nodes?.length || 0) +
+        (context.globe.conflicts?.length || 0)
+      : 0;
+    const totalCount = totals.reduce((n, g) => n + g.included, 0) + globeSignals;
+    count.textContent = `${totalCount} records${assets ? " · " + assets : globeSignals ? " · Globe" : ""}`;
     records.innerHTML = writingContextMarkup(context);
   }
   function changedContext() {
@@ -98,6 +109,7 @@ export function createWritingContextPanel(root, { getDraft, articleId }) {
           assets: draft.assets,
           coverage: draft.coverage,
           geography: draft.geography ?? null,
+          globe: draft.globe ?? null,
           language: draft.language,
           ...(draft.manuscript
             ? { manuscript: draft.manuscript }

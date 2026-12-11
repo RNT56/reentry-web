@@ -52,6 +52,8 @@ export function openCacheStore(filename) {
       );
       CREATE INDEX IF NOT EXISTS globe_events_time ON globe_events(published_at DESC);
       CREATE INDEX IF NOT EXISTS globe_events_int ON globe_events(int_type, published_at DESC);
+      CREATE INDEX IF NOT EXISTS globe_events_node ON globe_events(node_id, published_at DESC);
+      CREATE INDEX IF NOT EXISTS globe_events_symbol ON globe_events(symbol, published_at DESC);
       CREATE TABLE IF NOT EXISTS globe_feed_snapshots(
         slot TEXT PRIMARY KEY,
         payload TEXT NOT NULL,

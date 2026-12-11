@@ -108,6 +108,7 @@ export function writingRequest(value, article) {
       ...(article.geographyContext
         ? { geographyContext: article.geographyContext }
         : {}),
+      ...(article.globeContext ? { globeContext: article.globeContext } : {}),
       ...(article.assets ? { assets: article.assets } : {}),
       body,
       branches,
@@ -120,7 +121,7 @@ export function writingRequest(value, article) {
 export function makeWritingPrompt(input) {
   return `You are the author's writing assistant in Reentry Studio. Return only the supplied JSON schema.
 ARTICLE FOCUS: ${input.article.symbol ? "Research linked to the supplied assets." : "Economic or macro research without a primary asset. Work from the manuscript and supplied evidence. Do not invent a stock listing or an asset valuation scenario."}
-${input.article.geographyContext ? "GEOGRAPHIC CONTEXT: Treat the supplied geographyContext as editorial scope. Respect author-selected geography, including an explicit empty selection. Inferred coverage is a suggestion, not factual evidence. Use the supplied sources to support any claims about countries or regions.\n" : ""}ARTICLE LANGUAGE: ${input.writing.language === "de" ? "German (de). Write the title, content, summary, explanations and proposed corrections in German. Preserve source URLs, proper names and exact draft quotes." : "English (en). Write the title, content, summary, explanations and proposed corrections in English. Preserve source URLs, proper names and exact draft quotes."}
+${input.article.geographyContext ? "GEOGRAPHIC CONTEXT: Treat the supplied geographyContext as editorial scope. Respect author-selected geography, including an explicit empty selection. Inferred coverage is a suggestion, not factual evidence. Use the supplied sources to support any claims about countries or regions.\n" : ""}${input.assetContext?.globe ? "GLOBE TELEMETRY CONTEXT: The attached context includes a globe intelligence packet with live and archived multi-INT telemetry, chokepoint transits, conflict theaters, macro-weather indices, and physical exposure mappings. Distinguish structural catalog links from dated live readings and events, preserve timestamps and units, and cite only supplied HTTPS primary source URLs.\n" : ""}ARTICLE LANGUAGE: ${input.writing.language === "de" ? "German (de). Write the title, content, summary, explanations and proposed corrections in German. Preserve source URLs, proper names and exact draft quotes." : "English (en). Write the title, content, summary, explanations and proposed corrections in English. Preserve source URLs, proper names and exact draft quotes."}
 AUTHOR INSTRUCTIONS (editable by the author): ${JSON.stringify(input.writing.prompt)}
 RESPONSE FORMAT: ${(input.writing.format || writingPresets[input.writing.task]?.format) === "review" ? "Review: proposed corrections and advice in issues, with empty content and title." : "Text suggestion: proposed Markdown in content, with an optional title and issues for limitations."}
 VOICE: ${JSON.stringify(input.writing.style)}

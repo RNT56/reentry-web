@@ -47,19 +47,23 @@ export async function collectSources(db, connectors, user, asset) {
             filing: 1,
             quote: 2,
             technical: 3,
-            macro: 4,
-            headline: 5,
-            coverage: 6,
-          })[a.kind] ?? 5) -
+            geoint: 4,
+            geospatial: 4,
+            macro: 5,
+            headline: 6,
+            coverage: 7,
+          })[a.kind] ?? 6) -
           ({
             fundamentals: 0,
             filing: 1,
             quote: 2,
             technical: 3,
-            macro: 4,
-            headline: 5,
-            coverage: 6,
-          }[b.kind] ?? 5),
+            geoint: 4,
+            geospatial: 4,
+            macro: 5,
+            headline: 6,
+            coverage: 7,
+          }[b.kind] ?? 6),
       ),
     ]
       .slice(0, 18)
@@ -74,7 +78,9 @@ export async function collectSources(db, connectors, user, asset) {
             ? 3000
             : s.kind === "fundamentals"
               ? 5000
-              : 1800,
+              : s.kind === "geoint" || s.kind === "geospatial"
+                ? 2200
+                : 1800,
         ),
         truncated:
           s.content.length >
@@ -82,7 +88,9 @@ export async function collectSources(db, connectors, user, asset) {
             ? 3000
             : s.kind === "fundamentals"
               ? 5000
-              : 1800),
+              : s.kind === "geoint" || s.kind === "geospatial"
+                ? 2200
+                : 1800),
         publishedAt: s.published_at,
         fetchedAt: s.fetched_at,
         connector: s.connector,

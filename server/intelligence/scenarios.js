@@ -2,6 +2,7 @@ import { id, fail } from "../platform/util.js";
 import { evaluateBranch } from "../../src/domain/scenarios.js";
 import { currencyUnit } from "../../src/domain/currency.js";
 import { observeChartPrices } from "./chart-observations.js";
+import { observeGlobeTelemetry } from "./globe-observations.js";
 // Asset-independent Journal editions have an empty edition map. Only asset
 // maps participate in scenario limits, workspace lists and price monitoring.
 export function scenarioCount(db, user) {
@@ -66,7 +67,7 @@ export function setView(db, row, asOf = Date.now()) {
     .map(observation);
   const recent = db
     .prepare(
-      "SELECT * FROM scenario_observations WHERE set_id=? AND kind='price' AND recorded_at<=? ORDER BY occurred_at DESC LIMIT 30",
+      "SELECT * FROM scenario_observations WHERE set_id=? AND kind IN ('price','telemetry') AND recorded_at<=? ORDER BY occurred_at DESC LIMIT 30",
     )
     .all(row.id, asOf)
     .map(observation);
@@ -143,10 +144,20 @@ export function setView(db, row, asOf = Date.now()) {
     counts: { prices, events: events.filter((o) => o.verified).length },
   };
 }
-export async function observePrice(db, market, row, now = Date.now()) {
+export async function observePrice(
+  db,
+  market,
+  row,
+  now = Date.now(),
+  { globe = null } = {},
+) {
   const provenance = row.provenance ? JSON.parse(row.provenance) : null;
   if (provenance?.kind === "ai-chart")
     return observeChartPrices(db, market, row, now);
+  if (globe) {
+    observeGlobeTelemetry(db, globe, row, now);
+  }
+  if (!row.symbol) return;
   const q = await market.quote(row.symbol),
     [currency, unit] = currencyUnit(q.originalCurrency || q.currency),
     value = (q.originalPrice || q.price) * unit,

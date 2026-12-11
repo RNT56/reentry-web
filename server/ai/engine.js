@@ -47,6 +47,7 @@ export function createEngine({
   modelDiscovery,
   connectors,
   market,
+  globe = null,
   enabled = false,
   paused = () => false,
 }) {
@@ -318,7 +319,7 @@ export function createEngine({
   }
   function prepareWriting(user, request) {
     const { article, ...writing } = request;
-    const assetContext = collectWritingContext(db, user, article);
+    const assetContext = collectWritingContext(db, user, article, { globe });
     const input = {
       kind: "studio-writing",
       article,
@@ -338,7 +339,7 @@ export function createEngine({
       .get(user);
   }
   function previewMedia(user, article, value) {
-    const input = prepareMedia(db, user, article, value),
+    const input = prepareMedia(db, user, article, value, { globe }),
       p = preferences(db, user),
       mp = mediaPreferences(user);
     const model = input.task === "image" ? mp.image_model : p.model,
@@ -888,7 +889,7 @@ export function createEngine({
       if (stopped) return;
       for (const row of db
         .prepare(
-          "SELECT * FROM scenario_sets WHERE symbol <> '' AND last_check<? ORDER BY last_check LIMIT 4",
+          "SELECT * FROM scenario_sets WHERE (symbol <> '' OR branches LIKE '%telemetryTrigger%') AND last_check<? ORDER BY last_check LIMIT 4",
         )
         .all(Date.now() - 900000)) {
         if (stopped) break;
@@ -898,7 +899,7 @@ export function createEngine({
           row.id,
         );
         try {
-          await observePrice(db, market, row);
+          await observePrice(db, market, row, Date.now(), { globe });
         } catch {
           /* No evidence is invented on missing data. */
         }

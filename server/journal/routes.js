@@ -68,6 +68,13 @@ import {
   validateArticleCoverage,
   validateGeography,
 } from "./geography.js";
+import {
+  globeTagsFor,
+  resolvedDraftGlobe,
+  resolvedEditionGlobe,
+  saveGlobeTags,
+  validateGlobeTags,
+} from "./globe-tags.js";
 
 function prefersMarkdown(accept = "") {
   const types = new Map(
@@ -96,6 +103,8 @@ export function registerJournalRoutes(
     authorName,
     market,
     connectors,
+    globe,
+    globeService,
     commons,
     origin = "http://localhost:4173",
     notifyPublicChange = () => {},
@@ -173,6 +182,8 @@ export function registerJournalRoutes(
     engine,
     market,
     connectors,
+    globe,
+    globeService,
     commons,
     author,
     owned,
@@ -210,12 +221,19 @@ export function registerJournalRoutes(
   function draft(a, summaryOnly = false) {
     const assets = articleAssets(db, a.id, a.symbol);
     const geography = geographyFor(db, a.id) ?? null;
+    const globeTags = globeTagsFor(db, a.id) ?? null;
     const translations = articleTranslations(db, a.id);
+    const resolvedGeo = draftCoverage(a, assets, translations, geography);
     const summary = {
       id: a.id,
       symbol: a.symbol,
       title: a.title,
-      resolvedGeography: draftCoverage(a, assets, translations, geography),
+      resolvedGeography: resolvedGeo,
+      resolvedGlobe: resolvedDraftGlobe(
+        { ...a, assets },
+        globeTags,
+        resolvedGeo,
+      ),
       revision: a.revision,
       publishedRevision: a.published_revision,
       canDelete: canDelete(a),
@@ -229,6 +247,7 @@ export function registerJournalRoutes(
       coverage: articleCoverage(a.symbol),
       assets,
       geography,
+      globe: globeTags,
       body: a.body,
       translations,
       branches: JSON.parse(a.branches),
@@ -242,12 +261,17 @@ export function registerJournalRoutes(
       existing ? articleCoverage(existing.symbol) : "asset",
     );
     if (coverage === "macro") {
+      const branchesAreTelemetryOnly =
+        Array.isArray(b.branches) &&
+        b.branches.length > 0 &&
+        b.branches.every((br) => br && typeof br.telemetryTrigger === "object" && br.telemetryTrigger !== null);
       if (
         (b.symbol !== undefined && b.symbol !== "") ||
         (b.assets !== undefined &&
           (!Array.isArray(b.assets) || b.assets.length)) ||
         (b.branches !== undefined &&
-          (!Array.isArray(b.branches) || b.branches.length)) ||
+          (!Array.isArray(b.branches) ||
+            (b.branches.length && !branchesAreTelemetryOnly))) ||
         (existing?.symbol &&
           (b.symbol !== "" ||
             !Array.isArray(b.assets) ||
@@ -330,6 +354,21 @@ export function registerJournalRoutes(
       db.prepare("SELECT * FROM scenario_sets WHERE id=?").get(r.set_id),
     );
     const assets = articleAssets(db, r.id, r.symbol, true);
+    const resolvedGeo = resolvedArticleGeography(
+      db,
+      r.id,
+      {
+        ...r,
+        assets,
+      },
+      true,
+    );
+    const resolvedGlobe = resolvedEditionGlobe(
+      db,
+      r.id,
+      { ...r, assets },
+      resolvedGeo,
+    );
     // An explicit public projection. No account IDs, private job IDs, keys or prompts.
     return localizeArticle(
       {
@@ -339,15 +378,8 @@ export function registerJournalRoutes(
         symbol: r.symbol,
         coverage: articleCoverage(r.symbol),
         assets,
-        geography: resolvedArticleGeography(
-          db,
-          r.id,
-          {
-            ...r,
-            assets,
-          },
-          true,
-        ),
+        geography: resolvedGeo,
+        globe: resolvedGlobe,
         title: r.title,
         body: r.body,
         author: r.author,
@@ -431,6 +463,7 @@ export function registerJournalRoutes(
         a.slice(0, 8);
       const subject = articleSubject(b);
       const geography = validateGeography(b.geography);
+      const globeTags = validateGlobeTags(b.globe);
       const branches = validateDraftBranches(b.branches ?? []);
       const sources = validateDraftSources(b.sources ?? []);
       const body = text(b.body || "", 40000, 0);
@@ -458,6 +491,7 @@ export function registerJournalRoutes(
       );
       saveArticleAssets(db, a, subject.assets);
       saveGeography(db, a, geography);
+      saveGlobeTags(db, a, globeTags);
       if (translations.de) validateArticleMedia(db, user, translations.de.body);
       saveTranslations(db, a, translations);
       if (b.categories !== undefined)
@@ -615,9 +649,13 @@ export function registerJournalRoutes(
   });
   function writingArticle(a, b) {
     const article = { ...a, ...articleSubject(b, a) };
+    const geoCtx = manuscriptGeography(db, article, b);
+    const manualGlobe =
+      b.globe === undefined ? globeTagsFor(db, a.id) : validateGlobeTags(b.globe);
     return {
       ...article,
-      geographyContext: manuscriptGeography(db, article, b),
+      geographyContext: geoCtx,
+      globeContext: resolvedDraftGlobe(article, manualGlobe, geoCtx),
     };
   }
   app.post("/api/journal/:id/assist/context", author, async (req) => {
@@ -627,6 +665,7 @@ export function registerJournalRoutes(
         db,
         req.auth.user_id,
         writingArticle(a, req.body || {}),
+        { globe },
       ),
     };
   });
@@ -727,7 +766,11 @@ export function registerJournalRoutes(
         geography =
           b.geography === undefined
             ? geographyFor(db, a.id)
-            : validateGeography(b.geography);
+            : validateGeography(b.geography),
+        globeTags =
+          b.globe === undefined
+            ? globeTagsFor(db, a.id)
+            : validateGlobeTags(b.globe);
       if (
         branches.some(
           (s) => s.passage && !articleContainsPassage(body, s.passage),
@@ -757,6 +800,7 @@ export function registerJournalRoutes(
         );
       saveArticleAssets(db, a.id, subject.assets);
       saveGeography(db, a.id, geography);
+      saveGlobeTags(db, a.id, globeTags);
       const translations = reconcileTranslations(
         b.translations === undefined
           ? articleTranslations(db, a.id)
@@ -857,17 +901,19 @@ export function registerJournalRoutes(
           now,
         );
         saveArticleAssets(db, edition, assets, true);
-        saveGeography(
+        const frozenGeo = resolvedDraftGeography(
+          {
+            ...a,
+            assets,
+            translations,
+          },
+          geographyFor(db, a.id),
+        );
+        saveGeography(db, edition, frozenGeo, true);
+        saveGlobeTags(
           db,
           edition,
-          resolvedDraftGeography(
-            {
-              ...a,
-              assets,
-              translations,
-            },
-            geographyFor(db, a.id),
-          ),
+          resolvedDraftGlobe({ ...a, assets }, globeTagsFor(db, a.id), frozenGeo),
           true,
         );
         snapshotArticleMedia(db, req.auth.user_id, edition, a.body);
@@ -996,6 +1042,35 @@ export function registerJournalRoutes(
       `<${links.html}>; rel="canonical", <${links.markdown}>; rel="alternate"; type="text/markdown"`,
     );
     return { ...article, links };
+  });
+  app.get("/api/public/journal/:slug/live-context", async (req, reply) => {
+    const article = published(
+      req.params.slug,
+      req.query.v,
+      languageResponse(req, reply),
+    );
+    reply.header("Cache-Control", "public, max-age=60, stale-while-revalidate=180");
+    if (!globe) return { slug: article.slug, nodes: [], conflicts: [], exposure: null };
+    const packet = globe.getGeographyPacket({
+      regions: article.geography?.regions || [],
+      countries: article.geography?.countries || [],
+      nodes: article.globe?.nodes || [],
+      theaters: article.globe?.theaters || [],
+      days: 14,
+      maxChars: 6000,
+    });
+    const exposure = article.symbol
+      ? globe.getStockExposure(article.symbol)
+      : null;
+    return {
+      slug: article.slug,
+      symbol: article.symbol || null,
+      asOf: packet.asOf,
+      nodes: (packet.nodes || []).slice(0, 4),
+      conflicts: (packet.conflicts || []).slice(0, 3),
+      chokepoints: (packet.chokepoints || []).slice(0, 3),
+      elevatedNodes: exposure?.elevatedNodes?.slice(0, 3) || [],
+    };
   });
   app.post("/api/public/journal/:slug/fork", auth, async (req) => {
     const language = journalLanguage(

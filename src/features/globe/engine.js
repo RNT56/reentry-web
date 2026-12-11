@@ -4824,6 +4824,28 @@ export function createGlobeEngine(
       camState.targetPitch = 0;
       camState.targetHeading = 0;
     },
+    captureSnapshot: ({ width = 1920, height = 1080, mimeType = "image/png" } = {}) => {
+      const prevSize = new THREE.Vector2();
+      renderer.getSize(prevSize);
+      const prevRatio = renderer.getPixelRatio();
+      const prevAspect = camera.aspect;
+      try {
+        const w = Math.min(2560, Math.max(320, Number(width) || 1920));
+        const h = Math.min(1440, Math.max(180, Number(height) || 1080));
+        renderer.setPixelRatio(1);
+        renderer.setSize(w, h, false);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.render(scene, camera);
+        return renderer.domElement.toDataURL(mimeType);
+      } finally {
+        renderer.setPixelRatio(prevRatio);
+        renderer.setSize(prevSize.x, prevSize.y, false);
+        camera.aspect = prevAspect;
+        camera.updateProjectionMatrix();
+        renderer.render(scene, camera);
+      }
+    },
     resetView,
     setAutoOrbit,
     setExternalHover,

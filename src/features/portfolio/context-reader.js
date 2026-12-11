@@ -1,5 +1,5 @@
 import { request } from "../../shared/http.js";
-import { assetRoute } from "../../app/router.js";
+import { assetRoute, workspaceURL } from "../../app/router.js";
 import { preferredJournalLanguage } from "../journal/language.js";
 
 export const contextSections = Object.freeze({
@@ -7,6 +7,7 @@ export const contextSections = Object.freeze({
   research: "Research",
   scenarios: "Scenarios",
   capitol: "Capitol",
+  exposure: "Exposure",
 });
 export function contextDestination(
   symbol,
@@ -14,6 +15,9 @@ export function contextDestination(
   entry = "",
   language = preferredJournalLanguage(),
 ) {
+  if (section === "exposure") {
+    return workspaceURL("globe", { symbol });
+  }
   if (section === "journal") {
     const query = new URLSearchParams();
     if (!entry) query.set("symbol", symbol);

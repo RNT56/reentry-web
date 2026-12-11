@@ -210,10 +210,10 @@ export function createSourceMonitor({
    SELECT id,kind,title,url,content,connector,published_at,fetched_at,hash,
      ROW_NUMBER() OVER(PARTITION BY CASE WHEN connector='manual' THEN 'manual' ELSE kind END ORDER BY fetched_at DESC,id DESC) AS kind_rank
    FROM research_sources
-   WHERE user_id=? AND symbol=? AND (kind IN ('headline','filing','fundamentals') OR connector='manual')
+   WHERE user_id=? AND symbol=? AND (kind IN ('headline','filing','fundamentals','geoint','geospatial') OR connector='manual')
    AND fetched_at<=? AND (published_at IS NULL OR published_at<=?)
    ) SELECT id,kind,title,url,content,connector,published_at,fetched_at,hash FROM eligible
-   WHERE kind_rank<=CASE WHEN connector='manual' THEN 24 WHEN kind='fundamentals' THEN 1 WHEN kind='filing' THEN 5 ELSE 24 END
+   WHERE kind_rank<=CASE WHEN connector='manual' THEN 24 WHEN kind='fundamentals' THEN 1 WHEN kind='filing' THEN 5 WHEN kind IN ('geoint','geospatial') THEN 6 ELSE 24 END
    ORDER BY fetched_at DESC,id DESC LIMIT 54`,
       )
       .all(user, symbol, asOf, asOf);
@@ -222,7 +222,9 @@ export function createSourceMonitor({
       ["manual", 4],
       ["fundamentals", 1],
       ["filing", 5],
-      ["headline", 14],
+      ["geoint", 4],
+      ["geospatial", 4],
+      ["headline", 10],
     ]) {
       for (const row of rows
         .filter((row) =>

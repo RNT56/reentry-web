@@ -11,7 +11,7 @@ function rootFixture() {
     removeAttribute() {},
   });
   const cards = Object.fromEntries(
-    ["journal", "research", "scenarios", "capitol"].map((key) => {
+    ["journal", "research", "scenarios", "capitol", "exposure"].map((key) => {
       const count = node(),
         preview = node();
       return [

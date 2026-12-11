@@ -26,7 +26,9 @@ const scope = (section) =>
     ? "RNT · Public"
     : section === "capitol"
       ? "Public record"
-      : "Private";
+      : section === "exposure"
+        ? "Globe · Multi-INT"
+        : "Private";
 const sourceLink = (s) => {
   const url = external(s.url);
   return url
@@ -121,6 +123,19 @@ export function disclosureItems(rows) {
         `<details class="drawer-filing" data-filing-id="${esc(r.id)}"><summary>${avatar(r)}<span><b>${esc(r.member)}</b><small>${esc(chamber(r.chamber))} · Filed ${esc(contextDate(r.filed))}</small></span><span class="drawer-filing-amount"><b class="${r.side === "buy" ? "buy" : r.side === "sell" ? "sell" : ""}">${r.side === "buy" ? "Buy" : r.side === "sell" ? "Sell" : r.side === "exchange" ? "Exchange" : "Other"}</b><small>${esc(r.low === null || r.low === undefined ? r.amount || "—" : usd(r.low) + (r.high === null || r.high === undefined ? "+" : "–" + usd(r.high)))}</small></span>${icon("chevron")}</summary><div class="drawer-filing-detail"><dl><div><dt>Traded</dt><dd>${esc(contextDate(r.traded))}</dd></div><div><dt>Owner</dt><dd>${esc(r.owner)}</dd></div><div><dt>Reported range · USD</dt><dd>${esc(r.amount || (r.low == null ? "—" : usd(r.low) + (r.high == null ? "+" : "–" + usd(r.high))))}</dd></div><div><dt>Transaction</dt><dd>${esc(r.type)}</dd></div></dl>${r.comment ? `<p>${esc(r.comment)}</p>` : ""}${sourceLink({ title: "Official filing", url: r.url })}</div></details>`,
     )
     .join("");
+}
+export function exposureEntry(data) {
+  const exp = data?.exposure;
+  if (!exp) {
+    return `<header class="drawer-section-heading"><span>Globe · Multi-INT</span><h2>Physical &amp; Geopolitical Exposure</h2></header><div class="drawer-empty">${icon("globe")}<h3>Exposure data unavailable</h3><a href="#/globe?symbol=${encodeURIComponent(data?.symbol || "")}">Open on Globe ${icon("arrow")}</a></div>`;
+  }
+  const splits = (exp.filingGeoSplits || []).slice(0, 4);
+  const alerts = [
+    ...(exp.cyberAlerts || []).map((a) => ({ kind: "CYBINT", title: a.title, url: a.url })),
+    ...(exp.weatherAlerts || []).map((a) => ({ kind: "WEATHER", title: `${a.name} (${a.riskScore}/100)`, url: a.url })),
+    ...(exp.thermalAlerts || []).map((a) => ({ kind: "FIRMS", title: `${a.hub} (${a.maxFrp} MW)`, url: a.url })),
+  ].slice(0, 6);
+  return `<header class="drawer-section-heading"><span>Globe · ${esc(exp.sector || "Global")}</span><h2>Physical Exposure <small>${count(exp.exposures?.length || 0)}</small></h2><a class="link" href="#/globe?symbol=${encodeURIComponent(exp.symbol)}">Open full 3D Globe ${icon("globe")}</a></header>${exp.minimapSvg ? `<div class="drawer-exposure-map">${exp.minimapSvg}</div>` : ""}${splits.length ? `<section class="drawer-exposure-section"><h3>Filing Geographic Splits</h3><ul class="drawer-exposure-splits">${splits.map((s) => `<li><span>${esc(s.region)}</span><b>${s.pct}%</b></li>`).join("")}</ul></section>` : ""}${(exp.exposures || []).length ? `<section class="drawer-exposure-section"><h3>Exposed Strategic Hubs</h3><ul class="drawer-exposure-list">${exp.exposures.slice(0, 8).map((e) => `<li><div><strong>${esc(e.name)}</strong><small>${esc(e.region || e.kind)} · ${esc(e.direction || "exposure")}</small></div><span class="exposure-status exposure-status-${esc(e.status || "open")}">${esc(e.status || "open")}</span></li>`).join("")}</ul></section>` : ""}${alerts.length ? `<section class="drawer-exposure-section"><h3>Active Alerts</h3><div class="drawer-evidence">${alerts.map((a) => `<article><span>${esc(a.kind)}</span>${sourceLink(a)}</article>`).join("")}</div></section>` : ""}${(exp.recentEvents || []).length ? `<section class="drawer-exposure-section"><h3>Recent 30d Signals</h3><div class="drawer-evidence">${exp.recentEvents.slice(0, 5).map((ev) => `<article><span>${esc(ev.intType || "OSINT")} · ${esc(contextDate(ev.publishedAt))}</span>${sourceLink(ev)}</article>`).join("")}</div></section>` : ""}`;
 }
 export function capitolEntry(data, days) {
   const s = data.summary;

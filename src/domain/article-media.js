@@ -1,4 +1,11 @@
 import { icon } from "../shared/icons.js";
+import { GLOBE_CORRIDORS, GLOBE_NODES } from "./globe-catalog.js";
+import { CONFLICT_THEATERS } from "./globe-conflicts-catalog.js";
+import { buildMapSpecFromGlobe, renderMiniMapSVG } from "./globe-minimap.js";
+
+const VALID_MAP_NODES = new Set(GLOBE_NODES.map((n) => n.id));
+const VALID_MAP_CORRIDORS = new Set(GLOBE_CORRIDORS.map((c) => c.id));
+const VALID_MAP_THEATERS = new Set(CONFLICT_THEATERS.map((t) => t.id));
 const escape = (value) =>
   String(value ?? "").replace(
     /[&<>"']/g,
@@ -24,6 +31,7 @@ export const mediaTypes = {
   statistics: "Statistics",
   diagram: "Diagram",
   timeline: "Timeline",
+  map: "Map",
 };
 export function mediaURL(value) {
   try {
@@ -196,6 +204,87 @@ export function validateMedia(input) {
         (m.type === "statistics" && m.aggregate !== "latest"))
     )
       m.basis = "calculated";
+  } else if (m.type === "map") {
+    const rawNodes = Array.isArray(input.nodes) ? input.nodes : [];
+    const rawCorridors = Array.isArray(input.corridors) ? input.corridors : [];
+    const rawTheaters = Array.isArray(input.theaters) ? input.theaters : [];
+    const rawMarkers = Array.isArray(input.markers) ? input.markers : [];
+    if (
+      rawNodes.length > 12 ||
+      rawCorridors.length > 6 ||
+      rawTheaters.length > 4 ||
+      rawMarkers.length > 16
+    )
+      throw Error("Too many map features.");
+    m.nodes = [...new Set(rawNodes.map((id) => string(id, 64, true)))];
+    if (m.nodes.some((id) => !VALID_MAP_NODES.has(id)))
+      throw Error("Unknown Globe node in map block.");
+    m.corridors = [...new Set(rawCorridors.map((id) => string(id, 64, true)))];
+    if (m.corridors.some((id) => !VALID_MAP_CORRIDORS.has(id)))
+      throw Error("Unknown Globe corridor in map block.");
+    m.theaters = [...new Set(rawTheaters.map((id) => string(id, 64, true)))];
+    if (m.theaters.some((id) => !VALID_MAP_THEATERS.has(id)))
+      throw Error("Unknown conflict theater in map block.");
+    m.markers = rawMarkers.map((mk) => {
+      const lat = Number(mk?.lat);
+      const lon = Number(mk?.lon);
+      if (!Number.isFinite(lat) || lat < -85 || lat > 85 || !Number.isFinite(lon) || lon < -180 || lon > 180)
+        throw Error("Map markers require valid coordinates.");
+      return {
+        label: string(mk.label || "", 80),
+        lat,
+        lon,
+        kind: ["hub", "alert", "origin"].includes(mk.kind) ? mk.kind : "hub",
+      };
+    });
+    if (
+      !m.nodes.length &&
+      !m.corridors.length &&
+      !m.theaters.length &&
+      !m.markers.length
+    )
+      throw Error("Add at least one node, corridor, theater, or marker to a map block.");
+    if (input.centerLat !== undefined) {
+      const cLat = Number(input.centerLat);
+      if (!Number.isFinite(cLat) || cLat < -85 || cLat > 85)
+        throw Error("Invalid map centerLat.");
+      m.centerLat = cLat;
+    }
+    if (input.centerLon !== undefined) {
+      const cLon = Number(input.centerLon);
+      if (!Number.isFinite(cLon) || cLon < -180 || cLon > 180)
+        throw Error("Invalid map centerLon.");
+      m.centerLon = cLon;
+    }
+    if (input.spanLat !== undefined) {
+      const sLat = Number(input.spanLat);
+      if (!Number.isFinite(sLat) || sLat < 2 || sLat > 140)
+        throw Error("Invalid map spanLat.");
+      m.spanLat = sLat;
+    }
+    if (input.spanLon !== undefined) {
+      const sLon = Number(input.spanLon);
+      if (!Number.isFinite(sLon) || sLon < 4 || sLon > 320)
+        throw Error("Invalid map spanLon.");
+      m.spanLon = sLon;
+    }
+    m.accent =
+      typeof input.accent === "string" && /^#[0-9a-f]{6}$/i.test(input.accent.trim())
+        ? input.accent.trim()
+        : "#ff7849";
+    if (input.globeLink && typeof input.globeLink === "object" && !Array.isArray(input.globeLink)) {
+      const gl = {};
+      if (input.globeLink.symbol && /^[A-Z0-9.^=:_/-]{1,40}$/i.test(String(input.globeLink.symbol).trim())) {
+        gl.symbol = String(input.globeLink.symbol).trim().toUpperCase();
+      }
+      if (input.globeLink.node && /^[a-z0-9:_-]{1,64}$/i.test(String(input.globeLink.node).trim())) {
+        gl.node = String(input.globeLink.node).trim();
+      }
+      if (["weather", "satellites"].includes(input.globeLink.mode)) {
+        gl.mode = input.globeLink.mode;
+      }
+      if (Object.keys(gl).length) m.globeLink = gl;
+    }
   } else {
     if (
       !Array.isArray(input.nodes) ||
@@ -473,6 +562,16 @@ function chart(m, language) {
     )}<small>${escape(m.transform === "index" ? t("First value = 100") : m.transform === "change" ? t("Change from first value · %") : m.unit)}</small></div><svg class="media-chart" viewBox="0 0 840 340" role="group" aria-label="${escape(m.title || t("Data chart"))}">${svg}</svg>`;
 }
 export function mediaText(m) {
+  if (m.type === "map") {
+    const spec = buildMapSpecFromGlobe(m);
+    return [
+      m.title,
+      m.caption,
+      ...(spec.markers || []).map((mk) => mk.label),
+    ]
+      .filter(Boolean)
+      .join("\n");
+  }
   return [
     m.title,
     m.caption,
@@ -512,7 +611,13 @@ function imageSources(media, dimensions, priority) {
 
 export function renderMedia(
   value,
-  { editor = false, language = "en", priority = false, dimensions } = {},
+  {
+    editor = false,
+    language = "en",
+    priority = false,
+    dimensions,
+    countriesGeo = null,
+  } = {},
 ) {
   const t = (value) => mediaLabel(language, value);
   let m;
@@ -542,7 +647,21 @@ export function renderMedia(
           `<div><span>${escape(v.label)}</span><strong>${escape(number(v.value, language))}<small>${escape(v.unit)}</small></strong></div>`,
       )
       .join("")}</div>`;
-  else
+  else if (m.type === "map") {
+    const spec = buildMapSpecFromGlobe(m);
+    const svg = renderMiniMapSVG({
+      countriesGeo,
+      ...spec,
+      accent: m.accent || "#ff7849",
+      width: 840,
+      height: 380,
+      showLabels: true,
+      ariaLabel: m.title || (language === "de" ? "Regionale Vektorkarte" : "Regional vector map"),
+    });
+    const qs = new URLSearchParams(m.globeLink || {});
+    const globeHref = `/#/globe${qs.size ? `?${qs}` : ""}`;
+    body = `<div class="media-map-frame">${svg}<div class="media-map-bar"><span>${escape((spec.markers || []).map((mk) => mk.label).filter(Boolean).slice(0, 5).join(" · "))}</span><a href="${escape(globeHref)}">${language === "de" ? "Live auf Globe öffnen" : "Inspect live on Globe"} ${icon("globe")}</a></div></div>`;
+  } else
     body = `<ol class="media-steps ${m.type === "timeline" ? "media-timeline" : ""}">${m.nodes.map((n, i) => `<li><span>${escape(n.tag || String(i + 1).padStart(2, "0"))}</span><b>${escape(n.label)}</b>${n.detail ? `<p>${escape(n.detail)}</p>` : ""}</li>`).join("")}</ol>`;
   const metadata = [
     m.basis === "scenario" && !["chart", "statistics"].includes(m.type)

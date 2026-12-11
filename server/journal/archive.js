@@ -11,6 +11,8 @@ import {
 import { journalTopicsFor } from "../../src/features/journal/language.js";
 import { articleAssets } from "./assets.js";
 import { articleCoverage, resolvedArticleGeography } from "./geography.js";
+import { resolvedEditionGlobe } from "./globe-tags.js";
+import { globeTagTerms } from "../../src/domain/journal-globe.js";
 import {
   geographyTerms,
   journalCountries,
@@ -184,6 +186,12 @@ export function createJournalArchive(db) {
               ...original,
               sections: englishSections,
             });
+        const globe = resolvedEditionGlobe(
+          db,
+          id,
+          { ...original, assets },
+          geography,
+        );
         const card = {
           slug,
           symbol: r.symbol,
@@ -191,6 +199,7 @@ export function createJournalArchive(db) {
           assets,
           categories,
           geography,
+          globe,
           title: r.title,
           language: r.language,
           availableLanguages: r.availableLanguages,
@@ -207,7 +216,7 @@ export function createJournalArchive(db) {
           [18, assets.map((a) => a.symbol).join(" ")],
           [12, r.title],
           [9, assets.map((a) => a.name).join(" ")],
-          [7, geographyTerms(geography, language)],
+          [7, `${geographyTerms(geography, language)} ${globeTagTerms(globe)}`.trim()],
           [6, categories.map((k) => topicNames[k]).join(" ")],
           [5, formatted.sections.map((s) => s.text).join(" ")],
           [2, formatted.plainText],
@@ -340,17 +349,31 @@ export function createJournalArchive(db) {
     },
     related(article) {
       const symbols = new Set(article.assets.map((a) => a.symbol));
+      const nodes = new Set(article.globe?.nodes || []);
+      const theaters = new Set(article.globe?.theaters || []);
+      const countries = new Set(article.geography?.countries || []);
+      const regions = new Set(
+        (article.geography?.regions || []).filter((r) => r !== "global"),
+      );
       return entries(article.language)
         .filter(({ card }) => card.slug !== article.slug)
         .map(({ card }) => ({
           card,
           rank:
             card.assets.filter((a) => symbols.has(a.symbol)).length * 5 +
+            ((card.globe?.nodes || []).filter((n) => nodes.has(n)).length +
+              (card.globe?.theaters || []).filter((t) => theaters.has(t)).length) *
+              4 +
+            (card.geography?.countries || []).filter((c) => countries.has(c))
+              .length *
+              2 +
+            (card.geography?.regions || []).filter((r) => regions.has(r))
+              .length +
             card.categories.filter((c) => article.categories.includes(c))
               .length,
         }))
         .filter((x) => x.rank)
-        .sort((a, b) => b.rank - a.rank)
+        .sort((a, b) => b.rank - a.rank || (b.card.publishedAt || 0) - (a.card.publishedAt || 0))
         .slice(0, 2)
         .map((x) => x.card);
     },

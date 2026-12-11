@@ -48,7 +48,9 @@ export async function storeImage(db, user, input, bytes) {
     );
   }
   const provenance = {
-    kind: ["upload", "commons", "ai"].includes(input.provenance?.kind)
+    kind: ["upload", "commons", "ai", "satellite", "globe"].includes(
+      input.provenance?.kind,
+    )
       ? input.provenance.kind
       : "upload",
     credit: text(input.provenance?.credit || "", 400, 0),

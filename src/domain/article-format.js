@@ -18,6 +18,7 @@ markdown.renderer.rules.fence = (tokens, index, options, env, self) => {
       language: env.language,
       priority: tokens[index].meta?.priorityImage === true,
       dimensions: env.imageDimensions?.[media.fileId],
+      countriesGeo: env.countriesGeo || null,
     });
     const id = tokens[index].attrGet("id");
     return id ? html.replace("<figure ", `<figure id="${escape(id)}" `) : html;
@@ -96,7 +97,7 @@ const normalized = (text) =>
 
 export function formatArticle(
   body = "",
-  { language = "en", imageDimensions } = {},
+  { language = "en", imageDimensions, countriesGeo = null } = {},
 ) {
   const tokens = markdown.parse(String(body), {}),
     blocks = [],
@@ -169,6 +170,7 @@ export function formatArticle(
     html: markdown.renderer.render(tokens, markdown.options, {
       language,
       imageDimensions,
+      countriesGeo,
     }),
     excerpt,
     blocks,
@@ -253,7 +255,17 @@ export function articleMarkdown(body, origin) {
         ].join("\n"),
       );
     }
-    if (media.nodes)
+    if (media.type === "map") {
+      const items = [
+        ...(media.nodes || []).map((id) => `Node: ${id}`),
+        ...(media.corridors || []).map((id) => `Corridor: ${id}`),
+        ...(media.theaters || []).map((id) => `Theater: ${id}`),
+        ...(media.markers || []).map((mk) => `${mk.label || "Marker"} (${mk.lat.toFixed(2)}, ${mk.lon.toFixed(2)})`),
+      ];
+      if (items.length) parts.push(items.map((x) => "- " + markdownText(x)).join("\n"));
+      const qs = new URLSearchParams(media.globeLink || {});
+      parts.push(`Interactive Globe: ${origin}/#/globe${qs.size ? `?${qs}` : ""}`);
+    } else if (media.nodes)
       parts.push(
         media.nodes
           .map(

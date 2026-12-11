@@ -117,6 +117,8 @@ export function registerMediaRoutes(
     engine,
     market,
     connectors,
+    globe = null,
+    globeService = null,
     author,
     owned,
     commons = createCommons(),
@@ -156,8 +158,10 @@ export function registerMediaRoutes(
         {
           ...b,
           provenance: {
-            kind: "upload",
-            credit: b.credit || "",
+            kind: b.provenanceKind === "globe" ? "globe" : "upload",
+            credit:
+              b.credit ||
+              (b.provenanceKind === "globe" ? "Reentry Global Intelligence Globe" : ""),
             source: b.source || "",
             license: b.license || "",
           },
@@ -297,6 +301,47 @@ export function registerMediaRoutes(
       ["USD", "EUR"].includes(req.body.currency) ? req.body.currency : "USD",
     );
     return { ...data, symbol: asset.symbol, retrievedAt: Date.now() };
+  });
+  app.post("/api/journal/:id/media/globe-dataset", author, async (req) => {
+    const article = owned(req),
+      b = req.body || {};
+    if (!globe?.getDataset)
+      throw fail("Globe datasets are unavailable.", 503);
+    const kind = String(b.kind || "").trim().toLowerCase();
+    const data = globe.getDataset(kind, {
+      symbol: b.symbol ?? article.symbol ?? "",
+      nodes: Array.isArray(b.nodes) ? b.nodes : [],
+      days: Number(b.days) || 30,
+    });
+    if (!data) throw fail("Unknown Globe dataset.");
+    return data;
+  });
+  app.post("/api/journal/media/satellite", author, async (req) => {
+    const b = req.body || {};
+    if (!globeService?.satStacPreview)
+      throw fail("Satellite imagery import is unavailable.", 503);
+    const token = String(b.token || "").trim();
+    if (!token || token.length > 512)
+      throw fail("Provide a valid Sentinel STAC preview token.");
+    const size = b.size === "thumb" ? "thumb" : "full";
+    const { buf } = await globeService.satStacPreview(token, { size });
+    return storeImage(
+      db,
+      req.auth.user_id,
+      {
+        symbol: b.symbol || "",
+        name: b.name || "Copernicus Sentinel Scene",
+        provenance: {
+          kind: "satellite",
+          credit:
+            b.credit ||
+            `Copernicus Sentinel Data${b.sensor ? ` (${b.sensor})` : ""}${b.acquiredAt ? ` · ${b.acquiredAt}` : ""}`,
+          source: "https://dataspace.copernicus.eu/",
+          license: "Copernicus Open Access",
+        },
+      },
+      buf,
+    );
   });
   app.post("/api/journal/:id/media/ai/preview", author, async (req) =>
     engine.previewMedia(req.auth.user_id, owned(req), req.body || {}),

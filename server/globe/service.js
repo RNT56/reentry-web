@@ -1,9 +1,13 @@
 import { createRequestCache } from "../market/cache.js";
 import { portfolioRepository } from "../portfolio/repository.js";
 import { resolvedArticleGeography } from "../journal/geography.js";
+import { resolvedEditionGlobe } from "../journal/globe-tags.js";
+import { globeTagEntries } from "../../src/domain/journal-globe.js";
+import { COUNTRY_COORDS } from "../../src/domain/globe-geography.js";
 import { publishedAssetFilter } from "../journal/assets.js";
 import { createIntelFeeds } from "./intel-feeds.js";
 import { createGlobeEventStore } from "./event-store.js";
+import { createGlobeFacade } from "./facade.js";
 import { createWeatherService } from "./weather-service.js";
 import { createSatelliteService } from "./satellite-service.js";
 import { createLiveModalities } from "./live-modalities.js";
@@ -122,6 +126,11 @@ export function createGlobeService({
   fetcher = fetch,
   enableLiveFeeds = true,
 } = {}) {
+  let activeConnectors = connectors;
+  function setConnectors(next) {
+    activeConnectors = next;
+  }
+
   const eventStore = createGlobeEventStore(cacheDb, db);
   const weatherService = createWeatherService({
     db: cacheDb,
@@ -362,18 +371,23 @@ export function createGlobeService({
         "SELECT symbol, metadata FROM article_revision_assets WHERE revision_id = ? ORDER BY position",
       );
 
-      return rows.map((row) => {
+      const pins = [];
+      for (const row of rows) {
+        const linked = assetStmt.all(row.revision_id).map((a) => a.symbol);
+        const symbols = [...new Set([row.symbol, ...linked].filter(Boolean))];
         const geography = resolvedArticleGeography(
           db,
           row.revision_id,
           { title: row.title, body: row.body, symbol: row.symbol },
           true,
         );
-        const coords = coordinatesForGeography(geography);
-        const linked = assetStmt.all(row.revision_id).map((a) => a.symbol);
-        const symbols = [...new Set([row.symbol, ...linked].filter(Boolean))];
-        return {
-          id: row.revision_id,
+        const globeTags = resolvedEditionGlobe(
+          db,
+          row.revision_id,
+          { title: row.title, body: row.body, symbol: row.symbol, assets: symbols.map((s) => ({ symbol: s })) },
+          geography,
+        );
+        const basePin = {
           intType: "HUMINT",
           slug: row.slug,
           title: row.title,
@@ -383,11 +397,42 @@ export function createGlobeService({
           revision: row.revision,
           symbols,
           geography,
-          lat: coords?.lat ?? 20,
-          lon: coords?.lon ?? 12,
-          place: coords?.name || "Global",
+          globe: globeTags,
         };
-      });
+        const anchors = [];
+        const seenAnchor = new Set();
+        const addAnchor = (lat, lon, place, anchorId) => {
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) return;
+          const k = `${lat.toFixed(1)}:${lon.toFixed(1)}`;
+          if (seenAnchor.has(k)) return;
+          seenAnchor.add(k);
+          anchors.push({ lat, lon, place, anchorId });
+        };
+        for (const tag of globeTagEntries(globeTags)) {
+          addAnchor(tag.lat, tag.lon, tag.label, tag.id);
+        }
+        if (!anchors.length && geography?.countries?.length > 1) {
+          for (const code of geography.countries.slice(0, 4)) {
+            const c = COUNTRY_COORDS[String(code || "").toUpperCase()];
+            if (c) addAnchor(c.lat, c.lon, c.name || code, code);
+          }
+        }
+        if (!anchors.length) {
+          const coords = coordinatesForGeography(geography);
+          addAnchor(coords?.lat ?? 20, coords?.lon ?? 12, coords?.name || "Global", "primary");
+        }
+        for (let idx = 0; idx < Math.min(4, anchors.length); idx++) {
+          const a = anchors[idx];
+          pins.push({
+            ...basePin,
+            id: idx === 0 ? row.revision_id : `${row.revision_id}:${a.anchorId}`,
+            lat: a.lat,
+            lon: a.lon,
+            place: a.place,
+          });
+        }
+      }
+      return pins;
     } catch {
       return [];
     }
@@ -1787,10 +1832,10 @@ export function createGlobeService({
             : [];
 
         let sources = storedSources;
-        if (sources.length < 4 && connectors?.collect) {
+        if (sources.length < 4 && activeConnectors?.collect) {
           try {
             const collected = await Promise.race([
-              connectors.collect({
+              activeConnectors.collect({
                 symbol: sym,
                 name: rawName || knownAsset?.name || quote?.name || sym,
               }),
@@ -1851,10 +1896,27 @@ export function createGlobeService({
     };
   }
 
-  async function history(_userId, { days = 30 } = {}) {
+  async function history(
+    _userId,
+    { days = 30, intType = "", nodeId = "", symbol = "", limit = 300 } = {},
+  ) {
     const safeDays = Math.min(90, Math.max(1, Number(days) || 30));
     const sinceMs = Date.now() - safeDays * 86_400_000;
-    const data = eventStore.queryHistory({ sinceMs, limit: 300 });
+    const hasFilter = Boolean(
+      (intType && String(intType).toUpperCase() !== "ALL") || nodeId || symbol,
+    );
+    const data = hasFilter
+      ? {
+          ...eventStore.queryFiltered({
+            sinceMs,
+            intType,
+            nodeIds: nodeId ? [nodeId] : [],
+            symbol,
+            limit: Math.min(300, Math.max(1, Number(limit) || 100)),
+          }),
+          buckets: [],
+        }
+      : eventStore.queryHistory({ sinceMs, limit: Math.min(300, Math.max(10, Number(limit) || 300)) });
     return {
       days: safeDays,
       sinceMs,
@@ -2700,6 +2762,21 @@ export function createGlobeService({
     return STRESS_TEST_SCENARIOS;
   }
 
+  const facade = createGlobeFacade({
+    db,
+    eventStore,
+    peekIntel: () => lastIntelSnapshot,
+    peekLiveNodes: () => lastLiveNodesById,
+    peekMacroSnapshot: () => lastMacroSnapshot,
+    peekWeather: () => weatherService.peek(),
+    peekSat: () => satelliteService.peek(),
+    readUserAssets,
+    readStockSources,
+    extractFilingGeoSplits,
+    readStockJournal,
+    readStockScenarios,
+  });
+
   return {
     overview,
     stockFocus,
@@ -2721,6 +2798,8 @@ export function createGlobeService({
     satPasses,
     satStacPreview,
     terrainTile,
+    setConnectors,
+    facade,
     start,
     stop,
   };

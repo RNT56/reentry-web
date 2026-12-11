@@ -14,7 +14,9 @@ export function createGlobeEventStore(db, userDb = db) {
       purgeLegacyConflictEvents: () => 0,
       countHistory: () => 0,
       queryHistory: () => ({ events: [], buckets: [], total: 0 }),
+      queryFiltered: () => ({ events: [], total: 0 }),
       touchUserVisit: () => ({ previousVisitAt: 0, now: Date.now() }),
+      peekUserVisit: () => 0,
     };
   }
 
@@ -217,6 +219,125 @@ export function createGlobeEventStore(db, userDb = db) {
     }
   }
 
+  function queryFiltered({
+    sinceMs,
+    untilMs = Date.now(),
+    intType = "",
+    nodeIds = [],
+    symbol = "",
+    kinds = [],
+    limit = 60,
+  } = {}) {
+    const start = Number.isFinite(sinceMs)
+      ? sinceMs
+      : Date.now() - 30 * 86_400_000;
+    const end = Number.isFinite(untilMs) ? untilMs : Date.now();
+    const maxRows = Math.min(300, Math.max(1, Number(limit) || 60));
+    const where = ["published_at >= ?", "published_at <= ?"];
+    const args = [start, end];
+
+    const cleanInt = String(intType || "").trim().toUpperCase();
+    if (cleanInt && cleanInt !== "ALL") {
+      where.push("UPPER(int_type) = ?");
+      args.push(cleanInt);
+    }
+
+    const cleanNodes = Array.isArray(nodeIds)
+      ? nodeIds.map((n) => String(n || "").trim()).filter(Boolean).slice(0, 24)
+      : [];
+    const cleanSymbol = String(symbol || "").trim().toUpperCase();
+    if (cleanNodes.length && cleanSymbol) {
+      where.push(
+        `(symbol = ? OR node_id IN (${cleanNodes.map(() => "?").join(",")}))`,
+      );
+      args.push(cleanSymbol, ...cleanNodes);
+    } else if (cleanNodes.length) {
+      where.push(`node_id IN (${cleanNodes.map(() => "?").join(",")})`);
+      args.push(...cleanNodes);
+    } else if (cleanSymbol) {
+      where.push("symbol = ?");
+      args.push(cleanSymbol);
+    }
+
+    const cleanKinds = Array.isArray(kinds)
+      ? kinds.map((k) => String(k || "").trim()).filter(Boolean).slice(0, 12)
+      : [];
+    if (cleanKinds.length) {
+      where.push(`kind IN (${cleanKinds.map(() => "?").join(",")})`);
+      args.push(...cleanKinds);
+    }
+
+    try {
+      const rows = db
+        .prepare(
+          `SELECT id, kind, int_type, severity, title, lat, lon, node_id, symbol, published_at, payload
+           FROM globe_events
+           WHERE ${where.join(" AND ")}
+           ORDER BY published_at DESC
+           LIMIT ?`,
+        )
+        .all(...args, maxRows);
+
+      const events = [];
+      for (const r of rows) {
+        let parsed = null;
+        try {
+          parsed = JSON.parse(r.payload);
+        } catch {
+          parsed = {
+            id: r.id,
+            type: r.kind,
+            intType: r.int_type,
+            severity: r.severity,
+            name: r.title,
+            lat: r.lat,
+            lon: r.lon,
+            nodeId: r.node_id,
+            symbol: r.symbol,
+            publishedAt: r.published_at,
+          };
+        }
+        if (
+          r.kind === "conflict-event" &&
+          (Number(parsed?.classifierVersion) || 0) < CONFLICT_CLASSIFIER_VERSION
+        ) {
+          continue;
+        }
+        events.push({
+          ...parsed,
+          id: parsed?.id || r.id,
+          type: parsed?.type || r.kind,
+          intType: parsed?.intType || r.int_type,
+          severity: parsed?.severity || r.severity,
+          name: parsed?.name || parsed?.headline || r.title,
+          lat: Number.isFinite(parsed?.lat) ? parsed.lat : r.lat,
+          lon: Number.isFinite(parsed?.lon) ? parsed.lon : r.lon,
+          nodeId: parsed?.nodeId ?? r.node_id,
+          symbol: parsed?.symbol ?? r.symbol,
+          publishedAt: Number.isFinite(parsed?.publishedAt)
+            ? parsed.publishedAt
+            : r.published_at,
+        });
+      }
+      return { events, total: events.length };
+    } catch {
+      return { events: [], total: 0 };
+    }
+  }
+
+  function peekUserVisit(userId) {
+    if (!userId || !userDb) return 0;
+    try {
+      return (
+        userDb
+          .prepare("SELECT last_visit_at FROM globe_user_state WHERE user_id = ?")
+          .get(userId)?.last_visit_at || 0
+      );
+    } catch {
+      return 0;
+    }
+  }
+
   function touchUserVisit(userId) {
     const now = Date.now();
     if (!userId || !userDb) return { previousVisitAt: 0, now };
@@ -271,6 +392,8 @@ export function createGlobeEventStore(db, userDb = db) {
     purgeLegacyConflictEvents,
     countHistory,
     queryHistory,
+    queryFiltered,
     touchUserVisit,
+    peekUserVisit,
   };
 }

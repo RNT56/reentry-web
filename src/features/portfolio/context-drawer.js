@@ -19,6 +19,7 @@ import {
   researchEntry,
   scenarioEntry,
   capitolEntry,
+  exposureEntry,
   disclosureItems,
 } from "./context-views.js";
 
@@ -163,13 +164,15 @@ export function openAssetContextDrawer({
       node.innerHTML =
         destination.section === "capitol"
           ? capitolEntry(data, destination.days)
-          : !destination.entry
-            ? contextList(asset.symbol, destination.section, data)
-            : destination.section === "journal"
-              ? journalEntry(data)
-              : destination.section === "research"
-                ? researchEntry(data)
-                : scenarioEntry(data);
+          : destination.section === "exposure"
+            ? exposureEntry(data)
+            : !destination.entry
+              ? contextList(asset.symbol, destination.section, data)
+              : destination.section === "journal"
+                ? journalEntry(data)
+                : destination.section === "research"
+                  ? researchEntry(data)
+                  : scenarioEntry(data);
       const record = { node, data, scroll: 0 };
       views.set(key(destination), record);
       if (views.size > 24) views.delete(views.keys().next().value);

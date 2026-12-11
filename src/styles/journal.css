@@ -1345,3 +1345,41 @@ html:has(> body.journal-experience) {
     justify-content: flex-start;
   }
 }
+
+.journal-live-globe {
+  margin-top: 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 10px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.22));
+  background: var(--surface-2, rgba(255, 255, 255, 0.02));
+  display: grid;
+  gap: 0.45rem;
+}
+.journal-live-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.78rem;
+  opacity: 0.82;
+}
+.journal-live-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+.journal-live-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  padding: 0.25rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.24));
+  text-decoration: none;
+  color: inherit;
+  font-size: 0.78rem;
+}
+.journal-live-chip span {
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  opacity: 0.78;
+}

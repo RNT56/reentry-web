@@ -1,4 +1,5 @@
 import { fail, text, safeURL } from "../platform/util.js";
+import { validateTelemetryTrigger } from "../intelligence/globe-observations.js";
 const str = { type: "string" },
   num = { type: "number" };
 const list = (items) => ({ type: "array", items });
@@ -150,13 +151,20 @@ export function validateBranches(value) {
     throw fail("Use at most twelve scenario branches.");
   const seen = new Set();
   return value.map((b) => {
+    const telemetryTrigger = validateTelemetryTrigger(b.telemetryTrigger);
+    const low =
+      telemetryTrigger && b.low === undefined ? 0 : b.low;
+    const high =
+      telemetryTrigger && b.high === undefined ? 0 : b.high;
+    const currency =
+      telemetryTrigger && !b.currency ? "USD" : b.currency;
     if (
-      !Number.isFinite(b.low) ||
-      !Number.isFinite(b.high) ||
-      b.low < 0 ||
-      b.high < b.low ||
-      b.high > 1e12 ||
-      !/^[A-Z]{3}$/.test(b.currency) ||
+      !Number.isFinite(low) ||
+      !Number.isFinite(high) ||
+      low < 0 ||
+      high < low ||
+      high > 1e12 ||
+      !/^[A-Z]{3}$/.test(currency) ||
       !Number.isInteger(b.horizonDays) ||
       b.horizonDays < 1 ||
       b.horizonDays > 730 ||
@@ -171,12 +179,13 @@ export function validateBranches(value) {
       title: text(b.title, 120),
       condition: text(b.condition, 600),
       eventKey: b.eventKey,
-      low: b.low,
-      high: b.high,
-      currency: b.currency,
+      low,
+      high,
+      currency,
       horizonDays: b.horizonDays,
       invalidation: text(b.invalidation || "", 400, 0),
       passage: text(b.passage || "", 2000, 0),
+      ...(telemetryTrigger ? { telemetryTrigger } : {}),
     };
   });
 }

@@ -24,6 +24,10 @@ import { convertDrawingCurrency } from "../../domain/chart-currency.js";
 import { technicalIndicators } from "../../domain/technical-analysis.js";
 import { aiOverlayDrawings, renderAIOverlays } from "./ai-overlays.js";
 import {
+  fetchGlobeChartMarkers,
+  renderGlobeChartMarkers,
+} from "./globe-markers.js";
+import {
   chartControlsMarkup,
   chartSyncMarkup,
   chartControlIcon,
@@ -107,6 +111,8 @@ export function mountAnalysisChart(
     redo = [],
     aiLayer = null,
     aiVersion = "null",
+    globeEventsVisible = false,
+    globeMarkers = null,
     selectionMarkup = "",
     contextVersion = "";
   const chartContext = () => ({
@@ -574,6 +580,7 @@ export function mountAnalysisChart(
       geometry,
       selected,
       renderAIOverlays(activeAI, geometry),
+      globeEventsVisible ? renderGlobeChartMarkers(globeMarkers, geometry) : "",
     );
     plot.innerHTML = result.html;
     plot.setAttribute("aria-busy", "false");
@@ -1396,6 +1403,19 @@ export function mountAnalysisChart(
       onAITree();
       return;
     }
+    if (b.hasAttribute("data-ta-globe-events")) {
+      globeEventsVisible = !globeEventsVisible;
+      b.setAttribute("aria-pressed", String(globeEventsVisible));
+      if (globeEventsVisible && !globeMarkers) {
+        try {
+          globeMarkers = await fetchGlobeChartMarkers(asset.symbol);
+        } catch {
+          globeMarkers = { events: [], catalysts: [] };
+        }
+      }
+      if (live() && data && !busy) draw();
+      return;
+    }
     if (b.dataset.taSlot) {
       await switchSlot(Number(b.dataset.taSlot));
       return;
@@ -1645,6 +1665,11 @@ export function mountAnalysisChart(
       aiVersion = nextVersion;
       aiLayer = layer ? clone(layer) : null;
       if (data && !busy) draw();
+    },
+    setEventMarkers(markers) {
+      if (!live()) return;
+      globeMarkers = markers || null;
+      if (globeEventsVisible && data && !busy) draw();
     },
     isDirty: () => dirty,
     canLeave: () => true,

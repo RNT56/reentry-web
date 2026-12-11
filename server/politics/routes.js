@@ -171,7 +171,7 @@ export function filterDisclosures(
 }
 export function registerPoliticalRoutes(
   app,
-  { db, politics, politicalReturns },
+  { db, politics, politicalReturns, globe },
 ) {
   const auth = { preHandler: app.requireUser };
   app.get("/api/politics/status", auth, async () =>
@@ -278,6 +278,12 @@ export function registerPoliticalRoutes(
               symbols,
             ),
           )
+        : null,
+      globeCrossRefs: globe?.getPolicyAndConflictCrossRefs
+        ? globe.getPolicyAndConflictCrossRefs({
+            ticker: q.ticker || "",
+            days: Number(q.days) || 90,
+          })
         : null,
       ...feedStatus(data),
       rejected: data.rejected || 0,

@@ -871,6 +871,23 @@ export function createStudio({
       editor();
       toast("Mapping applied to the draft. Review and save before publishing.");
     },
+    async createFromSeed(seed) {
+      if (!seed || destroyed) return;
+      const payload = {
+        coverage: seed.coverage === "macro" ? "macro" : "asset",
+        symbol: seed.coverage === "macro" ? "" : seed.symbol || "",
+        assets: seed.coverage === "macro" ? [] : seed.assets || [],
+        title: String(seed.title || "").slice(0, 200),
+        body: String(seed.body || "").slice(0, 40000),
+        geography: seed.geography ?? null,
+        globe: seed.globe ?? null,
+        sources: Array.isArray(seed.sources) ? seed.sources.slice(0, 20) : [],
+      };
+      const created = await request("/api/journal", "POST", payload);
+      if (destroyed || !created?.id) return;
+      await load(created.id);
+      toast("Draft seeded from Globe intelligence.");
+    },
     destroy() {
       destroyed = true;
       assetPicker?.destroy();

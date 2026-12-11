@@ -50,14 +50,29 @@ export function registerPlatform(app, db, market, options = {}) {
     market,
     now: Date.now,
   });
-  registerPoliticalRoutes(app, { db, politics, politicalReturns });
-  registerMacroRoutes(app, macro);
+  const globe =
+    options.globe ||
+    createGlobeService({
+      db,
+      cacheDb,
+      market,
+      macro,
+      politics,
+      enableLiveFeeds:
+        options.enableLiveFeeds ?? options.enableLiveGdelt ?? true,
+    });
+  const globeFacade = globe?.facade || null;
+  registerPoliticalRoutes(app, { db, politics, politicalReturns, globe: globeFacade });
+  registerMacroRoutes(app, macro, { globe: globeFacade });
   registerStrategyRoutes(app, { market });
   registerChartWorkspaceRoutes(app, db);
   registerChartViewRoutes(app, db);
   const vault = options.vault || createVault(options.masterKey),
     connectors =
-      options.connectors || createConnectors({ market, macro, politics });
+      options.connectors ||
+      createConnectors({ market, macro, politics, globe: globeFacade });
+  globe?.setConnectors?.(connectors);
+  connectors.setGlobe?.(globeFacade || globe);
   const modelDiscovery = createModelDiscovery({
     db,
     vault,
@@ -74,6 +89,7 @@ export function registerPlatform(app, db, market, options = {}) {
     vault,
     connectors,
     market,
+    globe: globeFacade,
     paused: () => options.controls?.get().aiPaused || false,
     generate: options.generate || createProviders(),
     modelDiscovery,
@@ -86,6 +102,8 @@ export function registerPlatform(app, db, market, options = {}) {
     vault,
     connectors,
     market,
+    globe: globeFacade,
+    globeService: globe,
     engine,
     portfolioSources,
     modelDiscovery,
@@ -100,19 +118,6 @@ export function registerPlatform(app, db, market, options = {}) {
   registerSourceMonitorRoutes(app, services);
   registerIntelligenceRoutes(app, services);
   registerAssetContextRoutes(app, services);
-  const globe =
-    options.globe ||
-    createGlobeService({
-      db,
-      cacheDb,
-      market,
-      macro,
-      politics,
-      connectors,
-      enableLiveFeeds:
-        options.enableLiveFeeds ?? options.enableLiveGdelt ?? true,
-    });
-  connectors.setGlobe?.(globe);
   registerGlobeRoutes(app, globe);
   const notifyPublicChange = registerIndexNow(app, {
     origin: options.origin,

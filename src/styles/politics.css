@@ -1609,3 +1609,53 @@
     animation: none;
   }
 }
+
+.capitol-globe-crossref {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.9rem 1rem;
+  border-radius: 10px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.2));
+  background: var(--surface-2, rgba(255, 255, 255, 0.02));
+}
+.capitol-xref-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+.capitol-xref-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--border, rgba(148, 163, 184, 0.25));
+  text-decoration: none;
+  color: inherit;
+  font-size: 0.8rem;
+}
+.capitol-xref-pill span {
+  font-size: 0.74rem;
+  opacity: 0.78;
+}
+.capitol-xref-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.4rem;
+}
+.capitol-xref-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.86rem;
+}
+.capitol-xref-list small {
+  opacity: 0.72;
+}
+.capitol-xref-catalysts {
+  font-size: 0.8rem;
+  opacity: 0.85;
+}

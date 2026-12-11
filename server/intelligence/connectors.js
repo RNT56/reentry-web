@@ -73,6 +73,7 @@ export function createConnectors({
   market,
   macro,
   politics,
+  globe = null,
   fetcher = fetch,
   secAgent = process.env.SEC_USER_AGENT || "",
 } = {}) {
@@ -299,54 +300,85 @@ export function createConnectors({
       label: "FRED",
       collect: async () => (await macro.getMacroEvidence()).slice(0, 5),
     });
-  let globeRef = null;
+  let globeRef = globe?.facade || globe || null;
   definitions.push({
     id: "globe",
-    label: "Geospatial intelligence",
+    label: "Globe multi-INT",
     get configured() {
       return Boolean(globeRef);
     },
     collect: async (asset) => {
-      if (!globeRef?.stockFocus) return [];
-      const focus = await globeRef.stockFocus(null, asset.symbol, asset.name || "");
-      const signals = (focus?.matchedSignals || []).slice(0, 6);
-      const exposures = (focus?.profile?.exposures || []).slice(0, 5);
+      const facade = globeRef?.facade || globeRef;
+      if (!facade?.getStockExposure) return [];
+      // Strictly non-reentrant read from warm Globe facade (never calls stockFocus/connectors).
+      const exp = facade.getStockExposure(asset.symbol, { name: asset.name || "" });
+      if (!exp) return [];
       const out = [];
-      if (exposures.length) {
+      const exposures = (exp.exposures || []).slice(0, 6);
+      if (exposures.length || exp.elevatedNodes?.length || exp.filingGeoSplits?.length) {
         out.push(
           source(
-            "geospatial",
-            `${asset.symbol} · Global physical & corridor exposure`,
-            null,
+            "geoint",
+            `${asset.symbol} · Global physical & supply-chain exposure`,
+            exp.primarySourceUrls?.[0] || "https://portwatch.imf.org/",
             JSON.stringify({
               symbol: asset.symbol,
-              sector: focus?.profile?.sector || null,
+              sector: exp.sector,
+              elevatedNodes: exp.elevatedNodes || [],
+              filingGeoSplits: exp.filingGeoSplits || [],
               exposures: exposures.map((e) => ({
-                nodeId: e.nodeId,
+                id: e.id,
                 name: e.name,
                 direction: e.direction,
-                weight: e.weight,
-                channel: e.channel,
+                status: e.status,
+                region: e.region,
+                reason: e.reason,
               })),
             }),
+            Date.now(),
           ),
         );
       }
-      for (const s of signals) {
+      const alertItems = [
+        ...(exp.recentEvents || []).slice(0, 3).map((ev) => ({
+          title: `${ev.intType || "OSINT"} · ${ev.title}`,
+          url: ev.url || "https://portwatch.imf.org/",
+          content: JSON.stringify({
+            id: ev.id,
+            intType: ev.intType || "OSINT",
+            severity: ev.severity || "normal",
+            nodeId: ev.nodeId || null,
+            provenance: "Reentry Globe Multi-INT",
+          }),
+          publishedAt: ev.publishedAt,
+        })),
+        ...(exp.cyberAlerts || []).slice(0, 1).map((c) => ({
+          title: `CISA KEV · ${c.title}`,
+          url: c.url || "https://www.cisa.gov/known-exploited-vulnerabilities-catalog",
+          content: JSON.stringify({ kind: "cyber", vendor: c.vendor, title: c.title }),
+          publishedAt: Date.now(),
+        })),
+        ...(exp.weatherAlerts || []).slice(0, 1).map((w) => ({
+          title: `Weather Stress · ${w.name} (${w.riskScore}/100)`,
+          url: w.url || "https://www.ncei.noaa.gov/products/weather-climate-models/global-forecast",
+          content: JSON.stringify({ kind: "weather", riskScore: w.riskScore, reasons: w.reasons }),
+          publishedAt: Date.now(),
+        })),
+        ...(exp.thermalAlerts || []).slice(0, 1).map((t) => ({
+          title: `NASA FIRMS Thermal · ${t.hub} (${t.maxFrp} MW)`,
+          url: t.url || "https://firms.modaps.eosdis.nasa.gov/",
+          content: JSON.stringify({ kind: "thermal", maxFrp: t.maxFrp, count: t.count }),
+          publishedAt: Date.now(),
+        })),
+      ].slice(0, 4);
+      for (const a of alertItems) {
         out.push(
           source(
-            "geospatial",
-            String(s.headline || s.name || "Global signal").slice(0, 200),
-            s.url || null,
-            JSON.stringify({
-              id: s.id,
-              intType: s.intType || "OSINT",
-              severity: s.severity || "normal",
-              nodeId: s.nodeId || null,
-              summary: s.summary || "",
-              provenance: s.provenance || "Globe",
-            }),
-            Number.isFinite(s.publishedAt) ? s.publishedAt : Date.now(),
+            "geoint",
+            String(a.title || "Global signal").slice(0, 200),
+            a.url || null,
+            a.content,
+            Number.isFinite(a.publishedAt) ? a.publishedAt : Date.now(),
           ),
         );
       }
@@ -355,7 +387,7 @@ export function createConnectors({
   });
   return {
     setGlobe(service) {
-      globeRef = service || null;
+      globeRef = service?.facade || service || null;
     },
     status: () =>
       definitions.map((d) => ({

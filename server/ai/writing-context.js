@@ -44,7 +44,7 @@ const labels = {
 };
 
 /** Read existing knowledge only. Every private query is scoped to the author and exact listing. */
-export function collectWritingContext(db, owner, article) {
+export function collectWritingContext(db, owner, article, { globe = null } = {}) {
   const assetList =
     article.assets ||
     (article.symbol ? [{ symbol: article.symbol, name: article.symbol }] : []);
@@ -57,7 +57,75 @@ export function collectWritingContext(db, owner, article) {
     : null;
   const rawPoliticalRows = feed ? parse(feed.payload).rows : [];
   const politicalRows = Array.isArray(rawPoliticalRows) ? rawPoliticalRows : [];
-  let remaining = 36000;
+  let globePacket = null;
+  let globeChars = 0;
+  if (globe) {
+    const geo = article.geographyContext || article.geography || {};
+    const gTags = article.globeContext || article.globe || {};
+    if (!assetList.length) {
+      globePacket = globe.getGeographyPacket?.({
+        regions: geo.regions || [],
+        countries: geo.countries || [],
+        nodes: gTags.nodes || [],
+        theaters: gTags.theaters || [],
+        days: 30,
+        maxChars: 20000,
+      }) || null;
+    } else {
+      const primary = assetList[0];
+      const stockExp = globe.getStockExposure?.(primary.symbol, {
+        name: primary.name || primary.symbol,
+        userId: owner,
+      });
+      const packet = globe.getGeographyPacket?.({
+        regions: geo.regions || [],
+        countries: geo.countries || [],
+        nodes: [...new Set([...(gTags.nodes || []), ...(stockExp?.exposedNodeIds || [])])].slice(0, 8),
+        theaters: gTags.theaters || [],
+        days: 30,
+        maxChars: 6000,
+      });
+      if (stockExp || packet) {
+        globePacket = {
+          epistemic:
+            packet?.epistemic ||
+            "Live and 90-day archived multi-INT telemetry from Reentry Globe. Cite supplied primary HTTPS source URLs only.",
+          asOf: packet?.asOf || new Date().toISOString().slice(0, 10),
+          ...(stockExp
+            ? {
+                stockExposure: {
+                  symbol: stockExp.symbol,
+                  sector: stockExp.sector,
+                  elevatedNodes: stockExp.elevatedNodes,
+                  filingGeoSplits: stockExp.filingGeoSplits,
+                  exposures: (stockExp.exposures || []).slice(0, 6),
+                  cyberAlerts: stockExp.cyberAlerts,
+                  weatherAlerts: stockExp.weatherAlerts,
+                  thermalAlerts: stockExp.thermalAlerts,
+                },
+              }
+            : {}),
+          ...(packet
+            ? {
+                nodes: (packet.nodes || []).slice(0, 4),
+                conflicts: (packet.conflicts || []).slice(0, 3),
+                chokepoints: (packet.chokepoints || []).slice(0, 3),
+                events: (packet.events || []).slice(0, 6),
+              }
+            : {}),
+        };
+        let serialized = JSON.stringify(globePacket);
+        if (serialized.length > 6000 && globePacket.events) {
+          while (serialized.length > 6000 && globePacket.events.length > 0) {
+            globePacket.events.pop();
+            serialized = JSON.stringify(globePacket);
+          }
+        }
+        globeChars = Math.min(6000, serialized.length);
+      }
+    }
+  }
+  let remaining = Math.max(12000, 36000 - globeChars);
   const assets = assetList.map((asset, index) => {
     const primary = index === 0,
       s = asset.symbol;
@@ -95,7 +163,9 @@ export function collectWritingContext(db, owner, article) {
             ? "author note"
             : row.kind === "headline"
               ? "headline metadata, not full article text"
-              : "stored source material",
+              : row.kind === "geoint" || row.kind === "geospatial"
+                ? "multi-INT physical and geopolitical telemetry snapshot; cite primary source URLs"
+                : "stored source material",
         content: row.content,
       });
     }
@@ -112,19 +182,23 @@ export function collectWritingContext(db, owner, article) {
           "filing",
           "quote",
           "technical",
+          "geoint",
+          "geospatial",
           "macro",
           "headline",
           "coverage",
-        ].indexOf(a.kind) + 1 || 9) -
+        ].indexOf(a.kind) + 1 || 10) -
         ([
           "fundamentals",
           "filing",
           "quote",
           "technical",
+          "geoint",
+          "geospatial",
           "macro",
           "headline",
           "coverage",
-        ].indexOf(b.kind) + 1 || 9),
+        ].indexOf(b.kind) + 1 || 10),
     );
     const jobsFrom =
       "FROM ai_jobs WHERE user_id=? AND symbol=? AND kind IN ('research','chart-analysis','source-monitor') AND status='completed'";
@@ -366,6 +440,7 @@ export function collectWritingContext(db, owner, article) {
     ...(article.geographyContext
       ? { geography: article.geographyContext }
       : {}),
+    ...(globePacket ? { globe: globePacket } : {}),
     limits: {
       textCharacters: 36000,
       source:

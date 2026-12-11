@@ -240,17 +240,19 @@ export function mountMacro(
       root.querySelector("[data-macro-refresh]").onclick = () => load(null, true);
     }
     const analyticsSlot = root.querySelector("[data-macro-analytics]");
-    if (analyticsSlot && data.analytics && shownData !== data) {
-      const banks = (data.analytics.centralBanks || []).filter(
+    if (analyticsSlot && shownData !== data) {
+      const banks = (data.analytics?.centralBanks || []).filter(
         (b) => Number.isFinite(b.policyRate),
       );
-      const ecb = data.analytics.ecbPulse || null;
-      const spreads = data.analytics.spreads || {};
+      const ecb = data.analytics?.ecbPulse || null;
+      const spreads = data.analytics?.spreads || {};
+      const catalysts = Array.isArray(data.catalysts) ? data.catalysts.slice(0, 8) : [];
+      const physical = data.physical || null;
       const fmtRate = (v) =>
         Number.isFinite(v) ? `${v.toFixed(2)}%` : "—";
       const fmtReal = (v) =>
         Number.isFinite(v) ? `${v >= 0 ? "+" : ""}${v.toFixed(2)}%` : "—";
-      analyticsSlot.innerHTML = banks.length
+      const cbMarkup = banks.length
         ? `<details class="macro-cb-deck"><summary>Global Central Bank Matrix (${banks.length} banks)${ecb && Number.isFinite(ecb.depositRate) ? ` · ECB ${ecb.depositRate.toFixed(2)}%` : ""}${Number.isFinite(spreads.usEu10yBps) ? ` · US–EU 10Y ${spreads.usEu10yBps >= 0 ? "+" : ""}${Math.round(spreads.usEu10yBps)} bps` : ""}</summary><div class="macro-cb-grid">${banks
             .map(
               (b) => `<div class="macro-cb-card">
@@ -265,6 +267,34 @@ export function mountMacro(
             )
             .join("")}</div></details>`
         : "";
+      const catalystMarkup = catalysts.length
+        ? `<details class="macro-cb-deck macro-catalyst-deck"><summary>Upcoming Macro Catalysts (${catalysts.length}) · Next: ${esc(catalysts[0].shortName || catalysts[0].title)} in ${catalysts[0].daysAway <= 0 ? "today" : `${catalysts[0].daysAway}d`}</summary><div class="macro-catalyst-rail">${catalysts
+            .map(
+              (c) => `<a class="macro-catalyst-chip" href="#/globe?node=${encodeURIComponent(c.nodeId || "")}"><strong>${esc(c.shortName || c.title)}</strong><span>${c.daysAway <= 0 ? "Today" : `T-${c.daysAway}d`} · ${esc(c.city || c.category || "")}</span></a>`,
+            )
+            .join("")}</div></details>`
+        : "";
+      const physItems = [];
+      if (physical?.euGas && Number.isFinite(physical.euGas.fillPct)) {
+        physItems.push(
+          `<a class="macro-catalyst-chip" href="#/globe?node=rotterdam-gas"><strong>EU Gas Storage</strong><span>${physical.euGas.fillPct.toFixed(1)}% full</span></a>`,
+        );
+      }
+      for (const cp of (physical?.chokepoints || []).slice(0, 4)) {
+        const sign = cp.deltaVsBaselinePct >= 0 ? "+" : "";
+        physItems.push(
+          `<a class="macro-catalyst-chip" href="#/globe?node=${encodeURIComponent(cp.nodeId || cp.id || "")}"><strong>${esc(cp.name)}</strong><span>7d transit ${sign}${cp.deltaVsBaselinePct.toFixed(1)}%</span></a>`,
+        );
+      }
+      for (const wx of (physical?.weatherIndices || []).slice(0, 3)) {
+        physItems.push(
+          `<a class="macro-catalyst-chip" href="#/globe?mode=weather"><strong>${esc(wx.name)}</strong><span>Risk ${wx.score ?? "—"}/100 · ${esc(wx.level || "low")}</span></a>`,
+        );
+      }
+      const physicalMarkup = physItems.length
+        ? `<details class="macro-cb-deck macro-physical-deck"><summary>Physical Economy Telemetry (${physItems.length} live feeds)</summary><div class="macro-catalyst-rail">${physItems.join("")}</div></details>`
+        : "";
+      analyticsSlot.innerHTML = cbMarkup + catalystMarkup + physicalMarkup;
     }
     const indicators = filteredSeries();
     root.querySelector("[data-category-heading]").textContent =

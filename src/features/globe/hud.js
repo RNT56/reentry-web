@@ -2085,6 +2085,7 @@ export function renderDetailModal({
   trackedStocks = [],
   overview = null,
   authenticated = true,
+  isAuthor = false,
   animate = true,
 }) {
   if (!selection) return "";
@@ -3782,6 +3783,11 @@ export function renderDetailModal({
         ${
           authenticated && stockProfile
             ? `<a class="globe-cta-secondary" href="#/explore?symbol=${encodeURIComponent(stockProfile.symbol)}">Open ${esc(stockProfile.symbol)} in Research</a>`
+            : ""
+        }
+        ${
+          authenticated && isAuthor
+            ? `<button type="button" class="globe-cta-secondary" data-draft-in-studio="selection">Draft in Studio</button>`
             : ""
         }
       </div>

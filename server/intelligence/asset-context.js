@@ -5,6 +5,11 @@ import {
   journalLanguage,
   localizeArticle,
 } from "../journal/translations.js";
+import { getWorldCountriesGeo } from "../globe/world-geo.js";
+import {
+  buildMapSpecFromGlobe,
+  renderMiniMapSVG,
+} from "../../src/domain/globe-minimap.js";
 
 const parse = (value, fallback) => {
   try {
@@ -115,7 +120,69 @@ export function assetContextList(
   };
 }
 
-export function assetContext(db, owner, asset, language = "en") {
+function exposureContext(globe, owner, asset) {
+  if (!globe?.getStockExposure) {
+    return { count: 0, items: [], nextOffset: null, exposure: null };
+  }
+  const exp = globe.getStockExposure(asset, { userId: owner });
+  if (!exp) return { count: 0, items: [], nextOffset: null, exposure: null };
+  const geo = getWorldCountriesGeo();
+  const mapSpec = buildMapSpecFromGlobe({
+    nodes: exp.exposedNodeIds || [],
+    markers: exp.origin
+      ? [
+          {
+            lat: exp.origin.lat,
+            lon: exp.origin.lon,
+            label: exp.symbol,
+            color: "#38bdf8",
+            kind: "origin",
+          },
+        ]
+      : [],
+  });
+  const arcs =
+    exp.origin && Number.isFinite(exp.origin.lat) && Number.isFinite(exp.origin.lon)
+      ? (exp.exposures || [])
+          .filter((e) => Number.isFinite(e.lat) && Number.isFinite(e.lon))
+          .slice(0, 6)
+          .map((e) => ({
+            fromLat: exp.origin.lat,
+            fromLon: exp.origin.lon,
+            toLat: e.lat,
+            toLon: e.lon,
+            color: e.direction === "tailwind" ? "#4ade80" : "#ff7849",
+          }))
+      : [];
+  const minimapSvg = renderMiniMapSVG({
+    countriesGeo: geo,
+    ...mapSpec,
+    arcs,
+    width: 480,
+    height: 210,
+    showLabels: true,
+    ariaLabel: `${exp.symbol} physical exposure map`,
+  });
+  const items = (exp.exposures || []).slice(0, 8).map((e) => ({
+    id: e.id || e.name,
+    title: e.name,
+    status: e.status || "open",
+    direction: e.direction || "headwind",
+    region: e.region || "",
+    reason: e.reason || "",
+  }));
+  return {
+    count: items.length,
+    items,
+    nextOffset: null,
+    exposure: {
+      ...exp,
+      minimapSvg,
+    },
+  };
+}
+
+export function assetContext(db, owner, asset, language = "en", { globe } = {}) {
   return {
     symbol: asset,
     ...Object.fromEntries(
@@ -124,9 +191,10 @@ export function assetContext(db, owner, asset, language = "en") {
         assetContextList(db, owner, asset, section, 0, 1, language),
       ]),
     ),
+    exposure: exposureContext(globe, owner, asset),
   };
 }
-export function registerAssetContextRoutes(app, { db }) {
+export function registerAssetContextRoutes(app, { db, globe }) {
   const auth = { preHandler: app.requireUser };
   const languageFor = (req) =>
     journalLanguage(
@@ -139,11 +207,19 @@ export function registerAssetContextRoutes(app, { db }) {
       req.auth.user_id,
       symbol(req.query.symbol),
       languageFor(req),
+      { globe },
     );
   });
   app.get("/api/asset-context/:section", auth, async (req, reply) => {
     reply.header("Cache-Control", "private, no-store");
     const asset = symbol(req.query.symbol);
+    if (req.params.section === "exposure") {
+      return {
+        symbol: asset,
+        language: languageFor(req),
+        ...exposureContext(globe, req.auth.user_id, asset),
+      };
+    }
     return {
       symbol: asset,
       language: languageFor(req),
