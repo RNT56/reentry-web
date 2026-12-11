@@ -4747,7 +4747,7 @@ a.globe-evidence-item:hover {
   color: #bdfae3;
 }
 
-/* 48h Forecast Player & Calibrated Color Scale Row */
+/* 72h Forecast Player & Calibrated Color Scale Row */
 .globe-wx-forecast-row {
   display: flex;
   align-items: center;
@@ -5013,7 +5013,7 @@ a.globe-evidence-item:hover {
   font-size: 10px;
 }
 
-/* 48h Meteogram & Weather Risk Dossier Block */
+/* 72h Meteogram & Weather Risk Dossier Block */
 .globe-wx-risk-banner {
   display: flex;
   flex-direction: column;

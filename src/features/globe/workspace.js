@@ -220,7 +220,7 @@ export function mountGlobe(
         <button type="button" data-surface-mode="physical" title="High-Fidelity 3D Earth: real satellite imagery + Swiss hillshade + 3D relief & rivers">3D Earth</button>
       </div>
       <div class="globe-layer-pill" role="group" aria-label="Intelligence layers and timeline">
-        <button type="button" class="globe-dock-layer-btn is-weather" data-toggle-layer="weather" title="Toggle Global Weather Intel mode: live NOAA GFS atmospheric winds, geostationary satellite IR clouds, precipitation, isobars, cyclones & 48h forecast"><i></i>Weather</button>
+        <button type="button" class="globe-dock-layer-btn is-weather" data-toggle-layer="weather" title="Toggle Global Weather Intel mode: live 0.25° NOAA GFS winds, 2K NASA/EUMETSAT satellite IR & 3-layer volumetric clouds, precipitation, isobars, cyclones & 72h forecast"><i></i>Weather</button>
         <button type="button" class="globe-dock-layer-btn is-conflicts" data-toggle-layer="conflicts" title="Toggle Global Conflicts intel mode: real-time theaters, sovereign borders, involved nations & live wires"><i></i>Conflicts</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
         <button type="button" class="globe-dock-layer-btn is-subsea" data-toggle-layer="subsea" title="Toggle live TeleGeography 736 subsea fiber cables & 1,930 landing stations"><i></i>Subsea</button>
@@ -1761,7 +1761,7 @@ export function mountGlobe(
     }
   }
 
-  // ── Global Weather Intelligence Controller (NOAA GFS + Satellite IR + 48h Player) ──
+  // ── Global Weather Intelligence Controller (NOAA GFS 0.25° + 2K Satellite IR + 72h Player) ──
 
   async function loadWeatherSummary({ force = false } = {}) {
     if (weatherLoading && !force) return;

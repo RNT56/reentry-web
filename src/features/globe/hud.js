@@ -3301,7 +3301,7 @@ export function renderLayerTelemetryDock({
         </div>
         <div class="globe-wx-toggles" role="group" aria-label="Weather overlays">
           <button type="button" class="${cfg.showIsobars ? "is-active" : ""}" data-wx-toggle="showIsobars" title="Toggle 4/16 hPa Sea-Level Pressure Isobars">Isobars</button>
-          <button type="button" class="${cfg.showClouds ? "is-active" : ""}" data-wx-toggle="showClouds" title="Toggle 3D Observed Satellite IR & Forecast Cloud Shell">Clouds</button>
+          <button type="button" class="${cfg.showClouds ? "is-active" : ""}" data-wx-toggle="showClouds" title="Toggle 3D Volumetric Clouds (2K NASA/EUMETSAT IR + 0.25° GFS 3-Layer)">Clouds</button>
           <button type="button" class="${cfg.showStreams ? "is-active" : ""}" data-wx-toggle="showStreams" title="Toggle Animated Spherical Wind Streamlines">Streams</button>
           <button type="button" class="${cfg.showCenters ? "is-active" : ""}" data-wx-toggle="showCenters" title="Toggle Synoptic High/Low Pressure Centers">H/L</button>
           <button type="button" class="${cfg.showTerminator ? "is-active" : ""}" data-wx-toggle="showTerminator" title="Toggle real-time astronomical Day/Night Solar Terminator synced to forecast UTC">Day/Night</button>

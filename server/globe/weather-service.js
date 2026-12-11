@@ -56,6 +56,7 @@ const EUMETSAT_FES_2K =
   "https://view.eumetsat.int/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=msg_fes:ir108&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=2048&HEIGHT=1024&FORMAT=image/png&TRANSPARENT=TRUE";
 const EUMETSAT_IODC_1K =
   "https://view.eumetsat.int/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=msg_iodc:ir108&CRS=EPSG:4326&BBOX=-90,-180,90,180&WIDTH=1024&HEIGHT=512&FORMAT=image/png&TRANSPARENT=TRUE";
+const SAT_IR_BLOB_KEY = "sat-ir:v2-pub";
 
 // Primary 0.25° (28 km, 1-hour cadence) with seamless fallback to 0.50° (55 km, 3-hour cadence)
 const GFS_TIERS = [
@@ -1145,8 +1146,8 @@ export function createWeatherService({
     if (!db || !keepPrefix) return;
     try {
       db.prepare(
-        "DELETE FROM globe_weather_blobs WHERE key NOT LIKE ? AND key != 'sat-ir:latest'",
-      ).run(`${keepPrefix}%`);
+        "DELETE FROM globe_weather_blobs WHERE key NOT LIKE ? AND key != ?",
+      ).run(`${keepPrefix}%`, SAT_IR_BLOB_KEY);
     } catch {
       // Ignore
     }
@@ -1155,15 +1156,32 @@ export function createWeatherService({
   async function hydrateFromStore() {
     if (!enabled || !eventStore) return;
     try {
+      // Permanently purge any legacy pre-2K SSEC RealEarth satellite blob on upgrade
+      try {
+        db?.prepare("DELETE FROM globe_weather_blobs WHERE key = 'sat-ir:latest'").run();
+      } catch {
+        // Non-fatal
+      }
       const snaps = eventStore.loadFeedSnapshots();
       const saved = snaps.weather?.data;
       if (!saved?.cycleId || !Array.isArray(saved.frames) || !saved.frames.length) return;
+      const satBlob = loadPersistedBlob(SAT_IR_BLOB_KEY);
+      const hasV2Sat = Boolean(satBlob);
       state = {
         ...state,
         ...saved,
-        satelliteUrl: `/api/globe/weather/tex/${encodeURIComponent(saved.cycleId)}/0/sat-ir?t=${encodeURIComponent(saved.satelliteTimeIso || saved.cycleUtcIso || "live")}&v=2k-pub`,
+        hasSatelliteIr: hasV2Sat,
+        satelliteTimeIso: hasV2Sat ? saved.satelliteTimeIso || saved.cycleUtcIso || null : null,
+        satelliteProvider: hasV2Sat
+          ? saved.satelliteProvider || "NASA GIBS + EUMETSAT 2K IR"
+          : "NOAA GFS 0.25° 3-Layer Clouds",
+        satelliteResolution: "2048×1024",
+        satelliteUrl: hasV2Sat
+          ? `/api/globe/weather/tex/${encodeURIComponent(saved.cycleId)}/0/sat-ir?t=${encodeURIComponent(saved.satelliteTimeIso || saved.cycleUtcIso || "live")}&v=2k-pub`
+          : null,
       };
       lastGfsAt = snaps.weather.fetchedAt || saved.updatedAt || 0;
+      lastSatAt = satBlob?.updatedAt || 0;
       const rawFrames = [];
       for (const fr of saved.frames) {
         const wBlob = loadPersistedBlob(`${saved.cycleId}:${fr.idx}:wind`);
@@ -1691,7 +1709,7 @@ export function createWeatherService({
         // Round to 10-minute geostationary scan slot for clean timestamping
         const satIso = new Date(Math.floor(now / 600_000) * 600_000).toISOString();
         const activeCount = Number(Boolean(eh)) * 2 + Number(Boolean(west)) + Number(Boolean(fes)) + Number(Boolean(iodc));
-        savePersistedBlob("sat-ir:latest", "image/webp", webpBuf, now);
+        savePersistedBlob(SAT_IR_BLOB_KEY, "image/webp", webpBuf, now);
         state.hasSatelliteIr = true;
         state.satelliteTimeIso = satIso;
         state.satelliteProvider = activeCount >= 4 ? "NASA GIBS + EUMETSAT 2K IR" : "NASA/EUMETSAT + GFS 3-Layer";
@@ -1700,9 +1718,10 @@ export function createWeatherService({
           state.satelliteUrl = `/api/globe/weather/tex/${encodeURIComponent(state.cycleId)}/0/sat-ir?t=${encodeURIComponent(satIso)}&v=2k-pub`;
         }
         lastSatAt = now;
+        if (state.status === "live") persistSummarySnapshot();
         return true;
       } catch {
-        if (loadPersistedBlob("sat-ir:latest")) {
+        if (loadPersistedBlob(SAT_IR_BLOB_KEY)) {
           state.hasSatelliteIr = true;
         }
         return false;
@@ -2033,14 +2052,16 @@ export function createWeatherService({
       return state;
     }
 
+    const hasClouds3L = Boolean(state.frames?.[0]?.urls?.clouds);
     const gfsFresh =
       !force &&
       state.status === "live" &&
+      hasClouds3L &&
       now - lastGfsAt < 90 * 60_000 &&
       state.frames.length >= FORECAST_OFFSETS_H.length;
 
     if (gfsFresh) {
-      if (now - lastSatAt > 45 * 60_000) refreshSatelliteIr().catch(() => {});
+      if (!state.hasSatelliteIr || now - lastSatAt > 45 * 60_000) refreshSatelliteIr().catch(() => {});
       if (now - lastAlertsAt > 15 * 60_000) {
         fetchSevereWeatherAlerts()
           .then(({ alerts, cycloneTracks }) => {
@@ -2131,7 +2152,7 @@ export function createWeatherService({
           cycleId: cycle.cycleId,
           cycleUtcIso: cycle.cycleUtcIso,
           satelliteTimeIso: state.satelliteTimeIso || primaryFrame.meta.validUtcIso,
-          hasSatelliteIr: Boolean(satOk || loadPersistedBlob("sat-ir:latest")),
+          hasSatelliteIr: Boolean(satOk || loadPersistedBlob(SAT_IR_BLOB_KEY)),
           satelliteUrl: `/api/globe/weather/tex/${encodeURIComponent(cycle.cycleId)}/0/sat-ir?t=${encodeURIComponent(state.satelliteTimeIso || primaryFrame.meta.validUtcIso)}&v=2k-pub`,
           updatedAt: lastGfsAt,
           framesTotal: cycle.isFallback ? 1 : FORECAST_OFFSETS_H.length,
@@ -2234,11 +2255,11 @@ export function createWeatherService({
       throw Object.assign(new Error("Invalid weather texture layer"), { statusCode: 400 });
     }
     if (kind === "sat-ir") {
-      const sat = loadPersistedBlob("sat-ir:latest");
+      const sat = loadPersistedBlob(SAT_IR_BLOB_KEY);
       if (sat) return sat;
       if (enabled && !stopped) {
         await refreshSatelliteIr();
-        const retry = loadPersistedBlob("sat-ir:latest");
+        const retry = loadPersistedBlob(SAT_IR_BLOB_KEY);
         if (retry) return retry;
       }
       throw Object.assign(new Error("Satellite IR layer unavailable"), { statusCode: 404 });
@@ -2326,13 +2347,15 @@ export function createWeatherService({
     hydrateFromStore()
       .then(() => {
         if (stopped) return;
+        const hasClouds3L = Boolean(state.frames?.[0]?.urls?.clouds);
         if (
           state.status !== "live" ||
+          !hasClouds3L ||
           Date.now() - lastGfsAt > 90 * 60_000 ||
           (state.frames?.length || 0) < FORECAST_OFFSETS_H.length
         ) {
-          refreshAll().catch(() => {});
-        } else if (Date.now() - lastSatAt > 45 * 60_000) {
+          refreshAll({ force: !hasClouds3L }).catch(() => {});
+        } else if (!state.hasSatelliteIr || Date.now() - lastSatAt > 45 * 60_000) {
           refreshSatelliteIr().catch(() => {});
         }
       })

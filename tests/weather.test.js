@@ -494,6 +494,34 @@ test("weather HTTP routes expose summary, validate params, and persist/serve blo
   assert.equal(cloudsTexRes.statusCode, 200);
   assert.equal(cloudsTexRes.headers["content-type"], "image/png");
 
+  // Verify legacy sat-ir:latest blob is ignored and only versioned sat-ir:v2-pub is served
+  const webpStub = Buffer.from("RIFF\x00\x00\x00\x00WEBP");
+  db.prepare("INSERT INTO globe_weather_blobs(key, mime, bytes, updated_at) VALUES(?, ?, ?, ?)").run(
+    "sat-ir:latest",
+    "image/webp",
+    webpStub,
+    Date.now(),
+  );
+  const legacySatRes = await app.inject({
+    method: "GET",
+    url: "/api/globe/weather/tex/test-cycle/0/sat-ir",
+  });
+  assert.equal(legacySatRes.statusCode, 404);
+
+  db.prepare("INSERT INTO globe_weather_blobs(key, mime, bytes, updated_at) VALUES(?, ?, ?, ?)").run(
+    "sat-ir:v2-pub",
+    "image/webp",
+    webpStub,
+    Date.now(),
+  );
+  const v2SatRes = await app.inject({
+    method: "GET",
+    url: "/api/globe/weather/tex/test-cycle/0/sat-ir",
+  });
+  assert.equal(v2SatRes.statusCode, 200);
+  assert.equal(v2SatRes.headers["content-type"], "image/webp");
+  assert.deepEqual(v2SatRes.rawPayload, webpStub);
+
   // Validation checks
   const badLayer = await app.inject({ method: "GET", url: "/api/globe/weather/tex/test-cycle/0/invalid" });
   assert.equal(badLayer.statusCode, 400);
