@@ -3112,7 +3112,7 @@ export function createGlobeEngine(
     // 1. Evaluate all GLSL Optical Beacons (hotspots, live events, cloud/energy hubs, chokepoints, portfolio)
     for (const [id, entry] of beaconEntries) {
       if (entry.normal.dot(camDir) < 0.10) continue;
-      tmp.copy(entry.position).project(camera);
+      tmp.copy(terrainSystem.liftPosition(entry.position)).project(camera);
       const sx = ((tmp.x + 1) / 2) * rect.width;
       const sy = ((-tmp.y + 1) / 2) * rect.height;
       const dx = sx - px;
@@ -3145,7 +3145,7 @@ export function createGlobeEngine(
     for (let i = 0; i < interactivePoints.length; i++) {
       const pt = interactivePoints[i];
       if (pt.norm.dot(camDir) < 0.08) continue;
-      tmp.copy(pt.pos).project(camera);
+      tmp.copy(terrainSystem.liftPosition(pt.pos)).project(camera);
       const sx = ((tmp.x + 1) / 2) * rect.width;
       const sy = ((-tmp.y + 1) / 2) * rect.height;
       const dx = sx - px;
@@ -3215,7 +3215,7 @@ export function createGlobeEngine(
             prevVis = false;
             continue;
           }
-          tmp.copy(entry.pts[i]).project(camera);
+          tmp.copy(terrainSystem.liftPosition(entry.pts[i])).project(camera);
           const sx = ((tmp.x + 1) / 2) * rect.width;
           const sy = ((-tmp.y + 1) / 2) * rect.height;
           if (prevVis) {
