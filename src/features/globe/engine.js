@@ -9,18 +9,64 @@ import * as THREE from "three";
 import { feature as topoFeature, mesh as topoMesh } from "topojson-client";
 import {
   buildConflicts3D,
+  computeHorizonVisibility,
   createNationHighlighter,
   createTerrainSystem,
   OVERLAY_DEM_LIFT_GLSL,
   OVERLAY_HORIZON_GLSL,
   TERRAIN_SHADING_GLSL,
 } from "./terrain-conflicts.js";
+import { HYDRO_SHADING_GLSL } from "./hydro-system.js";
 import { createWeatherSystem } from "./weather-layer.js";
+import { createSatelliteSystem } from "./satellite-layer.js";
+import { isValidRealCoord } from "../../domain/globe-geography.js";
 
 const DEG2RAD = Math.PI / 180;
 const GLOBE_RADIUS = 1;
 export const GLOBE_MIN_CAM_DIST = 1.018;
 export const GLOBE_MAX_CAM_DIST = 3.7;
+const STATIONARY_NAV_RE = /anchor|moored|aground|not under command/i;
+
+export function isStationaryNavStatus(navStatus) {
+  return STATIONARY_NAV_RE.test(String(navStatus || ""));
+}
+
+export function advanceVesselSpherical(lat, lon, courseDeg, sogKnots, dtSec) {
+  if (
+    !isValidRealCoord(lat, lon, { maxLat: 85, rejectNullIsland: false }) ||
+    !Number.isFinite(sogKnots) ||
+    sogKnots < 0.5 ||
+    !Number.isFinite(courseDeg) ||
+    dtSec <= 0
+  ) {
+    return { lat, lon };
+  }
+  const km = sogKnots * 1.852 * (dtSec / 3600);
+  const ang = km / 6371.0088;
+  const lat1 = lat * DEG2RAD;
+  const lon1 = lon * DEG2RAD;
+  const brng = courseDeg * DEG2RAD;
+  const sinLat1 = Math.sin(lat1);
+  const cosLat1 = Math.cos(lat1);
+  const sinAng = Math.sin(ang);
+  const cosAng = Math.cos(ang);
+  const lat2 = Math.asin(
+    Math.max(-1, Math.min(1, sinLat1 * cosAng + cosLat1 * sinAng * Math.cos(brng))),
+  );
+  const lon2 =
+    lon1 +
+    Math.atan2(
+      Math.sin(brng) * sinAng * cosLat1,
+      cosAng - sinLat1 * Math.sin(lat2),
+    );
+  let nextLon = lon2 / DEG2RAD;
+  if (nextLon > 180) nextLon -= 360;
+  if (nextLon < -180) nextLon += 360;
+  return {
+    lat: Math.max(-84, Math.min(84, lat2 / DEG2RAD)),
+    lon: nextLon,
+  };
+}
 
 export function computeFlyToDistance(
   currentDistance,
@@ -60,14 +106,14 @@ export function colorForIntType(intType, severity = "normal") {
   if (severity === "critical") return 0xff493b;
   switch (intType) {
     case "CYBINT":
-      return 0x5ce1ff;
+      return 0x4ec8f0;
     case "SUBSEA":
-      return 0x38e4ff;
+      return 0x34cce8;
     case "IXP":
-      return 0x2cf2d6;
+      return 0x28d6bd;
     case "TECHINT":
     case "CLOUD":
-      return 0x42d8ff;
+      return 0x46b4f6;
     case "AI":
       return 0xa882ff;
     case "FABS":
@@ -77,7 +123,7 @@ export function colorForIntType(intType, severity = "normal") {
     case "CHOKEPOINT":
       return 0xffa940;
     case "VESSEL":
-      return 0x38e4ff;
+      return 0x38cbe8;
     case "TANKER":
       return 0xff7d2e;
     case "LNG":
@@ -87,7 +133,7 @@ export function colorForIntType(intType, severity = "normal") {
     case "REF_GAS":
       return 0xffd66b;
     case "REF_PETRO":
-      return 0x38e4ff;
+      return 0x38cbe8;
     case "REF_REE":
       return 0xe066ff;
     case "REF_METALS":
@@ -105,7 +151,7 @@ export function colorForIntType(intType, severity = "normal") {
     case "CONFLICT":
       return 0xff4236;
     case "WEATHER":
-      return 0x38d9ff;
+      return 0x3ec4ea;
     case "GEOINT":
     case "MASINT":
       return 0xff7b42;
@@ -276,59 +322,7 @@ function buildEarthTextures(countriesGeo) {
   const oceanMask = new THREE.CanvasTexture(maskCanvas);
   oceanMask.needsUpdate = true;
 
-  // High-resolution ocean-mask sampler so vessels NEVER render on land (snaps coastal port ships seaward, drops inland river barges)
-  const maskData = mctx.getImageData(0, 0, maskW, maskH).data;
-  const isPureOceanPx = (px, py) => {
-    if (py < 0 || py >= maskH) return false;
-    const wx = ((px % maskW) + maskW) % maskW;
-    return maskData[(py * maskW + wx) * 4] >= 190;
-  };
-  const resolveOceanPosition = (lat, lon) => {
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-    if (Math.abs(lat) < 0.05 && Math.abs(lon) < 0.05) return null; // Drop AIS null-island 0,0
-    const gx = Math.round(((lon + 180) / 360) * (maskW - 1));
-    const gy = Math.round(((90 - lat) / 180) * (maskH - 1));
-    if (isPureOceanPx(gx, gy)) {
-      return { lat, lon, snapped: false };
-    }
-    // Search up to 3 pixels (~0.45 deg) seaward for vessels moored at coastal berths or narrow straits
-    for (let rad = 1; rad <= 3; rad++) {
-      let best = null;
-      let bestScore = -1;
-      for (let dy = -rad; dy <= rad; dy++) {
-        for (let dx = -rad; dx <= rad; dx++) {
-          if (Math.max(Math.abs(dx), Math.abs(dy)) !== rad) continue;
-          const nx = gx + dx;
-          const ny = gy + dy;
-          if (!isPureOceanPx(nx, ny)) continue;
-          // Prefer pixels surrounded by open water so chevrons sit cleanly offshore
-          let waterNeighbors = 0;
-          for (let oy = -1; oy <= 1; oy++) {
-            for (let ox = -1; ox <= 1; ox++) {
-              if (isPureOceanPx(nx + ox, ny + oy)) waterNeighbors++;
-            }
-          }
-          const score = waterNeighbors * 10 - (dx * dx + dy * dy);
-          if (score > bestScore) {
-            bestScore = score;
-            best = [nx, ny];
-          }
-        }
-      }
-      if (best) {
-        const [bx, by] = best;
-        const wx = ((bx % maskW) + maskW) % maskW;
-        return {
-          lat: Number((90 - (by / (maskH - 1)) * 180).toFixed(4)),
-          lon: Number(((wx / (maskW - 1)) * 360 - 180).toFixed(4)),
-          snapped: true,
-        };
-      }
-    }
-    return null; // Deep inland river/canal vessel — exclude from ocean shipping layer
-  };
-
-  return { colorMap, oceanMask, resolveOceanPosition };
+  return { colorMap, oceanMask };
 }
 
 function buildVectorBorders(topology, overlayUniforms = null) {
@@ -339,8 +333,8 @@ function buildVectorBorders(topology, overlayUniforms = null) {
       const [lon1, lat1] = coords[i];
       const [lon2, lat2] = coords[i + 1];
       if (Math.abs(lon1 - lon2) > 120) continue;
-      const a = latLonToVec3(lat1, lon1, GLOBE_RADIUS * 1.0014);
-      const b = latLonToVec3(lat2, lon2, GLOBE_RADIUS * 1.0014);
+      const a = latLonToVec3(lat1, lon1, GLOBE_RADIUS);
+      const b = latLonToVec3(lat2, lon2, GLOBE_RADIUS);
       positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
     }
   };
@@ -363,6 +357,7 @@ function buildVectorBorders(topology, overlayUniforms = null) {
         uDemMap: { value: null },
         uHasDem: { value: 0.0 },
         uOverlayRelief: { value: 0.0 },
+        uSurfaceBaseOffset: { value: 0.0 },
       }),
     },
     vertexShader: `
@@ -536,6 +531,8 @@ function createEarthMaterial(colorMap, oceanMask) {
       uHasGlobalImagery: { value: 0.0 },
       uGlobalHillshade: { value: colorMap },
       uHasGlobalHillshade: { value: 0.0 },
+      uGlobalHydro: { value: colorMap },
+      uHasGlobalHydro: { value: 0.0 },
       uSurfaceMode: { value: 0.0 }, // 0 = obsidian, 1 = tactical terrain, 2 = physical 3D earth
       uZoomFactor: { value: 0.0 },
       uTime: { value: 0 },
@@ -563,6 +560,8 @@ function createEarthMaterial(colorMap, oceanMask) {
       uniform float uHasGlobalImagery;
       uniform sampler2D uGlobalHillshade;
       uniform float uHasGlobalHillshade;
+      uniform sampler2D uGlobalHydro;
+      uniform float uHasGlobalHydro;
       uniform float uSurfaceMode;
       uniform float uZoomFactor;
       uniform float uTime;
@@ -573,6 +572,7 @@ function createEarthMaterial(colorMap, oceanMask) {
       varying vec3 vViewDirWorld;
 
       ${TERRAIN_SHADING_GLSL}
+      ${HYDRO_SHADING_GLSL}
 
       vec3 acesFilm(vec3 x) {
         return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
@@ -628,14 +628,47 @@ function createEarthMaterial(colorMap, oceanMask) {
 
           vec3 imgRgb = uHasGlobalImagery > 0.5 ? texture2D(uGlobalImagery, vUv).rgb : vec3(0.0);
 
+          // Sample 4K global multi-channel hydrography atlas (R = 10m lakes w/ island holes,
+          // G = primary tapered rivers, B = secondary tributaries) with seam-free lon wrapping
+          vec3 hydroC = uHasGlobalHydro > 0.5 ? texture2D(uGlobalHydro, vUv).rgb : vec3(0.0);
+          float lakeNearMin = 0.0;
+          float lakeWideAvg = 0.0;
+          float riverHalo = 0.0;
+          if (uHasGlobalHydro > 0.5) {
+            vec2 hPx = vec2(1.0 / 4096.0, 1.0 / 2048.0);
+            vec2 d1 = hPx * 1.25;
+            vec2 d2 = hPx * 2.85;
+            vec3 hL1 = texture2D(uGlobalHydro, vec2(fract(vUv.x - d1.x), vUv.y)).rgb;
+            vec3 hR1 = texture2D(uGlobalHydro, vec2(fract(vUv.x + d1.x), vUv.y)).rgb;
+            vec3 hD1 = texture2D(uGlobalHydro, vec2(vUv.x, clamp(vUv.y - d1.y, 0.0005, 0.9995))).rgb;
+            vec3 hU1 = texture2D(uGlobalHydro, vec2(vUv.x, clamp(vUv.y + d1.y, 0.0005, 0.9995))).rgb;
+            lakeNearMin = min(min(hL1.r, hR1.r), min(hD1.r, hU1.r));
+            riverHalo = max(
+              max(max(hL1.g, hR1.g), max(hD1.g, hU1.g)),
+              max(max(hL1.b, hR1.b), max(hD1.b, hU1.b)) * 0.65
+            );
+            float wL = texture2D(uGlobalHydro, vec2(fract(vUv.x - d2.x), vUv.y)).r;
+            float wR = texture2D(uGlobalHydro, vec2(fract(vUv.x + d2.x), vUv.y)).r;
+            float wD = texture2D(uGlobalHydro, vec2(vUv.x, clamp(vUv.y - d2.y, 0.0005, 0.9995))).r;
+            float wU = texture2D(uGlobalHydro, vec2(vUv.x, clamp(vUv.y + d2.y, 0.0005, 0.9995))).r;
+            float wNW = texture2D(uGlobalHydro, vec2(fract(vUv.x - d2.x * 0.7), clamp(vUv.y + d2.y * 0.7, 0.0005, 0.9995))).r;
+            float wNE = texture2D(uGlobalHydro, vec2(fract(vUv.x + d2.x * 0.7), clamp(vUv.y + d2.y * 0.7, 0.0005, 0.9995))).r;
+            float wSW = texture2D(uGlobalHydro, vec2(fract(vUv.x - d2.x * 0.7), clamp(vUv.y - d2.y * 0.7, 0.0005, 0.9995))).r;
+            float wSE = texture2D(uGlobalHydro, vec2(fract(vUv.x + d2.x * 0.7), clamp(vUv.y - d2.y * 0.7, 0.0005, 0.9995))).r;
+            lakeWideAvg = (wL + wR + wD + wU + wNW + wNE + wSW + wSE) * 0.125;
+          }
+
           float stepM = mix(800.0, 350.0, uZoomFactor);
           float fCon = abs(fract(hC / stepM + 0.5) - 0.5) / max(0.0001, fwidth(hC / stepM));
           float contourMask = (1.0 - smoothstep(0.0, 1.4, fCon)) * isLand * smoothstep(60.0, 260.0, hC) * mix(0.42, 0.90, uZoomFactor);
+          // Suppress topographic elevation contours across inland lakes & reservoirs
+          contourMask *= 1.0 - smoothstep(0.08, 0.48, hydroC.r);
 
           float fBathy = abs(fract(-hC / 1500.0 + 0.5) - 0.5) / max(0.0001, fwidth(-hC / 1500.0));
           float bathyContour = (1.0 - smoothstep(0.0, 1.45, fBathy)) * isOcean * smoothstep(-150.0, -700.0, hC);
 
-          float oceanBlend = max(isOcean, smoothstep(5.0, -25.0, hC) * 0.75);
+          // Use exact 50m ocean mask (keeps Netherlands, Death Valley, Caspian Depression & Dead Sea dry!)
+          float oceanBlend = isOcean;
           col = composeTerrainColor(
             hC,
             slope,
@@ -648,6 +681,26 @@ function createEarthMaterial(colorMap, oceanMask) {
             contourMask,
             bathyContour
           );
+          if (uHasGlobalHydro > 0.5) {
+            col = applyHydrography(
+              col,
+              oceanBlend,
+              N,
+              V,
+              S,
+              hC,
+              analyticShade,
+              uSurfaceMode,
+              uHasGlobalImagery,
+              uZoomFactor * 0.48,
+              hydroC.r,
+              lakeNearMin,
+              lakeWideAvg,
+              hydroC.g,
+              hydroC.b,
+              riverHalo
+            );
+          }
           // Subtle orbital volume shading so the globe retains dramatic 3D spherical curvature
           col *= mix(0.76, 1.08, pow(ndotv, 0.45));
         } else {
@@ -798,6 +851,8 @@ function createAnalyticalCoronaMaterial() {
 // Aerospace GLSL Optical Precision Beacon with 4 distinct geometric signatures:
 // uStyle 0 = Circular Aerospace Reticle, 1 = Hexagonal AI Supercluster Dome,
 // 2 = Diamond Subsea Landing Prism, 3 = Dual-Ring Thermal Energy Hub
+// Rendered with calibrated NormalBlending + subtle dark contrast seat so overlapping
+// nodes stay razor-crisp and never additively blow out on zoom out or bright 3D Earth.
 function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style = 0, overlayUniforms = null }) {
   return new THREE.ShaderMaterial({
     uniforms: {
@@ -812,27 +867,21 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
         uDemMap: { value: null },
         uHasDem: { value: 0.0 },
         uOverlayRelief: { value: 0.0 },
+        uSurfaceBaseOffset: { value: 0.0 },
         uCloseZoom: { value: 0.0 },
+        uZoomOut: { value: 0.0 },
+        uSurfaceMode: { value: 0.0 },
       }),
     },
     vertexShader: `
-      ${OVERLAY_DEM_LIFT_GLSL}
+      ${OVERLAY_HORIZON_GLSL}
       varying vec2 vUv;
       varying float vHorizonFade;
       void main() {
         vUv = uv;
         vec3 centerWorld = (modelMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-        vec3 liftedCenter = liftByTerrainDem(centerWorld);
-        vec3 liftDelta = liftedCenter - centerWorld;
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
-        worldPos.xyz += liftDelta;
-        vec3 N = normalize(liftedCenter);
-        vec3 V = normalize(cameraPosition - liftedCenter);
-        float camDist = max(1.004, length(cameraPosition));
-        float horizonCos = min(0.992, 1.0 / camDist);
-        float cosAng = dot(N, normalize(cameraPosition));
-        float geomVis = smoothstep(horizonCos - 0.004, horizonCos + 0.04, cosAng);
-        vHorizonFade = geomVis * smoothstep(0.02, 0.22, clamp(dot(N, V), 0.0, 1.0));
+        vHorizonFade = earthHorizonVisibility(centerWorld);
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
@@ -845,6 +894,8 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
       uniform float uOrigin;
       uniform float uStyle;
       uniform float uCloseZoom;
+      uniform float uZoomOut;
+      uniform float uSurfaceMode;
       varying vec2 vUv;
       varying float vHorizonFade;
 
@@ -867,6 +918,8 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
         if (r > 1.0) discard;
         float ang = atan(p.y, p.x);
         float cz = clamp(uCloseZoom, 0.0, 1.0);
+        float zo = clamp(uZoomOut, 0.0, 1.0);
+        float brightMap = smoothstep(0.2, 1.8, uSurfaceMode);
 
         // Select geometric metric based on infrastructure signature
         float shapeD = r;
@@ -876,26 +929,31 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
           shapeD = sdDiamond(p);
         }
 
-        // 1. Razor-crisp core (orbital incandescent dot -> surgical pinpoint on close-in zoom)
+        // 1. Crisp core dot (clear precision pin on orbital zoom -> surgical pinpoint on close-in zoom)
         float coreR = mix(
-          mix(0.13, 0.19, uHighlight + uOrigin * 0.45),
-          mix(0.055, 0.078, uHighlight),
+          mix(0.205, 0.245, clamp(uHighlight + uOrigin * 0.42, 0.0, 1.0)),
+          mix(0.115, 0.135, uHighlight),
           cz
         );
-        float core = 1.0 - smoothstep(coreR * 0.35, coreR, shapeD);
-        float hotCenter = exp(-r * r * mix(115.0, 260.0, cz)) * mix(1.0, 0.28, cz);
+        float core = 1.0 - smoothstep(coreR * 0.62, coreR, shapeD);
+        float centerSpec = exp(-r * r * mix(110.0, 240.0, cz)) * mix(0.26, 0.18, cz);
 
-        // 2. Optical bloom halo (rich orbital glow -> whisper-subtle precision rim on close-in zoom)
-        float bloomDecay = mix(mix(11.0, 6.2, uHighlight), mix(24.0, 18.0, uHighlight), cz);
-        float bloomAmp = mix(mix(0.58, 0.96, uHighlight), mix(0.10, 0.17, uHighlight), cz);
-        float bloom = exp(-r * r * bloomDecay) * bloomAmp;
+        // 2. Subtle dark contrast seat so overlapping hubs & bright 3D Earth terrain stay crisp
+        float seatR = mix(mix(0.40, 0.48, uHighlight), mix(0.34, 0.42, uHighlight), cz);
+        float seat = (1.0 - smoothstep(coreR * 0.95, seatR, shapeD)) * mix(0.50, 0.74, brightMap);
 
-        // 3. Precision signature ring (hairline tactical ring when zoomed in)
-        float strokeW = mix(0.025, 0.0135, cz);
-        float ringR = mix(mix(0.30, 0.42, uHighlight), mix(0.28, 0.36, uHighlight), cz);
+        // 3. Restrained tight aura (tamed on zoom out to prevent crowded cluster glare)
+        float bloomDecay = mix(mix(18.0, 13.0, uHighlight), mix(28.0, 20.0, uHighlight), cz);
+        float bloomAmp = mix(mix(0.26, 0.14, zo), mix(0.44, 0.26, cz), uHighlight);
+        float bloom = exp(-r * r * bloomDecay) * bloomAmp * mix(1.0, 0.55, brightMap);
+
+        // 4. Precision signature ring (hairline tactical ring)
+        float strokeW = mix(0.030, 0.018, cz);
+        float ringR = mix(mix(0.35, 0.44, uHighlight), mix(0.30, 0.38, uHighlight), cz);
+        float restRingGain = mix(0.76, 0.58, zo);
         float ring = exp(-pow((shapeD - ringR) / strokeW, 2.0)) * mix(
-          mix(0.50, 0.98, uHighlight + uOrigin * 0.42),
-          mix(0.45, 0.82, uHighlight),
+          mix(restRingGain, 0.94, clamp(uHighlight + uOrigin * 0.40, 0.0, 1.0)),
+          mix(0.56, 0.88, uHighlight),
           cz
         );
 
@@ -903,55 +961,73 @@ function createBeaconMaterial({ color, pulsing = false, isOrigin = false, style 
         if (uStyle > 0.5 && uStyle < 1.5) {
           // Hexagonal AI Supercluster dual counter-rotating neural energy segments
           float neural = smoothstep(0.25, 0.78, cos(ang * 6.0 - uTime * 1.1 + uPhase));
-          extraRing = exp(-pow((shapeD - 0.54) / mix(0.022, 0.013, cz), 2.0)) * (0.42 + 0.58 * neural) * mix(1.0, 0.65, cz);
+          extraRing = exp(-pow((shapeD - 0.52) / mix(0.021, 0.013, cz), 2.0))
+            * (0.36 + 0.52 * neural) * mix(0.74, 0.42, zo) * mix(1.0, 0.68, cz);
         } else if (uStyle >= 2.5) {
           // Thermal Energy concentric pressure ring
-          extraRing = exp(-pow((r - 0.48) / mix(0.020, 0.012, cz), 2.0)) * mix(0.52, 0.36, cz);
+          extraRing = exp(-pow((r - 0.47) / mix(0.019, 0.012, cz), 2.0)) * mix(0.44, 0.28, zo) * mix(1.0, 0.72, cz);
         }
 
-        // Precision aerospace crosshair hairlines + micro targeting brackets on close-in zoom
+        // Precision aerospace crosshair hairlines + micro targeting brackets on hover/select
         float ticks = 0.0;
         if (uHighlight > 0.05) {
           float rotSpd = mix(1.4, 0.55, cz);
           float arcSeg = smoothstep(mix(0.35, 0.52, cz), mix(0.72, 0.82, cz), cos(ang * 4.0 + uTime * rotSpd));
-          float outerR = exp(-pow((r - mix(0.64, 0.54, cz)) / mix(0.022, 0.013, cz), 2.0));
-          ticks = outerR * arcSeg * uHighlight * mix(0.88, 0.68, cz);
+          float outerR = exp(-pow((r - mix(0.62, 0.53, cz)) / mix(0.022, 0.014, cz), 2.0));
+          ticks = outerR * arcSeg * uHighlight * mix(0.86, 0.72, cz);
 
           if (cz > 0.02) {
             float axisLine = max(
-              exp(-pow(p.x / 0.012, 2.0)) * smoothstep(0.14, 0.19, abs(p.y)) * smoothstep(0.47, 0.42, abs(p.y)),
-              exp(-pow(p.y / 0.012, 2.0)) * smoothstep(0.14, 0.19, abs(p.x)) * smoothstep(0.47, 0.42, abs(p.x))
+              exp(-pow(p.x / 0.013, 2.0)) * smoothstep(0.14, 0.19, abs(p.y)) * smoothstep(0.47, 0.42, abs(p.y)),
+              exp(-pow(p.y / 0.013, 2.0)) * smoothstep(0.14, 0.19, abs(p.x)) * smoothstep(0.47, 0.42, abs(p.x))
             );
-            ticks += axisLine * uHighlight * cz * 0.58;
+            ticks += axisLine * uHighlight * cz * 0.64;
           }
         }
 
-        // 4. Slow expanding radar ripple (delicate & understated up close)
+        // 5. Delicate expanding radar ripple (calm when resting, crisp on highlight)
         float wave = 0.0;
         if (uPulsing > 0.5 || uHighlight > 0.12) {
-          float t = fract(uTime * mix(0.40, 0.28, cz) + uPhase);
-          float wR = mix(0.24, 0.32, cz) + t * mix(0.72, 0.52, cz);
-          float wRing = exp(-pow((shapeD - wR) / mix(0.023, 0.012, cz), 2.0));
-          wave = wRing * pow(1.0 - t, 2.1) * mix(0.60, 0.95, uHighlight) * mix(1.0, 0.40, cz);
+          float t = fract(uTime * mix(0.36, 0.26, cz) + uPhase);
+          float wR = mix(0.24, 0.30, cz) + t * mix(0.66, 0.50, cz);
+          float wRing = exp(-pow((shapeD - wR) / mix(0.022, 0.013, cz), 2.0));
+          wave = wRing * pow(1.0 - t, 2.2) * mix(mix(0.38, 0.22, zo), 0.82, uHighlight) * mix(1.0, 0.46, cz);
         }
 
         vec3 accentCol = uColor;
         if (uStyle > 0.5 && uStyle < 1.5) {
           // Subtle electric cyan-to-violet neural shimmer for GW AI Superclusters
-          accentCol = mix(uColor, vec3(0.34, 0.88, 1.0), 0.35 + 0.25 * sin(uTime * 1.6 + uPhase));
+          accentCol = mix(uColor, vec3(0.32, 0.78, 0.96), 0.24 + 0.18 * sin(uTime * 1.5 + uPhase));
         }
 
-        vec3 coreTint = mix(accentCol, vec3(1.0), mix(0.82, 0.65, cz));
-        vec3 col = accentCol * (bloom + ring + extraRing + ticks + wave) + coreTint * (core * mix(1.0, 0.86, cz) + hotCenter * 0.94);
-        float alpha = clamp(core * mix(1.0, 0.88, cz) + bloom * 0.84 + ring * 0.88 + extraRing * 0.82 + ticks * 0.85 + wave * 0.78, 0.0, 1.0) * vHorizonFade;
-        gl_FragColor = vec4(col, alpha);
+        // Calibrated luminance: keeps blue/cyan hues crisp & rich without harsh white washout
+        float whiteMix = mix(0.20, 0.38, clamp(uHighlight + uOrigin * 0.55, 0.0, 1.0));
+        vec3 coreCol = mix(accentCol, vec3(0.95, 0.98, 1.0), clamp(whiteMix + centerSpec, 0.0, 0.68));
+
+        // Clean back-to-front NormalBlending composition (bounded [0..1], zero additive glare)
+        vec3 col = vec3(0.02, 0.036, 0.072);
+        float a = seat;
+        col = mix(col, accentCol, clamp(bloom / max(0.001, a + bloom), 0.0, 1.0));
+        a = max(a, bloom);
+
+        float strokeA = clamp(ring + extraRing + ticks + wave, 0.0, 0.95);
+        col = mix(col, mix(accentCol, vec3(0.94, 0.98, 1.0), uHighlight * 0.18), clamp(strokeA / max(0.001, a * 0.30 + strokeA), 0.0, 1.0));
+        a = max(a, strokeA);
+
+        float coreA = clamp(core * mix(0.92, 0.97, uHighlight), 0.0, 0.98);
+        col = mix(col, coreCol, coreA);
+        a = max(a, coreA);
+
+        float finalAlpha = clamp(a * vHorizonFade, 0.0, 0.98);
+        if (finalAlpha < 0.015) discard;
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), finalAlpha);
       }
     `,
     transparent: true,
     depthTest: false,
     depthWrite: false,
     side: THREE.DoubleSide,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
   });
 }
 
@@ -969,7 +1045,7 @@ function slerpUnit(a, b, t) {
     .normalize();
 }
 
-// Ocean-hugging multi-waypoint corridor (tight spherical surface curve, r = 1.0035)
+// Ocean-hugging multi-waypoint corridor pinned flush to Earth's curved surface
 function interpolateWaypoints(waypoints) {
   const pts = [];
   const progress = [];
@@ -985,8 +1061,7 @@ function interpolateWaypoints(waypoints) {
       const t = i / steps;
       const v = slerpUnit(a, b, t);
       const globalT = (s + t) / totalSegs;
-      // Tightly hugs Earth's curved ocean surface with zero space projection
-      v.multiplyScalar(GLOBE_RADIUS + 0.0035);
+      v.multiplyScalar(GLOBE_RADIUS);
       pts.push(v);
       progress.push(globalT);
     }
@@ -994,7 +1069,7 @@ function interpolateWaypoints(waypoints) {
   return { pts, progress };
 }
 
-// Smoothly bent great-circle arc hugging Earth's curvature (gentle upper-atmosphere lift <= 0.052)
+// Smoothly bent great-circle arc anchored directly on the ground endpoints (lift <= 0.052)
 function buildArcPoints(fromLat, fromLon, toLat, toLon, maxLift = 0.052, steps = 96) {
   const a = latLonToVec3(fromLat, fromLon, 1).normalize();
   const b = latLonToVec3(toLat, toLon, 1).normalize();
@@ -1006,7 +1081,7 @@ function buildArcPoints(fromLat, fromLon, toLat, toLon, maxLift = 0.052, steps =
     const t = i / steps;
     const v = slerpUnit(a, b, t);
     const arch = Math.pow(Math.sin(t * Math.PI), 0.9);
-    const r = GLOBE_RADIUS + 0.004 + arch * lift;
+    const r = GLOBE_RADIUS + arch * lift;
     pts.push(v.multiplyScalar(r));
     progress.push(t);
   }
@@ -1038,6 +1113,7 @@ function createAnimatedLine(pts, progress, { color, opacity = 0.72, speed = 0.22
         uDemMap: { value: null },
         uHasDem: { value: 0.0 },
         uOverlayRelief: { value: 0.0 },
+        uSurfaceBaseOffset: { value: 0.0 },
       }),
     },
     vertexShader: `
@@ -1085,7 +1161,7 @@ function createAnimatedLine(pts, progress, { color, opacity = 0.72, speed = 0.22
   return line;
 }
 
-// Single-draw-call GPU Batched Bi-Directional Photon-Packet Subsea Fiber Mesh (renders 140+ real cables @ 60fps!)
+// Single-draw-call GPU Batched Bi-Directional Photon-Packet Subsea Fiber Mesh (renders 736 real cables @ 60fps!)
 function createBatchedSubseaMesh(cables = [], opacity = 0.76, overlayUniforms = null) {
   const posList = [];
   const progList = [];
@@ -1111,10 +1187,10 @@ function createBatchedSubseaMesh(cables = [], opacity = 0.76, overlayUniforms = 
         const angle = Math.acos(THREE.MathUtils.clamp(a.dot(b), -1, 1));
         const sub = Math.max(2, Math.min(10, Math.round(angle * 16)));
         for (let s = 0; s < sub; s++) {
-          pts.push(slerpUnit(a, b, s / sub).multiplyScalar(GLOBE_RADIUS + 0.0032));
+          pts.push(slerpUnit(a, b, s / sub).multiplyScalar(GLOBE_RADIUS));
         }
       }
-      pts.push(latLonToVec3(seg.at(-1)[0], seg.at(-1)[1], GLOBE_RADIUS + 0.0032));
+      pts.push(latLonToVec3(seg.at(-1)[0], seg.at(-1)[1], GLOBE_RADIUS));
 
       const total = Math.max(1, pts.length - 1);
       for (let i = 0; i < pts.length - 1; i++) {
@@ -1143,6 +1219,8 @@ function createBatchedSubseaMesh(cables = [], opacity = 0.76, overlayUniforms = 
         uDemMap: { value: null },
         uHasDem: { value: 0.0 },
         uOverlayRelief: { value: 0.0 },
+        uSurfaceBaseOffset: { value: 0.0 },
+        uZoomOut: { value: 0.0 },
       }),
     },
     vertexShader: `
@@ -1166,6 +1244,7 @@ function createBatchedSubseaMesh(cables = [], opacity = 0.76, overlayUniforms = 
     fragmentShader: `
       uniform float uTime;
       uniform float uOpacity;
+      uniform float uZoomOut;
       varying float vProgress;
       varying float vPhase;
       varying float vFlagship;
@@ -1178,21 +1257,22 @@ function createBatchedSubseaMesh(cables = [], opacity = 0.76, overlayUniforms = 
         float fwd = fract(vProgress * 2.4 - uTime * (0.34 + vFlagship * 0.16) + vPhase);
         float rev = fract(vProgress * 1.9 + uTime * 0.26 + vPhase * 1.7);
         float pFwd = smoothstep(0.90, 1.0, fwd);
-        float pRev = smoothstep(0.93, 1.0, rev) * 0.72;
-        float tail = smoothstep(0.55, 0.96, fwd) * 0.28;
+        float pRev = smoothstep(0.93, 1.0, rev) * 0.65;
+        float tail = smoothstep(0.55, 0.96, fwd) * 0.22;
         float pulse = clamp(pFwd + pRev + tail, 0.0, 1.0);
 
-        vec3 baseCol = mix(vec3(0.16, 0.72, 0.96), vec3(0.30, 0.94, 1.0), vFlagship);
-        vec3 col = mix(baseCol, vec3(0.96, 1.0, 1.0), pulse * 0.92);
-        float baseAlpha = mix(0.36, 0.70, vFlagship);
-        float alpha = uOpacity * vis * (baseAlpha + pulse * 0.74);
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+        vec3 baseCol = mix(vec3(0.14, 0.58, 0.80), vec3(0.24, 0.78, 0.92), vFlagship);
+        vec3 col = mix(baseCol, vec3(0.84, 0.97, 1.0), pulse * 0.68);
+        float zoDim = mix(1.0, 0.76, clamp(uZoomOut, 0.0, 1.0));
+        float baseAlpha = mix(0.28, 0.58, vFlagship);
+        float alpha = uOpacity * vis * zoDim * (baseAlpha + pulse * 0.42);
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
       }
     `,
     transparent: true,
     depthTest: false,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
   });
 
   const mesh = new THREE.LineSegments(geometry, material);
@@ -1200,36 +1280,46 @@ function createBatchedSubseaMesh(cables = [], opacity = 0.76, overlayUniforms = 
   return mesh;
 }
 
-// Single-draw-call GPU Point Constellation for 1,930 Subsea Landing Stations & 249 PeeringDB Data Centers
+// Single-draw-call GPU Point Constellation for Subsea Landing Stations, PeeringDB Data Centers,
+// PCH Internet Exchanges, GIE Energy Facilities & Conflict Events:
+// - Exact per-vertex terrain elevation pinning (aElev + aBaseOffset matched to active z4..z9 tiles)
+// - NormalBlending + dark optical micro-bezel prevents dense cluster blowout at every zoom level!
 function createGeoPointCloud(
   points = [],
-  { colorHex = 0x38e4ff, baseSize = 4.2, opacity = 0.72, dpr = 1, radius = GLOBE_RADIUS + 0.005, overlayUniforms = null } = {},
+  { colorHex = 0x38cbe8, baseSize = 4.4, opacity = 0.86, dpr = 1, radius = GLOBE_RADIUS, overlayUniforms = null } = {},
 ) {
   if (!points.length) return null;
   const positions = new Float32Array(points.length * 3);
   const sizes = new Float32Array(points.length);
   const phases = new Float32Array(points.length);
+  const lats = new Float32Array(points.length);
+  const lons = new Float32Array(points.length);
   let count = 0;
 
   for (let i = 0; i < points.length; i++) {
     const pt = points[i];
     const lat = Array.isArray(pt) ? pt[0] : pt?.lat;
     const lon = Array.isArray(pt) ? pt[1] : pt?.lon;
-    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (!isValidRealCoord(lat, lon)) continue;
     const v = latLonToVec3(lat, lon, radius);
     positions[count * 3] = v.x;
     positions[count * 3 + 1] = v.y;
     positions[count * 3 + 2] = v.z;
+    lats[count] = lat;
+    lons[count] = lon;
     const weight = Array.isArray(pt)
       ? 1.0
       : pt.nets
-        ? Math.min(2.2, 0.85 + Math.log2(Math.max(1, pt.nets)) * 0.14)
+        ? Math.min(1.36, 0.92 + Math.log2(Math.max(1, pt.nets)) * 0.065)
         : 1.0;
-    sizes[count] = baseSize * weight * dpr;
+    sizes[count] = baseSize * weight;
     phases[count] = ((i * 0.6180339) % 1) * 6.28318;
     count++;
   }
   if (!count) return null;
+
+  const elevs = new Float32Array(count);
+  const baseOffsets = new Float32Array(count);
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute(
@@ -1244,31 +1334,49 @@ function createGeoPointCloud(
     "aPhase",
     new THREE.BufferAttribute(phases.subarray(0, count), 1),
   );
+  geometry.setAttribute("aElev", new THREE.BufferAttribute(elevs, 1));
+  geometry.setAttribute("aBaseOffset", new THREE.BufferAttribute(baseOffsets, 1));
 
   const material = new THREE.ShaderMaterial({
     uniforms: {
       uTime: { value: 0 },
       uColor: { value: new THREE.Color(colorHex) },
       uOpacity: { value: opacity },
+      uPixelRatio: { value: dpr },
       ...(overlayUniforms || {
         uDemMap: { value: null },
         uHasDem: { value: 0.0 },
         uOverlayRelief: { value: 0.0 },
+        uSurfaceBaseOffset: { value: 0.0 },
+        uCloseZoom: { value: 0.0 },
+        uZoomOut: { value: 0.0 },
+        uSurfaceMode: { value: 0.0 },
       }),
     },
     vertexShader: `
-      ${OVERLAY_DEM_LIFT_GLSL}
       ${OVERLAY_HORIZON_GLSL}
       attribute float aSize;
       attribute float aPhase;
+      attribute float aElev;
+      attribute float aBaseOffset;
+      uniform float uOverlayRelief;
+      uniform float uCloseZoom;
+      uniform float uZoomOut;
+      uniform float uPixelRatio;
       varying float vHorizon;
       varying float vPhase;
+      varying float vPointPx;
       void main() {
         vPhase = aPhase;
-        vec4 worldPos = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+        vec3 d = normalize(position);
+        float surfaceR = 1.0 + aBaseOffset + aElev * uOverlayRelief;
+        vec4 worldPos = modelMatrix * vec4(d * surfaceR, 1.0);
         vHorizon = earthHorizonVisibility(worldPos.xyz);
         vec4 mvPos = viewMatrix * worldPos;
-        gl_PointSize = aSize * (2.6 / max(1.0, -mvPos.z));
+        float zoomScale = mix(mix(1.30, 0.90, clamp(uZoomOut, 0.0, 1.0)), 1.60, clamp(uCloseZoom, 0.0, 1.0));
+        float ptPx = clamp(aSize * zoomScale * uPixelRatio, 3.2 * uPixelRatio, 13.0 * uPixelRatio);
+        vPointPx = ptPx;
+        gl_PointSize = ptPx;
         gl_Position = projectionMatrix * mvPos;
       }
     `,
@@ -1276,29 +1384,50 @@ function createGeoPointCloud(
       uniform float uTime;
       uniform vec3 uColor;
       uniform float uOpacity;
+      uniform float uZoomOut;
+      uniform float uSurfaceMode;
       varying float vHorizon;
       varying float vPhase;
+      varying float vPointPx;
       void main() {
         if (vHorizon <= 0.01) discard;
         vec2 p = gl_PointCoord - 0.5;
         float r = length(p);
         if (r > 0.5) discard;
-        float core = exp(-r * r * 26.0);
-        float halo = exp(-r * r * 7.0) * 0.45;
-        float pulse = 0.82 + 0.18 * sin(uTime * 1.9 + vPhase);
-        vec3 col = mix(uColor, vec3(1.0), core * 0.72);
-        float alpha = uOpacity * vHorizon * pulse * (core + halo);
-        gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.95));
+        float aa = max(0.04, 1.15 / max(vPointPx, 4.0));
+        float brightMap = smoothstep(0.2, 1.8, uSurfaceMode);
+        float zo = clamp(uZoomOut, 0.0, 1.0);
+
+        // Crisp dark optical contrast bezel separates dense overlapping dots cleanly
+        float casing = 1.0 - smoothstep(0.45 - aa, 0.45 + aa, r);
+        float core = 1.0 - smoothstep(0.31 - aa, 0.31 + aa, r);
+        float spec = exp(-r * r * 34.0) * mix(0.24, 0.16, zo);
+        float pulse = 0.92 + 0.08 * sin(uTime * 1.7 + vPhase);
+
+        vec3 bezelCol = vec3(0.02, 0.036, 0.072);
+        vec3 dotCol = mix(uColor, vec3(0.95, 0.98, 1.0), spec);
+        vec3 col = mix(bezelCol, dotCol, core);
+
+        float bezelA = casing * mix(0.54, 0.80, brightMap);
+        float coreA = core * pulse;
+        float alpha = max(bezelA, coreA) * uOpacity * vHorizon * mix(1.0, 0.94, zo);
+        if (alpha < 0.02) discard;
+        gl_FragColor = vec4(clamp(col, 0.0, 1.0), clamp(alpha, 0.0, 0.95));
       }
     `,
     transparent: true,
     depthTest: false,
     depthWrite: false,
-    blending: THREE.AdditiveBlending,
+    blending: THREE.NormalBlending,
   });
 
   const pts = new THREE.Points(geometry, material);
   pts.renderOrder = 7;
+  pts.userData.geoCoords = {
+    lats: lats.subarray(0, count),
+    lons: lons.subarray(0, count),
+    count,
+  };
   return pts;
 }
 
@@ -1485,6 +1614,17 @@ function createFallbackEngine(container, { onHover, onSelect, onFrame, onFirstRe
     sampleWeatherAt() {
       return null;
     },
+    setSatSummary() {},
+    setSatOrbits() {},
+    setSatConfig() {},
+    setSatFollow() {},
+    setImagerySource() {},
+    getSatTelemetry() {
+      return { iss: null, satellites: [], activeCount: 0 };
+    },
+    predictSatPasses() {
+      return [];
+    },
     destroy() {
       cancelAnimationFrame(raf);
       ro.disconnect();
@@ -1549,8 +1689,8 @@ export function createGlobeEngine(
   const stars = buildStarfield();
   scene.add(stars);
 
-  const { colorMap, oceanMask, resolveOceanPosition } = buildEarthTextures(countriesGeo);
-  const earthGeometry = new THREE.SphereGeometry(GLOBE_RADIUS, 128, 84);
+  const { colorMap, oceanMask } = buildEarthTextures(countriesGeo);
+  const earthGeometry = new THREE.SphereGeometry(GLOBE_RADIUS, 256, 128);
   const earthMaterial = createEarthMaterial(colorMap, oceanMask);
   scene.add(new THREE.Mesh(earthGeometry, earthMaterial));
 
@@ -1558,20 +1698,30 @@ export function createGlobeEngine(
     uDemMap: { value: null },
     uHasDem: { value: 0.0 },
     uOverlayRelief: { value: 0.0 },
+    uSurfaceBaseOffset: { value: 0.0 },
     uCloseZoom: { value: 0.0 },
+    uZoomOut: { value: 1.0 },
+    uSurfaceMode: { value: 0.0 },
   };
+  const pinnedPointClouds = [];
   const makeAnimatedLine = (pts, progress, opts = {}) =>
     createAnimatedLine(pts, progress, { ...opts, overlayUniforms: overlayTerrainUniforms });
   const makeBeaconMaterial = (opts = {}) =>
     createBeaconMaterial({ ...opts, overlayUniforms: overlayTerrainUniforms });
-  const makeGeoPointCloud = (points, opts = {}) =>
-    createGeoPointCloud(points, { ...opts, overlayUniforms: overlayTerrainUniforms });
+  const makeGeoPointCloud = (points, opts = {}) => {
+    const cloud = createGeoPointCloud(points, { ...opts, overlayUniforms: overlayTerrainUniforms });
+    if (cloud?.userData?.geoCoords) {
+      pinnedPointClouds.push(cloud);
+    }
+    return cloud;
+  };
   const makeBatchedSubseaMesh = (cables, opacity) =>
     createBatchedSubseaMesh(cables, opacity, overlayTerrainUniforms);
 
   const terrainSystem = createTerrainSystem({
     scene,
     earthMaterial,
+    oceanMask,
     latLonToVec3,
     GLOBE_RADIUS,
     overlayUniforms: overlayTerrainUniforms,
@@ -1584,6 +1734,15 @@ export function createGlobeEngine(
     reducedMotion,
     overlayUniforms: overlayTerrainUniforms,
   });
+
+  const satelliteSystem = createSatelliteSystem({
+    scene,
+    latLonToVec3,
+    GLOBE_RADIUS,
+    reducedMotion,
+    overlayUniforms: overlayTerrainUniforms,
+  });
+  let followSatId = null;
 
   const nationHighlighter = createNationHighlighter({
     countriesGeo,
@@ -1656,35 +1815,14 @@ export function createGlobeEngine(
   const hoveredColorMap = new Map();
   let liveFleetState = null;
 
-  function advanceVesselSpherical(lat, lon, hdgDeg, sogKnots, dtSec) {
-    if (!Number.isFinite(sogKnots) || sogKnots < 0.5 || !Number.isFinite(hdgDeg) || dtSec <= 0) {
-      return { lat, lon };
-    }
-    const km = sogKnots * 1.852 * (dtSec / 3600);
-    const ang = km / 6371.0088;
-    const lat1 = lat * DEG2RAD;
-    const lon1 = lon * DEG2RAD;
-    const brng = hdgDeg * DEG2RAD;
-    const sinLat1 = Math.sin(lat1);
-    const cosLat1 = Math.cos(lat1);
-    const sinAng = Math.sin(ang);
-    const cosAng = Math.cos(ang);
-    const lat2 = Math.asin(
-      THREE.MathUtils.clamp(sinLat1 * cosAng + cosLat1 * sinAng * Math.cos(brng), -1, 1),
-    );
-    const lon2 =
-      lon1 +
-      Math.atan2(
-        Math.sin(brng) * sinAng * cosLat1,
-        cosAng - sinLat1 * Math.sin(lat2),
-      );
-    let nextLon = lon2 / DEG2RAD;
-    if (nextLon > 180) nextLon -= 360;
-    if (nextLon < -180) nextLon += 360;
-    return {
-      lat: THREE.MathUtils.clamp(lat2 / DEG2RAD, -84, 84),
-      lon: nextLon,
-    };
+  // Validate real AIS GPS coordinates without ever snapping or distorting real ship positions:
+  // preserves exact fixes in narrow canals (Suez/Panama/Bosporus), straits, coastal harbors, & Great Lakes,
+  // while rejecting invalid/Null-Island coords and blatantly spoofed high-mountain GPS errors (> 280m DEM).
+  function validateRealVesselPosition(lat, lon) {
+    if (!isValidRealCoord(lat, lon, { maxLat: 85, rejectNullIsland: true })) return false;
+    const globalElevM = terrainSystem.sampleGlobalElevationMeters(lat, lon);
+    if (globalElevM > 280) return false;
+    return true;
   }
 
   function vesselTangentDir(lat, lon, hdgDeg, R, outPos = null) {
@@ -1731,7 +1869,11 @@ export function createGlobeEngine(
 
     if (closeT > 0.005) {
       const tiltRad = Math.pow(closeT, 1.15) * (34 * DEG2RAD);
-      const surfaceTarget = targetNormal.clone().multiplyScalar(GLOBE_RADIUS * 1.003);
+      const centerSurfaceR = terrainSystem.getSurfaceRadiusAtLatLon(
+        camState.lat / DEG2RAD,
+        camState.lon / DEG2RAD,
+      );
+      const surfaceTarget = targetNormal.clone().multiplyScalar(centerSurfaceR);
       // Place camera at distance `alt` from surfaceTarget, tilted southward by `tiltRad`
       const camPos = surfaceTarget
         .clone()
@@ -1788,33 +1930,39 @@ export function createGlobeEngine(
     }
   }
 
-  function createVesselVectorLines(vessels = [], { opacity = 0.78 } = {}) {
+  function createVesselVectorLines(vessels = [], { opacity = 0.72 } = {}) {
     if (!vessels.length) return null;
     const count = vessels.length;
-    const R = GLOBE_RADIUS + 0.0066;
+    const R = GLOBE_RADIUS;
     const positions = new Float32Array(count * 6);
     const colors = new Float32Array(count * 6);
     const progress = new Float32Array(count * 2);
     const speeds = new Float32Array(count * 2);
     const phases = new Float32Array(count * 2);
+    const lats = new Float32Array(count * 2);
+    const lons = new Float32Array(count * 2);
     const tmpCol = new THREE.Color();
 
     for (let i = 0; i < count; i++) {
       const v = vessels[i];
-      const hdg = Number.isFinite(v.heading) ? v.heading : Number.isFinite(v.cog) ? v.cog : 0;
-      const { pos, dirVec } = vesselTangentDir(v.lat, v.lon, hdg, R);
+      const courseDeg = Number.isFinite(v.cog)
+        ? v.cog
+        : Number.isFinite(v.heading)
+          ? v.heading
+          : null;
+      const { pos, dirVec } = vesselTangentDir(v.lat, v.lon, courseDeg ?? 0, R);
       const hex =
         v.vesselClass === "lng"
           ? 0xff62c8
           : v.vesselClass === "tanker"
             ? 0xff7d2e
             : v.vesselClass === "container"
-              ? 0x38e4ff
+              ? 0x38cbe8
               : 0xffd66b;
       tmpCol.setHex(hex);
 
       const rawSog = Number(v.sog) || 0;
-      const moving = rawSog >= 1.2;
+      const moving = rawSog >= 1.5 && Number.isFinite(courseDeg) && !isStationaryNavStatus(v.navStatus);
       const spd = moving ? Math.min(26, rawSog) : 0;
       const fwdLen = moving ? 0.0048 + spd * 0.00112 : 0;
       const bowTip = moving
@@ -1827,6 +1975,11 @@ export function createGlobeEngine(
       positions[i * 6 + 3] = bowTip.x;
       positions[i * 6 + 4] = bowTip.y;
       positions[i * 6 + 5] = bowTip.z;
+
+      lats[i * 2] = v.lat;
+      lats[i * 2 + 1] = v.lat;
+      lons[i * 2] = v.lon;
+      lons[i * 2 + 1] = v.lon;
 
       colors[i * 6] = tmpCol.r;
       colors[i * 6 + 1] = tmpCol.g;
@@ -1850,6 +2003,8 @@ export function createGlobeEngine(
     geometry.setAttribute("aProgress", new THREE.BufferAttribute(progress, 1));
     geometry.setAttribute("aSpeed", new THREE.BufferAttribute(speeds, 1));
     geometry.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+    geometry.setAttribute("aElev", new THREE.BufferAttribute(new Float32Array(count * 2), 1));
+    geometry.setAttribute("aBaseOffset", new THREE.BufferAttribute(new Float32Array(count * 2), 1));
 
     const material = new THREE.ShaderMaterial({
       uniforms: {
@@ -1858,11 +2013,13 @@ export function createGlobeEngine(
         ...overlayTerrainUniforms,
       },
       vertexShader: `
-        ${OVERLAY_DEM_LIFT_GLSL}
         attribute vec3 aColor;
         attribute float aProgress;
         attribute float aSpeed;
         attribute float aPhase;
+        attribute float aElev;
+        attribute float aBaseOffset;
+        uniform float uOverlayRelief;
         varying vec3 vColor;
         varying float vProgress;
         varying float vSpeed;
@@ -1873,7 +2030,8 @@ export function createGlobeEngine(
           vProgress = aProgress;
           vSpeed = aSpeed;
           vPhase = aPhase;
-          vec4 worldPos = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
+          vec3 seaPos = normalize(position) * (1.0 + aBaseOffset + aElev * uOverlayRelief);
+          vec4 worldPos = modelMatrix * vec4(seaPos, 1.0);
           vWorldPos = worldPos.xyz;
           gl_Position = projectionMatrix * viewMatrix * worldPos;
         }
@@ -1881,6 +2039,7 @@ export function createGlobeEngine(
       fragmentShader: `
         uniform float uTime;
         uniform float uOpacity;
+        uniform float uZoomOut;
         varying vec3 vColor;
         varying float vProgress;
         varying float vSpeed;
@@ -1890,34 +2049,39 @@ export function createGlobeEngine(
         void main() {
           float vis = earthHorizonVisibility(vWorldPos);
           if (vis <= 0.01 || vSpeed < 1.1) discard;
-          // Speed-proportional luminous forward velocity packet along true ship heading
+          // Speed-proportional forward velocity vector along true ship course over ground
           float rate = 0.26 + clamp(vSpeed, 1.0, 26.0) * 0.034;
           float wave = fract(vProgress * 1.05 - uTime * rate + vPhase);
           float pulse = smoothstep(0.74, 1.0, wave);
           float taper = (1.0 - vProgress * 0.84) * smoothstep(0.0, 0.06, vProgress);
-          vec3 col = mix(vColor, vec3(1.0), pulse * 0.72);
-          float alpha = uOpacity * vis * (taper * 0.56 + pulse * (1.0 - vProgress * 0.45) * 0.78);
-          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.96));
+          vec3 col = mix(vColor, vec3(0.95, 0.99, 1.0), pulse * 0.45);
+          float zoDim = mix(1.0, 0.72, clamp(uZoomOut, 0.0, 1.0));
+          float alpha = uOpacity * vis * zoDim * (taper * 0.46 + pulse * (1.0 - vProgress * 0.45) * 0.56);
+          gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.88));
         }
       `,
       transparent: true,
       depthTest: false,
       depthWrite: false,
-      blending: THREE.AdditiveBlending,
+      blending: THREE.NormalBlending,
     });
     const segs = new THREE.LineSegments(geometry, material);
     segs.renderOrder = 6;
+    segs.userData.geoCoords = { lats, lons, count: count * 2 };
+    pinnedPointClouds.push(segs);
     return segs;
   }
 
-  function createRefineryPointCloud(refineries = [], { opacity = 0.94, dpr = 1 } = {}) {
+  function createRefineryPointCloud(refineries = [], { opacity = 0.92, dpr = 1 } = {}) {
     if (!refineries.length) return null;
     const count = refineries.length;
-    const R = GLOBE_RADIUS + 0.0062;
+    const R = GLOBE_RADIUS;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
     const phases = new Float32Array(count);
+    const lats = new Float32Array(count);
+    const lons = new Float32Array(count);
     const tmpCol = new THREE.Color();
 
     for (let i = 0; i < count; i++) {
@@ -1926,6 +2090,8 @@ export function createGlobeEngine(
       positions[i * 3] = pos.x;
       positions[i * 3 + 1] = pos.y;
       positions[i * 3 + 2] = pos.z;
+      lats[i] = r.lat;
+      lons[i] = r.lon;
 
       const hex =
         r.category === "ree"
@@ -1933,7 +2099,7 @@ export function createGlobeEngine(
           : r.category === "metals"
             ? 0x4de8b4
             : r.category === "petrochem"
-              ? 0x38e4ff
+              ? 0x38cbe8
               : r.category === "gas"
                 ? 0xffd66b
                 : 0xff7d2e;
@@ -1942,7 +2108,7 @@ export function createGlobeEngine(
       colors[i * 3 + 1] = tmpCol.g;
       colors[i * 3 + 2] = tmpCol.b;
 
-      sizes[i] = r.flagship ? (r.category === "ree" ? 9.8 : 8.8) : 5.6;
+      sizes[i] = r.flagship ? (r.category === "ree" ? 8.2 : 7.4) : 5.2;
       phases[i] = (i * 1.13) % (Math.PI * 2);
     }
 
@@ -1951,6 +2117,8 @@ export function createGlobeEngine(
     geometry.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
     geometry.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
     geometry.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+    geometry.setAttribute("aElev", new THREE.BufferAttribute(new Float32Array(count), 1));
+    geometry.setAttribute("aBaseOffset", new THREE.BufferAttribute(new Float32Array(count), 1));
 
     const material = new THREE.ShaderMaterial({
       uniforms: {
@@ -1960,45 +2128,61 @@ export function createGlobeEngine(
         ...overlayTerrainUniforms,
       },
       vertexShader: `
-        ${OVERLAY_DEM_LIFT_GLSL}
         ${OVERLAY_HORIZON_GLSL}
         attribute vec3 aColor;
         attribute float aSize;
         attribute float aPhase;
+        attribute float aElev;
+        attribute float aBaseOffset;
         uniform float uTime;
         uniform float uPixelRatio;
+        uniform float uOverlayRelief;
+        uniform float uCloseZoom;
+        uniform float uZoomOut;
         varying vec3 vColor;
         varying float vFacing;
         varying float vPulse;
+        varying float vPointPx;
 
         void main() {
-          vec3 lifted = liftByTerrainDem(position);
-          vec3 worldPos = (modelMatrix * vec4(lifted, 1.0)).xyz;
+          vec3 d = normalize(position);
+          vec3 pinned = d * (1.0 + aBaseOffset + aElev * uOverlayRelief);
+          vec3 worldPos = (modelMatrix * vec4(pinned, 1.0)).xyz;
           vFacing = earthHorizonVisibility(worldPos);
           vColor = aColor;
-          vPulse = 0.82 + 0.18 * sin(uTime * 2.2 + aPhase);
-          vec4 mv = modelViewMatrix * vec4(lifted, 1.0);
-          gl_PointSize = aSize * uPixelRatio * clamp(3.0 / max(1.1, -mv.z), 0.72, 2.2);
+          vPulse = 0.90 + 0.10 * sin(uTime * 2.0 + aPhase);
+          vec4 mv = modelViewMatrix * vec4(pinned, 1.0);
+          float zoomScale = mix(mix(1.20, 0.86, clamp(uZoomOut, 0.0, 1.0)), 1.44, clamp(uCloseZoom, 0.0, 1.0));
+          float ptPx = clamp(aSize * zoomScale * uPixelRatio, 3.8 * uPixelRatio, 14.5 * uPixelRatio);
+          vPointPx = ptPx;
+          gl_PointSize = ptPx;
           gl_Position = projectionMatrix * mv;
         }
       `,
       fragmentShader: `
         uniform float uOpacity;
+        uniform float uSurfaceMode;
         varying vec3 vColor;
         varying float vFacing;
         varying float vPulse;
+        varying float vPointPx;
 
         void main() {
           if (vFacing < 0.02) discard;
           vec2 p = gl_PointCoord - vec2(0.5);
-          // Crisp faceted industrial diamond/hexagon SDF
+          float aa = max(0.035, 1.15 / max(vPointPx, 4.0));
+          float brightMap = smoothstep(0.2, 1.8, uSurfaceMode);
+          // Crisp faceted industrial hexagon SDF with dark contrast bezel
           float hex = max(abs(p.x) * 0.866 + abs(p.y) * 0.5, abs(p.y));
-          float core = smoothstep(0.28, 0.16, hex);
-          float ring = smoothstep(0.39, 0.33, hex) * smoothstep(0.24, 0.30, hex);
-          float halo = exp(-dot(p, p) * 20.0) * 0.28;
-          float alpha = clamp((core * 0.95 + ring * 0.65 + halo) * vPulse * uOpacity * vFacing, 0.0, 0.96);
-          if (alpha < 0.04) discard;
-          vec3 col = mix(vColor, vec3(1.0), core * 0.42);
+          float bezel = 1.0 - smoothstep(0.41 - aa, 0.41 + aa, hex);
+          float core = 1.0 - smoothstep(0.27 - aa, 0.27 + aa, hex);
+          float ring = smoothstep(0.37, 0.32, hex) * smoothstep(0.25, 0.30, hex);
+          vec3 bezelCol = vec3(0.02, 0.036, 0.072);
+          vec3 dotCol = mix(vColor, vec3(0.96, 0.98, 1.0), core * 0.22);
+          vec3 col = mix(bezelCol, dotCol, clamp(core + ring * 0.72, 0.0, 1.0));
+          float bezelA = bezel * mix(0.56, 0.82, brightMap);
+          float alpha = clamp(max(bezelA, (core * 0.94 + ring * 0.58) * vPulse) * uOpacity * vFacing, 0.0, 0.96);
+          if (alpha < 0.03) discard;
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -2009,18 +2193,22 @@ export function createGlobeEngine(
     });
     const refPts = new THREE.Points(geometry, material);
     refPts.renderOrder = 7;
+    refPts.userData.geoCoords = { lats, lons, count };
+    pinnedPointClouds.push(refPts);
     return refPts;
   }
 
-  function createFabMineralPointCloud(items = [], { opacity = 0.94, dpr = 1 } = {}) {
+  function createFabMineralPointCloud(items = [], { opacity = 0.92, dpr = 1 } = {}) {
     if (!items.length) return null;
     const count = items.length;
-    const R = GLOBE_RADIUS + 0.0064;
+    const R = GLOBE_RADIUS;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
     const phases = new Float32Array(count);
     const shapes = new Float32Array(count); // 1 = square chip (fab), 0 = crystal diamond (mine)
+    const lats = new Float32Array(count);
+    const lons = new Float32Array(count);
     const tmpCol = new THREE.Color();
 
     for (let i = 0; i < count; i++) {
@@ -2029,6 +2217,8 @@ export function createGlobeEngine(
       positions[i * 3] = pos.x;
       positions[i * 3 + 1] = pos.y;
       positions[i * 3 + 2] = pos.z;
+      lats[i] = f.lat;
+      lons[i] = f.lon;
 
       const isFab = f.category === "fab";
       const hex = isFab
@@ -2045,7 +2235,7 @@ export function createGlobeEngine(
       colors[i * 3 + 1] = tmpCol.g;
       colors[i * 3 + 2] = tmpCol.b;
 
-      sizes[i] = isFab ? 9.6 : f.flagship ? 8.6 : 5.4;
+      sizes[i] = isFab ? 8.0 : f.flagship ? 7.2 : 5.0;
       phases[i] = (i * 1.37) % (Math.PI * 2);
       shapes[i] = isFab ? 1.0 : 0.0;
     }
@@ -2056,6 +2246,8 @@ export function createGlobeEngine(
     geometry.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
     geometry.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
     geometry.setAttribute("aShape", new THREE.BufferAttribute(shapes, 1));
+    geometry.setAttribute("aElev", new THREE.BufferAttribute(new Float32Array(count), 1));
+    geometry.setAttribute("aBaseOffset", new THREE.BufferAttribute(new Float32Array(count), 1));
 
     const material = new THREE.ShaderMaterial({
       uniforms: {
@@ -2065,51 +2257,67 @@ export function createGlobeEngine(
         ...overlayTerrainUniforms,
       },
       vertexShader: `
-        ${OVERLAY_DEM_LIFT_GLSL}
         ${OVERLAY_HORIZON_GLSL}
         attribute vec3 aColor;
         attribute float aSize;
         attribute float aPhase;
         attribute float aShape;
+        attribute float aElev;
+        attribute float aBaseOffset;
         uniform float uTime;
         uniform float uPixelRatio;
+        uniform float uOverlayRelief;
+        uniform float uCloseZoom;
+        uniform float uZoomOut;
         varying vec3 vColor;
         varying float vFacing;
         varying float vPulse;
         varying float vShape;
+        varying float vPointPx;
 
         void main() {
-          vec3 lifted = liftByTerrainDem(position);
-          vec3 worldPos = (modelMatrix * vec4(lifted, 1.0)).xyz;
+          vec3 d = normalize(position);
+          vec3 pinned = d * (1.0 + aBaseOffset + aElev * uOverlayRelief);
+          vec3 worldPos = (modelMatrix * vec4(pinned, 1.0)).xyz;
           vFacing = earthHorizonVisibility(worldPos);
           vColor = aColor;
           vShape = aShape;
-          vPulse = 0.84 + 0.16 * sin(uTime * 2.4 + aPhase);
-          vec4 mv = modelViewMatrix * vec4(lifted, 1.0);
-          gl_PointSize = aSize * uPixelRatio * clamp(3.0 / max(1.1, -mv.z), 0.72, 2.2);
+          vPulse = 0.90 + 0.10 * sin(uTime * 2.2 + aPhase);
+          vec4 mv = modelViewMatrix * vec4(pinned, 1.0);
+          float zoomScale = mix(mix(1.20, 0.86, clamp(uZoomOut, 0.0, 1.0)), 1.44, clamp(uCloseZoom, 0.0, 1.0));
+          float ptPx = clamp(aSize * zoomScale * uPixelRatio, 3.8 * uPixelRatio, 14.5 * uPixelRatio);
+          vPointPx = ptPx;
+          gl_PointSize = ptPx;
           gl_Position = projectionMatrix * mv;
         }
       `,
       fragmentShader: `
         uniform float uOpacity;
+        uniform float uSurfaceMode;
         varying vec3 vColor;
         varying float vFacing;
         varying float vPulse;
         varying float vShape;
+        varying float vPointPx;
 
         void main() {
           if (vFacing < 0.02) discard;
           vec2 p = gl_PointCoord - vec2(0.5);
+          float aa = max(0.035, 1.15 / max(vPointPx, 4.0));
+          float brightMap = smoothstep(0.2, 1.8, uSurfaceMode);
           // Silicon Die Square SDF for Fabs vs Faceted Crystal Diamond SDF for Critical Mines
           float sq = max(abs(p.x), abs(p.y));
           float dia = abs(p.x) + abs(p.y);
           float d = mix(dia * 0.78, sq, vShape);
-          float core = smoothstep(0.25, 0.14, d);
-          float ring = smoothstep(0.38, 0.31, d) * smoothstep(0.23, 0.29, d);
-          float halo = exp(-dot(p, p) * 20.0) * 0.26;
-          float alpha = clamp((core * 0.96 + ring * 0.68 + halo) * vPulse * uOpacity * vFacing, 0.0, 0.96);
-          if (alpha < 0.04) discard;
-          vec3 col = mix(vColor, vec3(1.0), core * 0.44);
+          float bezel = 1.0 - smoothstep(0.39 - aa, 0.39 + aa, d);
+          float core = 1.0 - smoothstep(0.25 - aa, 0.25 + aa, d);
+          float ring = smoothstep(0.35, 0.30, d) * smoothstep(0.23, 0.28, d);
+          vec3 bezelCol = vec3(0.02, 0.036, 0.072);
+          vec3 dotCol = mix(vColor, vec3(0.96, 0.98, 1.0), core * 0.22);
+          vec3 col = mix(bezelCol, dotCol, clamp(core + ring * 0.72, 0.0, 1.0));
+          float bezelA = bezel * mix(0.56, 0.82, brightMap);
+          float alpha = clamp(max(bezelA, (core * 0.95 + ring * 0.60) * vPulse) * uOpacity * vFacing, 0.0, 0.96);
+          if (alpha < 0.03) discard;
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -2120,35 +2328,39 @@ export function createGlobeEngine(
     });
     const fabPts = new THREE.Points(geometry, material);
     fabPts.renderOrder = 7;
+    fabPts.userData.geoCoords = { lats, lons, count };
+    pinnedPointClouds.push(fabPts);
     return fabPts;
   }
 
-  function createVesselFleetCloud(vessels = [], { opacity = 0.94, dpr = 1 } = {}) {
+  function createVesselFleetCloud(vessels = [], { opacity = 0.92, dpr = 1 } = {}) {
     if (!vessels.length) return null;
     const count = vessels.length;
-    const R = GLOBE_RADIUS + 0.0068;
+    const R = GLOBE_RADIUS;
     const positions = new Float32Array(count * 3);
     const dirs = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
     const speeds = new Float32Array(count);
     const phases = new Float32Array(count);
+    const lats = new Float32Array(count);
+    const lons = new Float32Array(count);
     const tmpCol = new THREE.Color();
 
     for (let i = 0; i < count; i++) {
       const v = vessels[i];
-      const pos = latLonToVec3(v.lat, v.lon, R);
+      const bowDeg = Number.isFinite(v.heading)
+        ? v.heading
+        : Number.isFinite(v.cog)
+          ? v.cog
+          : 0;
+      const { pos, dirVec } = vesselTangentDir(v.lat, v.lon, bowDeg, R);
       positions[i * 3] = pos.x;
       positions[i * 3 + 1] = pos.y;
       positions[i * 3 + 2] = pos.z;
+      lats[i] = v.lat;
+      lons[i] = v.lon;
 
-      const north = latLonToVec3(Math.min(89.5, v.lat + 0.25), v.lon, R).sub(pos).normalize();
-      const east = latLonToVec3(v.lat, v.lon + 0.25, R).sub(pos).normalize();
-      const hdgRad = ((Number.isFinite(v.heading) ? v.heading : v.cog || 0) * Math.PI) / 180;
-      const dirVec = north
-        .multiplyScalar(Math.cos(hdgRad))
-        .addScaledVector(east, Math.sin(hdgRad))
-        .normalize();
       dirs[i * 3] = dirVec.x;
       dirs[i * 3 + 1] = dirVec.y;
       dirs[i * 3 + 2] = dirVec.z;
@@ -2159,7 +2371,7 @@ export function createGlobeEngine(
           : v.vesselClass === "tanker"
             ? 0xff7d2e
             : v.vesselClass === "container"
-              ? 0x38e4ff
+              ? 0x38cbe8
               : 0xffd66b;
       tmpCol.setHex(hex);
       colors[i * 3] = tmpCol.r;
@@ -2167,8 +2379,9 @@ export function createGlobeEngine(
       colors[i * 3 + 2] = tmpCol.b;
 
       const isPriority = v.vesselClass === "lng" || v.vesselClass === "tanker";
-      sizes[i] = (isPriority ? 8.2 : 6.8) + (v.draught >= 11 ? 1.6 : 0) + (v.sog >= 8 ? 0.9 : 0);
-      speeds[i] = Number(v.sog) || 0;
+      const effSog = isStationaryNavStatus(v.navStatus) ? 0 : Number(v.sog) || 0;
+      sizes[i] = (isPriority ? 7.4 : 6.2) + (v.draught >= 11 ? 1.2 : 0) + (effSog >= 8 ? 0.6 : 0);
+      speeds[i] = effSog;
       phases[i] = (i * 1.618) % (Math.PI * 2);
     }
 
@@ -2179,6 +2392,8 @@ export function createGlobeEngine(
     geometry.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
     geometry.setAttribute("aSpeed", new THREE.BufferAttribute(speeds, 1));
     geometry.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+    geometry.setAttribute("aElev", new THREE.BufferAttribute(new Float32Array(count), 1));
+    geometry.setAttribute("aBaseOffset", new THREE.BufferAttribute(new Float32Array(count), 1));
 
     const material = new THREE.ShaderMaterial({
       uniforms: {
@@ -2189,16 +2404,19 @@ export function createGlobeEngine(
         ...overlayTerrainUniforms,
       },
       vertexShader: `
-        ${OVERLAY_DEM_LIFT_GLSL}
         ${OVERLAY_HORIZON_GLSL}
         attribute vec3 aDir;
         attribute vec3 aColor;
         attribute float aSize;
         attribute float aSpeed;
         attribute float aPhase;
+        attribute float aElev;
+        attribute float aBaseOffset;
         uniform float uTime;
         uniform float uPixelRatio;
-        uniform float uRadius;
+        uniform float uOverlayRelief;
+        uniform float uCloseZoom;
+        uniform float uZoomOut;
         varying vec3 vColor;
         varying float vFacing;
         varying float vAngle;
@@ -2206,12 +2424,12 @@ export function createGlobeEngine(
         varying float vPulse;
 
         void main() {
-          vec3 livePos = liftByTerrainDem(position);
+          vec3 livePos = normalize(position) * (1.0 + aBaseOffset + aElev * uOverlayRelief);
           vec3 worldPos = (modelMatrix * vec4(livePos, 1.0)).xyz;
           vFacing = earthHorizonVisibility(worldPos);
           vColor = aColor;
           vMoving = step(0.5, aSpeed);
-          vPulse = 0.84 + 0.16 * sin(uTime * 2.8 + aPhase);
+          vPulse = 0.90 + 0.10 * sin(uTime * 2.4 + aPhase);
 
           vec4 clip0 = projectionMatrix * modelViewMatrix * vec4(livePos, 1.0);
           vec4 clip1 = projectionMatrix * modelViewMatrix * vec4(livePos + aDir * 0.015, 1.0);
@@ -2220,13 +2438,14 @@ export function createGlobeEngine(
           vec2 dScreen = ndc1 - ndc0;
           vAngle = atan(dScreen.y, dScreen.x);
 
-          vec4 mv = modelViewMatrix * vec4(livePos, 1.0);
-          gl_PointSize = aSize * uPixelRatio * clamp(3.1 / max(1.05, -mv.z), 0.78, 2.35);
+          float zoomScale = mix(mix(1.22, 0.88, clamp(uZoomOut, 0.0, 1.0)), 1.48, clamp(uCloseZoom, 0.0, 1.0));
+          gl_PointSize = clamp(aSize * zoomScale * uPixelRatio, 4.2 * uPixelRatio, 15.0 * uPixelRatio);
           gl_Position = clip0;
         }
       `,
       fragmentShader: `
         uniform float uOpacity;
+        uniform float uSurfaceMode;
         varying vec3 vColor;
         varying float vFacing;
         varying float vAngle;
@@ -2241,8 +2460,10 @@ export function createGlobeEngine(
           float c = cos(-vAngle);
           float s = sin(-vAngle);
           vec2 r = vec2(p.x * c - p.y * s, p.x * s + p.y * c);
+          float brightMap = smoothstep(0.2, 1.8, uSurfaceMode);
 
           float shape = 0.0;
+          float bezel = 0.0;
           float wake = 0.0;
           if (vMoving > 0.5) {
             // Crisp nautical chevron / ship hull pointing along +X
@@ -2251,20 +2472,26 @@ export function createGlobeEngine(
             float wing = smoothstep(halfW + 0.05, halfW - 0.03, abs(r.y));
             float notch = smoothstep(-0.25, -0.08, r.x - abs(r.y) * 0.55);
             shape = tip * wing * notch;
-            // Subtle luminous stern wake trailing behind -X
+            float bTip = smoothstep(0.47, 0.38, r.x) * smoothstep(-0.33, -0.22, r.x);
+            float bWing = smoothstep(halfW + 0.11, halfW + 0.02, abs(r.y));
+            bezel = bTip * bWing;
+            // Subtle stern wake trailing behind -X
             float wLen = smoothstep(-0.48, -0.16, r.x) * smoothstep(-0.08, -0.22, r.x);
-            float wWid = exp(-r.y * r.y * 90.0);
-            wake = wLen * wWid * 0.55;
+            float wWid = exp(-r.y * r.y * 95.0);
+            wake = wLen * wWid * 0.42;
           } else {
             // Anchored / moored vessel diamond beacon
             float d = abs(r.x) + abs(r.y);
             shape = smoothstep(0.26, 0.14, d);
+            bezel = smoothstep(0.36, 0.24, d);
           }
 
-          float halo = exp(-dot(p, p) * 26.0) * 0.22;
-          float alpha = clamp((shape * 0.95 + wake * 0.72 + halo) * vPulse * uOpacity * vFacing, 0.0, 0.96);
-          if (alpha < 0.04) discard;
-          vec3 col = mix(vColor, vec3(1.0), shape * 0.28);
+          vec3 bezelCol = vec3(0.02, 0.036, 0.072);
+          vec3 hullCol = mix(vColor, vec3(0.95, 0.98, 1.0), shape * 0.18);
+          vec3 col = mix(bezelCol, hullCol, clamp(shape + wake * 0.8, 0.0, 1.0));
+          float bezelA = bezel * mix(0.50, 0.76, brightMap);
+          float alpha = clamp(max(bezelA, (shape * 0.94 + wake * 0.65) * vPulse) * uOpacity * vFacing, 0.0, 0.96);
+          if (alpha < 0.03) discard;
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -2275,6 +2502,8 @@ export function createGlobeEngine(
     });
     const vesselPts = new THREE.Points(geometry, material);
     vesselPts.renderOrder = 7;
+    vesselPts.userData.geoCoords = { lats, lons, count };
+    pinnedPointClouds.push(vesselPts);
     return vesselPts;
   }
 
@@ -2298,6 +2527,12 @@ export function createGlobeEngine(
     clearGroup(previewArcsGroup);
     previewAnimatedLines.length = 0;
     for (const arc of arcs) {
+      if (
+        !isValidRealCoord(arc?.fromLat, arc?.fromLon) ||
+        !isValidRealCoord(arc?.toLat, arc?.toLon)
+      ) {
+        continue;
+      }
       const { pts, progress } = buildArcPoints(
         arc.fromLat,
         arc.fromLon,
@@ -2353,6 +2588,7 @@ export function createGlobeEngine(
     clearGroup(stockArcsGroup);
     clearGroup(markersGroup);
     animatedLines.length = 0;
+    pinnedPointClouds.length = 0;
     beaconEntries.clear();
     interactivePoints.length = 0;
     interactivePipelines.length = 0;
@@ -2381,11 +2617,14 @@ export function createGlobeEngine(
     }
 
     // 1b. Batched GPU Photon-Packet Subsea Fiber Mesh (ALL 736 real TeleGeography cables in 1 draw call!)
-    if (conflictTheaters.length || conflictEvents.length || conflictArcs.length) {
+    const validConflictEvents = conflictEvents.filter(
+      (e) => e && isValidRealCoord(e.lat, e.lon),
+    );
+    if (conflictTheaters.length || validConflictEvents.length || conflictArcs.length) {
       buildConflicts3D({
         conflictsGroup,
         theaters: conflictTheaters,
-        events: conflictEvents,
+        events: validConflictEvents,
         arcs: conflictArcs,
         latLonToVec3,
         GLOBE_RADIUS,
@@ -2411,20 +2650,23 @@ export function createGlobeEngine(
       }
     }
     // 1b-ii. Live 1,930-Point Global TeleGeography Landing Station Constellation (100% hoverable & clickable!)
-    if (subseaLandingPoints.length) {
-      const lpCloud = makeGeoPointCloud(subseaLandingPoints, {
-        colorHex: 0x56f0ff,
-        baseSize: 3.8,
-        opacity: dimCorridors ? 0.34 : 0.72,
+    const validLandingPoints = subseaLandingPoints.filter(
+      (lp) => lp && isValidRealCoord(lp.lat, lp.lon),
+    );
+    if (validLandingPoints.length) {
+      const lpCloud = makeGeoPointCloud(validLandingPoints, {
+        colorHex: 0x38c8e2,
+        baseSize: 4.4,
+        opacity: dimCorridors ? 0.44 : 0.88,
+        radius: GLOBE_RADIUS,
         dpr,
       });
       if (lpCloud) {
         subseaGroup.add(lpCloud);
         animatedLines.push(lpCloud.material);
       }
-      for (const lp of subseaLandingPoints) {
-        if (!lp || !Number.isFinite(lp.lat) || !Number.isFinite(lp.lon)) continue;
-        const pos = latLonToVec3(lp.lat, lp.lon, GLOBE_RADIUS + 0.005);
+      for (const lp of validLandingPoints) {
+        const pos = latLonToVec3(lp.lat, lp.lon, GLOBE_RADIUS);
         interactivePoints.push({
           id: `tg-lp:${lp.id}`,
           type: "tg-landing",
@@ -2443,20 +2685,21 @@ export function createGlobeEngine(
       }
     }
     // 1b-iii. Live 1,130-Facility PeeringDB Global Colocation Data Center Constellation (100% hoverable & clickable!)
-    if (dcFacilities.length) {
-      const dcCloud = makeGeoPointCloud(dcFacilities, {
-        colorHex: 0x72b6ff,
-        baseSize: 4.8,
-        opacity: dimCorridors ? 0.38 : 0.82,
+    const validDcs = dcFacilities.filter((dc) => dc && isValidRealCoord(dc.lat, dc.lon));
+    if (validDcs.length) {
+      const dcCloud = makeGeoPointCloud(validDcs, {
+        colorHex: 0x5698ee,
+        baseSize: 4.7,
+        opacity: dimCorridors ? 0.46 : 0.90,
+        radius: GLOBE_RADIUS,
         dpr,
       });
       if (dcCloud) {
         subseaGroup.add(dcCloud);
         animatedLines.push(dcCloud.material);
       }
-      for (const dc of dcFacilities) {
-        if (!dc || !Number.isFinite(dc.lat) || !Number.isFinite(dc.lon)) continue;
-        const pos = latLonToVec3(dc.lat, dc.lon, GLOBE_RADIUS + 0.005);
+      for (const dc of validDcs) {
+        const pos = latLonToVec3(dc.lat, dc.lon, GLOBE_RADIUS);
         interactivePoints.push({
           id: dc.id,
           type: "peering-dc",
@@ -2475,21 +2718,21 @@ export function createGlobeEngine(
       }
     }
     // 1b-iv. Live 634 Measured PCH Global Internet Exchange Constellation (100% hoverable & clickable!)
-    if (ixpPoints.length) {
-      const ixpCloud = makeGeoPointCloud(ixpPoints, {
-        colorHex: 0x2cf2d6,
-        baseSize: 5.4,
-        opacity: dimCorridors ? 0.42 : 0.86,
-        radius: GLOBE_RADIUS + 0.0055,
+    const validIxps = ixpPoints.filter((ix) => ix && isValidRealCoord(ix.lat, ix.lon));
+    if (validIxps.length) {
+      const ixpCloud = makeGeoPointCloud(validIxps, {
+        colorHex: 0x26d4bc,
+        baseSize: 5.0,
+        opacity: dimCorridors ? 0.48 : 0.90,
+        radius: GLOBE_RADIUS,
         dpr,
       });
       if (ixpCloud) {
         subseaGroup.add(ixpCloud);
         animatedLines.push(ixpCloud.material);
       }
-      for (const ix of ixpPoints) {
-        if (!ix || !Number.isFinite(ix.lat) || !Number.isFinite(ix.lon)) continue;
-        const pos = latLonToVec3(ix.lat, ix.lon, GLOBE_RADIUS + 0.0055);
+      for (const ix of validIxps) {
+        const pos = latLonToVec3(ix.lat, ix.lon, GLOBE_RADIUS);
         const flowTxt =
           ix.peakTbps >= 1
             ? `${ix.peakTbps.toFixed(2)} Tbps`
@@ -2512,21 +2755,23 @@ export function createGlobeEngine(
       }
     }
     // 1b-v. Live 117 Individual GIE European LNG Terminals & Underground Gas Storage Facilities (100% hoverable & clickable!)
-    if (energyFacilities.length) {
-      const enCloud = makeGeoPointCloud(energyFacilities, {
-        colorHex: 0xffd066,
-        baseSize: 5.2,
-        opacity: dimCorridors ? 0.42 : 0.84,
-        radius: GLOBE_RADIUS + 0.0055,
+    const validEnergy = energyFacilities.filter(
+      (ef) => ef && isValidRealCoord(ef.lat, ef.lon),
+    );
+    if (validEnergy.length) {
+      const enCloud = makeGeoPointCloud(validEnergy, {
+        colorHex: 0xf2c258,
+        baseSize: 4.8,
+        opacity: dimCorridors ? 0.46 : 0.88,
+        radius: GLOBE_RADIUS,
         dpr,
       });
       if (enCloud) {
         pipelinesGroup.add(enCloud);
         animatedLines.push(enCloud.material);
       }
-      for (const ef of energyFacilities) {
-        if (!ef || !Number.isFinite(ef.lat) || !Number.isFinite(ef.lon)) continue;
-        const pos = latLonToVec3(ef.lat, ef.lon, GLOBE_RADIUS + 0.0055);
+      for (const ef of validEnergy) {
+        const pos = latLonToVec3(ef.lat, ef.lon, GLOBE_RADIUS);
         interactivePoints.push({
           id: ef.id,
           type: ef.facilityKind === "lng" ? "gie-lng" : "gie-storage",
@@ -2548,21 +2793,15 @@ export function createGlobeEngine(
       }
     }
 
-    // 1b-vi. Real-Time Global Live AIS Commercial Vessels — ocean-mask verified + live kinematics & animated velocity vectors!
+    // 1b-vi. Real-Time Global Live AIS Commercial Vessels — exact real GPS fixes pinned to water/DEM surface + COG kinematics!
     if (vessels.length) {
       const oceanVessels = [];
       for (const v of vessels) {
-        if (!v || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) continue;
-        const resolved = resolveOceanPosition(v.lat, v.lon);
-        if (!resolved) continue; // Filter out deep inland river/canal barges or corrupt AIS fixes
-        oceanVessels.push(
-          resolved.snapped
-            ? { ...v, lat: resolved.lat, lon: resolved.lon }
-            : v,
-        );
+        if (!v || !validateRealVesselPosition(v.lat, v.lon)) continue;
+        oceanVessels.push(v);
       }
       const fleetCloud = createVesselFleetCloud(oceanVessels, {
-        opacity: dimCorridors ? 0.55 : 0.95,
+        opacity: dimCorridors ? 0.55 : 0.94,
         dpr,
       });
       if (fleetCloud) {
@@ -2570,7 +2809,7 @@ export function createGlobeEngine(
         animatedLines.push(fleetCloud.material);
       }
       const vecLines = createVesselVectorLines(oceanVessels, {
-        opacity: dimCorridors ? 0.42 : 0.84,
+        opacity: dimCorridors ? 0.38 : 0.72,
       });
       if (vecLines) {
         vesselsGroup.add(vecLines);
@@ -2581,7 +2820,7 @@ export function createGlobeEngine(
       const fleetById = new Map();
       for (let i = 0; i < oceanVessels.length; i++) {
         const v = oceanVessels[i];
-        const pos = latLonToVec3(v.lat, v.lon, GLOBE_RADIUS + 0.0068);
+        const pos = latLonToVec3(v.lat, v.lon, GLOBE_RADIUS);
         const classLabel =
           v.vesselClass === "lng"
             ? "LNG / Gas Carrier"
@@ -2627,9 +2866,12 @@ export function createGlobeEngine(
           glideDurationMs: 0,
           fixTimeMs: nowMs,
           sog: Number(v.sog) || 0,
-          heading: Number.isFinite(v.heading) ? v.heading : Number.isFinite(v.cog) ? v.cog : null,
+          cog: Number.isFinite(v.cog) ? v.cog : null,
+          heading: Number.isFinite(v.heading) ? v.heading : null,
+          navStatus: String(v.navStatus || ""),
+          baseElevM: terrainSystem.sampleGlobalElevationMeters(v.lat, v.lon),
           interactivePt: pt,
-          lastOceanCheckMs: nowMs,
+          lastElevGuardMs: nowMs,
         };
         fleetEntries.push(entry);
         fleetById.set(v.id, entry);
@@ -2641,7 +2883,7 @@ export function createGlobeEngine(
               ? 0xff62c8
               : v.vesselClass === "tanker"
                 ? 0xff7d2e
-                : 0x38e4ff,
+                : 0x38cbe8,
           );
         }
       }
@@ -2658,18 +2900,18 @@ export function createGlobeEngine(
     }
 
     // 1b-vii. Exhaustive Global Refineries & Processing Complexes (Oil, Gas/LNG, Rare Earths, Critical Metals — 100% hoverable & clickable!)
-    if (refineries.length) {
-      const refCloud = createRefineryPointCloud(refineries, {
-        opacity: dimCorridors ? 0.48 : 0.94,
+    const validRefineries = refineries.filter((r) => r && isValidRealCoord(r.lat, r.lon));
+    if (validRefineries.length) {
+      const refCloud = createRefineryPointCloud(validRefineries, {
+        opacity: dimCorridors ? 0.48 : 0.92,
         dpr,
       });
       if (refCloud) {
         refineriesGroup.add(refCloud);
         animatedLines.push(refCloud.material);
       }
-      for (const r of refineries) {
-        if (!r || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)) continue;
-        const pos = latLonToVec3(r.lat, r.lon, GLOBE_RADIUS + 0.0062);
+      for (const r of validRefineries) {
+        const pos = latLonToVec3(r.lat, r.lon, GLOBE_RADIUS);
         const intType =
           r.category === "ree"
             ? "REF_REE"
@@ -2703,18 +2945,18 @@ export function createGlobeEngine(
     }
 
     // 1b-viii. Exhaustive Global Semiconductor Fabs & Critical Mineral Mines (1,500+ sites — 100% hoverable & clickable!)
-    if (fabMinerals.length) {
-      const fabCloud = createFabMineralPointCloud(fabMinerals, {
-        opacity: dimCorridors ? 0.48 : 0.94,
+    const validFabMinerals = fabMinerals.filter((f) => f && isValidRealCoord(f.lat, f.lon));
+    if (validFabMinerals.length) {
+      const fabCloud = createFabMineralPointCloud(validFabMinerals, {
+        opacity: dimCorridors ? 0.48 : 0.92,
         dpr,
       });
       if (fabCloud) {
         refineriesGroup.add(fabCloud);
         animatedLines.push(fabCloud.material);
       }
-      for (const f of fabMinerals) {
-        if (!f || !Number.isFinite(f.lat) || !Number.isFinite(f.lon)) continue;
-        const pos = latLonToVec3(f.lat, f.lon, GLOBE_RADIUS + 0.0064);
+      for (const f of validFabMinerals) {
+        const pos = latLonToVec3(f.lat, f.lon, GLOBE_RADIUS);
         const intType =
           f.category === "fab"
             ? "FABS"
@@ -2794,7 +3036,7 @@ export function createGlobeEngine(
       animatedLines.push(line.material);
 
       // Luminous concentric cyclone wind-field ring around active storm eye
-      if (Number.isFinite(storm.lat) && Number.isFinite(storm.lon)) {
+      if (isValidRealCoord(storm.lat, storm.lon)) {
         const ringPts = [];
         const ringProg = [];
         const segs = 40;
@@ -2804,7 +3046,7 @@ export function createGlobeEngine(
           const ang = (s / segs) * Math.PI * 2;
           const rLat = THREE.MathUtils.clamp(storm.lat + Math.sin(ang) * degR, -84, 84);
           const rLon = storm.lon + (Math.cos(ang) * degR) / cosLat;
-          ringPts.push(latLonToVec3(rLat, rLon, GLOBE_RADIUS + 0.0052));
+          ringPts.push(latLonToVec3(rLat, rLon, GLOBE_RADIUS));
           ringProg.push(s / segs);
         }
         const eyeRing = makeAnimatedLine(ringPts, ringProg, {
@@ -2820,6 +3062,12 @@ export function createGlobeEngine(
 
     // 2. Smoothly curved upper-atmosphere Stock Exposure / Compare Arcs
     for (const arc of stockArcs) {
+      if (
+        !isValidRealCoord(arc?.fromLat, arc?.fromLon) ||
+        !isValidRealCoord(arc?.toLat, arc?.toLon)
+      ) {
+        continue;
+      }
       const { pts, progress } = buildArcPoints(
         arc.fromLat,
         arc.fromLon,
@@ -2845,6 +3093,7 @@ export function createGlobeEngine(
 
     // 3. Flush Precision GLSL Optical Beacons (weighted for Portfolio holdings!)
     for (const m of markers) {
+      if (!m || !isValidRealCoord(m.lat, m.lon)) continue;
       const hexColor = m.colorHex || colorForIntType(m.intType, m.severity);
       const isOrigin = m.intType === "ORIGIN";
       const isPortfolio = m.intType === "PORTFOLIO";
@@ -2868,23 +3117,24 @@ export function createGlobeEngine(
               : 0;
 
       const baseSize = isOrigin
-        ? 0.072
+        ? 0.068
         : isPortfolio
-          ? 0.056 + weightBoost * 0.78
+          ? 0.052 + weightBoost * 0.72
           : m.intType === "AI"
-            ? 0.052 + weightBoost * 0.72
+            ? 0.048 + weightBoost * 0.65
             : m.intType === "CLOUD"
-              ? 0.042 + weightBoost * 0.5
+              ? 0.039 + weightBoost * 0.44
               : isSelected
-                ? 0.060
+                ? 0.056
                 : m.severity === "critical"
-                  ? 0.052
+                  ? 0.048
                   : m.liveEvent
-                    ? 0.040
-                    : 0.044;
+                    ? 0.038
+                    : 0.041;
 
-      const pos = latLonToVec3(m.lat, m.lon, GLOBE_RADIUS * 1.005);
-      const normal = pos.clone().normalize();
+      const normal = latLonToVec3(m.lat, m.lon, 1.0).normalize();
+      const surfaceR = terrainSystem.getSurfaceRadiusAtLatLon(m.lat, m.lon);
+      const pos = normal.clone().multiplyScalar(surfaceR);
       const quat = new THREE.Quaternion().setFromUnitVectors(
         new THREE.Vector3(0, 0, 1),
         normal,
@@ -2907,43 +3157,137 @@ export function createGlobeEngine(
         marker: m,
         mesh,
         material: mat,
+        lat: m.lat,
+        lon: m.lon,
         position: pos,
         normal,
+        elevM: 0,
+        baseOffset: 0,
         baseSize,
         colorHex: hexColor,
         isLarge: isOrigin || isPortfolio || m.intType === "AI",
         highlight: isSelected ? 1 : 0,
       });
     }
+
+    syncPinnedElevations(true);
   }
 
-  function syncLiveVesselEntry(entry, fleetPosAttr, fleetDirAttr, fleetSpdAttr, vecPosAttr, vecSpdAttr) {
-    const R = GLOBE_RADIUS + 0.0068;
-    const vecR = GLOBE_RADIUS + 0.0066;
-    const hdg = Number.isFinite(entry.heading) ? entry.heading : 0;
-    const { pos, dirVec } = vesselTangentDir(entry.curLat, entry.curLon, hdg, R);
+  let lastPinnedDemVersion = -1;
+  let lastPinnedReliefScale = -1;
+
+  function syncPinnedElevations(force = false) {
+    const demVer = terrainSystem.getDemVersion();
+    const reliefScale = terrainSystem.getActiveReliefScale();
+    const demChanged = force || demVer !== lastPinnedDemVersion;
+    const reliefChanged = force || Math.abs(reliefScale - lastPinnedReliefScale) > 1e-10;
+    if (!demChanged && !reliefChanged) return;
+
+    if (demChanged) {
+      lastPinnedDemVersion = demVer;
+      for (let c = 0; c < pinnedPointClouds.length; c++) {
+        const cloud = pinnedPointClouds[c];
+        const coords = cloud?.userData?.geoCoords;
+        if (!coords) continue;
+        const elevAttr = cloud.geometry.getAttribute("aElev");
+        const baseAttr = cloud.geometry.getAttribute("aBaseOffset");
+        if (!elevAttr || !baseAttr) continue;
+        const { lats, lons, count } = coords;
+        const eArr = elevAttr.array;
+        const bArr = baseAttr.array;
+        for (let i = 0; i < count; i++) {
+          const sample = terrainSystem.sampleElevationAtLatLon(lats[i], lons[i]);
+          eArr[i] = sample.elevM;
+          bArr[i] = sample.baseOffset;
+        }
+        elevAttr.needsUpdate = true;
+        baseAttr.needsUpdate = true;
+      }
+
+      for (const entry of beaconEntries.values()) {
+        const sample = terrainSystem.sampleElevationAtLatLon(entry.lat, entry.lon);
+        entry.elevM = sample.elevM;
+        entry.baseOffset = sample.baseOffset;
+      }
+    }
+
+    lastPinnedReliefScale = reliefScale;
+    for (const entry of beaconEntries.values()) {
+      const r = GLOBE_RADIUS + entry.baseOffset + entry.elevM * reliefScale;
+      entry.position.copy(entry.normal).multiplyScalar(r);
+      entry.mesh.position.copy(entry.position);
+    }
+  }
+
+  function syncLiveVesselEntry(
+    entry,
+    fleetPosAttr,
+    fleetDirAttr,
+    fleetSpdAttr,
+    fleetElevAttr,
+    fleetBaseAttr,
+    vecPosAttr,
+    vecSpdAttr,
+    vecElevAttr,
+    vecBaseAttr,
+    fleetCoords,
+    vecCoords,
+  ) {
+    const R = GLOBE_RADIUS;
+    const vecR = GLOBE_RADIUS;
+    const courseDeg = Number.isFinite(entry.cog)
+      ? entry.cog
+      : Number.isFinite(entry.heading)
+        ? entry.heading
+        : null;
+    const bowDeg = Number.isFinite(entry.heading) ? entry.heading : courseDeg ?? 0;
+    const { pos, dirVec: bowVec } = vesselTangentDir(entry.curLat, entry.curLon, bowDeg, R);
+    const { dirVec: courseVec } =
+      courseDeg != null && courseDeg !== bowDeg
+        ? vesselTangentDir(entry.curLat, entry.curLon, courseDeg, R, pos)
+        : { dirVec: bowVec };
     const i = entry.idx;
 
+    const sample = terrainSystem.sampleElevationAtLatLon(entry.curLat, entry.curLon);
+    const stationary = isStationaryNavStatus(entry.navStatus);
+    const effSog = stationary ? 0 : entry.sog;
+
     fleetPosAttr.setXYZ(i, pos.x, pos.y, pos.z);
-    fleetDirAttr.setXYZ(i, dirVec.x, dirVec.y, dirVec.z);
-    fleetSpdAttr.setX(i, entry.sog);
+    fleetDirAttr.setXYZ(i, bowVec.x, bowVec.y, bowVec.z);
+    fleetSpdAttr.setX(i, effSog);
+    fleetElevAttr.setX(i, sample.elevM);
+    fleetBaseAttr.setX(i, sample.baseOffset);
+    if (fleetCoords) {
+      fleetCoords.lats[i] = entry.curLat;
+      fleetCoords.lons[i] = entry.curLon;
+    }
 
     const vecBase = pos.clone().normalize().multiplyScalar(vecR);
-    const moving = entry.sog >= 1.2;
-    const spd = moving ? Math.min(26, entry.sog) : 0;
+    const moving = effSog >= 1.5 && Number.isFinite(courseDeg);
+    const spd = moving ? Math.min(26, effSog) : 0;
     const fwdLen = moving ? 0.0048 + spd * 0.00112 : 0;
     const bowTip = moving
-      ? vecBase.clone().addScaledVector(dirVec, fwdLen).normalize().multiplyScalar(vecR)
+      ? vecBase.clone().addScaledVector(courseVec, fwdLen).normalize().multiplyScalar(vecR)
       : vecBase;
 
     vecPosAttr.setXYZ(i * 2, vecBase.x, vecBase.y, vecBase.z);
     vecPosAttr.setXYZ(i * 2 + 1, bowTip.x, bowTip.y, bowTip.z);
     vecSpdAttr.setX(i * 2, spd);
     vecSpdAttr.setX(i * 2 + 1, spd);
+    vecElevAttr.setX(i * 2, sample.elevM);
+    vecElevAttr.setX(i * 2 + 1, sample.elevM);
+    vecBaseAttr.setX(i * 2, sample.baseOffset);
+    vecBaseAttr.setX(i * 2 + 1, sample.baseOffset);
+    if (vecCoords) {
+      vecCoords.lats[i * 2] = entry.curLat;
+      vecCoords.lats[i * 2 + 1] = entry.curLat;
+      vecCoords.lons[i * 2] = entry.curLon;
+      vecCoords.lons[i * 2 + 1] = entry.curLon;
+    }
 
     const pt = entry.interactivePt;
-    pt.lat = Number(entry.curLat.toFixed(4));
-    pt.lon = Number(entry.curLon.toFixed(4));
+    pt.lat = Number(entry.curLat.toFixed(5));
+    pt.lon = Number(entry.curLon.toFixed(5));
     pt.pos.copy(pos);
     pt.norm.copy(pos).normalize();
     if (pt.data) {
@@ -2965,8 +3309,14 @@ export function createGlobeEngine(
     const fleetPosAttr = fleetCloud.geometry.getAttribute("position");
     const fleetDirAttr = fleetCloud.geometry.getAttribute("aDir");
     const fleetSpdAttr = fleetCloud.geometry.getAttribute("aSpeed");
+    const fleetElevAttr = fleetCloud.geometry.getAttribute("aElev");
+    const fleetBaseAttr = fleetCloud.geometry.getAttribute("aBaseOffset");
     const vecPosAttr = vecLines.geometry.getAttribute("position");
     const vecSpdAttr = vecLines.geometry.getAttribute("aSpeed");
+    const vecElevAttr = vecLines.geometry.getAttribute("aElev");
+    const vecBaseAttr = vecLines.geometry.getAttribute("aBaseOffset");
+    const fleetCoords = fleetCloud.userData.geoCoords;
+    const vecCoords = vecLines.userData.geoCoords;
     let dirty = false;
 
     for (let i = 0; i < entries.length; i++) {
@@ -2993,16 +3343,22 @@ export function createGlobeEngine(
           e.curLon = e.targetLon;
           e.fixTimeMs = nowMs;
         }
-        // True 1x WGS-84 spherical dead-reckoning between live AIS fixes (capped at 12 min without fresh AIS)
-        if (e.sog >= 0.5 && Number.isFinite(e.heading)) {
-          const elapsedSec = Math.min(720, (nowMs - e.fixTimeMs) / 1000);
-          if (elapsedSec > 0.2) {
-            const dr = advanceVesselSpherical(e.baseLat, e.baseLon, e.heading, e.sog, elapsedSec);
-            // Guard against drifting onto coastlines
-            if (nowMs - e.lastOceanCheckMs >= 1500) {
-              e.lastOceanCheckMs = nowMs;
-              const safe = resolveOceanPosition(dr.lat, dr.lon);
-              if (safe && !safe.snapped) {
+        // True 1x WGS-84 spherical dead-reckoning along Course Over Ground (capped at 90s to bridge 60s AIS polls without overshooting channels)
+        const courseDeg = Number.isFinite(e.cog)
+          ? e.cog
+          : Number.isFinite(e.heading)
+            ? e.heading
+            : null;
+        if (e.sog >= 1.5 && Number.isFinite(courseDeg) && !isStationaryNavStatus(e.navStatus)) {
+          const elapsedSec = Math.min(90, (nowMs - e.fixTimeMs) / 1000);
+          if (elapsedSec > 0.25) {
+            const dr = advanceVesselSpherical(e.baseLat, e.baseLon, courseDeg, e.sog, elapsedSec);
+            // Real DEM elevation guard prevents DR from climbing onto coastal cliffs/land while allowing sea/canal/lake water transit
+            if (nowMs - e.lastElevGuardMs >= 1000) {
+              e.lastElevGuardMs = nowMs;
+              const nextElevM = terrainSystem.sampleElevationAtLatLon(dr.lat, dr.lon).elevM;
+              const maxWaterElevM = Math.max(15, (e.baseElevM || 0) + 12);
+              if (nextElevM <= maxWaterElevM) {
                 nextLat = dr.lat;
                 nextLon = dr.lon;
               }
@@ -3017,7 +3373,20 @@ export function createGlobeEngine(
       if (Math.abs(nextLat - e.curLat) > 1e-7 || Math.abs(nextLon - e.curLon) > 1e-7) {
         e.curLat = nextLat;
         e.curLon = nextLon;
-        syncLiveVesselEntry(e, fleetPosAttr, fleetDirAttr, fleetSpdAttr, vecPosAttr, vecSpdAttr);
+        syncLiveVesselEntry(
+          e,
+          fleetPosAttr,
+          fleetDirAttr,
+          fleetSpdAttr,
+          fleetElevAttr,
+          fleetBaseAttr,
+          vecPosAttr,
+          vecSpdAttr,
+          vecElevAttr,
+          vecBaseAttr,
+          fleetCoords,
+          vecCoords,
+        );
         dirty = true;
       }
     }
@@ -3026,8 +3395,12 @@ export function createGlobeEngine(
       fleetPosAttr.needsUpdate = true;
       fleetDirAttr.needsUpdate = true;
       fleetSpdAttr.needsUpdate = true;
+      fleetElevAttr.needsUpdate = true;
+      fleetBaseAttr.needsUpdate = true;
       vecPosAttr.needsUpdate = true;
       vecSpdAttr.needsUpdate = true;
+      vecElevAttr.needsUpdate = true;
+      vecBaseAttr.needsUpdate = true;
     }
   }
 
@@ -3040,8 +3413,14 @@ export function createGlobeEngine(
     const fleetPosAttr = fleetCloud.geometry.getAttribute("position");
     const fleetDirAttr = fleetCloud.geometry.getAttribute("aDir");
     const fleetSpdAttr = fleetCloud.geometry.getAttribute("aSpeed");
+    const fleetElevAttr = fleetCloud.geometry.getAttribute("aElev");
+    const fleetBaseAttr = fleetCloud.geometry.getAttribute("aBaseOffset");
     const vecPosAttr = vecLines.geometry.getAttribute("position");
     const vecSpdAttr = vecLines.geometry.getAttribute("aSpeed");
+    const vecElevAttr = vecLines.geometry.getAttribute("aElev");
+    const vecBaseAttr = vecLines.geometry.getAttribute("aBaseOffset");
+    const fleetCoords = fleetCloud.userData.geoCoords;
+    const vecCoords = vecLines.userData.geoCoords;
 
     let matchedCount = 0;
     let movedCount = 0;
@@ -3049,19 +3428,19 @@ export function createGlobeEngine(
     const GLIDE_MS = 2600;
 
     for (const v of freshVessels) {
-      if (!v || !Number.isFinite(v.lat) || !Number.isFinite(v.lon)) continue;
+      if (!v || !validateRealVesselPosition(v.lat, v.lon)) continue;
       const entry = byId.get(v.id);
       if (!entry) continue;
-      const resolved = resolveOceanPosition(v.lat, v.lon);
-      if (!resolved) continue;
       matchedCount += 1;
 
-      const tLat = resolved.lat;
-      const tLon = resolved.lon;
+      const tLat = v.lat;
+      const tLon = v.lon;
       const dLat = Math.abs(tLat - entry.curLat);
       const dLon = Math.abs(tLon - entry.curLon);
       const nextSog = Number(v.sog) || 0;
-      const nextHdg = Number.isFinite(v.heading) ? v.heading : Number.isFinite(v.cog) ? v.cog : entry.heading;
+      const nextCog = Number.isFinite(v.cog) ? v.cog : entry.cog;
+      const nextHdg = Number.isFinite(v.heading) ? v.heading : entry.heading;
+      const nextNav = String(v.navStatus || entry.navStatus || "");
 
       entry.data = { ...v, lat: tLat, lon: tLon };
       entry.interactivePt.data = entry.data;
@@ -3076,11 +3455,17 @@ export function createGlobeEngine(
       entry.interactivePt.subtitle = `${classLabel}${v.flag ? ` (${v.flag})` : ""}${v.sog ? ` · ${v.sog} kt` : ""}${v.destination ? ` -> ${v.destination}` : ""}`;
 
       const kinematicsChanged =
-        Math.abs(nextSog - entry.sog) >= 0.1 || nextHdg !== entry.heading;
+        Math.abs(nextSog - entry.sog) >= 0.1 ||
+        nextCog !== entry.cog ||
+        nextHdg !== entry.heading ||
+        nextNav !== entry.navStatus;
       entry.sog = nextSog;
+      entry.cog = nextCog;
       entry.heading = nextHdg;
+      entry.navStatus = nextNav;
+      entry.baseElevM = terrainSystem.sampleGlobalElevationMeters(tLat, tLon);
 
-      if (dLat > 0.00008 || dLon > 0.00008) {
+      if (dLat > 0.00005 || dLon > 0.00005) {
         movedCount += 1;
         entry.startLat = entry.curLat;
         entry.startLon = entry.curLon;
@@ -3096,7 +3481,20 @@ export function createGlobeEngine(
       }
 
       if (kinematicsChanged) {
-        syncLiveVesselEntry(entry, fleetPosAttr, fleetDirAttr, fleetSpdAttr, vecPosAttr, vecSpdAttr);
+        syncLiveVesselEntry(
+          entry,
+          fleetPosAttr,
+          fleetDirAttr,
+          fleetSpdAttr,
+          fleetElevAttr,
+          fleetBaseAttr,
+          vecPosAttr,
+          vecSpdAttr,
+          vecElevAttr,
+          vecBaseAttr,
+          fleetCoords,
+          vecCoords,
+        );
         attrDirty = true;
       }
     }
@@ -3105,8 +3503,12 @@ export function createGlobeEngine(
       fleetPosAttr.needsUpdate = true;
       fleetDirAttr.needsUpdate = true;
       fleetSpdAttr.needsUpdate = true;
+      fleetElevAttr.needsUpdate = true;
+      fleetBaseAttr.needsUpdate = true;
       vecPosAttr.needsUpdate = true;
       vecSpdAttr.needsUpdate = true;
+      vecElevAttr.needsUpdate = true;
+      vecBaseAttr.needsUpdate = true;
     }
 
     return { matchedCount, movedCount, totalCount: freshVessels.length, rebuilt: false };
@@ -3183,21 +3585,15 @@ export function createGlobeEngine(
   let lastY = 0;
 
   function projectToScreen(vec3, rect, { alreadyLifted = false } = {}) {
-    const pos = alreadyLifted ? vec3 : terrainSystem.liftPosition(vec3);
-    const camDist = camera.position.length();
-    const camDir = camera.position.clone().normalize();
-    const ptNorm = pos.clone().normalize();
-    const cosAngle = ptNorm.dot(camDir);
-    // Exact geometric spherical horizon cutoff from altitude camDist: cos(horizon) = R / camDist
-    const horizonCos = Math.min(0.992, GLOBE_RADIUS / Math.max(1.005, camDist));
-    const facing = (cosAngle - horizonCos) / Math.max(0.015, 1.0 - horizonCos);
-    if (facing < 0.08) return null;
+    const pos = alreadyLifted ? vec3 : terrainSystem.pinToSurface(vec3);
+    const vis = computeHorizonVisibility(pos, camera.position, GLOBE_RADIUS);
+    if (vis < 0.08) return null;
     const p = pos.clone().project(camera);
     if (p.z < -1 || p.z > 1) return null;
     return {
       screenX: ((p.x + 1) / 2) * rect.width,
       screenY: ((-p.y + 1) / 2) * rect.height,
-      facing,
+      facing: vis,
     };
   }
 
@@ -3215,11 +3611,24 @@ export function createGlobeEngine(
   function pickAt(clientX, clientY) {
     const rect = renderer.domElement.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
+
+    // Priority 0: 3D Orbital Spacecraft & FIRMS Thermal Anomalies when Live Sat mode is active
+    if (satelliteSystem.isActive()) {
+      const satHit = satelliteSystem.pickAtScreen(clientX, clientY, rect, projectToScreen);
+      if (satHit) {
+        if (satHit.kind === "satellite") {
+          const sp = satelliteSystem.getSatPosition(satHit.id);
+          if (sp?.worldPos) hoveredPosMap.set(satHit.id, sp.worldPos.clone());
+        } else if (satHit.kind === "thermal") {
+          hoveredPosMap.set(satHit.id, latLonToVec3(satHit.lat, satHit.lon, GLOBE_RADIUS * 1.0035));
+        }
+        return satHit;
+      }
+    }
+
     const px = clientX - rect.left;
     const py = clientY - rect.top;
-    const camDir = camera.position.clone().normalize();
     const tmp = new THREE.Vector3();
-
     // Unified Precision Closest-Center Screen-Space Picking across ALL beacons & point clouds:
     // Smaller PoIs (refineries, vessels, IXPs, DCs, events, landings) are NEVER occluded by large neighboring PoIs!
     let best = null;
@@ -3229,8 +3638,9 @@ export function createGlobeEngine(
 
     // 1. Evaluate all GLSL Optical Beacons (hotspots, live events, cloud/energy hubs, chokepoints, portfolio)
     for (const [id, entry] of beaconEntries) {
-      if (entry.normal.dot(camDir) < 0.10) continue;
-      tmp.copy(terrainSystem.liftPosition(entry.position)).project(camera);
+      if (computeHorizonVisibility(entry.position, camera.position, GLOBE_RADIUS) < 0.08) continue;
+      tmp.copy(entry.position).project(camera);
+      if (tmp.z < -1 || tmp.z > 1) continue;
       const sx = ((tmp.x + 1) / 2) * rect.width;
       const sy = ((-tmp.y + 1) / 2) * rect.height;
       const dx = sx - px;
@@ -3262,8 +3672,11 @@ export function createGlobeEngine(
     // 2. Evaluate all GPU Point Constellations (refineries, vessels, IXPs, PeeringDB DCs, landings, GIE sites)
     for (let i = 0; i < interactivePoints.length; i++) {
       const pt = interactivePoints[i];
-      if (pt.norm.dot(camDir) < 0.08) continue;
-      tmp.copy(terrainSystem.liftPosition(pt.pos)).project(camera);
+      const surfaceR = terrainSystem.getSurfaceRadiusAtLatLon(pt.lat, pt.lon);
+      tmp.copy(pt.norm).multiplyScalar(surfaceR);
+      if (computeHorizonVisibility(tmp, camera.position, GLOBE_RADIUS) < 0.08) continue;
+      tmp.project(camera);
+      if (tmp.z < -1 || tmp.z > 1) continue;
       const sx = ((tmp.x + 1) / 2) * rect.width;
       const sy = ((-tmp.y + 1) / 2) * rect.height;
       const dx = sx - px;
@@ -3328,12 +3741,13 @@ export function createGlobeEngine(
         let prevY = null;
         let prevVis = false;
         for (let i = 0; i < entry.pts.length; i++) {
-          const vis = entry.norms[i].dot(camDir) >= 0.08;
+          const pinned = terrainSystem.pinToSurface(entry.pts[i]);
+          const vis = computeHorizonVisibility(pinned, camera.position, GLOBE_RADIUS) >= 0.08;
           if (!vis) {
             prevVis = false;
             continue;
           }
-          tmp.copy(terrainSystem.liftPosition(entry.pts[i])).project(camera);
+          tmp.copy(pinned).project(camera);
           const sx = ((tmp.x + 1) / 2) * rect.width;
           const sy = ((-tmp.y + 1) / 2) * rect.height;
           if (prevVis) {
@@ -3382,6 +3796,7 @@ export function createGlobeEngine(
     lastX = e.clientX;
     lastY = e.clientY;
     camState.flying = false;
+    followSatId = null;
     camState.velLat = 0;
     camState.velLon = 0;
     renderer.domElement.setPointerCapture?.(e.pointerId);
@@ -3390,8 +3805,8 @@ export function createGlobeEngine(
 
   const raycaster = new THREE.Raycaster();
   const ndcVec = new THREE.Vector2();
-  const pickSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), GLOBE_RADIUS * 1.003);
-  const refinedPickSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), GLOBE_RADIUS * 1.003);
+  const pickSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), GLOBE_RADIUS);
+  const refinedPickSphere = new THREE.Sphere(new THREE.Vector3(0, 0, 0), GLOBE_RADIUS);
   const hitPt = new THREE.Vector3();
 
   function pickGlobeLatLon(clientX, clientY) {
@@ -3403,9 +3818,9 @@ export function createGlobeEngine(
     if (!raycaster.ray.intersectSphere(pickSphere, hitPt)) return null;
     // 2-pass DEM elevation refinement so tilted 3D Topo / 3D Earth mountain peaks probe the exact surface coordinate!
     if (terrainSystem.getMode() !== "obsidian") {
-      const lifted = terrainSystem.liftPosition(hitPt);
+      const lifted = terrainSystem.pinToSurface(hitPt);
       const localR = lifted.length();
-      if (localR > GLOBE_RADIUS * 1.0032) {
+      if (localR > GLOBE_RADIUS + 0.0001) {
         refinedPickSphere.radius = localR;
         raycaster.ray.intersectSphere(refinedPickSphere, hitPt);
       }
@@ -3550,7 +3965,19 @@ export function createGlobeEngine(
     const elapsed = clock.elapsedTime;
     const activeHoverId = hoveredId || externalHoverId;
 
-    if (camState.flying) {
+    if (followSatId && satelliteSystem.isActive() && !dragging) {
+      const satPos = satelliteSystem.getSatPosition(followSatId);
+      if (satPos) {
+        const targetLat = THREE.MathUtils.clamp(satPos.lat * DEG2RAD, -1.36, 1.36);
+        let dLon = satPos.lon * DEG2RAD - camState.lon;
+        while (dLon > Math.PI) dLon -= Math.PI * 2;
+        while (dLon < -Math.PI) dLon += Math.PI * 2;
+        const followEase = 1 - Math.exp(-3.4 * dt);
+        camState.lat += (targetLat - camState.lat) * followEase;
+        camState.lon += dLon * followEase;
+        camState.distance += (camState.targetDistance - camState.distance) * (1 - Math.exp(-6 * dt));
+      }
+    } else if (camState.flying) {
       const ease = 1 - Math.exp(-5.6 * dt);
       camState.lat += (camState.targetLat - camState.lat) * ease;
       camState.lon += (camState.targetLon - camState.lon) * ease;
@@ -3585,6 +4012,7 @@ export function createGlobeEngine(
       dt,
       sunDir: lastSunDir,
     });
+    syncPinnedElevations(false);
 
     if (borderLines?.material?.uniforms?.uBorderMode) {
       const curB = borderLines.material.uniforms.uBorderMode.value;
@@ -3614,11 +4042,13 @@ export function createGlobeEngine(
 
     stepLiveFleetKinematics(Date.now());
 
-    // Zoom-adaptive de-congestion: keeps orbital nodes iconic while refining close-in nodes
-    // into crisp altitude-proportional precision tactical reticles (never giant blinding flares!)
+    // Zoom-adaptive de-congestion: keeps orbital nodes refined & glare-free while refining close-in
+    // nodes into crisp altitude-proportional precision tactical reticles
     const camAlt = Math.max(0.018, camState.distance - GLOBE_RADIUS);
     const closeZoom = THREE.MathUtils.clamp((0.55 - camAlt) / 0.45, 0, 1);
+    const zoomOut = THREE.MathUtils.clamp((camAlt - 0.65) / 1.65, 0, 1);
     overlayTerrainUniforms.uCloseZoom.value = closeZoom;
+    overlayTerrainUniforms.uZoomOut.value = zoomOut;
 
     weatherSystem.update({
       dt,
@@ -3633,10 +4063,16 @@ export function createGlobeEngine(
       viewportW: renderer.domElement.clientWidth || 1440,
       viewportH: renderer.domElement.clientHeight || 900,
     });
-    const orbitalComp = THREE.MathUtils.clamp((camState.distance - 0.85) / 2.25, 0.31, 1.06);
-    const closeComp = THREE.MathUtils.clamp(camAlt * 0.54, 0.014, 0.45);
+    satelliteSystem.update({
+      dt,
+      elapsed,
+      closeZoom,
+      camDist: camState.distance,
+    });
+    const orbitalComp = THREE.MathUtils.clamp((camState.distance - 0.85) / 2.25, 0.34, 1.04);
+    const closeComp = THREE.MathUtils.clamp(camAlt * 0.52, 0.014, 0.46);
     const zoomComp = Math.min(orbitalComp, closeComp);
-    const highlightBoost = 0.42 - closeZoom * 0.24;
+    const highlightBoost = 0.38 - closeZoom * 0.20;
 
     for (const [id, entry] of beaconEntries) {
       if (!reducedMotion) entry.material.uniforms.uTime.value = elapsed;
@@ -3656,13 +4092,17 @@ export function createGlobeEngine(
         ? selectedId
         : null);
     if (reticleId) {
-      const rPos = hoveredPosMap.get(reticleId);
+      const rawRPos = hoveredPosMap.get(reticleId);
+      const isOrbitalTarget = rawRPos.length() > GLOBE_RADIUS + 0.02;
+      const rPos = isOrbitalTarget
+        ? rawRPos
+        : terrainSystem.pinToSurface(rawRPos);
       const rNormal = rPos.clone().normalize();
       hoverReticleMesh.position.copy(rPos);
       hoverReticleMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), rNormal);
-      const reticleBase = 0.068 - closeZoom * 0.020;
+      const reticleBase = 0.064 - closeZoom * 0.018;
       hoverReticleMesh.scale.setScalar(reticleBase * zoomComp);
-      hoverReticleMat.uniforms.uColor.value.setHex(hoveredColorMap.get(reticleId) || 0x38e4ff);
+      hoverReticleMat.uniforms.uColor.value.setHex(hoveredColorMap.get(reticleId) || 0x38cbe8);
       if (!reducedMotion) hoverReticleMat.uniforms.uTime.value = elapsed;
       hoverReticleMesh.visible = true;
     } else {
@@ -3686,7 +4126,7 @@ export function createGlobeEngine(
         if (!m.pinLabel && m.id !== selectedId && m.id !== activeHoverId) continue;
         const entry = beaconEntries.get(m.id);
         if (!entry) continue;
-        const proj = projectToScreen(entry.position, rect);
+        const proj = projectToScreen(entry.position, rect, { alreadyLifted: true });
         if (!proj || proj.facing < 0.24) continue;
         labels.push({
           id: m.id,
@@ -3702,12 +4142,13 @@ export function createGlobeEngine(
 
       let hoveredPos = null;
       if (activeHoverId) {
-        const vec3 =
-          beaconEntries.get(activeHoverId)?.position ||
-          hoveredPosMap.get(activeHoverId) ||
-          null;
-        if (vec3) {
-          const proj = projectToScreen(vec3, rect);
+        const beaconEntry = beaconEntries.get(activeHoverId);
+        const rawVec3 = beaconEntry?.position || hoveredPosMap.get(activeHoverId) || null;
+        if (rawVec3) {
+          const isOrbital = !beaconEntry && rawVec3.length() > GLOBE_RADIUS + 0.02;
+          const proj = projectToScreen(rawVec3, rect, {
+            alreadyLifted: Boolean(beaconEntry || isOrbital),
+          });
           if (proj) {
             hoveredPos = {
               id: activeHoverId,
@@ -3726,8 +4167,19 @@ export function createGlobeEngine(
       const nationLabels = nationHighlighter.getProjectedLabels(rect, projectToScreen);
       const weatherCenters = weatherSystem.getProjectedPressureCenters(rect, projectToScreen);
       const terrainTelemetry = terrainSystem.getTelemetry(camState.distance);
+      const satLabels = satelliteSystem.getProjectedLabels(rect, projectToScreen);
+      const satTelemetry = satelliteSystem.getTelemetry();
 
-      onFrame({ labels, hoveredPos, landformLabels, nationLabels, weatherCenters, terrainTelemetry });
+      onFrame({
+        labels,
+        hoveredPos,
+        landformLabels,
+        nationLabels,
+        weatherCenters,
+        terrainTelemetry,
+        satLabels,
+        satTelemetry,
+      });
     }
   }
 
@@ -3748,6 +4200,24 @@ export function createGlobeEngine(
     setWeatherSummary: (sum) => weatherSystem.setSummary(sum),
     setWeatherConfig: (cfg) => weatherSystem.setConfig(cfg),
     sampleWeatherAt: (lat, lon, kind) => weatherSystem.sampleAt(lat, lon, kind),
+    setSatSummary: (sum) => satelliteSystem.setSummary(sum),
+    setSatOrbits: (orb) => satelliteSystem.setOrbits(orb),
+    setSatConfig: (cfg) => satelliteSystem.setConfig(cfg),
+    setSatFollow: (satId, dist = 1.82) => {
+      followSatId = satId || null;
+      if (followSatId) {
+        camState.flying = false;
+        camState.autoOrbit = false;
+        camState.targetDistance = computeFlyToDistance(camState.targetDistance, dist, {
+          allowZoomOut: false,
+          minDist: MIN_CAM_DIST,
+          maxDist: MAX_CAM_DIST,
+        });
+      }
+    },
+    setImagerySource: (src, date) => terrainSystem.setImagerySource(src, date),
+    getSatTelemetry: () => satelliteSystem.getTelemetry(),
+    predictSatPasses: (lat, lon) => satelliteSystem.predictPassesAt(lat, lon),
     flyTo,
     zoomBy,
     resetView,
@@ -3775,6 +4245,7 @@ export function createGlobeEngine(
       clearGroup(markersGroup);
       terrainSystem.dispose();
       weatherSystem.destroy();
+      satelliteSystem.destroy();
       nationHighlighter.dispose();
       earthGeometry.dispose();
       earthMaterial.dispose();

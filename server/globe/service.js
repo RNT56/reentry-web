@@ -5,6 +5,9 @@ import { publishedAssetFilter } from "../journal/assets.js";
 import { createIntelFeeds } from "./intel-feeds.js";
 import { createGlobeEventStore } from "./event-store.js";
 import { createWeatherService } from "./weather-service.js";
+import { createSatelliteService } from "./satellite-service.js";
+import { extractHydroFromMvt } from "./mvt-hydro.js";
+import { buildMacroAnalytics } from "../macro/analytics.js";
 import {
   buildUpcomingMacroCatalysts,
   CLOUD_AI_REGIONS,
@@ -32,6 +35,7 @@ import {
   coordinatesForGeography,
   haversineKm,
   inferListingLocation,
+  isValidRealCoord,
 } from "../../src/domain/globe-geography.js";
 import {
   buildPortfolioGlobalConstellation,
@@ -56,7 +60,10 @@ const cleanExcerpt = (value, max = 200) =>
     .trim()
     .slice(0, max);
 
+const NON_CURRENCY_UNITS = new Set(["FX", "FX2", "%", "idx"]);
+
 const BENCHMARK_SYMBOLS = [
+  // Energy & Commodities
   { symbol: "BZ=F", key: "brentFutures", label: "Brent Futures", unit: "USD" },
   { symbol: "CL=F", key: "wtiFutures", label: "WTI Crude", unit: "USD" },
   { symbol: "NG=F", key: "henryHub", label: "Henry Hub Gas", unit: "USD" },
@@ -64,17 +71,39 @@ const BENCHMARK_SYMBOLS = [
   { symbol: "HO=F", key: "heatingOil", label: "Diesel / ULSD", unit: "USD" },
   { symbol: "CCJ", key: "uranium", label: "Uranium (CCJ)", unit: "USD" },
   { symbol: "GC=F", key: "gold", label: "Gold", unit: "USD" },
+  // Volatility, Sovereign Yields & FX
   { symbol: "^VIX", key: "vixLive", label: "VIX Spot", unit: "idx" },
   { symbol: "^TNX", key: "us10yLive", label: "US 10Y Yield", unit: "%" },
+  { symbol: "DX-Y.NYB", key: "dxy", label: "DXY Dollar", unit: "idx" },
   { symbol: "EURUSD=X", key: "eurusd", label: "EUR/USD", unit: "FX" },
+  { symbol: "GBPUSD=X", key: "gbpusd", label: "GBP/USD", unit: "FX" },
+  { symbol: "USDJPY=X", key: "usdjpy", label: "USD/JPY", unit: "FX2" },
+  { symbol: "USDCNY=X", key: "usdcny", label: "USD/CNY", unit: "FX" },
+  // Regional Equity Benchmarks
+  { symbol: "^GDAXI", key: "dax", label: "DAX 40", unit: "idx" },
+  { symbol: "^STOXX50E", key: "stoxx50", label: "Euro Stoxx 50", unit: "idx" },
+  { symbol: "^FTSE", key: "ftse", label: "FTSE 100", unit: "idx" },
+  { symbol: "^N225", key: "nikkei", label: "Nikkei 225", unit: "idx" },
+  // Strategic Sector ETFs & Bellwether Equities (aligned 1:1 with HOTSPOT_MARKET_PROXIES & CONFLICT_THEATERS)
   { symbol: "SOXX", key: "semis", label: "Semis ETF", unit: "USD" },
   { symbol: "ITA", key: "defense", label: "Defense ETF", unit: "USD" },
   { symbol: "XLE", key: "energyEtf", label: "Energy ETF", unit: "USD" },
   { symbol: "TSM", key: "tsm", label: "TSMC", unit: "USD" },
   { symbol: "NVDA", key: "nvda", label: "NVIDIA", unit: "USD" },
+  { symbol: "ASML", key: "asml", label: "ASML", unit: "USD" },
+  { symbol: "AAPL", key: "aapl", label: "Apple", unit: "USD" },
+  { symbol: "AMZN", key: "amzn", label: "Amazon", unit: "USD" },
+  { symbol: "TSLA", key: "tsla", label: "Tesla", unit: "USD" },
   { symbol: "LMT", key: "lmt", label: "Lockheed", unit: "USD" },
   { symbol: "RHM.DE", key: "rhm", label: "Rheinmetall", unit: "EUR" },
+  { symbol: "SAP.DE", key: "sap", label: "SAP", unit: "EUR" },
+  { symbol: "XOM", key: "xom", label: "ExxonMobil", unit: "USD" },
+  { symbol: "BABA", key: "baba", label: "Alibaba", unit: "USD" },
+  { symbol: "9988.HK", key: "babaHk", label: "Alibaba HK", unit: "HKD" },
+  { symbol: "MP", key: "mpMaterials", label: "MP Materials", unit: "USD" },
+  { symbol: "CHKP", key: "chkp", label: "Check Point", unit: "USD" },
 ];
+const BENCHMARK_SPEC_BY_KEY = new Map(BENCHMARK_SYMBOLS.map((b) => [b.key, b]));
 
 export function createGlobeService({
   db,
@@ -92,6 +121,12 @@ export function createGlobeService({
     fetcher,
     enabled: enableLiveFeeds,
   });
+  const satelliteService = createSatelliteService({
+    db,
+    eventStore,
+    fetcher,
+    enabled: enableLiveFeeds,
+  });
   const intelFeeds = createIntelFeeds({
     fetcher,
     enabled: enableLiveFeeds,
@@ -101,6 +136,43 @@ export function createGlobeService({
   const entityCache = createRequestCache({ ttl: 12 * 60 * 60 * 1000, limit: 250 });
   const vesselTrackCache = createRequestCache({ ttl: 90 * 1000, limit: 120 });
   const terrainTileCache = createRequestCache({ ttl: 24 * 60 * 60 * 1000, limit: 640 });
+  const hydroTileCache = createRequestCache({ ttl: 24 * 60 * 60 * 1000, limit: 800 });
+
+  let ofmTileTemplate = null;
+  let ofmTemplateFetchedAt = 0;
+  let ofmTemplateInFlight = null;
+
+  async function resolveOpenFreeMapTemplate({ forceRefresh = false } = {}) {
+    const fresh = ofmTileTemplate && Date.now() - ofmTemplateFetchedAt < 6 * 60 * 60 * 1000;
+    if (fresh && !forceRefresh) return ofmTileTemplate;
+    if (ofmTemplateInFlight && !forceRefresh) return ofmTemplateInFlight;
+    ofmTemplateInFlight = (async () => {
+      try {
+        const res = await fetcher("https://tiles.openfreemap.org/planet", {
+          headers: { "user-agent": "Reentry-Global-Intelligence/4.0", accept: "application/json" },
+          signal: AbortSignal.timeout(6500),
+        });
+        if (!res.ok) return ofmTileTemplate;
+        const json = await res.json();
+        const tpl = Array.isArray(json?.tiles) ? String(json.tiles[0] || "") : "";
+        if (
+          tpl.startsWith("https://tiles.openfreemap.org/") &&
+          tpl.includes("{z}") &&
+          tpl.includes("{x}") &&
+          tpl.includes("{y}")
+        ) {
+          ofmTileTemplate = tpl;
+          ofmTemplateFetchedAt = Date.now();
+        }
+        return ofmTileTemplate;
+      } catch {
+        return ofmTileTemplate;
+      } finally {
+        ofmTemplateInFlight = null;
+      }
+    })();
+    return ofmTemplateInFlight;
+  }
 
   function extractFilingGeoSplits(sources = []) {
     const regions = [
@@ -133,13 +205,52 @@ export function createGlobeService({
   const benchCache = createRequestCache({ ttl: 4 * 60 * 1000, limit: 4 });
   const portfolioRepo = portfolioRepository(db);
 
-  // Stale-while-revalidate macro & benchmark caches hydrated from SQLite for 0ms warm boot
+  // Stale-while-revalidate macro & benchmark caches hydrated from SQLite for 0ms warm boot.
+  // Reject any poisoned macro snapshot with zero live values, and self-heal cached benchmark units.
   const bootSnaps = enableLiveFeeds ? eventStore.loadFeedSnapshots() : {};
-  let lastMacroSnapshot = bootSnaps.macro?.data || null;
-  let lastMacroAt = bootSnaps.macro?.fetchedAt || 0;
-  let lastBenchmarks = bootSnaps.benchmarks?.data || {};
+  const bootMacroList = bootSnaps.macro?.data?.indicators || bootSnaps.macro?.data?.series || [];
+  const bootMacroHasLive = bootMacroList.some((i) => Number.isFinite(i?.latest?.value));
+  const bootMacroExpanded = bootMacroList.length >= 30;
+  let lastMacroSnapshot = bootMacroHasLive && bootMacroExpanded ? bootSnaps.macro.data : null;
+  let lastMacroAt = lastMacroSnapshot ? bootSnaps.macro?.fetchedAt || 0 : 0;
+
+  let lastBenchmarks = {};
+  for (const [k, v] of Object.entries(bootSnaps.benchmarks?.data || {})) {
+    if (k === "brentSeries") {
+      lastBenchmarks[k] = v;
+      continue;
+    }
+    const spec = BENCHMARK_SPEC_BY_KEY.get(k);
+    if (spec && v && Number.isFinite(v.value)) {
+      lastBenchmarks[k] = {
+        ...v,
+        unit: NON_CURRENCY_UNITS.has(spec.unit) ? spec.unit : v.unit || spec.unit,
+      };
+    }
+  }
   let macroInFlight = null;
   let macroTimer = null;
+
+  function mergeMacroSnapshots(prev, next) {
+    const prevList = prev?.indicators || prev?.series || [];
+    const nextList = next?.indicators || next?.series || [];
+    if (!prevList.length) return next;
+    const prevById = new Map(prevList.map((i) => [i.id, i]));
+    const mergedIndicators = nextList.map((item) => {
+      if (Number.isFinite(item?.latest?.value)) return item;
+      const old = prevById.get(item.id);
+      if (old && Number.isFinite(old?.latest?.value)) {
+        return { ...old, status: "stale", checkedAt: next.fetchedAt || Date.now() };
+      }
+      return item;
+    });
+    return {
+      ...next,
+      indicators: mergedIndicators,
+      availableCount: mergedIndicators.filter((i) => Number.isFinite(i?.latest?.value)).length,
+      totalCount: mergedIndicators.length,
+    };
+  }
 
   function refreshMacroInBackground() {
     if (!macro?.snapshot) return Promise.resolve(null);
@@ -147,12 +258,14 @@ export function createGlobeService({
     macroInFlight = Promise.resolve()
       .then(() => macro.snapshot())
       .then((snap) => {
-        if (snap && (snap.indicators?.length || snap.series?.length)) {
-          lastMacroSnapshot = snap;
+        const list = snap?.indicators || snap?.series || [];
+        const liveCount = list.filter((i) => Number.isFinite(i?.latest?.value)).length;
+        if (snap && liveCount > 0) {
+          lastMacroSnapshot = mergeMacroSnapshots(lastMacroSnapshot, snap);
           lastMacroAt = Date.now();
-          eventStore.saveFeedSnapshot("macro", snap, "live", lastMacroAt);
+          eventStore.saveFeedSnapshot("macro", lastMacroSnapshot, "live", lastMacroAt);
         }
-        return lastMacroSnapshot;
+        return lastMacroSnapshot || snap;
       })
       .catch(() => lastMacroSnapshot)
       .finally(() => {
@@ -169,10 +282,10 @@ export function createGlobeService({
       return lastMacroSnapshot;
     }
     const p = refreshMacroInBackground();
-    // Wait up to 9s on cold start; if FRED takes longer, return fast & keep warming in background
+    // Wait up to 11s on cold start so multi-source ECB/BIS/US/FRED batches finish cleanly
     return Promise.race([
       p,
-      new Promise((resolve) => setTimeout(() => resolve(lastMacroSnapshot), 9000)),
+      new Promise((resolve) => setTimeout(() => resolve(lastMacroSnapshot), 11000)),
     ]);
   }
 
@@ -412,54 +525,66 @@ export function createGlobeService({
   }
 
   async function fetchLiveBenchmarks() {
-    if (!enableLiveFeeds || !market?.quote) return {};
+    if (!enableLiveFeeds || (!market?.rawQuote && !market?.quote)) return {};
     return benchCache("benchmarks", async () => {
-      const [quotesSettled, brentHist] = await Promise.all([
-        Promise.allSettled(
-          BENCHMARK_SYMBOLS.map((b) =>
-            Promise.race([
-              Promise.resolve().then(() => market.quote(b.symbol)),
-              new Promise((resolve) => setTimeout(() => resolve(null), 3500)),
-            ]),
-          ),
-        ),
-        market.history
-          ? Promise.race([
-              Promise.resolve()
-                .then(() => market.history("BZ=F", "3mo"))
-                .catch(() => null),
-              new Promise((resolve) => setTimeout(() => resolve(null), 3500)),
-            ])
-          : Promise.resolve(null),
-      ]);
+      const fetchOne = (sym) =>
+        Promise.race([
+          Promise.resolve()
+            .then(() => (market.rawQuote ? market.rawQuote(sym) : market.quote(sym)))
+            .catch(() => null),
+          new Promise((resolve) => setTimeout(() => resolve(null), 5500)),
+        ]);
 
       const out = {};
-      for (let i = 0; i < BENCHMARK_SYMBOLS.length; i++) {
-        const b = BENCHMARK_SYMBOLS[i];
-        const r = quotesSettled[i];
-        if (r.status === "fulfilled" && r.value) {
-          const val = Number.isFinite(r.value.originalPrice)
-            ? r.value.originalPrice
-            : r.value.price;
-          if (Number.isFinite(val)) {
-            out[b.key] = {
-              symbol: b.symbol,
-              label: b.label,
-              value: val,
-              unit: r.value.originalCurrency || b.unit,
-              time: r.value.time || null,
-            };
-          }
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < BENCHMARK_SYMBOLS.length) {
+          const b = BENCHMARK_SYMBOLS[cursor++];
+          const q = await fetchOne(b.symbol);
+          if (!q) continue;
+          const val = Number.isFinite(q.originalPrice) ? q.originalPrice : q.price;
+          if (!Number.isFinite(val)) continue;
+          const prev = Number.isFinite(q.previousClose) ? q.previousClose : null;
+          const changePct =
+            prev && prev > 0 ? Number((((val - prev) / prev) * 100).toFixed(2)) : null;
+          // Preserve explicit FX/yield/index units so Yahoo's "USD" metadata never turns EUR/USD into "$1.1"
+          const resolvedUnit = NON_CURRENCY_UNITS.has(b.unit)
+            ? b.unit
+            : q.originalCurrency || q.currency || b.unit;
+          out[b.key] = {
+            symbol: b.symbol,
+            label: b.label,
+            value: val,
+            changePct,
+            unit: resolvedUnit,
+            time: q.time || null,
+          };
         }
-      }
-      if (brentHist?.points?.length >= 2) {
-        out.brentSeries = brentHist.points.slice(-36).map((p) => p.price);
-      }
+      };
+
+      const brentHistPromise = market.history
+        ? Promise.race([
+            Promise.resolve()
+              .then(() => market.history("BZ=F", "3mo"))
+              .catch(() => null),
+            new Promise((resolve) => setTimeout(() => resolve(null), 5500)),
+          ])
+        : Promise.resolve(null);
+
+      await Promise.all([
+        ...Array.from({ length: 6 }, () => worker()),
+        brentHistPromise.then((brentHist) => {
+          if (brentHist?.points?.length >= 2) {
+            out.brentSeries = brentHist.points.slice(-36).map((p) => p.price);
+          }
+        }),
+      ]);
+
       if (Object.keys(out).length > 0) {
         lastBenchmarks = { ...lastBenchmarks, ...out };
         eventStore.saveFeedSnapshot("benchmarks", lastBenchmarks, "live", Date.now());
       }
-      return Object.keys(out).length > 0 ? lastBenchmarks : lastBenchmarks;
+      return lastBenchmarks;
     }).catch(() => lastBenchmarks);
   }
 
@@ -472,19 +597,26 @@ export function createGlobeService({
 
     const macroList = macroRes?.indicators || macroRes?.series || [];
     const macroById = {};
+    const macroByIdFull = {};
     for (const series of macroList) {
       if (!series?.id) continue;
+      macroByIdFull[series.id] = series;
       macroById[series.id] = {
         id: series.id,
         label: series.label,
+        group: series.group || "",
+        region: series.region || "",
         value: series.latest?.value ?? null,
         date: series.latest?.date ?? null,
         unit: series.unit,
         change: series.change ?? series.delta ?? null,
         stale: series.status === "stale" || !!series.stale,
+        status: series.status || (series.latest?.value != null ? "available" : "unavailable"),
+        provider: series.provider || macroRes?.provider || "FRED",
+        providerKey: series.providerKey || "fred",
         source: series.source,
         points: Array.isArray(series.points)
-          ? series.points.slice(-24).map((p) => p.value)
+          ? series.points.slice(-24).map((p) => (typeof p === "number" ? p : p.value))
           : [],
       };
     }
@@ -537,6 +669,12 @@ export function createGlobeService({
       }
     }
 
+    const macroAnalytics = buildMacroAnalytics(macroByIdFull, benchBySymbol);
+    const cbByNodeId = new Map();
+    for (const cb of macroAnalytics.centralBankMatrix || []) {
+      if (cb.nodeId && !cbByNodeId.has(cb.nodeId)) cbByNodeId.set(cb.nodeId, cb);
+    }
+
     const trackedStocks = allTracked.map((asset) => {
       const pfMatch = portfolioConstellation.holdings.find(
         (h) => h.symbol === asset.symbol,
@@ -583,8 +721,11 @@ export function createGlobeService({
     const cpByPortId = intel.chokepoints?.byPortId || {};
     const maritimeChokepoints = MARITIME_CHOKEPOINT_PROFILES.map((cp) => {
       const live = cpByPortId[cp.portid] || null;
+      const hasLiveCoords = live && isValidRealCoord(live.lat, live.lon);
       return {
         ...cp,
+        lat: hasLiveCoords ? live.lat : cp.lat,
+        lon: hasLiveCoords ? live.lon : cp.lon,
         liveTransit: live,
         avg7dTotal: live?.avg7dTotal ?? null,
         avg7dTanker: live?.avg7dTanker ?? null,
@@ -661,10 +802,12 @@ export function createGlobeService({
               : "GEOINT";
 
       const linkedCp = chokepointByCanonicalNode.get(node.id) || null;
+      const centralBankProfile = cbByNodeId.get(node.id) || null;
       return {
         ...node,
         intType,
         macroMetrics,
+        centralBankProfile,
         proxyQuotes,
         portfolioExposure,
         liveHeadlines,
@@ -822,12 +965,22 @@ export function createGlobeService({
     const ctOilList = liveRefItems.filter((r) => r.climateTrace && r.category === "oil");
     const enrichedFlagships = GLOBAL_REFINERIES.map((fl) => {
       if (fl.category !== "oil") return fl;
-      const match = ctOilList.find(
-        (ct) => haversineKm({ lat: fl.lat, lon: fl.lon }, { lat: ct.lat, lon: ct.lon }) < 18,
-      );
+      let match = null;
+      let matchDist = Infinity;
+      for (const ct of ctOilList) {
+        const d = haversineKm({ lat: fl.lat, lon: fl.lon }, { lat: ct.lat, lon: ct.lon });
+        if (d < 18 && d < matchDist) {
+          match = ct;
+          matchDist = d;
+        }
+      }
       if (!match) return fl;
+      const adoptExactSatelliteCentroid =
+        matchDist <= 8 && isValidRealCoord(match.lat, match.lon);
       return {
         ...fl,
+        lat: adoptExactSatelliteCentroid ? match.lat : fl.lat,
+        lon: adoptExactSatelliteCentroid ? match.lon : fl.lon,
         annualThroughput: match.annualThroughput || "",
         utilizationPct: match.utilizationPct ?? null,
         co2eMtYr: match.co2eMtYr || "",
@@ -1022,16 +1175,17 @@ export function createGlobeService({
             .map((cp) => ({ id: cp.id, name: cp.shortName || cp.name, tradeShare: cp.tradeShare }));
           const liveProxies = (t.marketProxies || [])
             .map((sym) => {
-              const b = Object.values(benchmarks || {}).find((x) => x?.symbol === sym);
+              const b = benchBySymbol.get(sym);
               return b
                 ? {
                     symbol: b.symbol,
                     label: b.label,
-                    price: b.price,
-                    changePct: b.changePct,
+                    price: b.value,
+                    value: b.value,
+                    changePct: b.changePct ?? null,
                     unit: b.unit,
                   }
-                : { symbol: sym, label: sym, price: null, changePct: null, unit: "" };
+                : { symbol: sym, label: sym, price: null, value: null, changePct: null, unit: "" };
             })
             .slice(0, 4);
 
@@ -1099,45 +1253,83 @@ export function createGlobeService({
       macro: {
         brent: macroById.DCOILBRENTEU || null,
         vix: macroById.VIXCLS || null,
+        ofrFsi: macroById.OFRFSI || null,
         fedFunds: macroById.FEDFUNDS || null,
+        usSofr: macroById.USSOFR || null,
         ecbRate: macroById.ECBDFR || null,
+        ecbMrr: macroById.ECBMRR || null,
+        ecbMlf: macroById.ECBMLFR || null,
+        ecbEstr: macroById.ECBESTR || null,
+        euribor3m: macroById.EURIBOR3M || null,
+        boeRate: macroById.BOERATE || null,
+        bojRate: macroById.BOJRATE || null,
+        pbocRate: macroById.PBOCRATE || null,
         us10y: macroById.DGS10 || null,
         us2y: macroById.DGS2 || null,
         yieldSpread: macroById.T10Y2Y || null,
+        eu10y: macroById.EU10Y || null,
+        eu2y: macroById.EU2Y || null,
+        euYieldSpread: macroById.EU10Y2Y || null,
+        uk10y: macroById.UK10Y || null,
+        jp10y: macroById.JP10Y || null,
         usCpi: macroById.CPIAUCSL || null,
         euCpi: macroById.CP0000EZ19M086NEST || null,
+        euCoreCpi: macroById.EUHICPCORE || null,
         ukCpi: macroById.FPCPITOTLZGGBR || null,
         jpCpi: macroById.FPCPITOTLZGJPN || null,
+        cnCpi: macroById.CNCPI || null,
+        euGdp: macroById.EUGDP || null,
+        euUnrate: macroById.EUUNRATE || null,
+        ecbBs: macroById.ECBBS || null,
         hySpread: macroById.BAMLH0A0HYM2 || null,
         dollar: macroById.DTWEXBGS || null,
       },
+      macroIndicators: Object.values(macroById),
+      macroAnalytics,
+      macroProviderHealth: macroRes?.providerHealth || {},
       benchmarks,
-      feeds: {
-        fred: Object.keys(macroById).length > 0 ? "live" : "warming",
-        usgs: intel.status.usgs,
-        nasa: intel.status.nasa,
-        cisa: intel.status.cisa,
-        osint: intel.status.osint,
-        centralBanks: intel.status.centralBanks,
-        spaceWeather: intel.status.spaceWeather,
-        policy: intel.status.policy,
-        maritimeEnergy: intel.status.maritimeEnergy,
-        hazards: intel.status.hazards,
-        infraCyber: intel.status.infraCyber,
-        sec8k: intel.status.sec8k,
-        subsea: intel.status.subsea,
-        euGas: intel.status.euGas,
-        peering: intel.status.peering,
-        powerGrids: intel.status.powerGrids,
-        chokepoints: intel.status.chokepoints,
-        ais: intel.status.ais,
-        refineries: intel.status.refineries,
-        mining: intel.status.mining,
-        conflicts: intel.status.conflicts,
-        weather: weatherService.peek().status,
-        journal: journalPins.length > 0 ? "live" : "ready",
-        capitol: capitolRecent.length > 0 ? "live" : "ready",
-      },
+      feeds: (() => {
+        const ph = macroRes?.providerHealth || {};
+        const liveMacroCount = Object.values(macroById).filter((m) =>
+          Number.isFinite(m.value),
+        ).length;
+        return {
+          ecb: ph.ecb?.status || (macroById.ECBDFR?.value != null ? "live" : "warming"),
+          bis: ph.bis?.status || (macroById.BOJRATE?.value != null ? "live" : "warming"),
+          fred:
+            ph.fred?.status ||
+            (liveMacroCount > 0 ? "live" : macroRes ? "offline" : "warming"),
+          usMacro:
+            ph.usOfficial?.status ||
+            (macroById.DGS10?.value != null || macroById.FEDFUNDS?.value != null
+              ? "live"
+              : "warming"),
+          usgs: intel.status.usgs,
+          nasa: intel.status.nasa,
+          cisa: intel.status.cisa,
+          osint: intel.status.osint,
+          centralBanks: intel.status.centralBanks,
+          spaceWeather: intel.status.spaceWeather,
+          policy: intel.status.policy,
+          maritimeEnergy: intel.status.maritimeEnergy,
+          hazards: intel.status.hazards,
+          infraCyber: intel.status.infraCyber,
+          sec8k: intel.status.sec8k,
+          subsea: intel.status.subsea,
+          euGas: intel.status.euGas,
+          peering: intel.status.peering,
+          powerGrids: intel.status.powerGrids,
+          chokepoints: intel.status.chokepoints,
+          ais: intel.status.ais,
+          refineries: intel.status.refineries,
+          mining: intel.status.mining,
+          conflicts: intel.status.conflicts,
+          weather: weatherService.peek().status,
+          satellites: satelliteService.peek().status,
+          journal: journalPins.length > 0 ? "live" : "ready",
+          capitol: capitolRecent.length > 0 ? "live" : "ready",
+        };
+      })(),
       seismicEvents: intel.seismicEvents,
       earthEvents: intel.earthEvents,
       cyberEvents: intel.cyberEvents,
@@ -1525,8 +1717,11 @@ export function createGlobeService({
         const coords = Array.isArray(vesselGeo?.geometry?.coordinates)
           ? vesselGeo.geometry.coordinates
           : null;
-        const lat = coords ? Number(coords[1]) : Number(byok?.lat ?? byok?.LATITUDE);
-        const lon = coords ? Number(coords[0]) : Number(byok?.lon ?? byok?.LONGITUDE);
+        const rawLat = coords ? Number(coords[1]) : Number(byok?.lat ?? byok?.LATITUDE);
+        const rawLon = coords ? Number(coords[0]) : Number(byok?.lon ?? byok?.LONGITUDE);
+        const validLive = isValidRealCoord(rawLat, rawLon, { maxLat: 85, rejectNullIsland: true });
+        const lat = validLive ? rawLat : NaN;
+        const lon = validLive ? rawLon : NaN;
         const rawTrack = Array.isArray(trackGeo?.geometry?.coordinates)
           ? trackGeo.geometry.coordinates
           : [];
@@ -1534,22 +1729,30 @@ export function createGlobeService({
         const track = [];
         for (let i = 0; i < rawTrack.length; i += step) {
           const pt = rawTrack[i];
-          if (Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
-            track.push([Number(pt[1].toFixed(4)), Number(pt[0].toFixed(4))]);
+          if (
+            Array.isArray(pt) &&
+            pt.length >= 2 &&
+            isValidRealCoord(Number(pt[1]), Number(pt[0]), { maxLat: 85, rejectNullIsland: true })
+          ) {
+            track.push([Number(Number(pt[1]).toFixed(5)), Number(Number(pt[0]).toFixed(5))]);
           }
         }
         if (rawTrack.length > 1) {
           const last = rawTrack[rawTrack.length - 1];
-          if (Array.isArray(last) && last.length >= 2) {
-            const lastPair = [Number(last[1].toFixed(4)), Number(last[0].toFixed(4))];
+          if (
+            Array.isArray(last) &&
+            last.length >= 2 &&
+            isValidRealCoord(Number(last[1]), Number(last[0]), { maxLat: 85, rejectNullIsland: true })
+          ) {
+            const lastPair = [Number(Number(last[1]).toFixed(5)), Number(Number(last[0]).toFixed(5))];
             const prev = track.at(-1);
             if (!prev || prev[0] !== lastPair[0] || prev[1] !== lastPair[1]) track.push(lastPair);
           }
         }
-        if (Number.isFinite(lat) && Number.isFinite(lon)) {
-          const livePair = [Number(lat.toFixed(4)), Number(lon.toFixed(4))];
+        if (validLive) {
+          const livePair = [Number(lat.toFixed(5)), Number(lon.toFixed(5))];
           const prev = track.at(-1);
-          if (!prev || Math.hypot(prev[0] - livePair[0], prev[1] - livePair[1]) > 0.002) {
+          if (!prev || Math.hypot(prev[0] - livePair[0], prev[1] - livePair[1]) > 0.0005) {
             track.push(livePair);
           }
         }
@@ -1613,11 +1816,14 @@ export function createGlobeService({
           flag: String(p.flag || byok?.country_iso || "").toUpperCase(),
           shipType,
           vesselClass,
-          lat: Number.isFinite(lat) ? Number(lat.toFixed(4)) : null,
-          lon: Number.isFinite(lon) ? Number(lon.toFixed(4)) : null,
-          sog: Number.isFinite(sog) && sog < 55 ? Number(sog.toFixed(1)) : null,
-          cog: Number.isFinite(cog) && cog < 360 ? Math.round(cog) : null,
-          heading: Number.isFinite(Number(p.heading)) && Number(p.heading) < 360 ? Math.round(Number(p.heading)) : null,
+          lat: validLive ? Number(lat.toFixed(5)) : null,
+          lon: validLive ? Number(lon.toFixed(5)) : null,
+          sog: Number.isFinite(sog) && sog >= 0 && sog < 55 ? Number(sog.toFixed(1)) : null,
+          cog: Number.isFinite(cog) && cog >= 0 && cog < 360 ? Number(cog.toFixed(1)) : null,
+          heading:
+            Number.isFinite(Number(p.heading)) && Number(p.heading) >= 0 && Number(p.heading) < 360
+              ? Math.round(Number(p.heading))
+              : null,
           draught: Number.isFinite(draught) && draught > 0 && draught < 30 ? Number(draught.toFixed(1)) : null,
           length: Number.isFinite(Number(p.length)) && Number(p.length) > 0 ? Math.round(Number(p.length)) : null,
           beam: Number.isFinite(Number(p.beam)) && Number(p.beam) > 0 ? Math.round(Number(p.beam)) : null,
@@ -1764,6 +1970,7 @@ export function createGlobeService({
     if (!enableLiveFeeds) return;
     intelFeeds.startBackgroundRefresh();
     weatherService.start();
+    satelliteService.start();
     refreshMacroInBackground().catch(() => {});
     fetchLiveBenchmarks().catch(() => {});
     if (!macroTimer) {
@@ -1778,6 +1985,7 @@ export function createGlobeService({
   function stop() {
     intelFeeds.stop();
     weatherService.stop();
+    satelliteService.stop();
     if (macroTimer) {
       clearInterval(macroTimer);
       macroTimer = null;
@@ -1800,7 +2008,31 @@ export function createGlobeService({
     return weatherService.samplePoint(lat, lon);
   }
 
-  async function terrainTile(rawLayer, rawZ, rawX, rawY) {
+  async function satSummary({ force = false } = {}) {
+    return satelliteService.summary({ force });
+  }
+
+  async function satOrbits({ force = false } = {}) {
+    return satelliteService.getOrbits({ force });
+  }
+
+  async function satFrame(slotId, kind) {
+    return satelliteService.getFrameBlob(slotId, kind);
+  }
+
+  async function satMeso(sat, sector) {
+    return satelliteService.getMesoSector(sat, sector);
+  }
+
+  async function satPasses(lat, lon) {
+    return satelliteService.getLocationPasses(lat, lon);
+  }
+
+  async function satStacPreview(token) {
+    return satelliteService.getStacPreview(token);
+  }
+
+  async function terrainTile(rawLayer, rawZ, rawX, rawY, opts = {}) {
     // Support both (layer, z, x, y) and legacy (z, x, y)
     let layer = "dem";
     let zNum = rawZ;
@@ -1813,13 +2045,28 @@ export function createGlobeService({
     } else {
       layer = String(rawLayer || "dem").toLowerCase();
     }
-    if (!["dem", "imagery", "hillshade"].includes(layer)) {
+    const validLayers = [
+      "dem",
+      "imagery",
+      "hillshade",
+      "hydro",
+      "viirs-day",
+      "viirs-night",
+      "goes-geo",
+    ];
+    if (!validLayers.includes(layer)) {
       throw Object.assign(Error("Invalid terrain tile layer"), { statusCode: 400 });
     }
     const z = Number(zNum);
     const x = Number(xNum);
     const y = Number(yNum);
-    if (!Number.isInteger(z) || z < 3 || z > 10) {
+    const maxAllowedZ =
+      layer === "viirs-night" || layer === "goes-geo"
+        ? 7
+        : layer === "viirs-day"
+          ? 9
+          : 10;
+    if (!Number.isInteger(z) || z < 3 || z > maxAllowedZ) {
       throw Object.assign(Error("Invalid terrain zoom level"), { statusCode: 400 });
     }
     const maxTile = 1 << z;
@@ -1829,28 +2076,148 @@ export function createGlobeService({
     if (!enableLiveFeeds) {
       throw Object.assign(Error("Terrain tiles unavailable offline"), { statusCode: 503 });
     }
-    return terrainTileCache(`${layer}/${z}/${x}/${y}`, async () => {
-      const url =
-        layer === "imagery"
-          ? `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`
-          : layer === "hillshade"
-            ? `https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/${z}/${y}/${x}`
-            : `https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`;
-      const contentType = layer === "dem" ? "image/png" : "image/jpeg";
-      let lastErr = null;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
+
+    if (layer === "hydro") {
+      return hydroTileCache(`hydro/${z}/${x}/${y}`, async () => {
+        const fetchMvt = async (url) => {
           const res = await fetcher(url, {
-            headers: { "user-agent": "Reentry-Global-Intelligence/3.0", accept: contentType },
-            signal: AbortSignal.timeout(8000),
+            headers: {
+              "user-agent": "Reentry-Global-Intelligence/4.0",
+              accept: "application/vnd.mapbox-vector-tile, application/x-protobuf, */*",
+            },
+            signal: AbortSignal.timeout(7500),
           });
-          if (!res.ok) {
-            throw Object.assign(Error(`Terrain tile HTTP ${res.status}`), { statusCode: 502 });
+          return res;
+        };
+
+        let primaryErr = null;
+        // Primary: OpenFreeMap (OpenMapTiles schema: exact OSM water polygons + island holes + waterways + labels)
+        try {
+          let tpl = await resolveOpenFreeMapTemplate();
+          if (tpl) {
+            let url = tpl.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y));
+            let res = await fetchMvt(url);
+            // If snapshot URL rotated (404/410), refresh TileJSON template once and retry seamlessly
+            if (res.status === 404 || res.status === 410) {
+              tpl = await resolveOpenFreeMapTemplate({ forceRefresh: true });
+              if (tpl) {
+                url = tpl.replace("{z}", String(z)).replace("{x}", String(x)).replace("{y}", String(y));
+                res = await fetchMvt(url);
+              }
+            }
+            if (res.ok) {
+              const raw = Buffer.from(await res.arrayBuffer());
+              const parsed = extractHydroFromMvt(raw, { source: "openfreemap", z });
+              return {
+                buf: Buffer.from(JSON.stringify(parsed)),
+                contentType: "application/json; charset=utf-8",
+              };
+            }
+            primaryErr = Object.assign(Error(`OpenFreeMap hydro HTTP ${res.status}`), { statusCode: 502 });
           }
-          return { buf: Buffer.from(await res.arrayBuffer()), contentType };
         } catch (err) {
-          lastErr = err;
-          if (attempt === 0) await new Promise((r) => setTimeout(r, 250));
+          primaryErr = err;
+        }
+
+        // Failover Mirror: VersaTiles (Shortbread schema: exact OSM ocean + water polygons + labels)
+        let mirrorErr;
+        try {
+          const vtUrl = `https://tiles.versatiles.org/tiles/osm/${z}/${x}/${y}`;
+          const res = await fetchMvt(vtUrl);
+          if (res.ok) {
+            const raw = Buffer.from(await res.arrayBuffer());
+            const parsed = extractHydroFromMvt(raw, { source: "versatiles", z });
+            return {
+              buf: Buffer.from(JSON.stringify(parsed)),
+              contentType: "application/json; charset=utf-8",
+            };
+          }
+          mirrorErr = Object.assign(Error(`VersaTiles hydro HTTP ${res.status}`), { statusCode: 502 });
+        } catch (err) {
+          mirrorErr = err;
+        }
+
+        throw mirrorErr || primaryErr || Object.assign(Error("Hydro tile fetch failed"), { statusCode: 502 });
+      });
+    }
+
+    // Optional date for daily VIIRS layers (defaults to yesterday UTC for 100% global swath completeness)
+    const rawDate = String(opts?.date || "").trim();
+    const defaultDate = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : defaultDate;
+    const goesSlotKey = Math.floor(Date.now() / 600_000);
+    const cacheKey =
+      layer === "viirs-day" || layer === "viirs-night"
+        ? `${layer}/${safeDate}/${z}/${x}/${y}`
+        : layer === "goes-geo"
+          ? `${layer}/${goesSlotKey}/${z}/${x}/${y}`
+          : `${layer}/${z}/${x}/${y}`;
+
+    return terrainTileCache(cacheKey, async () => {
+      const centerLon = ((x + 0.5) / maxTile) * 360 - 180;
+      let urls = [];
+      let contentType = "image/jpeg";
+
+      if (layer === "imagery") {
+        urls = [
+          `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`,
+        ];
+      } else if (layer === "hillshade") {
+        urls = [
+          `https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/${z}/${y}/${x}`,
+        ];
+      } else if (layer === "dem") {
+        urls = [`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${x}/${y}.png`];
+        contentType = "image/png";
+      } else if (layer === "viirs-day") {
+        urls = [
+          `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA21_CorrectedReflectance_TrueColor/default/${safeDate}/GoogleMapsCompatible_Level9/${z}/${y}/${x}.jpg`,
+          `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/${safeDate}/GoogleMapsCompatible_Level9/${z}/${y}/${x}.jpg`,
+        ];
+        contentType = "image/jpeg";
+      } else if (layer === "viirs-night") {
+        urls = [
+          `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA21_DayNightBand/default/${safeDate}/GoogleMapsCompatible_Level7/${z}/${y}/${x}.png`,
+          `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_DayNightBand/default/${safeDate}/GoogleMapsCompatible_Level7/${z}/${y}/${x}.png`,
+        ];
+        contentType = "image/png";
+      } else if (layer === "goes-geo") {
+        if (centerLon >= -106 && centerLon <= 10) {
+          urls = [
+            `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-East_ABI_GeoColor/default/default/GoogleMapsCompatible_Level7/${z}/${y}/${x}.png`,
+          ];
+          contentType = "image/png";
+        } else if (centerLon < -106 || centerLon > 145) {
+          urls = [
+            `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/GOES-West_ABI_GeoColor/default/default/GoogleMapsCompatible_Level7/${z}/${y}/${x}.png`,
+          ];
+          contentType = "image/png";
+        } else {
+          // Outside GOES hemispheres fall back cleanly to daily 375m VIIRS True Color
+          urls = [
+            `https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA21_CorrectedReflectance_TrueColor/default/${defaultDate}/GoogleMapsCompatible_Level9/${z}/${y}/${x}.jpg`,
+          ];
+          contentType = "image/jpeg";
+        }
+      }
+
+      let lastErr = null;
+      for (const url of urls) {
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            const res = await fetcher(url, {
+              headers: { "user-agent": "Reentry-Global-Intelligence/4.0", accept: contentType },
+              signal: AbortSignal.timeout(8500),
+            });
+            if (!res.ok) {
+              throw Object.assign(Error(`Terrain tile HTTP ${res.status}`), { statusCode: 502 });
+            }
+            const actualCt = res.headers.get("content-type") || contentType;
+            return { buf: Buffer.from(await res.arrayBuffer()), contentType: actualCt };
+          } catch (err) {
+            lastErr = err;
+            if (attempt === 0) await new Promise((r) => setTimeout(r, 220));
+          }
         }
       }
       throw lastErr || Object.assign(Error("Terrain tile fetch failed"), { statusCode: 502 });
@@ -1867,6 +2234,12 @@ export function createGlobeService({
     weatherSummary,
     weatherTexture,
     weatherPoint,
+    satSummary,
+    satOrbits,
+    satFrame,
+    satMeso,
+    satPasses,
+    satStacPreview,
     terrainTile,
     start,
     stop,

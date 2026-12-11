@@ -1,43 +1,140 @@
-// 10X High-Fidelity 3D Terrain System:
+// 10X High-Fidelity 3D Terrain & Hydrography System:
 // - Global 2K DEM + Real Esri World Imagery + Real Esri Multi-Directional Swiss Hillshade
+// - 4K Global Multi-Channel Hydrography Atlas (8,673 10m rivers + 3,143 10m lakes w/ 238 island holes)
 // - Zoom-In Spherical Quadtree Patches (LOD z4..z9, 56x56 GPU-displaced meshes)
-//   fusing Terrarium 24-bit DEM + Esri World Imagery + Esri Hillshade + Atmospheric Haze
-// - 1,430 Real Natural Earth Rivers (DEM-draped!) + 405 Lakes + 619 Landforms & Peaks
+//   fusing Terrarium 24-bit DEM + Esri World Imagery + Esri Hillshade + Live 512x512 Retina
+//   OSM/Natural-Earth Surface Hydrography (exact ocean mask, lakes w/ island holes, wide rivers & streams)
+// - Curated Global + Live OSM Zoom-In River, Lake & Landform Labels pinned to exact DEM relief
 //
 // Global Conflicts 3D Theater & Hover-to-Illuminate Sovereign Nation Highlighter:
 // - Exact 50m sovereign country fills + glowing borders on hover/select of any conflict
 // - Belligerent (crimson), Proxy/Arms (amber), and Coalition (cyan) visual hierarchy + capital arcs
 
 import * as THREE from "three";
+import {
+  createHydroTileRasterizer,
+  HYDRO_SHADING_GLSL,
+  HYDRO_TILE_INNER,
+  HYDRO_TILE_PAD,
+  HYDRO_TILE_SIZE,
+} from "./hydro-system.js";
 
 const DEG2RAD = Math.PI / 180;
 const EARTH_RADIUS_KM = 6371;
 const MAX_MERC_LAT = 85.05112878;
 export const TERRAIN_RELIEF_SCALE = 0.00000058;
+export const TILE_BASE_OFFSET = 0.00006;
 
-// Shared GPU DEM elevation-draping helper for every overlay (nodes, lines, borders, arcs, zones)
+export function computeTerrainReliefBlend(distance) {
+  const t = Math.max(0, Math.min(1, (1.9 - distance) / 0.38));
+  return t * t * (3 - 2 * t);
+}
+
+export function decodeTerrariumHeight(r, g, b) {
+  return r * 256 + g + b / 256 - 32768;
+}
+
+export function sampleElevationGridBilinear(grid, width, height, u, v, wrapX = false) {
+  if (!grid || !width || !height) return 0;
+  const px = u * width - 0.5;
+  const py = v * height - 0.5;
+  const x0Raw = Math.floor(px);
+  const y0Raw = Math.floor(py);
+  const fx = px - x0Raw;
+  const fy = py - y0Raw;
+  const x0 = wrapX
+    ? ((x0Raw % width) + width) % width
+    : Math.max(0, Math.min(width - 1, x0Raw));
+  const x1 = wrapX
+    ? (((x0Raw + 1) % width) + width) % width
+    : Math.max(0, Math.min(width - 1, x0Raw + 1));
+  const y0 = Math.max(0, Math.min(height - 1, y0Raw));
+  const y1 = Math.max(0, Math.min(height - 1, y0Raw + 1));
+  const h00 = grid[y0 * width + x0];
+  const h10 = grid[y0 * width + x1];
+  const h01 = grid[y1 * width + x0];
+  const h11 = grid[y1 * width + x1];
+  const top = h00 + (h10 - h00) * fx;
+  const bot = h01 + (h11 - h01) * fx;
+  return top + (bot - top) * fy;
+}
+
+export function computeHorizonVisibility(worldPos, cameraPosition, globeRadius = 1) {
+  const camDist = Math.max(
+    globeRadius * 1.004,
+    Math.hypot(cameraPosition.x, cameraPosition.y, cameraPosition.z),
+  );
+  const ptR = Math.max(
+    globeRadius,
+    Math.hypot(worldPos.x, worldPos.y, worldPos.z),
+  );
+  const cosAng =
+    (worldPos.x * cameraPosition.x +
+      worldPos.y * cameraPosition.y +
+      worldPos.z * cameraPosition.z) /
+    (ptR * camDist);
+  const cCam = globeRadius / camDist;
+  const sCam = Math.sqrt(Math.max(0, 1 - cCam * cCam));
+  const cPt = Math.min(1, globeRadius / ptR);
+  const sPt = Math.sqrt(Math.max(0, 1 - cPt * cPt));
+  const minCos = cCam * cPt - sCam * sPt;
+  const sinHor = Math.sqrt(Math.max(0, 1 - minCos * minCos));
+  const feather = Math.max(0.0008, sinHor * 0.022);
+  const lo = minCos - feather * 0.15;
+  const hi = minCos + feather;
+  const t = Math.max(0, Math.min(1, (cosAng - lo) / Math.max(1e-6, hi - lo)));
+  return t * t * (3 - 2 * t);
+}
+
+// Shared GPU DEM elevation-draping helper for continuous surface overlays (lines, borders, arcs, zones, weather)
 export const OVERLAY_DEM_LIFT_GLSL = `
   uniform sampler2D uDemMap;
   uniform float uHasDem;
   uniform float uOverlayRelief;
+  uniform float uSurfaceBaseOffset;
+
+  float decodeOverlayDem(vec3 rgb) {
+    return (rgb.r * 255.0 * 256.0 + rgb.g * 255.0 + rgb.b * 255.0 / 256.0) - 32768.0;
+  }
+
+  float sampleOverlayDemBilinear(vec2 uv) {
+    vec2 texSize = vec2(2048.0, 1024.0);
+    vec2 px = uv * texSize - 0.5;
+    vec2 f = fract(px);
+    vec2 i0 = floor(px);
+    vec2 i1 = i0 + 1.0;
+    float minY = 0.5 / texSize.y;
+    float maxY = 1.0 - minY;
+    vec2 uv00 = vec2(fract((i0.x + 0.5) / texSize.x), clamp((i0.y + 0.5) / texSize.y, minY, maxY));
+    vec2 uv10 = vec2(fract((i1.x + 0.5) / texSize.x), clamp((i0.y + 0.5) / texSize.y, minY, maxY));
+    vec2 uv01 = vec2(fract((i0.x + 0.5) / texSize.x), clamp((i1.y + 0.5) / texSize.y, minY, maxY));
+    vec2 uv11 = vec2(fract((i1.x + 0.5) / texSize.x), clamp((i1.y + 0.5) / texSize.y, minY, maxY));
+    float h00 = decodeOverlayDem(texture2D(uDemMap, uv00).rgb);
+    float h10 = decodeOverlayDem(texture2D(uDemMap, uv10).rgb);
+    float h01 = decodeOverlayDem(texture2D(uDemMap, uv01).rgb);
+    float h11 = decodeOverlayDem(texture2D(uDemMap, uv11).rgb);
+    return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+  }
 
   vec3 liftByTerrainDem(vec3 pos) {
-    if (uHasDem < 0.5 || uOverlayRelief <= 0.0) return pos;
     vec3 d = normalize(pos);
-    float u = fract(atan(d.z, -d.x) / 6.28318530718 + 1.0);
-    float v = clamp(asin(clamp(d.y, -1.0, 1.0)) / 3.14159265359 + 0.5, 0.001, 0.999);
-    vec3 rgb = texture2D(uDemMap, vec2(u, v)).rgb;
-    float h = (rgb.r * 255.0 * 256.0 + rgb.g * 255.0 + rgb.b * 255.0 / 256.0) - 32768.0;
-    return pos + d * (max(0.0, h) * uOverlayRelief + 0.0008);
+    float lift = uSurfaceBaseOffset;
+    if (uHasDem > 0.5 && uOverlayRelief > 0.0) {
+      float u = fract(atan(d.z, -d.x) / 6.28318530718 + 1.0);
+      float v = clamp(asin(clamp(d.y, -1.0, 1.0)) / 3.14159265359 + 0.5, 0.001, 0.999);
+      float h = sampleOverlayDemBilinear(vec2(u, v));
+      lift += max(0.0, h) * uOverlayRelief;
+    }
+    return pos + d * lift;
   }
 `;
 
-// Exact geometric Earth-sphere horizon occlusion (prevents far-side bleed-through while
-// letting front-facing overlays bypass 3D mountain Z-buffer slicing completely!)
+// Exact geometric Earth-sphere horizon occlusion with altitude-scaled angular feathering
+// (prevents far-side bleed-through while staying 100% crisp at close zoom & 34° oblique tilt)
 export const OVERLAY_HORIZON_GLSL = `
   float earthHorizonVisibility(vec3 worldPos) {
     float camDist = max(1.004, length(cameraPosition));
-    float ptR = max(1.0001, length(worldPos));
+    float ptR = max(1.0, length(worldPos));
     vec3 camDir = cameraPosition / camDist;
     vec3 ptDir = worldPos / ptR;
     float cosAng = dot(ptDir, camDir);
@@ -46,7 +143,9 @@ export const OVERLAY_HORIZON_GLSL = `
     float cPt = min(1.0, 1.0 / ptR);
     float sPt = sqrt(max(0.0, 1.0 - cPt * cPt));
     float minCos = cCam * cPt - sCam * sPt;
-    return smoothstep(minCos - 0.003, minCos + 0.022, cosAng);
+    float sinHor = sqrt(max(0.0, 1.0 - minCos * minCos));
+    float feather = max(0.0008, sinHor * 0.022);
+    return smoothstep(minCos - feather * 0.15, minCos + feather, cosAng);
   }
 `;
 
@@ -240,7 +339,10 @@ function createTilePatchGeometry(z, x, y, latLonToVec3, baseRadius, segs = 56) {
   return { geo, centerLat: (latN + latS) * 0.5, centerLon: (lonW + lonE) * 0.5 };
 }
 
-function createTerrainTileMaterial(demTex, { mode = 1, tileZoom = 5, sunDir, reliefExag = 1.0 }) {
+function createTerrainTileMaterial(
+  demTex,
+  { mode = 1, tileZoom = 5, sunDir, reliefScale = TERRAIN_RELIEF_SCALE, globalOceanMask = null },
+) {
   return new THREE.ShaderMaterial({
     uniforms: {
       uDemTile: { value: demTex },
@@ -248,17 +350,23 @@ function createTerrainTileMaterial(demTex, { mode = 1, tileZoom = 5, sunDir, rel
       uHasImagery: { value: 0.0 },
       uHillshadeTile: { value: demTex },
       uHasHillshade: { value: 0.0 },
+      uHydroTile: { value: demTex },
+      uHasHydroTile: { value: 0.0 },
+      uHasOceanMask: { value: 0.0 },
+      uGlobalOceanMask: { value: globalOceanMask || demTex },
+      uHasGlobalOceanMask: { value: globalOceanMask ? 1.0 : 0.0 },
       uSurfaceMode: { value: mode },
       uTileZoom: { value: tileZoom },
       uOpacity: { value: 0 },
-      // Natural ~3.7x vertical exaggeration: crisp 3D ridges, valleys & alpine peaks with zero spiky stretching!
-      uReliefScale: { value: 0.00000058 * reliefExag },
+      // Unified terrain relief scale matched 1:1 with pinned surface nodes across every LOD
+      uReliefScale: { value: reliefScale },
       uSunDir: { value: sunDir.clone() },
     },
     vertexShader: `
       uniform sampler2D uDemTile;
       uniform float uReliefScale;
       varying vec2 vUv;
+      varying vec3 vSphereDir;
       varying vec3 vNormalWorld;
       varying vec3 vViewDirWorld;
       varying float vElev;
@@ -268,9 +376,29 @@ function createTerrainTileMaterial(demTex, { mode = 1, tileZoom = 5, sunDir, rel
         return (rgb.r * 255.0 * 256.0 + rgb.g * 255.0 + rgb.b * 255.0 / 256.0) - 32768.0;
       }
 
+      float sampleTileDemBilinearV(sampler2D tex, vec2 uv) {
+        vec2 texSize = vec2(256.0, 256.0);
+        vec2 px = uv * texSize - 0.5;
+        vec2 f = fract(px);
+        vec2 i0 = floor(px);
+        vec2 i1 = i0 + 1.0;
+        vec2 lo = vec2(0.5) / texSize;
+        vec2 hi = vec2(1.0) - lo;
+        vec2 uv00 = clamp((i0 + 0.5) / texSize, lo, hi);
+        vec2 uv10 = clamp((vec2(i1.x, i0.y) + 0.5) / texSize, lo, hi);
+        vec2 uv01 = clamp((vec2(i0.x, i1.y) + 0.5) / texSize, lo, hi);
+        vec2 uv11 = clamp((i1 + 0.5) / texSize, lo, hi);
+        float h00 = decodeTerrariumV(texture2D(tex, uv00).rgb);
+        float h10 = decodeTerrariumV(texture2D(tex, uv10).rgb);
+        float h01 = decodeTerrariumV(texture2D(tex, uv01).rgb);
+        float h11 = decodeTerrariumV(texture2D(tex, uv11).rgb);
+        return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+      }
+
       void main() {
         vUv = uv;
-        float h = decodeTerrariumV(texture2D(uDemTile, uv).rgb);
+        vSphereDir = normalize(position);
+        float h = sampleTileDemBilinearV(uDemTile, uv);
         vElev = h;
         // True seamless radial 3D vertex displacement (shared tile borders sample identical DEM elevation -> zero seams!)
         float disp = max(0.0, h) * uReliefScale;
@@ -289,17 +417,24 @@ function createTerrainTileMaterial(demTex, { mode = 1, tileZoom = 5, sunDir, rel
       uniform float uHasImagery;
       uniform sampler2D uHillshadeTile;
       uniform float uHasHillshade;
+      uniform sampler2D uHydroTile;
+      uniform float uHasHydroTile;
+      uniform float uHasOceanMask;
+      uniform sampler2D uGlobalOceanMask;
+      uniform float uHasGlobalOceanMask;
       uniform float uSurfaceMode;
       uniform float uTileZoom;
       uniform float uOpacity;
       uniform vec3 uSunDir;
       varying vec2 vUv;
+      varying vec3 vSphereDir;
       varying vec3 vNormalWorld;
       varying vec3 vViewDirWorld;
       varying float vElev;
       varying float vCamDist;
 
       ${TERRAIN_SHADING_GLSL}
+      ${HYDRO_SHADING_GLSL}
 
       void main() {
         vec3 N = normalize(vNormalWorld);
@@ -326,7 +461,62 @@ function createTerrainTileMaterial(demTex, { mode = 1, tileZoom = 5, sunDir, rel
         vec3 perturbedN = normalize(N - east * dx - north * dy);
 
         float slope = clamp(length(vec2(dx, dy)) * 1.1, 0.0, 1.0);
-        float isOcean = smoothstep(2.0, -4.0, hC);
+
+        // Sample 512x512 padded (6px seamless bleed) multi-channel hydrography tile:
+        // R = lakes/reservoirs/wide river polygons (w/ island holes), G = primary rivers,
+        // B = secondary tributaries/canals, A = exact OSM vector ocean mask!
+        vec4 hydroC = vec4(0.0);
+        float lakeNearMin = 0.0;
+        float lakeWideAvg = 0.0;
+        float riverHalo = 0.0;
+        if (uHasHydroTile > 0.5) {
+          float hSize = ${HYDRO_TILE_SIZE.toFixed(1)};
+          float hPad = ${HYDRO_TILE_PAD.toFixed(1)};
+          float hInner = ${HYDRO_TILE_INNER.toFixed(1)};
+          vec2 hUv = (vec2(hPad) + vUv * hInner) / hSize;
+          hydroC = texture2D(uHydroTile, hUv);
+
+          // 6px bleed border guarantees 100% seam-free shoreline & bank-casing neighborhoods across tiles!
+          float d1 = 1.4 / hSize;
+          float d2 = 3.5 / hSize;
+          vec3 hL1 = texture2D(uHydroTile, hUv - vec2(d1, 0.0)).rgb;
+          vec3 hR1 = texture2D(uHydroTile, hUv + vec2(d1, 0.0)).rgb;
+          vec3 hD1 = texture2D(uHydroTile, hUv - vec2(0.0, d1)).rgb;
+          vec3 hU1 = texture2D(uHydroTile, hUv + vec2(0.0, d1)).rgb;
+          lakeNearMin = min(min(hL1.r, hR1.r), min(hD1.r, hU1.r));
+          riverHalo = max(
+            max(max(hL1.g, hR1.g), max(hD1.g, hU1.g)),
+            max(max(hL1.b, hR1.b), max(hD1.b, hU1.b)) * 0.65
+          );
+
+          float wL = texture2D(uHydroTile, hUv - vec2(d2, 0.0)).r;
+          float wR = texture2D(uHydroTile, hUv + vec2(d2, 0.0)).r;
+          float wD = texture2D(uHydroTile, hUv - vec2(0.0, d2)).r;
+          float wU = texture2D(uHydroTile, hUv + vec2(0.0, d2)).r;
+          float d2d = d2 * 0.7071;
+          float wNW = texture2D(uHydroTile, hUv + vec2(-d2d, d2d)).r;
+          float wNE = texture2D(uHydroTile, hUv + vec2(d2d, d2d)).r;
+          float wSW = texture2D(uHydroTile, hUv + vec2(-d2d, -d2d)).r;
+          float wSE = texture2D(uHydroTile, hUv + vec2(d2d, -d2d)).r;
+          lakeWideAvg = (wL + wR + wD + wU + wNW + wNE + wSW + wSE) * 0.125;
+        }
+
+        // Exact ocean classification:
+        // 1. Live OSM ocean polygon mask (keeps Netherlands, Death Valley, Dead Sea & Caspian Depression dry!)
+        // 2. Fallback to global 50m coastline ocean mask when offline
+        // 3. Last-resort DEM sea-level threshold
+        float isOcean;
+        if (uHasHydroTile > 0.5 && uHasOceanMask > 0.5) {
+          isOcean = hydroC.a;
+        } else if (uHasGlobalOceanMask > 0.5) {
+          vec3 sd = normalize(vSphereDir);
+          float eqU = fract(atan(sd.z, -sd.x) / 6.28318530718 + 1.0);
+          float eqV = clamp(asin(clamp(sd.y, -1.0, 1.0)) / 3.14159265359 + 0.5, 0.001, 0.999);
+          float globOcean = texture2D(uGlobalOceanMask, vec2(eqU, eqV)).r;
+          isOcean = globOcean * smoothstep(14.0, -2.0, hC);
+        } else {
+          isOcean = smoothstep(2.0, -4.0, hC);
+        }
 
         // Multi-directional analytical hillshade + multiplicative Esri Swiss Hillshade for razor-sharp crags!
         vec3 sunNW = normalize(north * 0.58 - east * 0.54 + N * 0.61);
@@ -349,6 +539,8 @@ function createTerrainTileMaterial(demTex, { mode = 1, tileZoom = 5, sunDir, rel
         float lineMinor = (1.0 - smoothstep(0.0, 1.3, fMinor)) * 0.42;
         float lineMajor = (1.0 - smoothstep(0.0, 1.5, fMajor)) * 0.88;
         float contourMask = max(lineMinor, lineMajor) * (1.0 - isOcean) * smoothstep(20.0, 120.0, hC);
+        // Suppress elevation contour lines cleanly across lakes, reservoirs & wide river polygons!
+        contourMask *= 1.0 - smoothstep(0.08, 0.48, hydroC.r);
 
         float fBathy = abs(fract(-hC / 1000.0 + 0.5) - 0.5) / max(0.0001, fwidth(-hC / 1000.0));
         float bathyContour = (1.0 - smoothstep(0.0, 1.4, fBathy)) * isOcean * smoothstep(-120.0, -500.0, hC);
@@ -366,6 +558,30 @@ function createTerrainTileMaterial(demTex, { mode = 1, tileZoom = 5, sunDir, rel
           bathyContour
         );
 
+        // Composite surface-integrated physical rivers, lakes, reservoirs & wide river polygons
+        // BEFORE atmospheric haze so distant alpine lakes & rivers fade naturally into 3D mountain haze!
+        if (uHasHydroTile > 0.5) {
+          float detailZoom = clamp((uTileZoom - 3.0) / 6.0, 0.0, 1.0);
+          col = applyHydrography(
+            col,
+            isOcean,
+            N,
+            V,
+            normalize(uSunDir),
+            hC,
+            analyticShade,
+            uSurfaceMode,
+            uHasImagery,
+            detailZoom,
+            hydroC.r,
+            lakeNearMin,
+            lakeWideAvg,
+            hydroC.g,
+            hydroC.b,
+            riverHalo
+          );
+        }
+
         // Atmospheric aerial-perspective depth haze on grazing oblique angles (gives true 3D mountain depth!)
         float horizonHaze = pow(1.0 - clamp(ndotv, 0.0, 1.0), 2.4) * smoothstep(0.65, 0.05, ndotv);
         vec3 hazeCol = uSurfaceMode > 1.5 ? vec3(0.46, 0.62, 0.82) : vec3(0.10, 0.19, 0.30);
@@ -380,194 +596,15 @@ function createTerrainTileMaterial(demTex, { mode = 1, tileZoom = 5, sunDir, rel
     transparent: true,
     depthWrite: true,
     polygonOffset: true,
-    polygonOffsetFactor: 2,
-    polygonOffsetUnits: 4,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -2,
   });
-}
-
-// Build DEM-draped tiered 3D vector rivers from Natural Earth 10m JSON
-function buildRiverTiers(riversData, latLonToVec3, GLOBE_RADIUS) {
-  const tiers = [
-    { name: "major", maxRank: 3, radius: GLOBE_RADIUS * 1.0024, positions: [], uvs: [] },
-    { name: "regional", maxRank: 6, radius: GLOBE_RADIUS * 1.0025, positions: [], uvs: [] },
-    { name: "fine", maxRank: 9, radius: GLOBE_RADIUS * 1.0026, positions: [], uvs: [] },
-  ];
-
-  const riverLabels = [];
-  const seenLabels = new Set();
-
-  for (const r of riversData?.rivers || []) {
-    const tier = r.r <= 3 ? tiers[0] : r.r <= 6 ? tiers[1] : tiers[2];
-    let longestSeg = null;
-    for (const seg of r.s || []) {
-      if (!longestSeg || seg.length > longestSeg.length) longestSeg = seg;
-      for (let i = 0; i < seg.length - 1; i++) {
-        const [lon1, lat1] = seg[i];
-        const [lon2, lat2] = seg[i + 1];
-        if (Math.abs(lon1 - lon2) > 90) continue;
-        const a = latLonToVec3(lat1, lon1, tier.radius);
-        const b = latLonToVec3(lat2, lon2, tier.radius);
-        tier.positions.push(a.x, a.y, a.z, b.x, b.y, b.z);
-        tier.uvs.push((lon1 + 180) / 360, 1 - (90 - lat1) / 180, (lon2 + 180) / 360, 1 - (90 - lat2) / 180);
-      }
-    }
-    if (r.n && r.r <= 5 && longestSeg && longestSeg.length >= 2) {
-      const key = r.n.toLowerCase();
-      if (!seenLabels.has(key)) {
-        seenLabels.add(key);
-        const mid = longestSeg[Math.floor(longestSeg.length / 2)];
-        riverLabels.push({ n: r.n, k: "river", r: r.r, lon: mid[0], lat: mid[1] });
-      }
-    }
-  }
-
-  const meshes = tiers.map((t, idx) => {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute("position", new THREE.Float32BufferAttribute(t.positions, 3));
-    geo.setAttribute("uv", new THREE.Float32BufferAttribute(t.uvs, 2));
-    const mat = new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(idx === 0 ? 0x56dcff : idx === 1 ? 0x3ec0f2 : 0x2ba4dc) },
-        uOpacity: { value: idx === 0 ? 0.65 : 0.0 },
-        uDemMap: { value: null },
-        uHasDem: { value: 0.0 },
-        uReliefScale: { value: 0.00000058 },
-      },
-      vertexShader: `
-        uniform sampler2D uDemMap;
-        uniform float uHasDem;
-        uniform float uReliefScale;
-        varying float vFacing;
-        void main() {
-          vec3 pos = position;
-          if (uHasDem > 0.5) {
-            vec3 rgb = texture2D(uDemMap, uv).rgb;
-            float h = (rgb.r * 255.0 * 256.0 + rgb.g * 255.0 + rgb.b * 255.0 / 256.0) - 32768.0;
-            pos += normalize(pos) * (max(0.0, h) * uReliefScale + 0.0009);
-          }
-          vec4 worldPos = modelMatrix * vec4(pos, 1.0);
-          vec3 N = normalize(worldPos.xyz);
-          vec3 V = normalize(cameraPosition - worldPos.xyz);
-          vFacing = dot(N, V);
-          gl_Position = projectionMatrix * viewMatrix * worldPos;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        varying float vFacing;
-        void main() {
-          if (vFacing < 0.03 || uOpacity < 0.01) discard;
-          float fade = smoothstep(0.03, 0.22, vFacing);
-          gl_FragColor = vec4(uColor, uOpacity * fade);
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-    });
-    const line = new THREE.LineSegments(geo, mat);
-    line.renderOrder = 3;
-    return line;
-  });
-
-  return { meshes, riverLabels };
-}
-
-// Build DEM-draped 3D lake outlines + fills from Natural Earth 50m Lakes
-function buildLakesMesh(lakesData, latLonToVec3, GLOBE_RADIUS, overlayUniforms) {
-  const outlinePos = [];
-  const fillPos = [];
-  const R = GLOBE_RADIUS * 1.0022;
-
-  for (const lake of lakesData?.lakes || []) {
-    for (const ring of lake.p || []) {
-      if (ring.length < 4) continue;
-      for (let i = 0; i < ring.length - 1; i++) {
-        const [lon1, lat1] = ring[i];
-        const [lon2, lat2] = ring[i + 1];
-        if (Math.abs(lon1 - lon2) > 60) continue;
-        const a = latLonToVec3(lat1, lon1, R);
-        const b = latLonToVec3(lat2, lon2, R);
-        outlinePos.push(a.x, a.y, a.z, b.x, b.y, b.z);
-      }
-      let cx = 0;
-      let cy = 0;
-      for (const [lon, lat] of ring) {
-        cx += lon;
-        cy += lat;
-      }
-      const center = latLonToVec3(cy / ring.length, cx / ring.length, R * 0.9999);
-      for (let i = 0; i < ring.length - 1; i++) {
-        const [lon1, lat1] = ring[i];
-        const [lon2, lat2] = ring[i + 1];
-        if (Math.abs(lon1 - lon2) > 40) continue;
-        const a = latLonToVec3(lat1, lon1, R * 0.9999);
-        const b = latLonToVec3(lat2, lon2, R * 0.9999);
-        fillPos.push(center.x, center.y, center.z, a.x, a.y, a.z, b.x, b.y, b.z);
-      }
-    }
-  }
-
-  const makeLakeMat = (colorHex, opacity) =>
-    new THREE.ShaderMaterial({
-      uniforms: {
-        uColor: { value: new THREE.Color(colorHex) },
-        uOpacity: { value: opacity },
-        ...(overlayUniforms || {
-          uDemMap: { value: null },
-          uHasDem: { value: 0.0 },
-          uOverlayRelief: { value: TERRAIN_RELIEF_SCALE },
-        }),
-      },
-      vertexShader: `
-        ${OVERLAY_DEM_LIFT_GLSL}
-        varying vec3 vWorldPos;
-        void main() {
-          vec4 wp = modelMatrix * vec4(liftByTerrainDem(position), 1.0);
-          vWorldPos = wp.xyz;
-          gl_Position = projectionMatrix * viewMatrix * wp;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 uColor;
-        uniform float uOpacity;
-        varying vec3 vWorldPos;
-        ${OVERLAY_HORIZON_GLSL}
-        void main() {
-          float vis = earthHorizonVisibility(vWorldPos);
-          if (vis < 0.01) discard;
-          gl_FragColor = vec4(uColor, uOpacity * vis);
-        }
-      `,
-      transparent: true,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -4,
-    });
-
-  const group = new THREE.Group();
-  if (fillPos.length) {
-    const fGeo = new THREE.BufferGeometry();
-    fGeo.setAttribute("position", new THREE.Float32BufferAttribute(fillPos, 3));
-    const fMesh = new THREE.Mesh(fGeo, makeLakeMat(0x16527c, 0.48));
-    fMesh.renderOrder = 2;
-    group.add(fMesh);
-  }
-  if (outlinePos.length) {
-    const oGeo = new THREE.BufferGeometry();
-    oGeo.setAttribute("position", new THREE.Float32BufferAttribute(outlinePos, 3));
-    const oLines = new THREE.LineSegments(oGeo, makeLakeMat(0x62dcff, 0.42));
-    oLines.renderOrder = 3;
-    group.add(oLines);
-  }
-  return group;
 }
 
 export function createTerrainSystem({
   scene,
   earthMaterial,
+  oceanMask = null,
   latLonToVec3,
   GLOBE_RADIUS,
   overlayUniforms = null,
@@ -579,58 +616,154 @@ export function createTerrainSystem({
   const tilesGroup = new THREE.Group();
   terrainGroup.add(tilesGroup);
 
-  const hydroGroup = new THREE.Group();
-  terrainGroup.add(hydroGroup);
+  const hydroRasterizer = createHydroTileRasterizer();
 
   let mode = "obsidian"; // "obsidian" | "terrain" | "physical"
   let assetsPromise = null;
   let assetsLoaded = false;
   let demTexture = null;
-  let demPixels = null;
+  let demElevGrid = null;
   let demWidth = 0;
   let demHeight = 0;
   let globalImageryTex = null;
   let globalHillshadeTex = null;
-  let riverMeshes = [];
-  let lakesObj = null;
+  let globalHydroTex = null;
+  let neRivers = null;
+  let neLakes = null;
+  let hydroRiverCount = 8673;
+  let hydroLakeCount = 3143;
+  let landformBaseCount = 619;
   let landforms = [];
 
-  function sampleElevationMetersAtVec3(vec3) {
-    if (!demPixels || !demWidth || !demHeight || !vec3) return 0;
-    const len = vec3.length();
-    if (len < 0.0001) return 0;
-    const dx = vec3.x / len;
-    const dy = Math.max(-1, Math.min(1, vec3.y / len));
-    const dz = vec3.z / len;
-    let u = Math.atan2(dz, -dx) / (Math.PI * 2);
-    if (u < 0) u += 1;
-    const v = Math.max(0, Math.min(1, Math.asin(dy) / Math.PI + 0.5));
-    const px = Math.min(demWidth - 1, Math.max(0, Math.floor(u * demWidth)));
-    // Canvas row 0 is top (+90N, v=1), row height-1 is bottom (-90S, v=0)
-    const py = Math.min(demHeight - 1, Math.max(0, Math.floor((1 - v) * demHeight)));
-    const idx = (py * demWidth + px) * 4;
-    const r = demPixels[idx];
-    const g = demPixels[idx + 1];
-    const b = demPixels[idx + 2];
-    return r * 256 + g + b / 256 - 32768;
-  }
+  // Reusable 256x256 offscreen canvas for decoding loaded z4..z9 Terrarium DEM tiles
+  let tileDecodeCanvas = null;
+  let tileDecodeCtx = null;
 
-  function liftPosition(vec3) {
-    if (!vec3 || mode === "obsidian" || !demPixels) return vec3;
-    const h = sampleElevationMetersAtVec3(vec3);
-    const lift = Math.max(0, h) * TERRAIN_RELIEF_SCALE + 0.0008;
-    const len = vec3.length();
-    if (len < 0.0001) return vec3;
-    return vec3.clone().multiplyScalar((len + lift) / len);
-  }
-
-  // Live Zoom-In Multi-Layer Tile Cache (DEM + Imagery + Hillshade, LRU max 110 GPU tiles)
+  // Live Zoom-In Multi-Layer Tile Cache (DEM + Imagery + Hillshade + 512x512 Hydro, LRU max 110 GPU tiles)
   const tileCache = new Map();
   const inflightTiles = new Set();
   const MAX_CACHED_TILES = 110;
   let lastTileUpdateMs = 0;
   let activeTileZoom = 3;
   let activeTilesCount = 0;
+  let liveHydroTilesCount = 0;
+  let activeReliefScale = 0;
+  let activeTileBaseOffset = 0;
+  let visibleZoomLevels = [];
+  let visibleTilesSig = "";
+  let demVersion = 0;
+
+  function decodeImageToElevGrid(img) {
+    if (!img || !img.width || !img.height) return null;
+    try {
+      const w = img.width;
+      const h = img.height;
+      let cx;
+      if (w === 256 && h === 256) {
+        if (!tileDecodeCanvas) {
+          tileDecodeCanvas = document.createElement("canvas");
+          tileDecodeCanvas.width = 256;
+          tileDecodeCanvas.height = 256;
+          tileDecodeCtx = tileDecodeCanvas.getContext("2d", { willReadFrequently: true });
+        }
+        cx = tileDecodeCtx;
+      } else {
+        const c = document.createElement("canvas");
+        c.width = w;
+        c.height = h;
+        cx = c.getContext("2d", { willReadFrequently: true });
+      }
+      if (!cx) return null;
+      cx.drawImage(img, 0, 0);
+      const data = cx.getImageData(0, 0, w, h).data;
+      const grid = new Int16Array(w * h);
+      for (let i = 0, p = 0; i < grid.length; i++, p += 4) {
+        const meters = decodeTerrariumHeight(data[p], data[p + 1], data[p + 2]);
+        grid[i] = Math.max(-32768, Math.min(32767, Math.round(meters)));
+      }
+      return { grid, width: w, height: h };
+    } catch {
+      return null;
+    }
+  }
+
+  function sampleGlobalElevationMeters(lat, lon) {
+    if (!demElevGrid || !demWidth || !demHeight) return 0;
+    const u = ((((lon + 180) / 360) % 1) + 1) % 1;
+    const v = Math.max(0, Math.min(1, (90 - lat) / 180));
+    return sampleElevationGridBilinear(demElevGrid, demWidth, demHeight, u, v, true);
+  }
+
+  function sampleElevationAtLatLon(lat, lon) {
+    if (mode === "obsidian" || !visibleZoomLevels.length || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+      return { elevM: 0, baseOffset: 0, covered: false };
+    }
+    const clampedLat = Math.max(-MAX_MERC_LAT, Math.min(MAX_MERC_LAT, lat));
+    const latRad = clampedLat * DEG2RAD;
+    const mercNy = (1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) * 0.5;
+    const normLon = ((((lon + 180) / 360) % 1) + 1) % 1;
+
+    // Sample highest-resolution currently visible terrain tile matching what WebGL draws on top
+    for (let i = 0; i < visibleZoomLevels.length; i++) {
+      const z = visibleZoomLevels[i];
+      const n = 1 << z;
+      const gx = normLon * n;
+      const gy = mercNy * n;
+      const tx = Math.floor(gx) % n;
+      const ty = Math.max(0, Math.min(n - 1, Math.floor(gy)));
+      const entry =
+        tileCache.get(`${imagerySource}:${imageryDate}:${z}/${tx}/${ty}`) ||
+        tileCache.get(`${z}/${tx}/${ty}`);
+      if (!entry || !entry.mesh.visible) continue;
+      if (entry.mat.uniforms.uOpacity.value < 0.35 && i + 1 < visibleZoomLevels.length) {
+        continue;
+      }
+      if (entry.elevGrid) {
+        const u = gx - Math.floor(gx);
+        const v = Math.max(0, Math.min(1, gy - ty));
+        const elevM = Math.max(
+          0,
+          sampleElevationGridBilinear(entry.elevGrid, 256, 256, u, v, false),
+        );
+        return { elevM, baseOffset: TILE_BASE_OFFSET, covered: true };
+      }
+      // Fallback to global bilinear DEM if tile pixel decode was blocked
+      const elevM = Math.max(0, sampleGlobalElevationMeters(lat, lon));
+      return { elevM, baseOffset: TILE_BASE_OFFSET, covered: true };
+    }
+    return { elevM: 0, baseOffset: 0, covered: false };
+  }
+
+  function getSurfaceRadiusAtLatLon(lat, lon) {
+    const s = sampleElevationAtLatLon(lat, lon);
+    return GLOBE_RADIUS + s.baseOffset + s.elevM * activeReliefScale;
+  }
+
+  function getOceanSurfaceRadius() {
+    return GLOBE_RADIUS + activeTileBaseOffset;
+  }
+
+  function pinToSurface(vec3) {
+    if (!vec3) return vec3;
+    const len = vec3.length();
+    if (len < 0.0001) return vec3;
+    const nx = vec3.x / len;
+    const ny = Math.max(-1, Math.min(1, vec3.y / len));
+    const nz = vec3.z / len;
+    if (mode === "obsidian" || !visibleZoomLevels.length) {
+      return new THREE.Vector3(nx * GLOBE_RADIUS, ny * GLOBE_RADIUS, nz * GLOBE_RADIUS);
+    }
+    const lat = Math.asin(ny) / DEG2RAD;
+    let lon = Math.atan2(nz, -nx) / DEG2RAD - 180;
+    if (lon < -180) lon += 360;
+    if (lon > 180) lon -= 360;
+    const r = getSurfaceRadiusAtLatLon(lat, lon);
+    return new THREE.Vector3(nx * r, ny * r, nz * r);
+  }
+
+  function liftPosition(vec3) {
+    return pinToSurface(vec3);
+  }
 
   function loadImageTexture(url, { nearest = false, srgb = false, mipmaps = false } = {}) {
     return new Promise((resolve) => {
@@ -663,22 +796,63 @@ export function createTerrainSystem({
     });
   }
 
+  function fetchHydroTileJson(z, x, y) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 5500) : null;
+    return fetch(`/api/globe/terrain-tile/hydro/${z}/${x}/${y}`, {
+      credentials: "same-origin",
+      signal: controller?.signal,
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .catch(() => null)
+      .finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+  }
+
+  function enrichCachedTilesWithNeHydro() {
+    if (!neRivers && !neLakes) return;
+    for (const entry of tileCache.values()) {
+      if (!entry.needsNeEnrich) continue;
+      const built = hydroRasterizer.rasterizeTile({
+        z: entry.z,
+        x: entry.x,
+        y: entry.y,
+        liveTile: entry.liveHydroTile || null,
+        neRivers,
+        neLakes,
+      });
+      if (!built?.tex) continue;
+      entry.hydroTex?.dispose?.();
+      entry.hydroTex = built.tex;
+      entry.hydroLabels = built.labels || [];
+      entry.needsNeEnrich = false;
+      entry.mat.uniforms.uHydroTile.value = built.tex;
+      entry.mat.uniforms.uHasHydroTile.value = 1.0;
+      entry.mat.uniforms.uHasOceanMask.value = built.hasOceanMask ? 1.0 : 0.0;
+    }
+  }
+
   function loadGlobalTerrainAssets() {
     if (assetsPromise) return assetsPromise;
     assetsPromise = Promise.all([
       loadImageTexture("/data/terrain/dem-global.png", { nearest: true }),
       loadImageTexture("/data/terrain/earth-imagery-global.webp", { srgb: true, mipmaps: true }),
       loadImageTexture("/data/terrain/earth-hillshade-global.webp", { mipmaps: true }),
-      fetch("/data/terrain/rivers-10m.json", { credentials: "same-origin" })
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null),
-      fetch("/data/terrain/lakes-50m.json", { credentials: "same-origin" })
+      loadImageTexture("/data/terrain/earth-hydro-global.png", { mipmaps: true }),
+      fetch("/data/terrain/hydro-labels.json", { credentials: "same-origin" })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
       fetch("/data/terrain/landforms.json", { credentials: "same-origin" })
         .then((r) => (r.ok ? r.json() : null))
         .catch(() => null),
-    ]).then(([dem, imagery, hillshade, riversData, lakesData, landformsData]) => {
+      fetch("/data/terrain/rivers-10m.json", { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch("/data/terrain/lakes-10m.json", { credentials: "same-origin" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]).then(([dem, imagery, hillshade, globalHydro, hydroLabelsData, landformsData, riversData, lakesData]) => {
       if (dem) {
         dem.wrapS = THREE.RepeatWrapping;
         demTexture = dem;
@@ -690,22 +864,12 @@ export function createTerrainSystem({
           overlayUniforms.uDemMap.value = dem;
           overlayUniforms.uHasDem.value = 1.0;
         }
-        try {
-          const img = dem.image;
-          if (img && img.width && img.height) {
-            const c = document.createElement("canvas");
-            c.width = img.width;
-            c.height = img.height;
-            const cx = c.getContext("2d", { willReadFrequently: true });
-            if (cx) {
-              cx.drawImage(img, 0, 0);
-              demPixels = cx.getImageData(0, 0, img.width, img.height).data;
-              demWidth = img.width;
-              demHeight = img.height;
-            }
-          }
-        } catch {
-          // Canvas pixel read optional; GPU DEM draping still works
+        const decoded = decodeImageToElevGrid(dem.image);
+        if (decoded) {
+          demElevGrid = decoded.grid;
+          demWidth = decoded.width;
+          demHeight = decoded.height;
+          demVersion++;
         }
       }
       if (imagery) {
@@ -724,24 +888,32 @@ export function createTerrainSystem({
           earthMaterial.uniforms.uHasGlobalHillshade.value = 1.0;
         }
       }
-      if (riversData) {
-        const { meshes, riverLabels } = buildRiverTiers(riversData, latLonToVec3, GLOBE_RADIUS);
-        riverMeshes = meshes;
-        for (const m of meshes) {
-          if (dem) {
-            m.material.uniforms.uDemMap.value = dem;
-            m.material.uniforms.uHasDem.value = 1.0;
-          }
-          hydroGroup.add(m);
+      if (globalHydro) {
+        globalHydro.wrapS = THREE.RepeatWrapping;
+        globalHydro.premultiplyAlpha = false;
+        globalHydroTex = globalHydro;
+        if (earthMaterial.uniforms.uGlobalHydro) {
+          earthMaterial.uniforms.uGlobalHydro.value = globalHydro;
+          earthMaterial.uniforms.uHasGlobalHydro.value = 1.0;
         }
-        landforms = [...(landformsData?.items || []), ...riverLabels];
-      } else if (landformsData?.items) {
-        landforms = landformsData.items;
       }
-      if (lakesData) {
-        lakesObj = buildLakesMesh(lakesData, latLonToVec3, GLOBE_RADIUS, overlayUniforms);
-        hydroGroup.add(lakesObj);
+      if (riversData?.rivers) {
+        neRivers = riversData.rivers;
+        hydroRiverCount = riversData.count || riversData.rivers.length;
+      } else if (hydroLabelsData?.riverCount) {
+        hydroRiverCount = hydroLabelsData.riverCount;
       }
+      if (lakesData?.lakes) {
+        neLakes = lakesData.lakes;
+        hydroLakeCount = lakesData.count || lakesData.lakes.length;
+      } else if (hydroLabelsData?.lakeCount) {
+        hydroLakeCount = hydroLabelsData.lakeCount;
+      }
+      const baseLandforms = landformsData?.items || [];
+      if (baseLandforms.length) landformBaseCount = baseLandforms.length;
+      const curatedHydroLabels = hydroLabelsData?.items || [];
+      landforms = [...baseLandforms, ...curatedHydroLabels].sort((a, b) => a.r - b.r);
+      enrichCachedTilesWithNeHydro();
       assetsLoaded = true;
     });
     return assetsPromise;
@@ -760,22 +932,40 @@ export function createTerrainSystem({
       earthMaterial.uniforms.uSurfaceMode.value = modeNum;
     }
     if (overlayUniforms) {
-      overlayUniforms.uOverlayRelief.value = clean === "obsidian" ? 0.0 : TERRAIN_RELIEF_SCALE;
+      if (overlayUniforms.uSurfaceMode) {
+        overlayUniforms.uSurfaceMode.value = modeNum;
+      }
+      if (clean === "obsidian") {
+        overlayUniforms.uOverlayRelief.value = 0.0;
+        if (overlayUniforms.uSurfaceBaseOffset) {
+          overlayUniforms.uSurfaceBaseOffset.value = 0.0;
+        }
+      }
     }
+    if (clean === "obsidian") {
+      activeReliefScale = 0;
+      activeTileBaseOffset = 0;
+      visibleZoomLevels = [];
+      visibleTilesSig = "";
+    }
+    demVersion++;
     terrainGroup.visible = clean !== "obsidian";
     for (const entry of tileCache.values()) {
       entry.mat.uniforms.uSurfaceMode.value = modeNum;
     }
-    if (riverMeshes.length === 3) {
-      const cols =
-        clean === "physical"
-          ? [0x58d4ff, 0x3db5eb, 0x2a97cf]
-          : [0x60e2ff, 0x42c8f5, 0x2ba8dc];
-      riverMeshes.forEach((m, i) => m.material.uniforms.uColor.value.setHex(cols[i]));
-    }
     if (clean !== "obsidian" && !assetsLoaded) {
       loadGlobalTerrainAssets();
     }
+  }
+
+  function disposeTileEntry(entry) {
+    tilesGroup.remove(entry.mesh);
+    entry.geo.dispose();
+    entry.mat.dispose();
+    entry.demTex?.dispose?.();
+    entry.imageryTex?.dispose?.();
+    entry.hillshadeTex?.dispose?.();
+    entry.hydroTex?.dispose?.();
   }
 
   function pruneTileCache() {
@@ -785,30 +975,56 @@ export function createTerrainSystem({
     for (let i = 0; i < excess; i++) {
       const [key, entry] = sorted[i];
       if (entry.mesh.visible) continue;
-      tilesGroup.remove(entry.mesh);
-      entry.geo.dispose();
-      entry.mat.dispose();
-      entry.demTex?.dispose?.();
-      entry.imageryTex?.dispose?.();
-      entry.hillshadeTex?.dispose?.();
+      disposeTileEntry(entry);
       tileCache.delete(key);
     }
   }
 
+  let imagerySource = "imagery"; // "imagery" | "viirs-day" | "viirs-night" | "goes-geo"
+  let imageryDate = "";
+  let sourceEpoch = 0;
+
+  function setImagerySource(nextSource = "imagery", nextDate = "") {
+    const clean = ["imagery", "viirs-day", "viirs-night", "goes-geo"].includes(nextSource)
+      ? nextSource
+      : "imagery";
+    const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(nextDate || "")) ? String(nextDate) : "";
+    if (clean === imagerySource && cleanDate === imageryDate) return;
+    imagerySource = clean;
+    imageryDate = cleanDate;
+    sourceEpoch += 1;
+    for (const entry of tileCache.values()) {
+      disposeTileEntry(entry);
+    }
+    tileCache.clear();
+    inflightTiles.clear();
+    visibleZoomLevels = [];
+    visibleTilesSig = "";
+    demVersion++;
+  }
+
   function requestTile(z, x, y, sunDir) {
-    const key = `${z}/${x}/${y}`;
+    const key = `${imagerySource}:${imageryDate}:${z}/${x}/${y}`;
     if (tileCache.has(key) || inflightTiles.has(key)) return;
     inflightTiles.add(key);
+    const reqEpoch = sourceEpoch;
 
-    // Fetch real DEM + Swiss Hillshade + Satellite Imagery concurrently for 10X terrain fidelity
+    const imgQs = imageryDate && (imagerySource === "viirs-day" || imagerySource === "viirs-night")
+      ? `?date=${encodeURIComponent(imageryDate)}`
+      : "";
+    const imgUrl = `/api/globe/terrain-tile/${imagerySource}/${z}/${x}/${y}${imgQs}`;
+
+    // Fetch DEM + Swiss Hillshade + Satellite Imagery + Live OSM Hydrography in parallel!
     Promise.all([
       loadImageTexture(`/api/globe/terrain-tile/dem/${z}/${x}/${y}`, { nearest: true }),
       loadImageTexture(`/api/globe/terrain-tile/hillshade/${z}/${x}/${y}`),
-      loadImageTexture(`/api/globe/terrain-tile/imagery/${z}/${x}/${y}`, { srgb: true }),
+      loadImageTexture(imgUrl, { srgb: true }),
+      fetchHydroTileJson(z, x, y),
     ])
-      .then(([demTex, hillshadeTex, imageryTex]) => {
+      .then(([demTex, hillshadeTex, imageryTex, liveHydroTile]) => {
         inflightTiles.delete(key);
-        if (!demTex) {
+        if (reqEpoch !== sourceEpoch || !demTex) {
+          demTex?.dispose?.();
           hillshadeTex?.dispose?.();
           imageryTex?.dispose?.();
           return;
@@ -819,7 +1035,7 @@ export function createTerrainSystem({
           x,
           y,
           latLonToVec3,
-          GLOBE_RADIUS * 1.0005,
+          GLOBE_RADIUS + TILE_BASE_OFFSET,
           segs,
         );
         const modeNum = mode === "physical" ? 2.0 : mode === "terrain" ? 1.0 : 0.0;
@@ -827,7 +1043,8 @@ export function createTerrainSystem({
           mode: modeNum,
           tileZoom: z,
           sunDir,
-          reliefExag: z >= 7 ? 1.15 : 1.0,
+          reliefScale: activeReliefScale,
+          globalOceanMask: oceanMask,
         });
         if (hillshadeTex) {
           mat.uniforms.uHillshadeTile.value = hillshadeTex;
@@ -837,11 +1054,33 @@ export function createTerrainSystem({
           mat.uniforms.uImageryTile.value = imageryTex;
           mat.uniforms.uHasImagery.value = 1.0;
         }
+
+        // Rasterize 512x512 (6px bleed-padded) retina multi-channel hydrography texture
+        // fusing live OSM hydro tiles with Natural Earth 10m fallback (never blocks or fails!)
+        const builtHydro = hydroRasterizer.rasterizeTile({
+          z,
+          x,
+          y,
+          liveTile: liveHydroTile,
+          neRivers,
+          neLakes,
+        });
+        const hydroTex = builtHydro?.tex || null;
+        if (hydroTex) {
+          mat.uniforms.uHydroTile.value = hydroTex;
+          mat.uniforms.uHasHydroTile.value = 1.0;
+          mat.uniforms.uHasOceanMask.value = builtHydro.hasOceanMask ? 1.0 : 0.0;
+        }
+        const needsNeEnrich =
+          (!neRivers || !neLakes) &&
+          (!liveHydroTile || z <= 5 || (liveHydroTile.src === "versatiles" && z < 9));
+
         const mesh = new THREE.Mesh(geo, mat);
         mesh.renderOrder = 1;
         mesh.visible = false;
         tilesGroup.add(mesh);
 
+        const decodedTile = decodeImageToElevGrid(demTex.image);
         tileCache.set(key, {
           mesh,
           mat,
@@ -849,12 +1088,19 @@ export function createTerrainSystem({
           demTex,
           imageryTex,
           hillshadeTex,
+          hydroTex,
+          liveHydroTile: needsNeEnrich ? liveHydroTile : null,
+          hasLiveHydro: Boolean(liveHydroTile),
+          hydroLabels: builtHydro?.labels || [],
+          needsNeEnrich,
+          elevGrid: decodedTile?.grid || null,
           z,
           x,
           y,
           lastUsed: performance.now(),
           targetOpacity: 0,
         });
+        demVersion++;
         pruneTileCache();
       })
       .catch(() => {
@@ -871,25 +1117,28 @@ export function createTerrainSystem({
     if (mode === "obsidian") {
       activeTileZoom = 3;
       activeTilesCount = 0;
+      liveHydroTilesCount = 0;
+      activeReliefScale = 0;
+      activeTileBaseOffset = 0;
+      if (overlayUniforms) {
+        overlayUniforms.uOverlayRelief.value = 0.0;
+        if (overlayUniforms.uSurfaceBaseOffset) {
+          overlayUniforms.uSurfaceBaseOffset.value = 0.0;
+        }
+      }
       return;
     }
 
-    // Progressive Zoom-Adaptive DEM-Draped River Opacity
-    if (riverMeshes.length === 3) {
-      const physicalDim = mode === "physical" ? 0.72 : 1.0;
-      const majorOp = THREE.MathUtils.clamp(0.45 + zoomFactor * 0.42, 0.36, 0.88) * physicalDim;
-      const regOp = THREE.MathUtils.smoothstep(2.15 - distance, 0.0, 0.72) * 0.72 * physicalDim;
-      const fineOp = THREE.MathUtils.smoothstep(1.45 - distance, 0.0, 0.34) * 0.65 * physicalDim;
-      riverMeshes[0].material.uniforms.uOpacity.value = majorOp;
-      riverMeshes[1].material.uniforms.uOpacity.value = regOp;
-      riverMeshes[2].material.uniforms.uOpacity.value = fineOp;
-    }
+    const reliefBlend = computeTerrainReliefBlend(distance);
+    activeReliefScale = TERRAIN_RELIEF_SCALE * reliefBlend;
 
-    // Deep high-resolution LOD ladder up to z=9 (~300m/px!)
+    // Deep high-resolution LOD ladder (clamped to z7 for VIIRS Night / GOES GeoColor, z9 for VIIRS Day / Esri)
+    const maxZForSource =
+      imagerySource === "viirs-night" || imagerySource === "goes-geo" ? 7 : 9;
     let targetZ = 0;
-    if (distance < 1.028) targetZ = 9;
-    else if (distance < 1.055) targetZ = 8;
-    else if (distance < 1.115) targetZ = 7;
+    if (distance < 1.028) targetZ = Math.min(9, maxZForSource);
+    else if (distance < 1.055) targetZ = Math.min(8, maxZForSource);
+    else if (distance < 1.115) targetZ = Math.min(7, maxZForSource);
     else if (distance < 1.24) targetZ = 6;
     else if (distance < 1.48) targetZ = 5;
     else if (distance < 1.9) targetZ = 4;
@@ -909,7 +1158,7 @@ export function createTerrainSystem({
         for (let dx = -rad; dx <= rad; dx++) {
           if (dx * dx + dy * dy > rad * rad + 1) continue;
           const tx = ((cx + dx) % n + n) % n;
-          desiredKeys.add(`${targetZ}/${tx}/${ty}`);
+          desiredKeys.add(`${imagerySource}:${imageryDate}:${targetZ}/${tx}/${ty}`);
         }
       }
 
@@ -917,7 +1166,8 @@ export function createTerrainSystem({
         lastTileUpdateMs = now;
         for (const key of desiredKeys) {
           if (!tileCache.has(key) && inflightTiles.size < 12) {
-            const [zs, xs, ys] = key.split("/");
+            const coordPart = key.slice(key.lastIndexOf(":") + 1);
+            const [zs, xs, ys] = coordPart.split("/");
             requestTile(Number(zs), Number(xs), Number(ys), sunDir);
           }
         }
@@ -932,6 +1182,10 @@ export function createTerrainSystem({
     const desiredReadyRatio = desiredKeys.size > 0 ? desiredLoaded / desiredKeys.size : 1;
 
     let visibleCount = 0;
+    let liveHydroVisible = 0;
+    let maxVisibleOp = 0;
+    const visZoomSet = new Set();
+    const visKeys = [];
     const ease = 1 - Math.exp(-8.5 * dt);
     for (const [key, entry] of tileCache) {
       const want = desiredKeys.has(key);
@@ -941,6 +1195,7 @@ export function createTerrainSystem({
         entry.targetOpacity = 1.0;
         entry.mat.uniforms.uSunDir.value.copy(sunDir);
         visibleCount++;
+        if (entry.hasLiveHydro) liveHydroVisible++;
       } else if (keepFallback) {
         entry.targetOpacity = 0.92;
       } else {
@@ -949,53 +1204,81 @@ export function createTerrainSystem({
       const cur = entry.mat.uniforms.uOpacity.value;
       const next = cur + (entry.targetOpacity - cur) * ease;
       entry.mat.uniforms.uOpacity.value = next;
+      entry.mat.uniforms.uReliefScale.value = activeReliefScale;
       entry.mesh.visible = next > 0.015;
+      if (entry.mesh.visible) {
+        if (next > maxVisibleOp) maxVisibleOp = next;
+        visZoomSet.add(entry.z);
+        visKeys.push(`${key}:${next >= 0.35 ? 1 : 0}`);
+      }
     }
     activeTilesCount = visibleCount;
+    liveHydroTilesCount = liveHydroVisible;
+    activeTileBaseOffset = visKeys.length > 0 ? TILE_BASE_OFFSET * Math.min(1, maxVisibleOp) : 0;
+    if (overlayUniforms) {
+      overlayUniforms.uOverlayRelief.value = visKeys.length > 0 ? activeReliefScale : 0.0;
+      if (overlayUniforms.uSurfaceBaseOffset) {
+        overlayUniforms.uSurfaceBaseOffset.value = activeTileBaseOffset;
+      }
+    }
+    const nextSig = visKeys.join("|");
+    if (nextSig !== visibleTilesSig) {
+      visibleTilesSig = nextSig;
+      visibleZoomLevels = [...visZoomSet].sort((a, b) => b - a);
+      demVersion++;
+    }
   }
 
   function getVisibleLandformLabels(distance, rect, projectToScreen) {
-    if (mode === "obsidian" || !landforms.length || distance > 2.65) return [];
+    if (mode === "obsidian" || distance > 2.65) return [];
 
     const maxRank =
       distance < 1.12 ? 8 : distance < 1.38 ? 6 : distance < 1.8 ? 4 : 2;
-    const maxLabels = distance < 1.2 ? 26 : distance < 1.6 ? 16 : 10;
+    const maxLabels = distance < 1.2 ? 28 : distance < 1.6 ? 18 : 11;
 
     const out = [];
     const occupied = [];
+    const seenNames = new Set();
     const minSepX = 96;
     const minSepY = 26;
 
-    for (const item of landforms) {
-      if (item.r > maxRank) continue;
-      if (item.k === "peak" && distance > 1.75 && item.r > 1) continue;
-      if (item.k === "river" && distance > 1.95 && item.r > 2) continue;
+    const tryPlace = (item) => {
+      if (out.length >= maxLabels) return;
+      if (item.r > maxRank) return;
+      if (item.k === "peak" && distance > 1.75 && item.r > 1) return;
+      if (item.k === "river" && distance > 2.05 && item.r > 2) return;
+      if (item.k === "lake" && distance > 2.25 && item.r > 2) return;
 
-      const elevLift = item.k === "peak" && item.m ? item.m * 0.00000062 + 0.0018 : 0.0022;
-      const pos = latLonToVec3(item.lat, item.lon, GLOBE_RADIUS * (1.0 + elevLift));
+      const normName = String(item.n || "").toLowerCase();
+      if (!normName || seenNames.has(normName)) return;
+
+      let surfaceR = getSurfaceRadiusAtLatLon(item.lat, item.lon);
+      if (item.k === "peak" && item.m && activeReliefScale > 0 && visibleZoomLevels.length > 0) {
+        const peakR = GLOBE_RADIUS + activeTileBaseOffset + item.m * activeReliefScale;
+        if (peakR > surfaceR) surfaceR = peakR;
+      }
+      const pos = latLonToVec3(item.lat, item.lon, surfaceR);
       const proj = projectToScreen(pos, rect);
-      if (!proj || proj.facing < 0.08) continue;
+      if (!proj || proj.facing < 0.08) return;
       if (
         proj.screenX < 70 ||
         proj.screenX > rect.width - 70 ||
         proj.screenY < 60 ||
         proj.screenY > rect.height - 90
       ) {
-        continue;
+        return;
       }
 
-      let collides = false;
       for (let i = 0; i < occupied.length; i++) {
         if (
           Math.abs(occupied[i][0] - proj.screenX) < minSepX &&
           Math.abs(occupied[i][1] - proj.screenY) < minSepY
         ) {
-          collides = true;
-          break;
+          return;
         }
       }
-      if (collides) continue;
       occupied.push([proj.screenX, proj.screenY]);
+      seenNames.add(normName);
 
       out.push({
         id: `lf:${item.k}:${item.n}`,
@@ -1004,8 +1287,22 @@ export function createTerrainSystem({
         screenX: proj.screenX,
         screenY: proj.screenY,
       });
-      if (out.length >= maxLabels) break;
+    };
+
+    for (let i = 0; i < landforms.length && out.length < maxLabels; i++) {
+      tryPlace(landforms[i]);
     }
+
+    // Append live zoom-in OSM river & lake labels from currently visible z6..z9 terrain tiles
+    if (distance < 1.28 && out.length < maxLabels) {
+      for (const entry of tileCache.values()) {
+        if (!entry.mesh.visible || entry.z < 6 || !entry.hydroLabels?.length) continue;
+        for (let i = 0; i < entry.hydroLabels.length && out.length < maxLabels; i++) {
+          tryPlace(entry.hydroLabels[i]);
+        }
+      }
+    }
+
     return out;
   }
 
@@ -1030,6 +1327,10 @@ export function createTerrainSystem({
       altitudeKm,
       tileZoom: activeTileZoom,
       activeTiles: activeTilesCount,
+      liveHydroTiles: liveHydroTilesCount,
+      riverCount: hydroRiverCount,
+      lakeCount: hydroLakeCount,
+      landformCount: landformBaseCount,
       loadingTiles: inflightTiles.size,
       assetsLoaded,
       detailLabel,
@@ -1038,38 +1339,31 @@ export function createTerrainSystem({
 
   function dispose() {
     for (const entry of tileCache.values()) {
-      tilesGroup.remove(entry.mesh);
-      entry.geo.dispose();
-      entry.mat.dispose();
-      entry.demTex?.dispose?.();
-      entry.imageryTex?.dispose?.();
-      entry.hillshadeTex?.dispose?.();
+      disposeTileEntry(entry);
     }
     tileCache.clear();
-    for (const m of riverMeshes) {
-      hydroGroup.remove(m);
-      m.geometry.dispose();
-      m.material.dispose();
-    }
-    if (lakesObj) {
-      lakesObj.traverse((c) => {
-        c.geometry?.dispose?.();
-        c.material?.dispose?.();
-      });
-      hydroGroup.remove(lakesObj);
-    }
     demTexture?.dispose?.();
     globalImageryTex?.dispose?.();
     globalHillshadeTex?.dispose?.();
+    globalHydroTex?.dispose?.();
     scene.remove(terrainGroup);
   }
 
   return {
     setMode,
     getMode: () => mode,
+    setImagerySource,
+    getImagerySource: () => ({ source: imagerySource, date: imageryDate }),
     update,
     getVisibleLandformLabels,
     getTelemetry,
+    sampleElevationAtLatLon,
+    sampleGlobalElevationMeters,
+    getSurfaceRadiusAtLatLon,
+    getOceanSurfaceRadius,
+    getDemVersion: () => demVersion,
+    getActiveReliefScale: () => (visibleZoomLevels.length > 0 ? activeReliefScale : 0),
+    pinToSurface,
     liftPosition,
     dispose,
   };
@@ -1088,6 +1382,7 @@ function createNationFillMaterial(colorHex, opacity = 0.26, overlayUniforms = nu
         uDemMap: { value: null },
         uHasDem: { value: 0.0 },
         uOverlayRelief: { value: 0.0 },
+        uSurfaceBaseOffset: { value: 0.0 },
       }),
     },
     vertexShader: `
@@ -1130,6 +1425,7 @@ function createNationBorderMaterial(colorHex, overlayUniforms = null) {
         uDemMap: { value: null },
         uHasDem: { value: 0.0 },
         uOverlayRelief: { value: 0.0 },
+        uSurfaceBaseOffset: { value: 0.0 },
       }),
     },
     vertexShader: `
@@ -1332,8 +1628,8 @@ export function createNationHighlighter({
     const built = buildCountryGeometry(
       feats,
       latLonToVec3,
-      GLOBE_RADIUS * 1.0036,
-      GLOBE_RADIUS * 1.0049,
+      GLOBE_RADIUS,
+      GLOBE_RADIUS,
     );
     geoCache.set(pad, built);
     return built;
@@ -1427,8 +1723,8 @@ export function createNationHighlighter({
       // (for large global coalitions like Ukraine-Russia, draw arcs for primary hubs to prevent visual clutter)
       const drawArc = !largeCoalition || n.primary || role === "belligerent" || role === "deployed";
       if (drawArc && anchor && role !== "diplomatic" && Number.isFinite(n.lat) && Number.isFinite(n.lon)) {
-        const a = latLonToVec3(n.lat, n.lon, GLOBE_RADIUS * 1.005);
-        const b = latLonToVec3(anchor.lat, anchor.lon, GLOBE_RADIUS * 1.005);
+        const a = latLonToVec3(n.lat, n.lon, GLOBE_RADIUS);
+        const b = latLonToVec3(anchor.lat, anchor.lon, GLOBE_RADIUS);
         const dist = a.distanceTo(b);
         if (dist > 0.08) {
           const lift = Math.min(0.22, 0.035 + dist * 0.11);
@@ -1438,7 +1734,7 @@ export function createNationHighlighter({
           for (let i = 0; i <= steps; i++) {
             const t = i / steps;
             const p = new THREE.Vector3().lerpVectors(a, b, t).normalize();
-            pts.push(p.multiplyScalar(GLOBE_RADIUS * 1.005 + Math.sin(t * Math.PI) * lift));
+            pts.push(p.multiplyScalar(GLOBE_RADIUS + Math.sin(t * Math.PI) * lift));
             prog.push(t);
           }
           const arcLine = createAnimatedLine(pts, prog, {
@@ -1483,7 +1779,7 @@ export function createNationHighlighter({
         continue;
       }
       if (!Number.isFinite(n.lat) || !Number.isFinite(n.lon)) continue;
-      const pos = latLonToVec3(n.lat, n.lon, GLOBE_RADIUS * 1.008);
+      const pos = latLonToVec3(n.lat, n.lon, GLOBE_RADIUS);
       const proj = projectToScreen(pos, rect);
       if (!proj || proj.facing < 0.18) continue;
       const isRussiaAid = n.role === "material_support" && n.side === "russia";
@@ -1533,6 +1829,7 @@ function createHatchedZoneMaterial(colorHex, severity = "critical", overlayUnifo
         uDemMap: { value: null },
         uHasDem: { value: 0.0 },
         uOverlayRelief: { value: 0.0 },
+        uSurfaceBaseOffset: { value: 0.0 },
       }),
     },
     vertexShader: `
@@ -1600,9 +1897,9 @@ export function buildConflicts3D({
 }) {
   if (!theaters.length && !events.length && !arcs.length) return;
 
-  const zoneR = GLOBE_RADIUS * 1.0032;
-  const borderR = GLOBE_RADIUS * 1.0044;
-  const frontR = GLOBE_RADIUS * 1.0054;
+  const zoneR = GLOBE_RADIUS;
+  const borderR = GLOBE_RADIUS;
+  const frontR = GLOBE_RADIUS;
 
   for (const t of theaters) {
     const colorHex =
@@ -1691,8 +1988,8 @@ export function buildConflicts3D({
 
   for (const arc of arcs) {
     if (!arc.from || !arc.to) continue;
-    const a = latLonToVec3(arc.from.lat, arc.from.lon, GLOBE_RADIUS * 1.005);
-    const b = latLonToVec3(arc.to.lat, arc.to.lon, GLOBE_RADIUS * 1.005);
+    const a = latLonToVec3(arc.from.lat, arc.from.lon, GLOBE_RADIUS);
+    const b = latLonToVec3(arc.to.lat, arc.to.lon, GLOBE_RADIUS);
     const dist = a.distanceTo(b);
     const lift = Math.min(0.18, 0.03 + dist * 0.085);
     const pts = [];
@@ -1701,7 +1998,7 @@ export function buildConflicts3D({
     for (let i = 0; i <= steps; i++) {
       const t = i / steps;
       const p = new THREE.Vector3().lerpVectors(a, b, t).normalize();
-      const h = GLOBE_RADIUS * 1.005 + Math.sin(t * Math.PI) * lift;
+      const h = GLOBE_RADIUS + Math.sin(t * Math.PI) * lift;
       pts.push(p.multiplyScalar(h));
       prog.push(t);
     }
@@ -1723,11 +2020,11 @@ export function buildConflicts3D({
   }
 
   if (events.length) {
-    const evRadius = GLOBE_RADIUS + 0.006;
+    const evRadius = GLOBE_RADIUS;
     const cloud = createGeoPointCloud(events, {
       colorHex: 0xff553d,
-      baseSize: 6.2,
-      opacity: 0.92,
+      baseSize: 5.0,
+      opacity: 0.90,
       radius: evRadius,
       dpr,
     });

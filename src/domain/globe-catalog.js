@@ -486,7 +486,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "European Union", pct: 71 },
     ],
     monthlySeries: [27.1, 27.4, 27.6, 27.8, 27.5, 28.0, 28.3, 28.1, 27.9, 28.2, 28.0, 28.0],
-    macroIds: ["FEDFUNDS", "CPIAUCSL", "PCEPILFE", "DGS10", "UNRATE", "GDPC1"],
+    macroIds: ["FEDFUNDS", "USSOFR", "CPIAUCSL", "PCEPILFE", "DGS10", "UNRATE", "GDPC1", "WALCL"],
     keywords: ["tariff", "fed", "congress", "export control", "sanctions", "treasury"],
   },
   {
@@ -517,7 +517,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "United States", pct: 61 },
     ],
     monthlySeries: [24.0, 24.1, 24.3, 24.4, 24.2, 24.5, 24.7, 24.6, 24.4, 24.5, 24.4, 24.5],
-    macroIds: ["CP0000EZ19M086NEST", "ECBDFR"],
+    macroIds: ["CP0000EZ19M086NEST", "EUHICPCORE", "EUGDP", "EUUNRATE", "ECBDFR", "EU10Y"],
     keywords: ["eu", "brussels", "antitrust", "cbam", "sanctions", "ecb"],
   },
   {
@@ -609,6 +609,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "Belgium", pct: 72 },
     ],
     monthlySeries: [30.8, 31.0, 31.2, 31.1, 30.9, 31.3, 31.7, 31.5, 31.2, 31.4, 31.3, 31.4],
+    macroIds: ["EUGDP", "CP0000EZ19M086NEST"],
     keywords: ["rotterdam", "europe port", "lng", "petrochemical"],
   },
   {
@@ -698,6 +699,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "Japan", pct: 68 },
     ],
     monthlySeries: [43.2, 43.5, 43.8, 44.0, 43.6, 44.1, 44.5, 44.3, 44.0, 44.2, 44.4, 44.2],
+    macroIds: ["PBOCRATE", "CNCPI"],
     keywords: ["shanghai", "china export", "container", "manufacturing"],
   },
   {
@@ -757,6 +759,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "China", pct: 74 },
     ],
     monthlySeries: [13.8, 13.9, 14.0, 14.1, 14.0, 14.2, 14.4, 14.3, 14.1, 14.2, 14.3, 14.2],
+    macroIds: ["BOKRATE", "KRCPI"],
     keywords: ["seoul", "hbm", "dram", "memory", "korea", "shipbuilding"],
   },
   {
@@ -786,7 +789,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "Taiwan", pct: 72 },
     ],
     monthlySeries: [18.0, 18.1, 18.2, 18.3, 18.1, 18.4, 18.6, 18.5, 18.3, 18.4, 18.5, 18.4],
-    macroIds: ["FPCPITOTLZGJPN"],
+    macroIds: ["BOJRATE", "FPCPITOTLZGJPN", "JP10Y"],
     keywords: ["tokyo", "boj", "yen", "japan", "robotics", "wafer"],
   },
   {
@@ -845,7 +848,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "European Union", pct: 71 },
     ],
     monthlySeries: [22.1, 22.2, 22.3, 22.5, 22.4, 22.6, 22.8, 22.7, 22.5, 22.6, 22.7, 22.6],
-    macroIds: ["VIXCLS", "BAMLH0A0HYM2", "NFCI", "DTWEXBGS", "T10Y2Y"],
+    macroIds: ["VIXCLS", "BAMLH0A0HYM2", "NFCI", "OFRFSI", "T10Y2Y", "DTWEXBGS", "M2SL", "DRTSCILM"],
     keywords: ["new york", "wall street", "vix", "credit", "usd", "nyse", "nasdaq"],
   },
   {
@@ -934,7 +937,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "United States", pct: 62 },
     ],
     monthlySeries: [15.9, 16.0, 16.1, 16.0, 16.1, 16.2, 16.4, 16.3, 16.1, 16.2, 16.2, 16.2],
-    macroIds: ["FPCPITOTLZGGBR", "DCOILBRENTEU"],
+    macroIds: ["BOERATE", "FPCPITOTLZGGBR", "UK10Y", "DCOILBRENTEU"],
     keywords: ["london", "lloyds", "insurance", "lme", "brent", "boe"],
   },
   {
@@ -964,7 +967,18 @@ export const GLOBE_NODES = Object.freeze([
       { name: "China", pct: 64 },
     ],
     monthlySeries: [17.1, 17.2, 17.3, 17.4, 17.3, 17.5, 17.7, 17.6, 17.4, 17.5, 17.5, 17.5],
-    macroIds: ["ECBDFR", "CP0000EZ19M086NEST"],
+    macroIds: [
+      "ECBDFR",
+      "CP0000EZ19M086NEST",
+      "EUHICPCORE",
+      "ECBESTR",
+      "EU10Y",
+      "EU10Y2Y",
+      "EUUNRATE",
+      "EUGDP",
+      "ECBBS",
+      "EUM3",
+    ],
     keywords: ["frankfurt", "ecb", "dax", "germany", "xetra", "euro"],
   },
   {
@@ -994,6 +1008,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "United States", pct: 56 },
     ],
     monthlySeries: [17.9, 18.1, 18.2, 18.4, 18.3, 18.6, 18.8, 18.7, 18.6, 18.8, 18.9, 18.8],
+    macroIds: ["RBIRATE", "INCPI"],
     keywords: ["mumbai", "india", "pharma", "arabian sea"],
   },
   {
@@ -1023,6 +1038,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "European Union", pct: 52 },
     ],
     monthlySeries: [15.8, 15.9, 16.1, 16.2, 16.0, 16.3, 16.6, 16.5, 16.3, 16.4, 16.5, 16.4],
+    macroIds: ["BCBRATE", "BRCPI"],
     keywords: ["santos", "brazil", "soy", "iron ore", "agri"],
   },
   {
@@ -1052,6 +1068,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "Japan", pct: 68 },
     ],
     monthlySeries: [21.1, 21.2, 21.4, 21.5, 21.3, 21.7, 21.9, 21.8, 21.6, 21.8, 21.9, 21.8],
+    macroIds: ["RBARATE", "AUCPI"],
     keywords: ["pilbara", "australia", "iron ore", "lithium", "lng"],
   },
   // ── China BRI & Strategic Resource Nodes ──
@@ -1082,6 +1099,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "European Union", pct: 46 },
     ],
     monthlySeries: [7.8, 7.9, 8.0, 8.1, 8.2, 8.3, 8.4, 8.5, 8.3, 8.4, 8.5, 8.4],
+    macroIds: ["PBOCRATE", "CNCPI"],
     keywords: ["bri", "belt and road", "khorgos", "xinjiang", "china rail", "kazakhstan", "central asia"],
   },
   {
@@ -1112,6 +1130,7 @@ export const GLOBE_NODES = Object.freeze([
       { name: "Japan", pct: 71 },
     ],
     monthlySeries: [4.9, 5.0, 5.0, 5.1, 5.1, 5.2, 5.3, 5.2, 5.1, 5.2, 5.3, 5.2],
+    macroIds: ["PBOCRATE", "CNCPI"],
     keywords: ["rare earth", "baotou", "bayan obo", "gallium", "germanium", "graphite", "magnet", "china export control"],
   },
   // ── Russia Arctic, Shadow-Fleet & Siberian Energy Nodes ──
@@ -2043,20 +2062,26 @@ export const HOTSPOT_MARKET_PROXIES = Object.freeze({
   "ukraine-black-sea": ["RHM.DE", "LMT", "BZ=F"],
   "taiwan-strait": ["TSM", "NVDA", "SOXX"],
   "hsinchu-tsmc": ["TSM", "NVDA", "ASML"],
-  "us-tariff-corridor": ["^VIX", "^TNX", "EURUSD=X"],
-  "wall-street": ["^VIX", "^TNX", "GC=F"],
-  "frankfurt-ecb": ["EURUSD=X", "SAP.DE", "RHM.DE"],
-  "london-city": ["BZ=F", "GC=F", "EURUSD=X"],
-  "tokyo-precision": ["SOXX", "TSM", "GC=F"],
+  "us-tariff-corridor": ["^VIX", "^TNX", "DX-Y.NYB", "EURUSD=X"],
+  "wall-street": ["^VIX", "^TNX", "DX-Y.NYB", "GC=F"],
+  "frankfurt-ecb": ["EURUSD=X", "^GDAXI", "SAP.DE", "RHM.DE"],
+  "eu-sanctions-brussels": ["^STOXX50E", "EURUSD=X", "ASML", "TTF=F"],
+  rotterdam: ["TTF=F", "BZ=F", "ASML"],
+  "london-city": ["GBPUSD=X", "^FTSE", "BZ=F", "GC=F"],
+  "tokyo-precision": ["USDJPY=X", "^N225", "SOXX", "TSM"],
+  "seoul-memory": ["SOXX", "TSM", "NVDA"],
   "silicon-valley": ["NVDA", "AAPL", "SOXX"],
-  "shanghai": ["AAPL", "NVDA", "TSLA"],
-  "china-bri-khorgos": ["BABA", "9988.HK", "BZ=F"],
-  "china-rare-earths-baotou": ["MP", "LMT", "TSLA"],
+  shanghai: ["USDCNY=X", "AAPL", "NVDA", "TSLA"],
+  "china-bri-khorgos": ["USDCNY=X", "BABA", "9988.HK", "BZ=F"],
+  "china-rare-earths-baotou": ["MP", "LMT", "TSLA", "USDCNY=X"],
   "russia-arctic-nsr": ["BZ=F", "TTF=F", "XLE"],
   "russia-baltic-ustluga": ["BZ=F", "XLE", "RHM.DE"],
   "russia-pacific-kozmino": ["BZ=F", "XLE", "BABA"],
-  "houston-lng": ["BZ=F", "XOM", "XLE"],
+  "houston-lng": ["BZ=F", "CL=F", "NG=F", "XOM"],
   "gaza-levant": ["BZ=F", "LMT", "GC=F"],
+  "mumbai-west": ["BZ=F", "GC=F", "EURUSD=X"],
+  "santos-brazil": ["BZ=F", "GC=F", "XLE"],
+  "pilbara-aus": ["BZ=F", "GC=F", "XLE"],
 });
 
 // ── Physical Infrastructure Layers (re-exported from dedicated deep catalog) ──
@@ -2074,11 +2099,48 @@ export {
 export { GLOBAL_REFINERIES } from "./globe-refineries-catalog.js";
 export { FAB_MINERAL_HUBS } from "./globe-fabs-minerals-catalog.js";
 
-// Deterministic upcoming global macro catalyst calendar (next scheduled G4 central bank & inflation windows)
+// Official published 2026-2027 G4 Central Bank monetary policy meeting schedules (UTC decision timestamps)
+// Sources: federalreserve.gov (FOMC), ecb.europa.eu (Governing Council), bankofengland.co.uk (MPC), boj.or.jp (MPM)
+const OFFICIAL_CB_SCHEDULES = Object.freeze({
+  fomc: [
+    "2026-01-28T19:00:00Z", "2026-03-18T18:00:00Z", "2026-04-29T18:00:00Z", "2026-06-17T18:00:00Z",
+    "2026-07-29T18:00:00Z", "2026-09-16T18:00:00Z", "2026-10-28T18:00:00Z", "2026-12-09T19:00:00Z",
+    "2027-01-27T19:00:00Z", "2027-03-17T18:00:00Z", "2027-04-28T18:00:00Z", "2027-06-09T18:00:00Z",
+    "2027-07-28T18:00:00Z", "2027-09-15T18:00:00Z", "2027-11-17T19:00:00Z",
+  ],
+  ecb: [
+    "2026-02-05T13:15:00Z", "2026-03-19T13:15:00Z", "2026-04-30T12:15:00Z", "2026-06-11T12:15:00Z",
+    "2026-07-23T12:15:00Z", "2026-09-10T12:15:00Z", "2026-10-29T13:15:00Z", "2026-12-17T13:15:00Z",
+    "2027-02-04T13:15:00Z", "2027-03-18T13:15:00Z", "2027-04-29T12:15:00Z", "2027-06-10T12:15:00Z",
+    "2027-07-22T12:15:00Z", "2027-09-09T12:15:00Z", "2027-10-28T12:15:00Z", "2027-12-16T13:15:00Z",
+  ],
+  boe: [
+    "2026-02-05T12:00:00Z", "2026-03-19T12:00:00Z", "2026-04-30T11:00:00Z", "2026-06-18T11:00:00Z",
+    "2026-07-30T11:00:00Z", "2026-09-17T11:00:00Z", "2026-11-05T12:00:00Z", "2026-12-17T12:00:00Z",
+    "2027-02-04T12:00:00Z", "2027-03-18T12:00:00Z", "2027-04-29T11:00:00Z", "2027-06-17T11:00:00Z",
+    "2027-07-29T11:00:00Z", "2027-09-16T11:00:00Z", "2027-11-04T12:00:00Z", "2027-12-16T12:00:00Z",
+  ],
+  boj: [
+    "2026-01-23T03:00:00Z", "2026-03-19T03:00:00Z", "2026-04-28T03:00:00Z", "2026-06-16T03:00:00Z",
+    "2026-07-31T03:00:00Z", "2026-09-18T03:00:00Z", "2026-10-30T03:00:00Z", "2026-12-18T03:00:00Z",
+    "2027-01-22T03:00:00Z", "2027-03-18T03:00:00Z", "2027-04-27T03:00:00Z", "2027-06-10T03:00:00Z",
+    "2027-07-21T03:00:00Z", "2027-09-21T03:00:00Z", "2027-10-28T03:00:00Z", "2027-12-17T03:00:00Z",
+  ],
+});
+
+// Upcoming global macro catalyst calendar anchored to official published G4 central bank & BLS schedules
 export function buildUpcomingMacroCatalysts(now = Date.now()) {
   const base = new Date(now);
   const year = base.getUTCFullYear();
   const month = base.getUTCMonth();
+
+  function nextScheduled(isoList, fallbackDay, fallbackHourUtc) {
+    for (const iso of isoList || []) {
+      const ts = Date.parse(iso);
+      if (Number.isFinite(ts) && ts >= now - 6 * 3_600_000) return ts;
+    }
+    return nextDayOfMonth(fallbackDay, fallbackHourUtc);
+  }
 
   function nextDayOfMonth(day, hourUtc = 13) {
     let dt = Date.UTC(year, month, day, hourUtc, 30, 0);
@@ -2093,8 +2155,13 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       const m = month + offset;
       for (let d = 1; d <= 7; d++) {
         const dt = new Date(Date.UTC(year, m, d, 13, 30, 0));
-        if (dt.getUTCDay() === 5 && dt.getTime() >= now - 6 * 3_600_000) {
-          return dt.getTime();
+        if (dt.getUTCDay() === 5) {
+          // If Jan 1 (New Year's Day federal holiday) falls on Friday, BLS shifts NFP to the 2nd Friday
+          const adjusted =
+            dt.getUTCMonth() === 0 && dt.getUTCDate() === 1
+              ? Date.UTC(dt.getUTCFullYear(), 0, 8, 13, 30, 0)
+              : dt.getTime();
+          if (adjusted >= now - 6 * 3_600_000) return adjusted;
         }
       }
     }
@@ -2104,7 +2171,7 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
   const events = [
     {
       id: "cat-fomc",
-      title: "FOMC Rate Decision & Powell Press Conference",
+      title: "FOMC Rate Decision & Press Conference",
       shortName: "FOMC",
       category: "Central Bank",
       intType: "FININT",
@@ -2112,8 +2179,9 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lat: 38.89,
       lon: -77.04,
       city: "Washington DC",
-      scheduledAt: nextDayOfMonth(18, 19),
-      symbols: ["^TNX", "^VIX", "SPY", "NVDA", "AAPL"],
+      scheduledAt: nextScheduled(OFFICIAL_CB_SCHEDULES.fomc, 18, 19),
+      sourceUrl: "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
+      symbols: ["^TNX", "^VIX", "DX-Y.NYB", "NVDA", "AAPL"],
       summary: "Federal Reserve monetary policy statement, Summary of Economic Projections, and rate guidance.",
     },
     {
@@ -2127,7 +2195,8 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lon: -74.01,
       city: "New York / BLS",
       scheduledAt: nextDayOfMonth(12, 13),
-      symbols: ["^TNX", "^VIX", "GC=F", "SPY"],
+      sourceUrl: "https://www.bls.gov/schedule/news_release/cpi.htm",
+      symbols: ["^TNX", "^VIX", "GC=F", "DX-Y.NYB"],
       summary: "Headline & Core US Consumer Price Index driving Treasury yields, USD liquidity, and equity multiples.",
     },
     {
@@ -2141,8 +2210,9 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lon: -73.98,
       city: "United States",
       scheduledAt: nextFirstFriday(),
-      symbols: ["^TNX", "^VIX", "SPY"],
-      summary: "Monthly US labor market report shaping Fed easing/tightening expectations and recession odds.",
+      sourceUrl: "https://www.bls.gov/schedule/news_release/empsit.htm",
+      symbols: ["^TNX", "^VIX", "DX-Y.NYB"],
+      summary: "Monthly US labor market report shaping Fed policy expectations and recession odds.",
     },
     {
       id: "cat-ecb",
@@ -2154,9 +2224,10 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lat: 50.11,
       lon: 8.68,
       city: "Frankfurt",
-      scheduledAt: nextDayOfMonth(17, 13),
-      symbols: ["EURUSD=X", "SAP.DE", "ASML", "RHM.DE"],
-      summary: "European Central Bank deposit facility rate decision and Eurozone inflation outlook.",
+      scheduledAt: nextScheduled(OFFICIAL_CB_SCHEDULES.ecb, 17, 13),
+      sourceUrl: "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.html",
+      symbols: ["EURUSD=X", "^GDAXI", "SAP.DE", "ASML", "RHM.DE"],
+      summary: "European Central Bank deposit facility rate decision, monetary corridor, and Eurozone HICP outlook.",
     },
     {
       id: "cat-boj",
@@ -2168,9 +2239,10 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lat: 35.68,
       lon: 139.77,
       city: "Tokyo",
-      scheduledAt: nextDayOfMonth(19, 3),
-      symbols: ["SOXX", "TSM", "TM", "GC=F"],
-      summary: "BoJ policy rate & JGB yield guidance—key catalyst for JPY carry trade unwinds and global risk appetite.",
+      scheduledAt: nextScheduled(OFFICIAL_CB_SCHEDULES.boj, 19, 3),
+      sourceUrl: "https://www.boj.or.jp/en/mopo/mpmsche_minu/index.htm",
+      symbols: ["USDJPY=X", "^N225", "SOXX", "TSM"],
+      summary: "BoJ policy rate & JGB yield guidance—key catalyst for JPY carry trade dynamics and global risk appetite.",
     },
     {
       id: "cat-boe",
@@ -2182,9 +2254,10 @@ export function buildUpcomingMacroCatalysts(now = Date.now()) {
       lat: 51.51,
       lon: -0.09,
       city: "London",
-      scheduledAt: nextDayOfMonth(19, 12),
-      symbols: ["SHEL", "AZN", "LSEG.L"],
-      summary: "UK Monetary Policy Committee vote split, gilt market guidance, and sterling outlook.",
+      scheduledAt: nextScheduled(OFFICIAL_CB_SCHEDULES.boe, 19, 12),
+      sourceUrl: "https://www.bankofengland.co.uk/monetary-policy/upcoming-mpc-dates",
+      symbols: ["GBPUSD=X", "^FTSE", "BZ=F", "GC=F"],
+      summary: "UK Monetary Policy Committee Bank Rate vote split, gilt market guidance, and sterling outlook.",
     },
   ];
 

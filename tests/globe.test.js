@@ -4,9 +4,12 @@ import { openStore, emptyPortfolio } from "../server/store.js";
 import { createApp } from "../server/app.js";
 import {
   geocodeHeadlineText,
+  haversineKm,
   inferListingLocation,
+  isValidRealCoord,
   coordinatesForGeography,
 } from "../src/domain/globe-geography.js";
+import { createIntelFeeds } from "../server/globe/intel-feeds.js";
 import {
   buildPortfolioGlobalConstellation,
   buildMultiAssetComparison,
@@ -19,6 +22,7 @@ import {
   FAB_MINERAL_HUBS,
   GLOBE_NODES,
   GLOBE_CORRIDORS,
+  HOTSPOT_MARKET_PROXIES,
   STRATEGIC_PIPELINES,
   SUBSEA_CABLES,
   SUBSEA_LANDING_HUBS,
@@ -37,15 +41,23 @@ import {
   resolveVesselFlag,
 } from "../src/shared/maritime-flags.js";
 import {
+  advanceVesselSpherical,
   computeFlyToDistance,
   GLOBE_MAX_CAM_DIST,
   GLOBE_MIN_CAM_DIST,
+  isStationaryNavStatus,
 } from "../src/features/globe/engine.js";
 import {
   computeHoverPlacement,
   renderDetailModal,
   renderHoverCardContent,
 } from "../src/features/globe/hud.js";
+import {
+  computeHorizonVisibility,
+  computeTerrainReliefBlend,
+  decodeTerrariumHeight,
+  sampleElevationGridBilinear,
+} from "../src/features/globe/terrain-conflicts.js";
 
 test("globe route parses cleanly in workspace router", () => {
   assert.equal(parseRoute("#/globe").page, "globe");
@@ -526,6 +538,18 @@ test("globe API serves public global intel without account and isolates portfoli
       url: "/api/globe/terrain-tile/unknown/5/10/10",
     });
     assert.equal(badLayerTile.statusCode, 400);
+
+    const offlineHydroTile = await app.inject({
+      method: "GET",
+      url: "/api/globe/terrain-tile/hydro/6/33/22",
+    });
+    assert.equal(offlineHydroTile.statusCode, 503);
+
+    const badHydroZoom = await app.inject({
+      method: "GET",
+      url: "/api/globe/terrain-tile/hydro/2/0/0",
+    });
+    assert.equal(badHydroZoom.statusCode, 400);
   } finally {
     await app.close();
   }
@@ -576,10 +600,28 @@ test("global conflicts catalog and terrain assets are complete and structurally 
   assert.ok(imgStat.size > 50_000);
   const hillStat = await stat("public/data/terrain/earth-hillshade-global.webp");
   assert.ok(hillStat.size > 10_000);
+  const hydroAtlasStat = await stat("public/data/terrain/earth-hydro-global.png");
+  assert.ok(hydroAtlasStat.size > 100_000);
   const rivers = JSON.parse(await readFile("public/data/terrain/rivers-10m.json", "utf8"));
-  assert.ok(rivers.count >= 1000);
-  const lakes = JSON.parse(await readFile("public/data/terrain/lakes-50m.json", "utf8"));
-  assert.ok(lakes.count >= 300);
+  assert.equal(rivers.v, 2);
+  assert.ok(rivers.count >= 8000);
+  assert.ok(rivers.rivers.every((r) => Array.isArray(r.b) && r.b.length === 4 && r.w > 0));
+  assert.ok(rivers.rivers.every((r) => !(r.r >= 9 && r.w > 0.35)), "No upstream strokeweig typos in minor streams");
+  const lakes = JSON.parse(await readFile("public/data/terrain/lakes-10m.json", "utf8"));
+  assert.equal(lakes.v, 2);
+  assert.ok(lakes.count >= 3000);
+  const totalLakeHoles = lakes.lakes.reduce(
+    (sum, lk) => sum + (lk.p || []).reduce((acc, poly) => acc + Math.max(0, poly.length - 1), 0),
+    0,
+  );
+  assert.ok(totalLakeHoles >= 200, "10m lakes must preserve real island holes (Superior, Baikal, Huron, etc.)");
+  assert.ok(lakes.lakes.some((lk) => lk.n === "Lake Superior" && lk.p.some((poly) => poly.length > 5)));
+  assert.ok(lakes.lakes.some((lk) => /eyre/i.test(lk.n || "") && lk.i === 1), "Ephemeral Outback salt pans flagged");
+  const hydroLabels = JSON.parse(await readFile("public/data/terrain/hydro-labels.json", "utf8"));
+  assert.ok(hydroLabels.count >= 500);
+  assert.ok(hydroLabels.items.some((x) => x.k === "lake" && x.n === "Caspian Sea"));
+  assert.ok(hydroLabels.items.some((x) => x.k === "lake" && x.n === "Lake Geneva"));
+  assert.ok(hydroLabels.items.some((x) => x.k === "river" && /rhine/i.test(x.n)));
   const landforms = JSON.parse(await readFile("public/data/terrain/landforms.json", "utf8"));
   assert.ok(landforms.count >= 500);
   assert.ok(landforms.items.some((x) => x.k === "peak" && x.n === "Mount Everest"));
@@ -679,6 +721,187 @@ test("maritime vessel flags resolve from ISO/MMSI MID and render inline SVG in h
   assert.match(modalHtml, /V7A2341/);
 });
 
+test("terrain relief blend, bilinear DEM sampling, and close-zoom horizon visibility keep surface-pinned nodes exact", () => {
+  // Orbital view (>= 1.9) has zero 3D tile relief so pinned nodes stay flush with base Earth sphere
+  assert.equal(computeTerrainReliefBlend(3.28), 0);
+  assert.equal(computeTerrainReliefBlend(1.9), 0);
+  // Smooth monotonic ramp between tile activation (1.90) and full 3D relief (1.52)
+  const mid = computeTerrainReliefBlend(1.71);
+  assert.ok(mid > 0.45 && mid < 0.55);
+  assert.equal(computeTerrainReliefBlend(1.52), 1);
+  assert.equal(computeTerrainReliefBlend(1.018), 1);
+
+  // Terrarium RGB decoding (sea level = 128, 0, 0 -> 0m; 128 + 10 = 2560m)
+  assert.equal(decodeTerrariumHeight(128, 0, 0), 0);
+  assert.equal(decodeTerrariumHeight(138, 0, 0), 2560);
+  assert.equal(decodeTerrariumHeight(128, 100, 128), 100.5);
+
+  // Bilinear elevation sampling matches texel centers and interpolates smoothly between samples
+  const grid = new Int16Array([
+    100, 300,
+    500, 900,
+  ]);
+  assert.equal(sampleElevationGridBilinear(grid, 2, 2, 0.25, 0.25, false), 100);
+  assert.equal(sampleElevationGridBilinear(grid, 2, 2, 0.75, 0.25, false), 300);
+  assert.equal(sampleElevationGridBilinear(grid, 2, 2, 0.5, 0.5, false), 450);
+
+  // Horizon visibility stays 1.0 directly under camera at both orbital and ultra-close zoom on R = 1.0
+  assert.equal(
+    computeHorizonVisibility({ x: 1, y: 0, z: 0 }, { x: 3.28, y: 0, z: 0 }, 1),
+    1,
+  );
+  assert.equal(
+    computeHorizonVisibility({ x: 1, y: 0, z: 0 }, { x: 1.018, y: 0, z: 0 }, 1),
+    1,
+  );
+  // Close-zoom slightly off-nadir point well inside viewport stays 1.0 (not prematurely faded!)
+  const ang = 0.04;
+  assert.equal(
+    computeHorizonVisibility(
+      { x: Math.cos(ang), y: Math.sin(ang), z: 0 },
+      { x: 1.018, y: 0, z: 0 },
+      1,
+    ),
+    1,
+  );
+  // Far-side points behind the horizon are strictly occluded at all zoom levels
+  assert.equal(
+    computeHorizonVisibility({ x: -1, y: 0, z: 0 }, { x: 3.28, y: 0, z: 0 }, 1),
+    0,
+  );
+  assert.equal(
+    computeHorizonVisibility({ x: 0, y: 1, z: 0 }, { x: 1.018, y: 0, z: 0 }, 1),
+    0,
+  );
+});
+
+test("globe sovereign macro HUD, ECB dossier formatting, FX precision, and official central bank calendars are accurate", async () => {
+  const { renderDetailModal, renderInfrastructureDirectory, renderLeftHUD, renderFeedLedger } =
+    await import("../src/features/globe/hud.js");
+
+  // 1. Official 2026-2027 central bank schedule accuracy (Dec 11, 2026 -> FOMC next is Jan 27, 2027, ECB is Dec 17, 2026)
+  const cats = buildUpcomingMacroCatalysts(Date.parse("2026-12-11T10:00:00Z"));
+  const fomc = cats.find((c) => c.id === "cat-fomc");
+  const ecb = cats.find((c) => c.id === "cat-ecb");
+  const boe = cats.find((c) => c.id === "cat-boe");
+  const boj = cats.find((c) => c.id === "cat-boj");
+  assert.equal(new Date(fomc.scheduledAt).toISOString().slice(0, 10), "2027-01-27");
+  assert.equal(new Date(ecb.scheduledAt).toISOString().slice(0, 10), "2026-12-17");
+  assert.equal(new Date(boe.scheduledAt).toISOString().slice(0, 10), "2026-12-17");
+  assert.equal(new Date(boj.scheduledAt).toISOString().slice(0, 10), "2026-12-18");
+
+  // 2. Every symbol in HOTSPOT_MARKET_PROXIES and CONFLICT_THEATERS is covered by service BENCHMARK_SYMBOLS
+  const { readFile } = await import("node:fs/promises");
+  const svcSource = await readFile("server/globe/service.js", "utf8");
+  const benchSyms = new Set([...svcSource.matchAll(/symbol:\s*"([^"]+)"/g)].map((m) => m[1]));
+  for (const sym of Object.values(HOTSPOT_MARKET_PROXIES).flat()) {
+    assert.ok(benchSyms.has(sym), `Missing hotspot proxy symbol ${sym} in BENCHMARK_SYMBOLS`);
+  }
+  for (const t of CONFLICT_THEATERS) {
+    for (const sym of t.marketProxies || []) {
+      assert.ok(benchSyms.has(sym), `Missing conflict proxy symbol ${sym} in BENCHMARK_SYMBOLS`);
+    }
+  }
+
+  // 3. Frankfurt / ECB dossier renders exact 4-decimal FX (never "$1.1"), ECB real rate stance, and live primary ECB pills
+  const sampleOverview = {
+    macro: {
+      brent: { value: 101.36, date: "2026-12-08", provider: "FRED", points: [98, 101.36] },
+      fedFunds: { value: 3.89, date: "2026-12-09", provider: "NY Fed" },
+      ecbRate: { value: 2.5, date: "2026-09-16", provider: "ECB Data Portal" },
+      boeRate: { value: 4.0, date: "2026-12-10", provider: "Bank of England" },
+      bojRate: { value: 1.25, date: "2026-12-08", provider: "BIS" },
+      us10y: { value: 4.93, date: "2026-12-10", provider: "US Treasury" },
+      eu10y: { value: 3.23, date: "2026-12-09", provider: "ECB Data Portal" },
+      euCpi: { value: 3.7, date: "2026-11-01", provider: "ECB Data Portal" },
+    },
+    benchmarks: {
+      brentFutures: { symbol: "BZ=F", label: "Brent Futures", value: 84.14, changePct: -1.4, unit: "USD" },
+      eurusd: { symbol: "EURUSD=X", label: "EUR/USD", value: 1.081, changePct: 0.25, unit: "FX" },
+      dax: { symbol: "^GDAXI", label: "DAX 40", value: 24938, changePct: -0.9, unit: "idx" },
+      sap: { symbol: "SAP.DE", label: "SAP", value: 181.48, changePct: -1.1, unit: "EUR" },
+      rhm: { symbol: "RHM.DE", label: "Rheinmetall", value: 806.7, changePct: 0.8, unit: "EUR" },
+    },
+    macroIndicators: [
+      { id: "ECBDFR", label: "ECB deposit rate", group: "Rates", region: "Euro area", value: 2.5, unit: "%", date: "2026-09-16", provider: "ECB Data Portal", source: "https://data.ecb.europa.eu/data/datasets/FM/FM.B.U2.EUR.4F.KR.DFR.LEV", points: [2.0, 2.25, 2.5] },
+      { id: "CP0000EZ19M086NEST", label: "Euro HICP inflation", group: "Prices", region: "Euro area", value: 3.7, unit: "% YoY", date: "2026-11-01", provider: "ECB Data Portal", source: "https://data.ecb.europa.eu/data/datasets/HICP/HICP.M.U2.N.000000.4D0.ANR", points: [2.1, 4.0, 3.7] },
+    ],
+    macroProviderHealth: {
+      ecb: { status: "live", available: 13, total: 13 },
+      bis: { status: "live", available: 22, total: 22 },
+    },
+    macroAnalytics: {
+      ecbPulse: { dfr: 2.5, mrr: 2.65, mlf: 2.9, estr: 2.44, hicpHeadline: 3.7, hicpCore: 2.4, realPolicyRate: -1.2, yield10y: 3.23, gdpYoy: 1.3, balanceSheetEurTn: 5.89 },
+      spreads: { fedEcbBps: 139, usEu10yBps: 170 },
+      summary: { banksLive: 11, banksTracked: 11 },
+      centralBankMatrix: [
+        {
+          id: "ecb", bank: "European Central Bank", shortName: "ECB", region: "Euro area", currency: "EUR", nodeId: "frankfurt-ecb",
+          policyRate: 2.5, policyDate: "2026-09-16", policyProvider: "ECB Data Portal", lastMoveBps: 25, cycle: "Hiking",
+          inflation: 3.7, inflationDate: "2026-11-01", inflationProvider: "ECB Data Portal", targetPct: 2.0, inflationGapBps: 170,
+          realRate: -1.2, stance: "Accommodative", yield10y: 3.23, policySparkline: [2.0, 2.25, 2.5, 2.5],
+        },
+      ],
+    },
+    breakingSignals: [],
+  };
+
+  const leftHtml = renderLeftHUD({ overview: sampleOverview, viewMode: "global" });
+  assert.match(leftHtml, /G11 Macro/);
+  assert.match(leftHtml, /1\.0810/);
+  assert.match(leftHtml, /Fed–ECB/);
+  assert.match(leftHtml, /\+139 bp/);
+
+  const frankfurtModal = renderDetailModal({
+    selection: {
+      id: "frankfurt-ecb",
+      type: "node",
+      intType: "FININT",
+      name: "Frankfurt · Eurozone Core",
+      subtitle: "ECB Policy, German Industry & XETRA",
+      lat: 50.11,
+      lon: 8.68,
+      data: {
+        id: "frankfurt-ecb",
+        globalSharePct: 6.3,
+        proxyQuotes: [
+          sampleOverview.benchmarks.eurusd,
+          sampleOverview.benchmarks.dax,
+          sampleOverview.benchmarks.sap,
+          sampleOverview.benchmarks.rhm,
+        ],
+        centralBankProfile: sampleOverview.macroAnalytics.centralBankMatrix[0],
+        macroMetrics: sampleOverview.macroIndicators,
+      },
+    },
+    overview: sampleOverview,
+  });
+  assert.match(frankfurtModal, /FININT · ECB &amp; Eurozone Sovereign Telemetry/);
+  assert.match(frankfurtModal, /1\.0810/);
+  assert.doesNotMatch(frankfurtModal, /\$1\.1\b/);
+  assert.match(frankfurtModal, /€181\.48/);
+  assert.match(frankfurtModal, /24,938/);
+  assert.match(frankfurtModal, /2\.50–2\.90%/);
+  assert.match(frankfurtModal, /-1\.20%/);
+  assert.match(frankfurtModal, /ECB Data Portal/);
+
+  const macroDir = renderInfrastructureDirectory({
+    layer: "macro",
+    subTab: "ecb",
+    overview: sampleOverview,
+  });
+  assert.match(macroDir, /ECB Monetary Transmission &amp; Eurozone Corridor/);
+  assert.match(macroDir, /€5\.89T/);
+
+  const ledger = renderFeedLedger({
+    feeds: { ecb: "live", bis: "live", usMacro: "live", fred: "live" },
+    totalSignals: 42,
+  });
+  assert.match(ledger, />ECB</);
+  assert.match(ledger, />BIS</);
+  assert.match(ledger, />FRED</);
+});
+
 test("computeFlyToDistance preserves zoom on direct clicks and never jumps outward unless explicitly allowed", () => {
   // Direct node click (null/undefined requestedDistance): preserves exact current zoom at any altitude
   assert.equal(computeFlyToDistance(1.14, null), 1.14);
@@ -703,4 +926,242 @@ test("computeFlyToDistance preserves zoom on direct clicks and never jumps outwa
   assert.equal(computeFlyToDistance(9.0, null), GLOBE_MAX_CAM_DIST);
   assert.equal(computeFlyToDistance(2.0, 0.2), GLOBE_MIN_CAM_DIST);
   assert.equal(computeFlyToDistance(2.0, 9.0, { allowZoomOut: true }), GLOBE_MAX_CAM_DIST);
+});
+
+test("isValidRealCoord and dual-signature haversineKm guard real geographic coordinates cleanly", () => {
+  // Reject invalid types, NaN, out-of-range, AIS 91/181 sentinels, and Null Island (0, 0)
+  assert.equal(isValidRealCoord(NaN, 10), false);
+  assert.equal(isValidRealCoord(10, Infinity), false);
+  assert.equal(isValidRealCoord("30.0", "32.0"), false);
+  assert.equal(isValidRealCoord(null, null), false);
+  assert.equal(isValidRealCoord(91, 181), false); // AIS default unavailable sentinel
+  assert.equal(isValidRealCoord(-91, 0), false);
+  assert.equal(isValidRealCoord(0, 180.5), false);
+  assert.equal(isValidRealCoord(0, 0), false);
+  assert.equal(isValidRealCoord(0.01, -0.01), false);
+
+  // Accept real ports, narrow canals, equatorial hubs, and polar latitudes (unless maxLat caps them)
+  assert.equal(isValidRealCoord(30.58521, 32.26539), true); // Suez Canal
+  assert.equal(isValidRealCoord(9.11574, -79.71422), true); // Panama Canal / Gatun Lake
+  assert.equal(isValidRealCoord(1.26441, 103.82213), true); // Singapore Strait
+  assert.equal(isValidRealCoord(-0.18065, -78.46784), true); // Quito (equatorial, far from Null Island)
+  assert.equal(isValidRealCoord(0, 0, { rejectNullIsland: false }), true);
+  assert.equal(isValidRealCoord(86, 10, { maxLat: 85 }), false);
+
+  // Dual-signature haversineKm returns identical great-circle distance for object & 4-number calls
+  const objKm = haversineKm({ lat: 51.9225, lon: 4.47917 }, { lat: 1.2644, lon: 103.8221 });
+  const numKm = haversineKm(51.9225, 4.47917, 1.2644, 103.8221);
+  assert.ok(Number.isFinite(objKm) && objKm > 10000 && objKm < 10600);
+  assert.ok(Math.abs(objKm - numKm) < 1e-9);
+});
+
+test("vessel dead-reckoning advances accurately along COG, wraps antimeridian, and detects stationary statuses", () => {
+  // Moving due North at 18 knots for 3600s = 18 nautical miles = 0.30 deg latitude
+  const north = advanceVesselSpherical(26.0, 56.0, 0, 18, 3600);
+  assert.ok(Math.abs(north.lat - 26.3) < 0.005);
+  assert.ok(Math.abs(north.lon - 56.0) < 0.001);
+
+  // Crossing the antimeridian eastbound wraps cleanly to negative longitude
+  const cross = advanceVesselSpherical(0, 179.9, 90, 20, 3600);
+  assert.ok(cross.lon < -179.5 && cross.lon > -180.0);
+
+  // Stationary / anchored / moored statuses prevent fake dead-reckoning drift
+  assert.equal(isStationaryNavStatus("At anchor"), true);
+  assert.equal(isStationaryNavStatus("Moored"), true);
+  assert.equal(isStationaryNavStatus("Aground"), true);
+  assert.equal(isStationaryNavStatus("Under way using engine"), false);
+  assert.equal(isStationaryNavStatus(""), false);
+});
+
+test("intel feeds preserve exact real coordinates with zero synthetic jitter and filter sentinel fixes", async () => {
+  const jsonResponse = (body) => ({
+    ok: true,
+    status: 200,
+    async text() {
+      return JSON.stringify(body);
+    },
+    async arrayBuffer() {
+      return new TextEncoder().encode(JSON.stringify(body)).buffer;
+    },
+  });
+
+  const mockFetcher = async (url) => {
+    const u = String(url);
+    if (u.includes("known_exploited_vulnerabilities.json")) {
+      return jsonResponse({
+        vulnerabilities: [
+          {
+            cveID: "CVE-2026-1001",
+            vendorProject: "NVIDIA",
+            product: "CUDA Driver",
+            vulnerabilityName: "NVIDIA Driver Issue 1",
+            shortDescription: "Test 1",
+            dateAdded: "2026-12-10",
+          },
+          {
+            cveID: "CVE-2026-1002",
+            vendorProject: "NVIDIA",
+            product: "CUDA Driver",
+            vulnerabilityName: "NVIDIA Driver Issue 2",
+            shortDescription: "Test 2",
+            dateAdded: "2026-12-09",
+          },
+        ],
+      });
+    }
+    if (u.includes("landing-point-geo.json")) {
+      return jsonResponse({
+        type: "FeatureCollection",
+        features: [
+          {
+            properties: { id: "bude-uk", name: "Bude, United Kingdom" },
+            geometry: { type: "Point", coordinates: [-4.54368, 50.82664] },
+          },
+          {
+            properties: { id: "bad-null", name: "Null Island" },
+            geometry: { type: "Point", coordinates: [0, 0] },
+          },
+        ],
+      });
+    }
+    if (u.includes("peeringdb.com/api/fac")) {
+      return jsonResponse({
+        data: [
+          {
+            id: 1,
+            name: "Equinix FR5",
+            org_name: "Equinix",
+            city: "Frankfurt",
+            country: "DE",
+            latitude: 50.11932,
+            longitude: 8.73814,
+            net_count: 850,
+            ix_count: 5,
+            carrier_count: 90,
+          },
+          {
+            id: 2,
+            name: "Broken Null Island DC",
+            org_name: "Bad",
+            city: "Nowhere",
+            country: "XX",
+            latitude: 0,
+            longitude: 0,
+            net_count: 20,
+          },
+        ],
+      });
+    }
+    if (u.includes("PortWatch_chokepoints_database")) {
+      return jsonResponse({
+        features: [
+          {
+            attributes: {
+              portid: "chokepoint1",
+              portname: "Suez Canal",
+              lat: 29.96683,
+              lon: 32.54981,
+              vessel_count_total: 22000,
+              vessel_count_tanker: 5500,
+              vessel_count_container: 6000,
+              vessel_count_dry_bulk: 5000,
+              vessel_count_general_cargo: 3500,
+              vessel_count_RoRo: 2000,
+            },
+          },
+        ],
+      });
+    }
+    if (u.includes("ais.openwaters.io/v1/vessels")) {
+      if (!u.includes("bbox=24,31,33,39")) return jsonResponse({ features: [] });
+      return jsonResponse({
+        features: [
+          {
+            id: "123456789",
+            geometry: { type: "Point", coordinates: [32.35642, 30.58127] },
+            properties: {
+              mmsi: "123456789",
+              name: "SUEZ LNG CARRIER",
+              type: 84,
+              sog: 12.4,
+              cog: 174.6,
+              heading: 511, // AIS unavailable heading sentinel -> must stay null while COG is preserved
+              nav_status: 0,
+              seen: new Date().toISOString(),
+            },
+          },
+          {
+            id: "999000111",
+            geometry: { type: "Point", coordinates: [0, 0] },
+            properties: { mmsi: "999000111", name: "NULL ISLAND TANKER", type: 80, sog: 10 },
+          },
+          {
+            id: "999000222",
+            geometry: { type: "Point", coordinates: [181, 91] },
+            properties: { mmsi: "999000222", name: "SENTINEL TANKER", type: 80, sog: 10 },
+          },
+        ],
+      });
+    }
+    if (u.includes("subsectors=oil-and-gas-refining")) {
+      return jsonResponse({
+        assets: [
+          {
+            Id: 777,
+            Name: "Jamnagar Refinery",
+            Country: "IND",
+            Centroid: { Geometry: [69.86543, 22.34567] },
+            EmissionsSummary: [{ Capacity: 1240000 }],
+          },
+          {
+            Id: 778,
+            Name: "Corrupt Refinery",
+            Country: "IND",
+            Centroid: { Geometry: [0, 0] },
+          },
+        ],
+      });
+    }
+    throw new Error("Offline stub");
+  };
+
+  const harness = createIntelFeeds({ enabled: true, fetcher: mockFetcher });
+  try {
+    const data = await harness.collectAll({ force: true });
+
+    // 1. CISA KEV events for the same vendor share exact real vendor coordinates (zero synthetic jitter!)
+    assert.equal(data.cyberEvents.length, 2);
+    assert.equal(data.cyberEvents[0].lat, 37.37);
+    assert.equal(data.cyberEvents[0].lon, -122.04);
+    assert.equal(data.cyberEvents[1].lat, 37.37);
+    assert.equal(data.cyberEvents[1].lon, -122.04);
+
+    // 2. TeleGeography landing points preserve 5-decimal real coordinates and drop Null Island
+    assert.equal(data.subseaLandingPoints.length, 1);
+    assert.equal(data.subseaLandingPoints[0].lat, 50.82664);
+    assert.equal(data.subseaLandingPoints[0].lon, -4.54368);
+
+    // 3. PeeringDB data centers preserve 5-decimal real coordinates and drop Null Island
+    assert.equal(data.peering.dcFacilities.length, 1);
+    assert.equal(data.peering.dcFacilities[0].lat, 50.11932);
+    assert.equal(data.peering.dcFacilities[0].lon, 8.73814);
+
+    // 4. IMF PortWatch forwards live authoritative chokepoint lat/lon
+    assert.equal(data.chokepoints.byPortId.chokepoint1.lat, 29.96683);
+    assert.equal(data.chokepoints.byPortId.chokepoint1.lon, 32.54981);
+
+    // 5. AIS ships preserve exact 5-decimal GPS fix in narrow Suez Canal, keep COG distinct from 511 sentinel, and drop bad fixes
+    assert.equal(data.vessels.length, 1);
+    assert.equal(data.vessels[0].lat, 30.58127);
+    assert.equal(data.vessels[0].lon, 32.35642);
+    assert.equal(data.vessels[0].cog, 174.6);
+    assert.equal(data.vessels[0].heading, null);
+
+    // 6. Climate TRACE refineries preserve 5-decimal satellite-verified centroids and drop Null Island
+    assert.equal(data.wikidataRefineries.length, 1);
+    assert.equal(data.wikidataRefineries[0].lat, 22.34567);
+    assert.equal(data.wikidataRefineries[0].lon, 69.86543);
+  } finally {
+    harness.stop();
+  }
 });

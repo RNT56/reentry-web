@@ -206,6 +206,7 @@ function defaultOverlayUniforms() {
     uDemMap: { value: null },
     uHasDem: { value: 0.0 },
     uOverlayRelief: { value: 0.0 },
+    uSurfaceBaseOffset: { value: 0.0 },
   };
 }
 

@@ -77,9 +77,15 @@ export function yahooProvider({ fetcher = fetch } = {}) {
         throw Object.assign(Error("No quote found. Enter a EUR price."), {
           statusCode: 502,
         });
+      const prevClose = Number.isFinite(m.chartPreviousClose)
+        ? m.chartPreviousClose
+        : Number.isFinite(m.previousClose)
+          ? m.previousClose
+          : null;
       return {
         symbol,
         price: m.regularMarketPrice,
+        previousClose: prevClose,
         currency: m.currency,
         time: m.regularMarketTime,
         exchange: m.fullExchangeName || m.exchangeName,

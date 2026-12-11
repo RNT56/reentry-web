@@ -158,6 +158,17 @@ export const platformMigrations = [
       );
     `,
   },
+  {
+    version: 17,
+    sql: `
+      CREATE TABLE IF NOT EXISTS globe_sat_blobs(
+        key TEXT PRIMARY KEY,
+        mime TEXT NOT NULL,
+        bytes BLOB NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 export function migratePlatform(db) {
   db.exec(

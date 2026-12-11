@@ -23,6 +23,10 @@ export function createMarketService({
   const rawQuote = (symbol) =>
     cache("raw:" + symbol, () => provider.quote(symbol));
   return {
+    rawQuote(symbol) {
+      checkSymbol(symbol);
+      return rawQuote(symbol);
+    },
     returnHistory(symbol) {
       checkSymbol(symbol);
       return provider.returnHistory(symbol);

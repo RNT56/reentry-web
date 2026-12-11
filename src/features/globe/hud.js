@@ -12,6 +12,7 @@ import {
 } from "../../shared/maritime-flags.js";
 import { icon } from "../../shared/ui.js";
 import { renderMiniMapSVG } from "./minimap.js";
+import { formatPassEta } from "../../domain/globe-satellites.js";
 
 export function renderSparklineSVG(
   values = [],
@@ -111,6 +112,8 @@ export function intMeta(intType, severity = "normal") {
       return { label: "CONFLICT", cls: "is-critical", color: "#ff4236" };
     case "WEATHER":
       return { label: "WEATHER INTEL", cls: "is-weather", color: "#38d9ff" };
+    case "SATELLITE":
+      return { label: "ORBITAL SAT", cls: "is-satellite", color: "#4de8b4" };
     case "GEOINT":
     case "MASINT":
       return { label: "GEOINT", cls: "is-geoint", color: "#ff7b42" };
@@ -141,12 +144,98 @@ function formatPrice(quote) {
 }
 
 function formatProxyVal(p) {
-  if (!p || !Number.isFinite(p.value)) return "—";
-  if (p.unit === "%") return `${p.value.toFixed(2)}%`;
-  if (p.unit === "FX") return p.value.toFixed(3);
-  if (p.unit === "idx") return p.value.toFixed(1);
-  const sym = p.unit === "EUR" ? "€" : "$";
-  return `${sym}${p.value >= 1000 ? Math.round(p.value).toLocaleString("en-US") : p.value.toFixed(1)}`;
+  if (!p) return "—";
+  const val = Number.isFinite(p.value) ? p.value : p.price;
+  if (!Number.isFinite(val)) return "—";
+  if (p.unit === "%") return `${val.toFixed(2)}%`;
+  if (p.unit === "FX") return val.toFixed(4);
+  if (p.unit === "FX2") return val.toFixed(2);
+  if (p.unit === "idx") {
+    return val >= 1000
+      ? Math.round(val).toLocaleString("en-US")
+      : val.toFixed(1);
+  }
+  const sym =
+    p.unit === "EUR"
+      ? "€"
+      : p.unit === "GBP"
+        ? "£"
+        : p.unit === "HKD"
+          ? "HK$"
+          : p.unit === "JPY"
+            ? "¥"
+            : "$";
+  return `${sym}${val >= 1000 ? Math.round(val).toLocaleString("en-US") : val.toFixed(2)}`;
+}
+
+function renderProxyDelta(p) {
+  if (!p || !Number.isFinite(p.changePct)) return "";
+  const sign = p.changePct > 0 ? "+" : "";
+  const cls = p.changePct > 0 ? "is-pos" : p.changePct < 0 ? "is-neg" : "";
+  return `<em class="globe-proxy-chg ${cls}">${sign}${p.changePct.toFixed(1)}%</em>`;
+}
+
+function formatMacroVal(mm) {
+  if (!mm || !Number.isFinite(mm.value)) return "—";
+  const v = Number(mm.value);
+  const u = String(mm.unit || "").trim();
+  if (u === "%") return `${v.toFixed(2)}%`;
+  if (u === "% YoY") return `${v.toFixed(2)}%`;
+  if (u === "pp") return `${v > 0 ? "+" : ""}${v.toFixed(2)} pp`;
+  if (u === "net %") return `${v > 0 ? "+" : ""}${v.toFixed(1)}%`;
+  if (u === "USD tn") return `$${v.toFixed(2)}T`;
+  if (u === "EUR tn") return `€${v.toFixed(2)}T`;
+  if (u === "USD / barrel") return `$${v.toFixed(2)}`;
+  if (u === "index") return v.toFixed(2);
+  return u ? `${v.toFixed(2)} ${u}` : v.toFixed(2);
+}
+
+function formatMacroDelta(mm) {
+  if (!mm || !Number.isFinite(mm.change) || Math.abs(mm.change) < 0.005) return "";
+  const c = Number(mm.change);
+  const sign = c > 0 ? "+" : "";
+  const u = String(mm.unit || "").trim();
+  if (u === "%" || u === "% YoY" || u === "pp") {
+    const bps = Math.round(c * 100);
+    if (Math.abs(bps) >= 1 && Math.abs(bps) <= 999) return `${bps > 0 ? "+" : ""}${bps}bp`;
+  }
+  return `${sign}${c.toFixed(2)}`;
+}
+
+function shortProviderLabel(provider = "") {
+  const s = String(provider || "").trim();
+  if (!s) return "Macro";
+  if (/ecb/i.test(s)) return "ECB";
+  if (/eurostat/i.test(s)) return "Eurostat";
+  if (/bank of england/i.test(s)) return "BoE";
+  if (/uk ons/i.test(s)) return "ONS";
+  if (/japan mof/i.test(s)) return "MOF JP";
+  if (/ny fed/i.test(s)) return "NY Fed";
+  if (/us treasury ofr/i.test(s)) return "OFR";
+  if (/us treasury/i.test(s)) return "Treasury";
+  if (/us bls/i.test(s)) return "BLS";
+  if (/us bea/i.test(s)) return "BEA";
+  if (/sloos/i.test(s)) return "SLOOS";
+  if (/h\.4\.1/i.test(s)) return "Fed H.4.1";
+  if (/h\.6/i.test(s)) return "Fed H.6";
+  if (/h\.10/i.test(s)) return "Fed H.10";
+  if (/cboe/i.test(s)) return "CBOE";
+  if (/bis/i.test(s)) return "BIS";
+  if (/fred/i.test(s)) return "FRED";
+  return s.slice(0, 12);
+}
+
+function formatObsDate(dateStr) {
+  if (!dateStr) return "";
+  const s = String(dateStr);
+  if (s.endsWith("-01") && s.length === 10) return s.slice(0, 7);
+  return s;
+}
+
+function stanceBadgeClass(stance = "") {
+  if (/restrictive/i.test(stance)) return "is-restrictive";
+  if (/accommodative/i.test(stance)) return "is-accommodative";
+  return "is-neutral";
 }
 
 export function formatRelativeTime(ts) {
@@ -363,8 +452,14 @@ export function renderLeftHUD({
         : [];
     const showLiveStream = activeIntFilter !== "ALL";
 
+    const cbLiveCount = overview?.macroAnalytics?.summary?.banksLive || 0;
     return `<div class="globe-hud-left">
-      <div class="globe-hud-kicker">${showLiveStream ? `${esc(activeIntFilter)} · PORTFOLIO & LIVE SIGNALS` : "PORTFOLIO GLOBAL CONSTELLATION"}</div>
+      <div class="globe-hud-kicker-row">
+        <div class="globe-hud-kicker">${showLiveStream ? `${esc(activeIntFilter)} · PORTFOLIO &amp; LIVE SIGNALS` : "PORTFOLIO GLOBAL CONSTELLATION"}</div>
+        <button type="button" class="globe-hud-macro-btn" data-open-directory="macro" title="Open Global Central Banks &amp; Sovereign Macro Observatory">
+          ${cbLiveCount ? `G${cbLiveCount} Macro` : "Macro"} ${icon("arrowRight")}
+        </button>
+      </div>
       <div class="globe-hud-metric-row">
         <span class="globe-hud-big">${showLiveStream ? liveDisciplineSignals.length || filteredShared.length : pf.holdingCount}</span>
         <span class="globe-hud-unit">${showLiveStream ? `${esc(activeIntFilter)} signals` : "assets mapped"}</span>
@@ -459,6 +554,8 @@ export function renderLeftHUD({
 
   // 4. Global Real-Time Observatory HUD (FININT Benchmarks + Multi-INT Live Stream)
   const macro = overview?.macro || {};
+  const macroAnalytics = overview?.macroAnalytics || {};
+  const spreads = macroAnalytics.spreads || {};
   const bench = overview?.benchmarks || {};
   const sw = overview?.spaceWeather;
   const brentVal = bench.brentFutures?.value ?? macro.brent?.value ?? null;
@@ -468,10 +565,14 @@ export function renderLeftHUD({
     [];
   const vixVal = bench.vixLive?.value ?? macro.vix?.value ?? null;
   const us10yVal = macro.us10y?.value ?? bench.us10yLive?.value ?? null;
+  const eu10yVal = macro.eu10y?.value ?? null;
   const fedVal = macro.fedFunds?.value ?? null;
   const ecbVal = macro.ecbRate?.value ?? null;
+  const boeVal = macro.boeRate?.value ?? null;
+  const bojVal = macro.bojRate?.value ?? null;
   const goldVal = bench.gold?.value ?? null;
   const eurusdVal = bench.eurusd?.value ?? null;
+  const cbLiveCount = macroAnalytics.summary?.banksLive || 0;
 
   const cutoff =
     timeWindow === "24H"
@@ -496,33 +597,52 @@ export function renderLeftHUD({
     .slice(0, 5);
 
   return `<div class="globe-hud-left">
-    <div class="globe-hud-kicker">FININT · GLOBAL BENCHMARK PULSE</div>
+    <div class="globe-hud-kicker-row">
+      <div class="globe-hud-kicker">FININT · GLOBAL BENCHMARKS</div>
+      <button type="button" class="globe-hud-macro-btn" data-open-directory="macro" title="Open Global Central Banks &amp; Sovereign Macro Observatory">
+        ${cbLiveCount ? `G${cbLiveCount} Macro` : "Macro Matrix"} ${icon("arrowRight")}
+      </button>
+    </div>
     <div class="globe-hud-metric-row">
       <span class="globe-hud-big">${brentVal !== null ? `$${Number(brentVal).toFixed(2)}` : "Live"}</span>
       <span class="globe-hud-unit">Brent / bbl</span>
       ${
-        macro.brent?.change !== null && Number.isFinite(macro.brent?.change)
-          ? `<span class="globe-hud-delta ${macro.brent.change >= 0 ? "is-neg" : "is-pos"}">${macro.brent.change >= 0 ? "+" : ""}${macro.brent.change.toFixed(2)}</span>`
-          : ""
+        Number.isFinite(bench.brentFutures?.changePct)
+          ? `<span class="globe-hud-delta ${bench.brentFutures.changePct >= 0 ? "is-neg" : "is-pos"}">${bench.brentFutures.changePct >= 0 ? "+" : ""}${bench.brentFutures.changePct.toFixed(1)}%</span>`
+          : macro.brent?.change !== null && Number.isFinite(macro.brent?.change)
+            ? `<span class="globe-hud-delta ${macro.brent.change >= 0 ? "is-neg" : "is-pos"}">${macro.brent.change >= 0 ? "+" : ""}${macro.brent.change.toFixed(2)}</span>`
+            : ""
       }
     </div>
     ${
       brentPoints.length >= 2
         ? `<div class="globe-spark-wrap">
-            ${renderSparklineSVG(brentPoints, { accent: "#f5a352", height: 40, animate: true })}
-            <div class="globe-spark-axis"><span>${macro.brent?.points?.length >= 2 ? "FRED Brent Crude" : "Brent Futures · 3M"}</span><span>${esc(macro.brent?.date || "Live")}</span></div>
+            ${renderSparklineSVG(brentPoints, { accent: "#f5a352", height: 38, animate: true })}
+            <div class="globe-spark-axis"><span>${macro.brent?.points?.length >= 2 ? `${esc(shortProviderLabel(macro.brent.provider))} Brent Spot` : "Brent Futures · 3M"}</span><span>${esc(macro.brent?.date || "Live")}</span></div>
           </div>`
         : ""
     }
     <div class="globe-macro-bar">
-      ${vixVal !== null ? `<div><span>VIX</span><strong>${Number(vixVal).toFixed(1)}</strong></div>` : ""}
-      ${us10yVal !== null ? `<div><span>US 10Y</span><strong>${Number(us10yVal).toFixed(2)}%</strong></div>` : ""}
       ${fedVal !== null ? `<div><span>Fed</span><strong>${Number(fedVal).toFixed(2)}%</strong></div>` : ""}
       ${ecbVal !== null ? `<div><span>ECB</span><strong>${Number(ecbVal).toFixed(2)}%</strong></div>` : ""}
+      ${boeVal !== null ? `<div><span>BoE</span><strong>${Number(boeVal).toFixed(2)}%</strong></div>` : ""}
+      ${bojVal !== null ? `<div><span>BoJ</span><strong>${Number(bojVal).toFixed(2)}%</strong></div>` : ""}
+      ${us10yVal !== null ? `<div><span>US 10Y</span><strong>${Number(us10yVal).toFixed(2)}%</strong></div>` : ""}
+      ${eu10yVal !== null ? `<div><span>EU 10Y</span><strong>${Number(eu10yVal).toFixed(2)}%</strong></div>` : ""}
+      ${eurusdVal !== null ? `<div><span>EUR/USD</span><strong>${Number(eurusdVal).toFixed(4)}</strong></div>` : ""}
+      ${vixVal !== null ? `<div><span>VIX</span><strong>${Number(vixVal).toFixed(1)}</strong></div>` : ""}
       ${goldVal !== null ? `<div><span>Gold</span><strong>$${Math.round(goldVal).toLocaleString("en-US")}</strong></div>` : ""}
-      ${eurusdVal !== null && fedVal === null ? `<div><span>EUR/USD</span><strong>${Number(eurusdVal).toFixed(3)}</strong></div>` : ""}
-      ${sw?.kp != null ? `<div><span>NOAA Kp</span><strong>${sw.kp.toFixed(1)} ${esc(sw.scale)}</strong></div>` : ""}
     </div>
+    ${
+      spreads.fedEcbBps != null || spreads.usEu10yBps != null || macro.euCpi?.value != null || sw?.kp != null
+        ? `<div class="globe-spread-ribbon">
+            ${spreads.fedEcbBps != null ? `<span>Fed–ECB <strong>${spreads.fedEcbBps >= 0 ? "+" : ""}${spreads.fedEcbBps} bp</strong></span>` : ""}
+            ${spreads.usEu10yBps != null ? `<span>US–EU 10Y <strong>${spreads.usEu10yBps >= 0 ? "+" : ""}${spreads.usEu10yBps} bp</strong></span>` : ""}
+            ${macro.euCpi?.value != null ? `<span>EA HICP <strong>${Number(macro.euCpi.value).toFixed(1)}%</strong></span>` : ""}
+            ${sw?.kp != null ? `<span>Kp <strong>${sw.kp.toFixed(1)} ${esc(sw.scale)}</strong></span>` : ""}
+          </div>`
+        : ""
+    }
     <div class="globe-hud-section-title">Live ${activeIntFilter !== "ALL" ? `${esc(activeIntFilter)} ` : "Multi-INT "}Signal Feed${timeWindow !== "ALL" ? ` · ${timeWindow}` : ""}</div>
     <div class="globe-signal-list">
       ${
@@ -723,7 +843,38 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
 
   // Structured key-value telemetry cells
   const cells = [];
-  if (marker.type === "seismic") {
+  if (marker.type === "satellite") {
+    cells.push({
+      k: "Altitude",
+      v: Number.isFinite(d.altKm)
+        ? d.altKm > 2000
+          ? `${Math.round(d.altKm).toLocaleString("en-US")} km`
+          : `${d.altKm.toFixed(1)} km`
+        : "—",
+    });
+    cells.push({
+      k: "Velocity",
+      v: Number.isFinite(d.velKmh) ? `${d.velKmh.toLocaleString("en-US")} km/h` : "—",
+    });
+    cells.push({
+      k: "Lighting",
+      v: d.sunlight?.label ? d.sunlight.label.split("/")[0].trim() : "Orbital",
+    });
+  } else if (marker.type === "firms-thermal") {
+    cells.push({ k: "Peak FRP", v: `${d.maxFrp ?? "—"} MW` });
+    cells.push({ k: "Hotspots", v: `${d.count || 1} VIIRS 375m` });
+    cells.push({
+      k: "Class",
+      v:
+        d.kind === "conflict-thermal"
+          ? "Conflict Zone"
+          : d.kind === "industrial-flare"
+            ? "Refinery / Hub"
+            : d.kind === "mine-thermal"
+              ? "Mine / Industrial"
+              : "Wildfire / Burn",
+    });
+  } else if (marker.type === "seismic") {
     cells.push({ k: "Magnitude", v: `M${d.magnitude}` });
     cells.push({ k: "Depth", v: d.depthKm != null ? `${d.depthKm} km` : "—" });
     cells.push({
@@ -750,7 +901,7 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
       cells.push({ k: "OSINT Live", v: `${d.liveHeadlines.length} reports` });
     if (d.macroMetrics?.[0]?.value != null) {
       const mm = d.macroMetrics[0];
-      cells.push({ k: mm.label.slice(0, 13), v: Number(mm.value).toFixed(2) });
+      cells.push({ k: mm.label.slice(0, 14), v: formatMacroVal(mm) });
     } else if (d.globalSharePct) {
       cells.push({ k: "Global Share", v: `${d.globalSharePct}%` });
     }
@@ -1266,7 +1417,7 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
             ${proxies
               .map(
                 (p) =>
-                  `<button type="button" class="globe-proxy-pill" data-select-stock="${esc(p.symbol)}"><span>${esc(p.label)}</span><strong>${esc(formatProxyVal(p))}</strong></button>`,
+                  `<button type="button" class="globe-proxy-pill" data-select-stock="${esc(p.symbol)}"><span>${esc(p.label)}</span><strong>${esc(formatProxyVal(p))}</strong>${renderProxyDelta(p)}</button>`,
               )
               .join("")}
           </div>`
@@ -1276,7 +1427,7 @@ export function renderHoverCardContent(marker, { localWeather = null } = {}) {
     ${
       macroSpark
         ? `<div class="globe-hover-spark globe-stagger" style="--stagger:2">
-            <div class="globe-hover-spark-head"><span>${esc(macroSpark.label)}</span><strong>${Number(macroSpark.value).toFixed(2)} ${esc(macroSpark.unit)}</strong></div>
+            <div class="globe-hover-spark-head"><span>${esc(macroSpark.label)} <em>${esc(shortProviderLabel(macroSpark.provider))}</em></span><strong>${esc(formatMacroVal(macroSpark))}</strong></div>
             ${renderSparklineSVG(macroSpark.points, { accent: im.color, height: 28, width: 318, animate: true })}
           </div>`
         : ""
@@ -1538,10 +1689,13 @@ export function renderDetailModal({
   entityLoading = false,
   weatherPointDetail = null,
   weatherPointLoading = false,
+  satPassesDetail = null,
+  satPassesLoading = false,
   countriesGeo,
   corridors = [],
   stockProfile,
   trackedStocks = [],
+  overview = null,
   authenticated = true,
   animate = true,
 }) {
@@ -1583,7 +1737,27 @@ export function renderDetailModal({
   const pfExp = d.portfolioExposure || null;
 
   const kpis = [];
-  if (selection.type === "seismic") {
+  if (selection.type === "satellite") {
+    kpis.push({
+      val: Number.isFinite(d.altKm) ? `${Math.round(d.altKm).toLocaleString("en-US")} km` : "—",
+      label: "Orbit Altitude",
+    });
+    kpis.push({
+      val: Number.isFinite(d.velKmh) ? `${d.velKmh.toLocaleString("en-US")} km/h` : "—",
+      label: "Orbital Speed",
+    });
+    kpis.push({
+      val: d.resolution || d.cadence || "Active",
+      label: d.agency || "Resolution",
+    });
+  } else if (selection.type === "firms-thermal") {
+    kpis.push({ val: `${d.maxFrp ?? "—"} MW`, label: "Peak FRP" });
+    kpis.push({ val: `${d.count || 1}`, label: "VIIRS 375m Hits" });
+    kpis.push({
+      val: d.nearHub ? `${d.nearHub.km} km` : d.dayNight === "N" ? "Night" : "Day",
+      label: d.nearHub ? d.nearHub.name : "Pass Lighting",
+    });
+  } else if (selection.type === "seismic") {
     kpis.push({ val: `M${d.magnitude}`, label: "Magnitude" });
     kpis.push({
       val: d.depthKm != null ? `${d.depthKm} km` : "—",
@@ -1883,7 +2057,7 @@ export function renderDetailModal({
       kpis.push({ val: `${d.liveHeadlines.length}`, label: "OSINT Live" });
     if (d.macroMetrics?.length && d.macroMetrics[0].value != null) {
       const mm = d.macroMetrics[0];
-      kpis.push({ val: Number(mm.value).toFixed(2), label: mm.label });
+      kpis.push({ val: formatMacroVal(mm), label: mm.label });
     } else if (d.nearbyGeoint?.length) {
       kpis.push({ val: `${d.nearbyGeoint.length}`, label: "GEOINT Near" });
     } else if (touchingCorridors.length) {
@@ -2222,7 +2396,7 @@ export function renderDetailModal({
                      <div class="globe-spec-providers">${d.liveProxies
                        .map(
                          (p) =>
-                           `<span><strong>${esc(p.symbol)}</strong>${p.price != null ? ` ${Number(p.price).toFixed(2)}` : ""}${p.changePct != null ? ` (${p.changePct >= 0 ? "+" : ""}${Number(p.changePct).toFixed(1)}%)` : ""}</span>`,
+                           `<span><strong>${esc(p.symbol)}</strong> ${esc(formatProxyVal(p))}${Number.isFinite(p.changePct) ? ` (${p.changePct >= 0 ? "+" : ""}${Number(p.changePct).toFixed(1)}%)` : ""}</span>`,
                        )
                        .join("")}</div>`
                   : ""
@@ -2507,6 +2681,7 @@ export function renderDetailModal({
                     (p) => `<button type="button" class="globe-proxy-pill" data-select-stock="${esc(p.symbol)}">
                       <span>${esc(p.label)}</span>
                       <strong>${esc(formatProxyVal(p))}</strong>
+                      ${renderProxyDelta(p)}
                     </button>`,
                   )
                   .join("")}
@@ -2523,18 +2698,92 @@ export function renderDetailModal({
 
       ${
         d.macroMetrics?.length
-          ? `<div class="globe-dossier-block">
-              <div class="globe-hud-section-title">FININT · Live FRED Indicators</div>
-              <div class="globe-macro-strip">${d.macroMetrics
-                .slice(0, 4)
-                .map(
-                  (mm) => `<div class="globe-macro-pill">
-                    <span>${esc(mm.label)}</span>
-                    <strong>${mm.value != null ? `${Number(mm.value).toFixed(2)} ${esc(mm.unit)}` : "—"}</strong>
-                  </div>`,
-                )
-                .join("")}</div>
-            </div>`
+          ? (() => {
+              const isEuroNode =
+                d.id === "frankfurt-ecb" || d.id === "eu-sanctions-brussels";
+              const cb = d.centralBankProfile || null;
+              const ecbPulse = isEuroNode ? overview?.macroAnalytics?.ecbPulse : null;
+              const sp = overview?.macroAnalytics?.spreads || {};
+              const ordered = [...d.macroMetrics].sort(
+                (a, b) => Number(b.value != null) - Number(a.value != null),
+              );
+              const heading = isEuroNode
+                ? "FININT · ECB &amp; Eurozone Sovereign Telemetry"
+                : "FININT · Sovereign Macro &amp; Central Bank Telemetry";
+
+              const stanceBanner =
+                cb && (cb.realRate != null || cb.policyRate != null)
+                  ? `<div class="globe-cb-stance-card">
+                      <div class="globe-cb-stance-top">
+                        <span>${esc(cb.shortName)} Real Policy Rate</span>
+                        <span class="globe-cb-stance-pill ${stanceBadgeClass(cb.stance)}">${esc(cb.stance)}${cb.cycle && cb.cycle !== "Unknown" ? ` · ${esc(cb.cycle)}` : ""}</span>
+                      </div>
+                      <div class="globe-cb-stance-metrics">
+                        <div>
+                          <em>Real Rate</em>
+                          <strong>${cb.realRate != null ? `${cb.realRate > 0 ? "+" : ""}${cb.realRate.toFixed(2)}%` : "—"}</strong>
+                        </div>
+                        ${
+                          isEuroNode && ecbPulse?.dfr != null && ecbPulse?.mlf != null
+                            ? `<div><em>ECB Corridor</em><strong>${ecbPulse.dfr.toFixed(2)}–${ecbPulse.mlf.toFixed(2)}%</strong></div>`
+                            : cb.inflationGapBps != null
+                              ? `<div><em>vs ${cb.targetPct.toFixed(1)}% Target</em><strong>${cb.inflationGapBps >= 0 ? "+" : ""}${cb.inflationGapBps} bp</strong></div>`
+                              : ""
+                        }
+                        ${
+                          isEuroNode && sp.fedEcbBps != null
+                            ? `<div><em>Fed–ECB</em><strong>${sp.fedEcbBps >= 0 ? "+" : ""}${sp.fedEcbBps} bp</strong></div>`
+                            : cb.id === "fed" && sp.fedEcbBps != null
+                              ? `<div><em>Fed–ECB</em><strong>${sp.fedEcbBps >= 0 ? "+" : ""}${sp.fedEcbBps} bp</strong></div>`
+                              : cb.yield10y != null
+                                ? `<div><em>10Y Sovereign</em><strong>${cb.yield10y.toFixed(2)}%</strong></div>`
+                                : ""
+                        }
+                      </div>
+                    </div>`
+                  : "";
+
+              return `<div class="globe-dossier-block">
+                <div class="globe-hud-section-head">
+                  <div class="globe-hud-section-title">${heading}</div>
+                  <button type="button" class="globe-inline-matrix-btn" data-open-directory="macro">G11 Matrix ${icon("arrowRight")}</button>
+                </div>
+                ${stanceBanner}
+                <div class="globe-macro-strip">${ordered
+                  .slice(0, 8)
+                  .map((mm) => {
+                    const delta = formatMacroDelta(mm);
+                    const prov = shortProviderLabel(mm.provider);
+                    const obsDate = formatObsDate(mm.date);
+                    const spark =
+                      Array.isArray(mm.points) && mm.points.length >= 4
+                        ? renderSparklineSVG(mm.points.slice(-16), {
+                            accent: mm.stale ? "#8b98b2" : "#f3cf74",
+                            height: 18,
+                            width: 118,
+                            animate: false,
+                          })
+                        : "";
+                    const inner = `<div class="globe-macro-pill-top">
+                        <span>${esc(mm.label)}</span>
+                        <em class="globe-macro-src">${esc(prov)}</em>
+                      </div>
+                      <div class="globe-macro-pill-val">
+                        <strong>${esc(formatMacroVal(mm))}</strong>
+                        ${delta ? `<em class="globe-macro-chg">${esc(delta)}</em>` : ""}
+                      </div>
+                      ${spark ? `<div class="globe-macro-mini-spark">${spark}</div>` : ""}
+                      <div class="globe-macro-pill-foot">
+                        <span>${obsDate ? esc(obsDate) : "Pending"}${mm.stale ? " · Stale" : ""}</span>
+                        <span>${esc(mm.unit || "")}</span>
+                      </div>`;
+                    return mm.source
+                      ? `<a class="globe-macro-pill is-link" href="${esc(mm.source)}" target="_blank" rel="noopener noreferrer" title="${esc(mm.label)} — Official ${esc(mm.provider || "Source")} (${esc(mm.date || "")})">${inner}</a>`
+                      : `<div class="globe-macro-pill">${inner}</div>`;
+                  })
+                  .join("")}</div>
+              </div>`;
+            })()
           : ""
       }
 
@@ -2668,6 +2917,140 @@ export function renderDetailModal({
                     `<button type="button" class="globe-stock-chip" data-select-stock="${esc(sym)}" data-preview-stock="${esc(sym)}">${esc(sym)}</button>`,
                 )
                 .join("")}</div>
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "satellite"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">ORBITAL TELEMETRY & SENSOR SUITE</div>
+              <div class="globe-spec-lines">
+                <div class="globe-spec-line"><strong>NORAD Catalog ID</strong><span>${esc(String(d.noradId || "—"))}</span></div>
+                <div class="globe-spec-line"><strong>Operator</strong><span>${esc(d.agency || "Public Agency")}</span></div>
+                <div class="globe-spec-line"><strong>Payload</strong><span>${esc(d.sensor || "Earth Observation")}</span></div>
+                <div class="globe-spec-line"><strong>Cadence</strong><span>${esc(d.cadence || "Live")}</span></div>
+                <div class="globe-spec-line"><strong>Solar Illumination</strong><span>${esc(d.sunlight?.label || "Daylight")} (${Number.isFinite(d.sunlight?.solarElevDeg) ? `${d.sunlight.solarElevDeg}°` : "—"})</span></div>
+                <div class="globe-spec-line"><strong>Footprint Radius</strong><span>${Number.isFinite(d.footprintRadiusKm) ? `${d.footprintRadiusKm.toLocaleString("en-US")} km` : "—"}</span></div>
+              </div>
+              <div class="globe-sat-dossier-actions">
+                <button type="button" class="globe-cta-btn is-light" data-sat-follow="${esc(d.id || selection.id)}">Lock Camera to ${esc(d.shortName || selection.name)}</button>
+                ${
+                  d.hasLiveVideo
+                    ? `<button type="button" class="globe-cta-secondary" data-sat-open-stream="iss">Open Live NASA ISS Video</button>`
+                    : ""
+                }
+              </div>
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type === "firms-thermal"
+          ? `<div class="globe-dossier-block">
+              <div class="globe-hud-section-title">NASA FIRMS VIIRS 375m THERMAL SIGNATURE</div>
+              <div class="globe-spec-lines">
+                <div class="globe-spec-line"><strong>Region</strong><span>${esc(d.region || "Global")}</span></div>
+                <div class="globe-spec-line"><strong>Cumulative FRP</strong><span>${esc(String(d.totalFrp ?? d.maxFrp ?? "—"))} MW (${d.highConfCount || 0} high-conf)</span></div>
+                <div class="globe-spec-line"><strong>Latest Overpass</strong><span>${esc(d.latestUtc || "Last 24h")} UTC</span></div>
+                ${
+                  d.nearHub
+                    ? `<div class="globe-spec-line"><strong>Correlated Hub</strong><span>${esc(d.nearHub.name)} (${esc(d.nearHub.category)}, ${d.nearHub.km} km)</span></div>`
+                    : ""
+                }
+              </div>
+              ${
+                d.nearHub?.symbols?.length
+                  ? `<div class="globe-stock-chips" style="margin-top:8px">
+                      ${d.nearHub.symbols
+                        .slice(0, 5)
+                        .map(
+                          (sym) =>
+                            `<button type="button" class="globe-stock-chip" data-select-stock="${esc(sym)}">${esc(sym)}</button>`,
+                        )
+                        .join("")}
+                    </div>`
+                  : ""
+              }
+            </div>`
+          : ""
+      }
+
+      ${
+        selection.type !== "satellite" &&
+        Number.isFinite(lat) &&
+        Number.isFinite(lon)
+          ? `<div class="globe-dossier-block globe-sat-pass-block">
+              <div class="globe-sat-pass-head">
+                <div class="globe-hud-section-title" style="margin:0">ORBITAL GEOINT · 10M OPTICAL & SAR PASSES</div>
+                ${
+                  !satPassesDetail && !satPassesLoading
+                    ? `<button type="button" class="globe-sat-pass-btn" data-load-sat-passes="${lat.toFixed(3)},${lon.toFixed(3)}">Inspect Latest Pass</button>`
+                    : ""
+                }
+              </div>
+              ${
+                satPassesLoading
+                  ? `<p class="globe-hud-sub" style="margin-top:6px">Querying Element 84 Copernicus STAC (Sentinel-2 10m + Sentinel-1 SAR) & SGP4 next passes…</p>`
+                  : satPassesDetail
+                    ? `${
+                        satPassesDetail.optical || satPassesDetail.sar
+                          ? `<div class="globe-sat-pass-grid">
+                              ${[satPassesDetail.optical, satPassesDetail.sar]
+                                .filter(Boolean)
+                                .map(
+                                  (sc) => `<div class="globe-sat-scene-card">
+                                    ${
+                                      sc.previewUrl
+                                        ? `<img class="globe-sat-scene-thumb" src="${esc(sc.previewUrl)}" alt="${esc(sc.platform)} ${esc(sc.kind)} preview" loading="lazy" />`
+                                        : `<div class="globe-sat-scene-thumb is-empty">${sc.kind === "sar" ? "10m SAR" : "10m Optical"}</div>`
+                                    }
+                                    <div class="globe-sat-scene-meta">
+                                      <strong>${esc(sc.platform)} · ${sc.kind === "sar" ? "All-Weather SAR" : "10m Optical"}</strong>
+                                      <span>${sc.datetime ? esc(sc.datetime.slice(0, 16).replace("T", " ")) + "Z" : "Recent"}${Number.isFinite(sc.cloudCoverPct) ? ` · ${sc.cloudCoverPct}% cloud` : sc.polarizations?.length ? ` · ${esc(sc.polarizations.join("+"))}` : ""}</span>
+                                    </div>
+                                  </div>`,
+                                )
+                                .join("")}
+                            </div>`
+                          : `<p class="globe-hud-sub" style="margin-top:6px">No Sentinel-1/2 scenes indexed within 24 days for this open-ocean coordinate.</p>`
+                      }
+                      ${
+                        satPassesDetail.nextOverpasses?.length
+                          ? `<div class="globe-sat-next-list">
+                              <div class="globe-sat-next-title">NEXT ORBITAL OVERPASSES</div>
+                              ${satPassesDetail.nextOverpasses
+                                .slice(0, 4)
+                                .map(
+                                  (p) => `<div class="globe-sat-next-row">
+                                    <strong>${esc(p.shortName || p.name)}</strong>
+                                    <span>${esc(p.resolution || p.sensor)} · ${p.isDaylight ? "Day" : "Night"} · ${p.maxElevDeg}° el</span>
+                                    <em>in ${esc(formatPassEta(p.etaMin))}</em>
+                                  </div>`,
+                                )
+                                .join("")}
+                            </div>`
+                          : ""
+                      }
+                      ${
+                        satPassesDetail.nearbyThermal?.length
+                          ? `<div class="globe-sat-next-list">
+                              <div class="globe-sat-next-title">PROXIMATE FIRMS 375M THERMAL (${satPassesDetail.nearbyThermal.length})</div>
+                              ${satPassesDetail.nearbyThermal
+                                .slice(0, 3)
+                                .map(
+                                  (t) => `<div class="globe-sat-next-row">
+                                    <strong>${t.maxFrp} MW · ${t.count} hits</strong>
+                                    <span>${t.distanceKm} km away · ${esc(t.latestUtc || "24h")}Z</span>
+                                    <em>${esc(t.severity.toUpperCase())}</em>
+                                  </div>`,
+                                )
+                                .join("")}
+                            </div>`
+                          : ""
+                      }`
+                    : `<p class="globe-hud-sub" style="margin-top:4px">On-demand Copernicus 10m optical & cloud-penetrating radar scenes + SGP4 overpass predictions.</p>`
+              }
             </div>`
           : ""
       }
@@ -2826,6 +3209,9 @@ export function renderFeedLedger({
   scopeLabel = "",
 }) {
   const entries = [
+    ["ECB", feeds.ecb],
+    ["BIS", feeds.bis],
+    ["US", feeds.usMacro],
     ["FRED", feeds.fred],
     ["CB", feeds.centralBanks],
     ["POL", feeds.policy],
@@ -2845,6 +3231,7 @@ export function renderFeedLedger({
     ["OSINT", feeds.osint],
     ["CONF", feeds.conflicts],
     ["WX", feeds.weather],
+    ["SAT", feeds.satellites],
   ];
   const updated = refreshedAt ? formatRelativeTime(refreshedAt) : "Live";
   const countLine = scopeLabel
@@ -3161,6 +3548,14 @@ export function renderLayerTelemetryDock({
   weatherConfig = null,
   weatherPlaying = false,
   weatherLoading = false,
+  satSummary = null,
+  satConfig = null,
+  satPlaying = false,
+  satLoading = false,
+  satTelemetry = null,
+  satStreamOpen = false,
+  satStreamMode = "iss",
+  followSatId = null,
   activeDockTab = null,
   dockCollapsed = false,
   animate = true,
@@ -3172,9 +3567,17 @@ export function renderLayerTelemetryDock({
       altitudeKm: 14500,
       tileZoom: 3,
       activeTiles: 0,
+      liveHydroTiles: 0,
+      riverCount: 8673,
+      lakeCount: 3143,
+      landformCount: 619,
       loadingTiles: 0,
       detailLabel: "Global 3D Relief & Bathymetry (LOD z3)",
     };
+    const riverCountStr = (tt.riverCount || 8673).toLocaleString("en-US");
+    const lakeCountStr = (tt.lakeCount || 3143).toLocaleString("en-US");
+    const landformCountStr = (tt.landformCount || 619).toLocaleString("en-US");
+    const hydroTag = tt.liveHydroTiles > 0 ? " · OSM HD Hydro" : "";
     const terrainJumps = [
       { label: "Alps & Rhine", metric: "4,807m", attr: 'data-fly-terrain="46.25,7.8,1.048"' },
       { label: "Himalayas · Everest", metric: "8,848m", attr: 'data-fly-terrain="27.85,86.9,1.052"' },
@@ -3194,7 +3597,7 @@ export function renderLayerTelemetryDock({
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-terrain">${surfaceMode === "physical" ? "3D EARTH RELIEF" : "TACTICAL TOPO"}</span>
         <strong class="globe-dock-stat" id="globe-terrain-alt">${tt.altitudeKm.toLocaleString("en-US")} km</strong>
-        <span class="globe-dock-meta" id="globe-terrain-lod">${esc(tt.detailLabel)} · 1,430 rivers · 405 lakes · 619 landforms${tt.activeTiles > 0 ? ` · ${tt.activeTiles} 3D tiles` : ""}</span>
+        <span class="globe-dock-meta" id="globe-terrain-lod">${esc(tt.detailLabel)} · ${riverCountStr} rivers · ${lakeCountStr} lakes · ${landformCountStr} landforms${hydroTag}${tt.activeTiles > 0 ? ` · ${tt.activeTiles} 3D tiles` : ""}</span>
         <div class="globe-terrain-style-toggle" role="group" aria-label="Terrain surface style and 3D tilt">
           <button type="button" class="${surfaceMode === "terrain" ? "is-active" : ""}" data-surface-mode="terrain">Topo</button>
           <button type="button" class="${surfaceMode === "physical" ? "is-active" : ""}" data-surface-mode="physical">3D Earth</button>
@@ -3206,7 +3609,8 @@ export function renderLayerTelemetryDock({
         <span class="is-ter-hill"><i></i>Hills & Plateaus</span>
         <span class="is-ter-mtn"><i></i>Mountain Ranges</span>
         <span class="is-ter-peak"><i></i>Alpine Peaks</span>
-        <span class="is-ter-river"><i></i>DEM-Draped Rivers</span>
+        <span class="is-ter-river"><i></i>Rivers</span>
+        <span class="is-ter-lake"><i></i>Lakes & Basins</span>
       </div>
       ${renderQuickJumpRail(terrainJumps)}
     </div>`,
@@ -3384,6 +3788,155 @@ export function renderLayerTelemetryDock({
         </div>
       </div>
       ${renderQuickJumpRail(wxJumps.slice(0, 7))}
+    </div>`,
+    });
+  }
+
+  if (layers.satellites) {
+    const sat = satSummary || {};
+    const cfg = satConfig || {
+      mode: "geocolor",
+      showOrbits: true,
+      showSwaths: true,
+      showTerminator: true,
+      showLightning: true,
+      showThermal: true,
+      framePos: 0,
+      viirsDateOffset: 1, // 1 = yesterday (100% global), 0 = today (live NRT swath), 3, 7
+    };
+    const frames = sat.frames || [];
+    const maxPos = Math.max(0, frames.length - 1);
+    const curIdx = Math.min(maxPos, Math.round(cfg.framePos ?? maxPos));
+    const curFrame = frames[curIdx] || frames.at(-1) || null;
+    const iss = satTelemetry?.iss || null;
+
+    const statLabel =
+      cfg.mode === "viirs-day"
+        ? `VIIRS 375m · ${cfg.viirsDateOffset === 0 ? "Today NRT" : cfg.viirsDateOffset === 1 ? "Yesterday" : `-${cfg.viirsDateOffset}d`}`
+        : cfg.mode === "viirs-night"
+          ? "VIIRS Night DNB"
+          : cfg.mode === "thermal"
+            ? `FIRMS ${(sat.firms?.thermalPoints?.length || 0).toLocaleString("en-US")} clusters`
+            : cfg.mode === "orbits"
+              ? `${satTelemetry?.activeCount || sat.orbitsCount || 0} Live Orbits`
+              : curFrame?.validUtcIso
+                ? `${satPlaying ? "LOOP" : "10m RING"} · ${curFrame.validUtcIso.slice(11, 16)}Z`
+                : satLoading
+                  ? "Baking 5-Sat Ring…"
+                  : "Syncing Orbits…";
+
+    const satModes = [
+      ["geocolor", "GeoColor Live"],
+      ["viirs-day", "VIIRS 375m"],
+      ["thermal", "Thermal / Fires"],
+      ["viirs-night", "Night Lights"],
+      ["orbits", "Orbits Only"],
+    ];
+
+    const satJumps = [];
+    if (iss) {
+      satJumps.push({
+        label: `ISS Live · ${iss.sunlight?.isGroundDaylit ? "Day" : "Night"}`,
+        metric: `${Math.round(iss.altKm)}km`,
+        alert: followSatId === "sat-iss" || iss.sunlight?.isGroundDaylit,
+        attr: 'data-sat-jump="sat-iss"',
+      });
+    } else {
+      satJumps.push({
+        label: "ISS Live Video",
+        metric: "420km",
+        alert: true,
+        attr: 'data-sat-open-stream="iss"',
+      });
+    }
+    satJumps.push(
+      { label: "GOES-19 Meso", metric: "1m Live", alert: satStreamOpen && satStreamMode === "meso", attr: 'data-sat-open-stream="meso"' },
+      { label: "MTG-I1 Europe", metric: "10m", attr: 'data-sat-jump="sat-mtg1"' },
+      { label: "Hormuz · IODC", metric: "15m", attr: 'data-sat-jump="sat-meteosat9"' },
+      { label: "Taiwan · Himawari", metric: "10m", attr: 'data-sat-jump="sat-himawari9"' },
+    );
+    for (const h of (sat.firms?.thermalHubAlerts || []).slice(0, 2)) {
+      satJumps.push({
+        label: `${h.nearHub?.name || h.region}`.slice(0, 16),
+        metric: `${Math.round(h.maxFrp)}MW`,
+        alert: h.severity === "critical",
+        attr: `data-sat-fly="${h.lat},${h.lon},1.55"`,
+      });
+    }
+
+    const activeRingCount = sat.activeSatellites?.length || 0;
+    const firmsHubsCount = sat.firms?.thermalHubAlerts?.length || 0;
+    const metaLine = `${activeRingCount || 5} GEO ring · ${satTelemetry?.activeCount || sat.orbitsCount || 0} SGP4 orbits${firmsHubsCount ? ` · ${firmsHubsCount} hub thermals` : ""}${sat.hasLightning ? " · MTG Lightning" : ""}`;
+
+    strips.push({
+      id: "satellites",
+      label: "Live Sat",
+      badge: sat.status === "live" ? `${frames.length || 1}F` : "…",
+      cls: "is-satellite",
+      html: `<div class="globe-dock-strip is-satellite" data-dock-layer="satellites">
+      <div class="globe-dock-strip-head">
+        <span class="globe-dock-badge is-satellite">ORBITAL LIVE · ${sat.status === "live" ? "GEOINT" : "SYNC"}</span>
+        <strong class="globe-dock-stat" id="globe-sat-valid">${esc(statLabel)}</strong>
+        <span class="globe-dock-meta">${esc(metaLine)}</span>
+        <button type="button" class="globe-dock-explore-btn is-satellite ${satStreamOpen && satStreamMode === "iss" ? "is-active" : ""}" data-sat-open-stream="iss">ISS Live Video ${icon("arrowRight")}</button>
+      </div>
+      <div class="globe-wx-controls-row">
+        <div class="globe-wx-mode-pills is-sat-pills" role="group" aria-label="Satellite imagery mode">
+          ${satModes
+            .map(
+              ([id, lbl]) =>
+                `<button type="button" class="${cfg.mode === id ? "is-active" : ""}" data-sat-mode="${id}">${esc(lbl)}</button>`,
+            )
+            .join("")}
+        </div>
+        <div class="globe-wx-toggles is-sat-toggles" role="group" aria-label="Satellite overlays">
+          <button type="button" class="${cfg.showOrbits ? "is-active" : ""}" data-sat-toggle="showOrbits" title="Toggle live 60fps SGP4 3D orbits & spacecraft">Orbits</button>
+          <button type="button" class="${cfg.showSwaths ? "is-active" : ""}" data-sat-toggle="showSwaths" title="Toggle live sensor swath & ISS camera horizon cones">Swaths</button>
+          <button type="button" class="${cfg.showTerminator ? "is-active" : ""}" data-sat-toggle="showTerminator" title="Toggle real-time solar terminator & twilight band">Day/Night</button>
+          <button type="button" class="${cfg.showLightning ? "is-active" : ""}" data-sat-toggle="showLightning" title="Toggle 5-min EUMETSAT MTG-I1 Space Lightning">Lightning</button>
+          <button type="button" class="${followSatId === "sat-iss" ? "is-active" : ""}" data-sat-follow="sat-iss" title="Lock 3D globe camera smoothly onto the ISS">Follow ISS</button>
+          <button type="button" class="${satStreamOpen && satStreamMode === "meso" ? "is-active" : ""}" data-sat-open-stream="meso" title="Open 1-minute cadence NOAA GOES-19/18 Mesoscale rapid scan">1m Meso</button>
+        </div>
+      </div>
+      ${
+        cfg.mode === "geocolor"
+          ? `<div class="globe-wx-forecast-row">
+              <button type="button" class="globe-wx-play-btn is-sat-play ${satPlaying ? "is-playing" : ""}" data-sat-play ${frames.length < 2 ? "disabled" : ""} title="Play/Pause 2-hour 10-minute global GeoColor motion loop">${satPlaying ? "❚❚ Pause" : "▶ Play 2h"}</button>
+              <div class="globe-wx-steps" role="group" aria-label="Satellite scan timestamps">
+                ${(frames.length ? frames.slice(-6) : [{ slotId: "live", validUtcIso: "" }])
+                  .map((fr, idx, arr) => {
+                    const realIdx = Math.max(0, frames.length - arr.length + idx);
+                    const lbl = fr.validUtcIso ? fr.validUtcIso.slice(11, 16) + "Z" : "LIVE";
+                    return `<button type="button" class="${curIdx === realIdx ? "is-active" : ""}" data-sat-step="${realIdx}">${esc(lbl)}</button>`;
+                  })
+                  .join("")}
+              </div>
+              <input id="globe-sat-frame-range" class="globe-wx-slider is-sat-slider" type="range" min="0" max="${Math.max(100, maxPos * 100)}" value="${Math.round((cfg.framePos ?? maxPos) * 100)}" ${frames.length < 2 ? "disabled" : ""} aria-label="Scrub live satellite GeoColor timeline" />
+              <span class="globe-sat-attrib">NASA GIBS · NOAA · EUMETSAT (CC-BY-4.0) · JMA/NICT</span>
+            </div>`
+          : cfg.mode === "viirs-day" || cfg.mode === "viirs-night"
+            ? `<div class="globe-wx-forecast-row">
+                <span class="globe-sat-date-label">OBSERVATION PASS</span>
+                <div class="globe-wx-steps" role="group" aria-label="VIIRS observation day">
+                  ${[
+                    [0, "Today (NRT)"],
+                    [1, "Yesterday (Full)"],
+                    [3, "-3 Days"],
+                    [7, "-7 Days"],
+                  ]
+                    .map(
+                      ([off, lbl]) =>
+                        `<button type="button" class="${(cfg.viirsDateOffset ?? 1) === off ? "is-active" : ""}" data-sat-viirs-offset="${off}">${esc(lbl)}</button>`,
+                    )
+                    .join("")}
+                </div>
+                <span class="globe-sat-attrib">Zoom in for 375m NOAA-21 VIIRS tiles · NASA GIBS</span>
+              </div>`
+            : `<div class="globe-wx-forecast-row">
+                <span class="globe-sat-attrib">Sources: NASA GIBS / FIRMS 375m · NOAA NESDIS · EUMETSAT MTG-I1 (CC-BY-4.0) · JMA/NICT · Copernicus · CelesTrak</span>
+              </div>`
+      }
+      ${renderQuickJumpRail(satJumps.slice(0, 7))}
     </div>`,
     });
   }
@@ -3739,6 +4292,7 @@ const DIR_ROW_CAP = 120;
 function dirDefaultSubTab(layer) {
   if (layer === "weather") return "impacts";
   if (layer === "conflicts") return "theaters";
+  if (layer === "macro") return "banks";
   if (layer === "refineries") return "all";
   if (layer === "fabs") return "all";
   if (layer === "vessels") return "all";
@@ -3750,6 +4304,7 @@ function dirDefaultSubTab(layer) {
 }
 
 function dirDefaultSort(layer) {
+  if (layer === "macro") return "policy";
   if (layer === "chokepoints") return "ships";
   if (layer === "vessels") return "priority";
   return "default";
@@ -3768,6 +4323,18 @@ function isRussiaOrArctic(item) {
 }
 
 function getDirectorySubTabs(layer, overview, weatherSummary = null) {
+  if (layer === "macro") {
+    const banks = overview?.macroAnalytics?.centralBankMatrix || [];
+    const allInds = overview?.macroIndicators || [];
+    const euroInds = allInds.filter((i) => /euro/i.test(i.region || ""));
+    const providers = Object.keys(overview?.macroProviderHealth || {}).length || 8;
+    return [
+      ["banks", `Central Banks (${banks.length})`],
+      ["ecb", `ECB & Eurozone (${euroInds.length})`],
+      ["indicators", `All Indicators (${allInds.length})`],
+      ["sources", `Sources & Health (${providers})`],
+    ];
+  }
   if (layer === "weather") {
     const wx = weatherSummary || {};
     return [
@@ -3914,6 +4481,215 @@ function buildDirectoryRows({
   const activeTab = subTab || dirDefaultSubTab(layer);
   const activeSort = sortBy || dirDefaultSort(layer);
   const rows = [];
+
+  if (layer === "macro") {
+    const analytics = overview?.macroAnalytics || {};
+    const banks = analytics.centralBankMatrix || [];
+    const ecbPulse = analytics.ecbPulse || {};
+    const sp = analytics.spreads || {};
+    const allInds = overview?.macroIndicators || [];
+    const providerHealth = overview?.macroProviderHealth || {};
+
+    if (activeTab === "banks") {
+      let list = banks.filter(
+        (b) =>
+          !ql ||
+          `${b.bank} ${b.shortName} ${b.region} ${b.currency} ${b.stance} ${b.cycle} ${b.policyProvider || ""} ${b.inflationProvider || ""}`
+            .toLowerCase()
+            .includes(ql),
+      );
+      if (activeSort === "real") {
+        list = [...list].sort((a, b) => (b.realRate ?? -99) - (a.realRate ?? -99));
+      } else if (activeSort === "cpi") {
+        list = [...list].sort((a, b) => (b.inflation ?? -99) - (a.inflation ?? -99));
+      } else if (activeSort === "y10") {
+        list = [...list].sort((a, b) => (b.yield10y ?? -99) - (a.yield10y ?? -99));
+      } else {
+        list = [...list].sort((a, b) => (b.policyRate ?? -99) - (a.policyRate ?? -99));
+      }
+
+      for (const b of list) {
+        const stanceCls = stanceBadgeClass(b.stance);
+        const moveTxt =
+          b.lastMoveBps != null && b.lastMoveBps !== 0
+            ? `${b.lastMoveBps > 0 ? "+" : ""}${b.lastMoveBps}bp`
+            : "Hold";
+        const spark =
+          b.policySparkline?.length >= 4
+            ? renderSparklineSVG(b.policySparkline, {
+                accent: "#f3cf74",
+                height: 20,
+                width: 72,
+                animate: false,
+              })
+            : "";
+        const actionAttrs = b.nodeId
+          ? `data-focus-marker="${esc(b.nodeId)}" data-hover-marker="${esc(b.nodeId)}"`
+          : `data-wx-fly="${b.lat},${b.lon},1.9,${esc(b.shortName)}"`;
+        rows.push({
+          html: `<button type="button" class="globe-dir-row ${b.nodeId && selectedId === b.nodeId ? "is-selected" : ""}" ${actionAttrs}>
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(b.shortName)} · ${esc(b.region)}</strong>
+                <span class="globe-cb-stance-pill ${stanceCls}">${esc(b.stance)}</span>
+                <span class="globe-dir-sub-tag">${esc(b.cycle)} (${esc(moveTxt)})</span>
+              </div>
+              <div class="globe-dir-row-sub">
+                ${esc(b.bank)} · Policy ${esc(shortProviderLabel(b.policyProvider))} (${esc(formatObsDate(b.policyDate))}) · CPI ${b.inflation != null ? `${b.inflation.toFixed(2)}%` : "—"} (${esc(shortProviderLabel(b.inflationProvider))})${b.yield10y != null ? ` · 10Y ${b.yield10y.toFixed(2)}%` : ""}
+              </div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${b.policyRate != null ? `${b.policyRate.toFixed(2)}%` : "—"}</strong>
+                <em class="globe-macro-real-val ${b.realRate != null ? (b.realRate >= 0.25 ? "is-pos" : b.realRate <= -0.5 ? "is-neg" : "") : ""}">Real ${b.realRate != null ? `${b.realRate > 0 ? "+" : ""}${b.realRate.toFixed(2)}%` : "—"}</em>
+              </div>
+              <div class="globe-dir-metric-sub">${spark || esc(b.currency)}</div>
+            </div>
+          </button>`,
+        });
+      }
+    } else if (activeTab === "ecb") {
+      if (!ql || "ecb eurozone corridor deposit mrr mlf estr hicp spread bund".includes(ql)) {
+        rows.push({
+          html: `<div class="globe-dir-summary-card">
+            <div class="globe-dir-summary-head">
+              <strong>ECB Monetary Transmission &amp; Eurozone Corridor</strong>
+              <button type="button" class="globe-inline-matrix-btn" data-focus-marker="frankfurt-ecb">Fly to Frankfurt ${icon("arrowRight")}</button>
+            </div>
+            <div class="globe-dir-summary-grid">
+              <div><span>Deposit (DFR)</span><strong>${ecbPulse.dfr != null ? `${ecbPulse.dfr.toFixed(2)}%` : "—"}</strong></div>
+              <div><span>Main Refi (MRR)</span><strong>${ecbPulse.mrr != null ? `${ecbPulse.mrr.toFixed(2)}%` : "—"}</strong></div>
+              <div><span>Marginal (MLF)</span><strong>${ecbPulse.mlf != null ? `${ecbPulse.mlf.toFixed(2)}%` : "—"}</strong></div>
+              <div><span>€STR Overnight</span><strong>${ecbPulse.estr != null ? `${ecbPulse.estr.toFixed(2)}%` : "—"}</strong></div>
+              <div><span>HICP Headline</span><strong>${ecbPulse.hicpHeadline != null ? `${ecbPulse.hicpHeadline.toFixed(2)}%` : "—"}</strong></div>
+              <div><span>HICP Core</span><strong>${ecbPulse.hicpCore != null ? `${ecbPulse.hicpCore.toFixed(2)}%` : "—"}</strong></div>
+              <div><span>ECB Real Rate</span><strong>${ecbPulse.realPolicyRate != null ? `${ecbPulse.realPolicyRate > 0 ? "+" : ""}${ecbPulse.realPolicyRate.toFixed(2)}%` : "—"}</strong></div>
+              <div><span>EU 10Y AAA</span><strong>${ecbPulse.yield10y != null ? `${ecbPulse.yield10y.toFixed(2)}%` : "—"}</strong></div>
+              <div><span>Fed–ECB Spread</span><strong>${sp.fedEcbBps != null ? `${sp.fedEcbBps >= 0 ? "+" : ""}${sp.fedEcbBps} bp` : "—"}</strong></div>
+              <div><span>US–EU 10Y</span><strong>${sp.usEu10yBps != null ? `${sp.usEu10yBps >= 0 ? "+" : ""}${sp.usEu10yBps} bp` : "—"}</strong></div>
+              <div><span>Euro Real GDP</span><strong>${ecbPulse.gdpYoy != null ? `${ecbPulse.gdpYoy.toFixed(1)}%` : "—"}</strong></div>
+              <div><span>Eurosystem BS</span><strong>${ecbPulse.balanceSheetEurTn != null ? `€${ecbPulse.balanceSheetEurTn.toFixed(2)}T` : "—"}</strong></div>
+            </div>
+          </div>`,
+        });
+      }
+      const euroInds = allInds.filter(
+        (i) =>
+          /euro/i.test(i.region || "") &&
+          (!ql ||
+            `${i.label} ${i.id} ${i.group} ${i.provider || ""}`.toLowerCase().includes(ql)),
+      );
+      for (const ind of euroInds) {
+        const delta = formatMacroDelta(ind);
+        const spark =
+          ind.points?.length >= 4
+            ? renderSparklineSVG(ind.points.slice(-18), {
+                accent: "#f3cf74",
+                height: 20,
+                width: 74,
+                animate: false,
+              })
+            : "";
+        rows.push({
+          html: `<a class="globe-dir-row is-ext-link" href="${esc(ind.source || "#")}" target="_blank" rel="noopener noreferrer">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(ind.label)}</strong>
+                <span class="globe-dir-sub-tag">${esc(shortProviderLabel(ind.provider))}</span>
+                <span class="globe-dir-sub-tag">${esc(ind.group || "Macro")}</span>
+              </div>
+              <div class="globe-dir-row-sub">Series ${esc(ind.id)} · Observed ${esc(formatObsDate(ind.date) || "—")} · ${esc(ind.provider || "ECB Data Portal")}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${esc(formatMacroVal(ind))}</strong>
+                ${delta ? `<em class="globe-macro-chg">${esc(delta)}</em>` : ""}
+              </div>
+              <div class="globe-dir-metric-sub">${spark || esc(ind.unit || "")}</div>
+            </div>
+          </a>`,
+        });
+      }
+    } else if (activeTab === "indicators") {
+      const matched = allInds.filter(
+        (i) =>
+          !ql ||
+          `${i.label} ${i.id} ${i.region} ${i.group} ${i.provider || ""}`
+            .toLowerCase()
+            .includes(ql),
+      );
+      for (const ind of matched) {
+        const delta = formatMacroDelta(ind);
+        const spark =
+          ind.points?.length >= 4
+            ? renderSparklineSVG(ind.points.slice(-18), {
+                accent: "#f3cf74",
+                height: 18,
+                width: 68,
+                animate: false,
+              })
+            : "";
+        rows.push({
+          html: `<a class="globe-dir-row is-ext-link" href="${esc(ind.source || "#")}" target="_blank" rel="noopener noreferrer">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(ind.label)}</strong>
+                <span class="globe-dir-sub-tag">${esc(ind.region || "Global")}</span>
+                <span class="globe-dir-sub-tag">${esc(shortProviderLabel(ind.provider))}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(ind.group || "Macro")} · ${esc(ind.id)} · Observed ${esc(formatObsDate(ind.date) || "—")}${ind.stale ? " · Stale" : ""}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${esc(formatMacroVal(ind))}</strong>
+                ${delta ? `<em class="globe-macro-chg">${esc(delta)}</em>` : ""}
+              </div>
+              <div class="globe-dir-metric-sub">${spark || esc(ind.unit || "")}</div>
+            </div>
+          </a>`,
+        });
+      }
+    } else if (activeTab === "sources") {
+      const PROVIDER_META = [
+        ["ecb", "ECB Data Portal (SDMX REST)", "Policy corridor (DFR/MRR/MLF), 2026 HICP Headline & Core, AAA Yield Curve, €STR, Euribor, M3, Eurosystem BS, Unemployment", "https://data.ecb.europa.eu/"],
+        ["eurostat", "Eurostat Dissemination API", "Eurozone EA20 Quarterly Real GDP YoY (namq_10_gdp)", "https://ec.europa.eu/eurostat/"],
+        ["bis", "Bank for International Settlements (SDMX)", "Daily/Monthly Central Bank Policy Rates (WS_CBPOL) & Monthly CPI YoY (WS_LONG_CPI) across 11 major economies", "https://data.bis.org/"],
+        ["usOfficial", "US Official Agencies (NY Fed · Treasury · BLS · Fed · BEA · CBOE)", "EFFR, SOFR, Daily Treasury Curve (2Y/10Y/10Y-2Y), BLS CPI & Unemployment, Fed H.4.1/H.6/H.10/SLOOS, BEA Core PCE & Real GDP, CBOE VIX", "https://www.newyorkfed.org/markets/reference-rates"],
+        ["ukOfficial", "Bank of England IADB & UK ONS", "BoE Official Bank Rate (IUDBEDR), UK 10Y Gilt Yield (IUDMNPY), UK ONS Monthly CPI YoY (D7G7)", "https://www.bankofengland.co.uk/statistics"],
+        ["jpOfficial", "Japan Ministry of Finance", "Daily Japanese Government Bond (JGB) 10Y Benchmark Yield Curve", "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/"],
+        ["ofr", "US Treasury Office of Financial Research", "Daily Global Financial Stress Index (OFR FSI)", "https://www.financialresearch.gov/financial-stress-index/"],
+        ["fred", "St. Louis Fed FRED (Edge-Cached)", "ICE BofA High-Yield OAS (BAMLH0A0HYM2), Chicago Fed NFCI, Europe Brent Spot FOB & automatic failover", "https://fred.stlouisfed.org/"],
+      ];
+      for (const [key, title, desc, url] of PROVIDER_META) {
+        if (ql && !`${title} ${desc} ${key}`.toLowerCase().includes(ql)) continue;
+        const h = providerHealth[key] || { status: "live", available: 0, total: 0 };
+        const badgeCls =
+          h.status === "live"
+            ? "is-live"
+            : h.status === "degraded"
+              ? "is-oil"
+              : "is-critical";
+        rows.push({
+          html: `<a class="globe-dir-row is-ext-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">
+            <div class="globe-dir-row-main">
+              <div class="globe-dir-row-title">
+                <strong>${esc(title)}</strong>
+                <span class="globe-dir-sub-tag ${badgeCls}">${esc(String(h.status || "ready").toUpperCase())}</span>
+              </div>
+              <div class="globe-dir-row-sub">${esc(desc)}</div>
+            </div>
+            <div class="globe-dir-row-metrics">
+              <div class="globe-dir-metric-top">
+                <strong>${h.total ? `${h.available}/${h.total}` : "Active"}</strong>
+              </div>
+              <div class="globe-dir-metric-sub">Official Primary</div>
+            </div>
+          </a>`,
+        });
+      }
+    }
+    return { totalMatched: rows.length, rows: rows.slice(0, DIR_ROW_CAP) };
+  }
 
   if (layer === "weather") {
     const wx = weatherSummary || {};
@@ -4761,6 +5537,7 @@ export function renderInfrastructureDirectory({
     (weatherSummary?.pressureCenters?.length || 0);
 
   const layerSwitchers = [
+    ["macro", "Macro & CBs", (overview.macroIndicators || []).length || 52, "is-finint"],
     ["weather", "Weather", weatherTotalCount, "is-weather"],
     [
       "conflicts",
@@ -4807,7 +5584,9 @@ export function renderInfrastructureDirectory({
   const fabTotalCount = (overview.fabMinerals || []).length;
 
   const placeholder =
-    layer === "weather"
+    layer === "macro"
+      ? "Filter G11 central banks, ECB / Eurozone series, CPI, yields, or primary sources..."
+      : layer === "weather"
       ? "Filter weather-impacted hubs, cyclones, alerts, pressure centers, or tickers..."
       : layer === "conflicts"
       ? `Filter ${(overview.conflictTheaters || []).length} theaters & ${(overview.conflictEvents || []).length} live conflict dispatches...`
@@ -4826,7 +5605,14 @@ export function renderInfrastructureDirectory({
               : `Filter ${subseaCableCount} cables or ${subseaLpCount.toLocaleString("en-US")} landings...`;
 
   const sorts =
-    layer === "chokepoints"
+    layer === "macro" && activeTab === "banks"
+      ? [
+          ["policy", "Policy Rate"],
+          ["real", "Real Rate"],
+          ["cpi", "Inflation"],
+          ["y10", "10Y Yield"],
+        ]
+      : layer === "chokepoints"
       ? [
           ["ships", "Ships/d"],
           ["cargo", "Cargo t/d"],
@@ -4892,4 +5678,148 @@ export function renderInfrastructureDirectory({
       })}
     </div>
   </div>`;
+}
+
+// ── Floating Dockable Orbital Stream PiP (NASA ISS Live HD Video + 1-Min GOES Mesoscale) ──
+
+export function renderSatStreamPanel({
+  open = false,
+  mode = "iss", // "iss" | "meso"
+  consentGranted = false,
+  issStreamChoice = "hd-earth",
+  issTelemetry = null,
+  issStream = null,
+  mesoSectors = [],
+  activeMeso = "goes19:m1",
+  mesoTick = 0,
+  followIss = false,
+} = {}) {
+  if (!open) return "";
+  const iss = issTelemetry || null;
+  const issStreams = Array.isArray(issStream?.streams) && issStream.streams.length
+    ? issStream.streams
+    : issStream?.embedUrl
+      ? [{ id: "hd-earth", label: "HD Earth Views", embedUrl: issStream.embedUrl }]
+      : [];
+  const activeIssStream =
+    issStreams.find((s) => s.id === issStreamChoice) || issStreams[0] || null;
+  const sun = iss?.sunlight || null;
+  const phaseCls =
+    sun?.phase === "eclipse"
+      ? "is-night"
+      : sun?.phase === "twilight" || sun?.phase === "orbital-twilight"
+        ? "is-twilight"
+        : "is-day";
+  const phaseLabel = sun
+    ? sun.isGroundDaylit
+      ? sun.phase === "twilight"
+        ? "GOLDEN LIMB"
+        : "SUNLIT EARTH"
+      : "EARTH ECLIPSE"
+    : "SYNCING SGP4";
+
+  const coordText = iss
+    ? `${formatCoords(iss.lat, iss.lon)} · ${Math.round(iss.altKm)} km · ${iss.velKmh.toLocaleString("en-US")} km/h`
+    : "Propagating ISS SGP4 orbit…";
+  const transText = iss?.nextTransition?.label || "";
+  const activeSector =
+    mesoSectors.find((m) => m.id === activeMeso) ||
+    mesoSectors[0] || {
+      id: "goes19:m1",
+      label: "GOES-19 Meso 1 (East · 1m)",
+      url: "/api/globe/sat/meso/goes19/m1",
+    };
+
+  return `<section class="globe-sat-pip" aria-label="Live orbital satellite video and rapid-scan viewer">
+    <div class="globe-sat-pip-head">
+      <div class="globe-sat-pip-tabs" role="tablist">
+        <button type="button" role="tab" class="${mode === "iss" ? "is-active" : ""}" data-sat-stream-tab="iss" aria-selected="${mode === "iss" ? "true" : "false"}"><i class="globe-sat-live-dot"></i>ISS Live Video</button>
+        <button type="button" role="tab" class="${mode === "meso" ? "is-active" : ""}" data-sat-stream-tab="meso" aria-selected="${mode === "meso" ? "true" : "false"}">1m GOES Meso</button>
+      </div>
+      <div class="globe-sat-pip-actions">
+        ${
+          mode === "iss"
+            ? `<button type="button" class="globe-sat-pip-btn ${followIss ? "is-active" : ""}" data-sat-follow="sat-iss" title="Lock 3D globe onto ISS nadir">${followIss ? "Following" : "Follow ISS"}</button>`
+            : `<button type="button" class="globe-sat-pip-btn" data-sat-meso-refresh title="Refresh 1-minute GOES Mesoscale frame">${icon("refresh")}</button>`
+        }
+        <button type="button" class="globe-sat-pip-close" data-sat-close-stream aria-label="Close live stream panel">${icon("close")}</button>
+      </div>
+    </div>
+
+    ${
+      mode === "iss"
+        ? `<div class="globe-sat-pip-body">
+            <div class="globe-sat-iss-telem" id="globe-sat-iss-telem">
+              <span class="globe-sat-phase-pill ${phaseCls}" id="globe-sat-iss-phase">${esc(phaseLabel)}</span>
+              <span class="globe-sat-coord-line" id="globe-sat-iss-coords">${esc(coordText)}</span>
+            </div>
+            ${
+              consentGranted && activeIssStream?.embedUrl
+                ? `${
+                    issStreams.length > 1
+                      ? `<div class="globe-sat-meso-pills" role="group" aria-label="NASA ISS official stream camera">
+                          ${issStreams
+                            .map(
+                              (s) =>
+                                `<button type="button" class="${s.id === activeIssStream.id ? "is-active" : ""}" data-sat-iss-cam="${esc(s.id)}">${esc(s.label)}</button>`,
+                            )
+                            .join("")}
+                        </div>`
+                      : ""
+                  }
+                  <div class="globe-sat-video-wrap">
+                    <iframe
+                      class="globe-sat-iframe"
+                      src="${esc(activeIssStream.embedUrl)}"
+                      title="NASA Official Live Video from the International Space Station"
+                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                      referrerpolicy="strict-origin-when-cross-origin"
+                      allowfullscreen
+                    ></iframe>
+                  </div>
+                  <div class="globe-sat-pip-foot">
+                    <span>${
+                      sun && !sun.isGroundDaylit
+                        ? `ISS on night side (${esc(transText || "sunrise soon")}) — feed appears dark or in TDRS handover.`
+                        : `${esc(transText || "NASA Public Domain EHDC stream")} · Blue/gray screen = TDRS satellite handover.`
+                    }</span>
+                    <div class="globe-sat-foot-links">
+                      <button type="button" class="globe-sat-stop-btn" data-sat-stop-iss>Remove player</button>
+                      <a href="${esc(issStream.nasaPlusUrl || "https://plus.nasa.gov")}" target="_blank" rel="noopener noreferrer">NASA+</a>
+                    </div>
+                  </div>`
+                : `<div class="globe-sat-consent">
+                    <div class="globe-sat-consent-kicker">NASA PUBLIC DOMAIN · EXTERNAL HD EARTH CAMERA</div>
+                    <p>Watch live 1080p Earth views from the International Space Station synced to its real-time 3D orbit. Loading the player connects to <code>youtube-nocookie.com</code> under YouTube's privacy terms.</p>
+                    ${transText ? `<div class="globe-sat-consent-note">${esc(transText)}</div>` : ""}
+                    <div class="globe-sat-consent-btns">
+                      <button type="button" class="globe-sat-load-btn" data-sat-load-iss>Load NASA ISS Live Stream</button>
+                      <a href="/datenschutz?lang=en" class="globe-sat-link">Privacy</a>
+                      <a href="${esc(issStream?.watchUrl || "https://www.youtube.com/@NASA/live")}" target="_blank" rel="noopener noreferrer" class="globe-sat-link">YouTube</a>
+                    </div>
+                  </div>`
+            }
+          </div>`
+        : `<div class="globe-sat-pip-body">
+            <div class="globe-sat-meso-pills" role="group" aria-label="GOES 1-minute mesoscale sectors">
+              ${(mesoSectors.length ? mesoSectors : [activeSector])
+                .map(
+                  (m) =>
+                    `<button type="button" class="${m.id === activeSector.id ? "is-active" : ""}" data-sat-meso-select="${esc(m.id)}">${esc(m.id.toUpperCase().replace(":", " "))}</button>`,
+                )
+                .join("")}
+            </div>
+            <div class="globe-sat-meso-frame">
+              <img
+                id="globe-sat-meso-img"
+                src="${esc(activeSector.url)}?t=${mesoTick}"
+                alt="${esc(activeSector.label)}"
+              />
+            </div>
+            <div class="globe-sat-pip-foot">
+              <span>${esc(activeSector.label)} · Direct NOAA STAR same-origin proxy (auto-refreshes every 60s, zero cookies)</span>
+            </div>
+          </div>`
+    }
+  </section>`;
 }

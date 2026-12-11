@@ -14,6 +14,7 @@ import {
   COUNTRY_COORDS,
   geocodeHeadlineText,
   haversineKm,
+  isValidRealCoord,
 } from "../../src/domain/globe-geography.js";
 import {
   CLOUD_AI_REGIONS,
@@ -104,6 +105,14 @@ const CENTRAL_BANK_FEEDS = [
     url: "https://www.ecb.europa.eu/rss/press.html",
   },
   {
+    id: "ecb-stat",
+    label: "ECB Statistical Releases",
+    nodeId: "frankfurt-ecb",
+    lat: 50.11,
+    lon: 8.68,
+    url: "https://www.ecb.europa.eu/rss/statpress.html",
+  },
+  {
     id: "boe",
     label: "Bank of England",
     nodeId: "london-city",
@@ -122,7 +131,7 @@ const CENTRAL_BANK_FEEDS = [
   {
     id: "snb",
     label: "Swiss National Bank",
-    nodeId: "frankfurt-ecb",
+    nodeId: null,
     lat: 47.37,
     lon: 8.54,
     url: "https://www.snb.ch/public/en/rss/news",
@@ -138,7 +147,7 @@ const CENTRAL_BANK_FEEDS = [
   {
     id: "boc",
     label: "Bank of Canada",
-    nodeId: "wall-street",
+    nodeId: null,
     lat: 45.42,
     lon: -75.7,
     url: "https://www.bankofcanada.ca/content_type/press-releases/feed/",
@@ -576,7 +585,15 @@ export function createIntelFeeds({
       );
       const features = Array.isArray(data?.features) ? data.features : [];
       const items = features
-        .filter((f) => Array.isArray(f?.geometry?.coordinates) && Number(f?.properties?.mag) >= 4.7)
+        .filter((f) => {
+          const c = f?.geometry?.coordinates;
+          return (
+            Array.isArray(c) &&
+            c.length >= 2 &&
+            isValidRealCoord(Number(c[1]), Number(c[0])) &&
+            Number(f?.properties?.mag) >= 4.7
+          );
+        })
         .sort((a, b) => (b.properties?.mag || 0) - (a.properties?.mag || 0))
         .slice(0, 18)
         .map((f) => {
@@ -634,7 +651,7 @@ export function createIntelFeeds({
         if (!coords || coords.length < 2) continue;
         const lon = Number(coords[0]);
         const lat = Number(coords[1]);
-        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        if (!isValidRealCoord(lat, lon)) continue;
         const cat = cleanText(ev.categories?.[0]?.title || "Earth Event", 40);
         const srcUrl = safeLink(ev.sources?.[0]?.url || ev.link);
         const nearest = nearestStrategicNode(lat, lon, 1100);
@@ -685,10 +702,8 @@ export function createIntelFeeds({
         .sort((a, b) => String(b.dateAdded || "").localeCompare(String(a.dateAdded || "")))
         .slice(0, 20);
 
-      const items = sorted.map((v, idx) => {
+      const items = sorted.map((v) => {
         const mapped = mapCisaVendor(v.vendorProject, v.product);
-        const jitterLat = ((idx % 5) - 2) * 0.42;
-        const jitterLon = (Math.floor(idx / 5) - 1.5) * 0.55;
         const ransomware = /known/i.test(String(v.knownRansomwareCampaignUse || ""));
         return {
           id: `cisa:${v.cveID}`,
@@ -702,8 +717,8 @@ export function createIntelFeeds({
           shortName: cleanText(v.cveID, 20),
           headline: cleanText(v.vulnerabilityName || v.shortDescription, 150),
           summary: cleanText(v.shortDescription, 220),
-          lat: Number((mapped.lat + jitterLat).toFixed(3)),
-          lon: Number((mapped.lon + jitterLon).toFixed(3)),
+          lat: mapped.lat,
+          lon: mapped.lon,
           place: mapped.city,
           severity: ransomware ? "critical" : "elevated",
           ransomware,
@@ -806,10 +821,8 @@ export function createIntelFeeds({
           if (headlinesByNode[geo.nodeId].length < 10) {
             headlinesByNode[geo.nodeId].push(enriched);
           }
-          if (geoDispatches.length < 24) {
+          if (geoDispatches.length < 24 && isValidRealCoord(geo.lat, geo.lon)) {
             const idx = geoDispatches.length;
-            const jitterLat = ((idx % 3) - 1) * 0.45;
-            const jitterLon = (Math.floor(idx / 3) % 3 - 1) * 0.48;
             geoDispatches.push({
               id: `osint:${idx}:${geo.nodeId}`,
               intType: "OSINT",
@@ -819,8 +832,8 @@ export function createIntelFeeds({
               headline: item.title,
               summary: item.summary || item.title,
               nodeId: geo.nodeId,
-              lat: Number((geo.lat + jitterLat).toFixed(3)),
-              lon: Number((geo.lon + jitterLon).toFixed(3)),
+              lat: Number(geo.lat.toFixed(5)),
+              lon: Number(geo.lon.toFixed(5)),
               severity: CRITICAL_SIGNAL_RE.test(item.title)
                 ? "critical"
                 : "elevated",
@@ -927,14 +940,14 @@ export function createIntelFeeds({
       for (const r of settled) {
         if (r.status !== "fulfilled") continue;
         const { cb, items: parsed } = r.value;
-        byNode[cb.nodeId] ||= [];
+        if (cb.nodeId) byNode[cb.nodeId] ||= [];
         for (const [idx, it] of parsed.entries()) {
           const entry = {
             id: `cb:${cb.id}:${idx}`,
             intType: "FININT",
             subType: `${cb.label} · Primary Release`,
             name: it.title,
-            shortName: cb.id.toUpperCase(),
+            shortName: cb.id.replace(/-stat$/, "").toUpperCase(),
             headline: it.title,
             summary: it.summary || it.title,
             nodeId: cb.nodeId,
@@ -950,13 +963,15 @@ export function createIntelFeeds({
             provenance: cb.label,
           };
           items.push(entry);
-          byNode[cb.nodeId].push({
-            title: it.title,
-            url: it.url,
-            publisher: cb.label,
-            publishedAt: it.publishedAt,
-            intType: "FININT",
-          });
+          if (cb.nodeId) {
+            byNode[cb.nodeId].push({
+              title: it.title,
+              url: it.url,
+              publisher: cb.label,
+              publishedAt: it.publishedAt,
+              intType: "FININT",
+            });
+          }
         }
       }
       return {
@@ -1065,9 +1080,9 @@ export function createIntelFeeds({
     async load() {
       const [frRes, euRes] = await Promise.allSettled([
         fetchBoundedJSON(
-          "https://www.federalregister.gov/api/v1/documents.json?per_page=10&conditions[term]=export+control+OR+tariff+OR+sanctions+OR+semiconductor+OR+CFIUS",
+          "https://www.federalregister.gov/api/v1/documents.json?per_page=10&order=newest&conditions[term]=sanctions+OR+tariff+OR+export+OR+semiconductor",
           600_000,
-          5000,
+          5500,
         ),
         fetchBoundedText(
           "https://ec.europa.eu/commission/presscorner/api/rss?language=en",
@@ -1427,7 +1442,7 @@ export function createIntelFeeds({
         for (const s of nhcRes.value.activeStorms.slice(0, 8)) {
           const lat = Number(s.latitudeNumeric);
           const lon = Number(s.longitudeNumeric);
-          if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          if (!isValidRealCoord(lat, lon)) continue;
           const windKt = Number(s.intensity) || null;
           const heading = Number(s.movementDir) || 295;
           const speedKt = Number(s.movementSpeed) || 10;
@@ -1436,8 +1451,8 @@ export function createIntelFeeds({
           for (let step = 1; step <= 4; step++) {
             const degDist = (speedKt * 18 * step) / 60;
             const nLat = Math.max(-60, Math.min(60, lat + Math.sin(rad) * degDist * 0.65));
-            const nLon = lon + Math.cos(rad) * degDist * 0.75;
-            track.push([Number(nLat.toFixed(2)), Number(nLon.toFixed(2))]);
+            const nLon = ((lon + Math.cos(rad) * degDist * 0.75 + 540) % 360) - 180;
+            track.push([Number(nLat.toFixed(4)), Number(nLon.toFixed(4))]);
           }
           storms.push({
             id: `nhc:${s.id || s.name}`,
@@ -1471,7 +1486,7 @@ export function createIntelFeeds({
           const [latS, lonS] = ptRaw.trim().split(/\s+/);
           const lat = Number(latS);
           const lon = Number(lonS);
-          if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          if (!isValidRealCoord(lat, lon)) continue;
           const title = cleanText(block.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1], 140);
           const link = safeLink(cleanText(block.match(/<link[^>]*>([\s\S]*?)<\/link>/i)?.[1], 400));
           const desc = cleanText(block.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1], 220);
@@ -1622,8 +1637,8 @@ export function createIntelFeeds({
             shortName: `GCP · ${reg.code}`,
             headline: cleanText(inc.external_desc || "Google Cloud regional incident", 140),
             summary: cleanText(inc.most_recent_update?.text || inc.external_desc, 220),
-            lat: reg.lat + 0.3,
-            lon: reg.lon - 0.3,
+            lat: reg.lat,
+            lon: reg.lon,
             active,
             severity: active || inc.severity === "high" ? "critical" : "elevated",
             publishedAt: ts,
@@ -1653,8 +1668,8 @@ export function createIntelFeeds({
             shortName: `AWS · ${reg.code}`,
             headline: it.title,
             summary: it.summary || it.title,
-            lat: reg.lat + 0.2,
-            lon: reg.lon + 0.2,
+            lat: reg.lat,
+            lon: reg.lon,
             active,
             severity: active ? "elevated" : "normal",
             publishedAt: it.publishedAt || Date.now(),
@@ -1683,8 +1698,8 @@ export function createIntelFeeds({
             shortName: `Azure · ${reg.code}`,
             headline: it.title,
             summary: it.summary || it.title,
-            lat: reg.lat - 0.2,
-            lon: reg.lon + 0.2,
+            lat: reg.lat,
+            lon: reg.lon,
             active,
             severity: active ? "critical" : "elevated",
             publishedAt: it.publishedAt || Date.now(),
@@ -1699,8 +1714,6 @@ export function createIntelFeeds({
         const parsed = parseRssItems(icsRes.value, "US CISA ICS-CERT", 2);
         for (const [idx, it] of parsed.slice(0, 8).entries()) {
           const mapped = mapCisaVendor(it.title, it.summary);
-          const jitterLat = ((idx % 4) - 1.5) * 0.45;
-          const jitterLon = (Math.floor(idx / 4) - 0.5) * 0.6;
           icsEvents.push({
             id: `ics:${idx}:${titleFingerprint(it.title).slice(0, 28)}`,
             type: "ics",
@@ -1711,8 +1724,8 @@ export function createIntelFeeds({
             headline: it.title,
             summary: it.summary || "Critical industrial control system vulnerability advisory.",
             symbol: mapped.symbol,
-            lat: Number((mapped.lat + jitterLat).toFixed(3)),
-            lon: Number((mapped.lon + jitterLon).toFixed(3)),
+            lat: mapped.lat,
+            lon: mapped.lon,
             place: mapped.city,
             severity: /\b(critical|siemens|schneider|rockwell|honeywell|energy|grid|pipeline)\b/i.test(
               it.title,
@@ -1812,21 +1825,22 @@ export function createIntelFeeds({
         specByKey.set(spec.name.toLowerCase(), spec);
       }
 
-      const simplifyLine = (coords, maxPts = 16) => {
+      const simplifyLine = (coords, maxPts = 18) => {
         if (!Array.isArray(coords) || coords.length < 2) return [];
         const step = Math.max(1, Math.floor((coords.length - 1) / (maxPts - 1)));
         const out = [];
         for (let i = 0; i < coords.length; i += step) {
           const [lon, lat] = coords[i];
-          if (Number.isFinite(lat) && Number.isFinite(lon)) {
-            out.push([Number(lat.toFixed(2)), Number(lon.toFixed(2))]);
+          if (isValidRealCoord(lat, lon, { rejectNullIsland: false })) {
+            out.push([Number(lat.toFixed(4)), Number(lon.toFixed(4))]);
           }
         }
         const [lastLon, lastLat] = coords.at(-1);
-        if (Number.isFinite(lastLat) && Number.isFinite(lastLon)) {
+        if (isValidRealCoord(lastLat, lastLon, { rejectNullIsland: false })) {
+          const lastPair = [Number(lastLat.toFixed(4)), Number(lastLon.toFixed(4))];
           const prev = out.at(-1);
-          if (!prev || prev[0] !== Number(lastLat.toFixed(2)) || prev[1] !== Number(lastLon.toFixed(2))) {
-            out.push([Number(lastLat.toFixed(2)), Number(lastLon.toFixed(2))]);
+          if (!prev || prev[0] !== lastPair[0] || prev[1] !== lastPair[1]) {
+            out.push(lastPair);
           }
         }
         return out;
@@ -1848,7 +1862,7 @@ export function createIntelFeeds({
         const segments = [];
         for (const line of lines) {
           if (!Array.isArray(line) || line.length < 2) continue;
-          const simp = simplifyLine(line, 12);
+          const simp = simplifyLine(line, 18);
           if (simp.length < 2) continue;
           for (let i = 1; i < simp.length; i++) {
             const dLat = simp[i][0] - simp[i - 1][0];
@@ -1898,21 +1912,12 @@ export function createIntelFeeds({
         const lat = Number(coords[1]);
         const lpId = cleanText(f?.properties?.id || "", 80);
         const lpName = cleanText(f?.properties?.name || "", 80);
-        if (
-          lpId &&
-          lpName &&
-          Number.isFinite(lat) &&
-          Number.isFinite(lon) &&
-          lat >= -90 &&
-          lat <= 90 &&
-          lon >= -180 &&
-          lon <= 180
-        ) {
+        if (lpId && lpName && isValidRealCoord(lat, lon)) {
           landingPoints.push({
             id: lpId,
             name: lpName,
-            lat: Number(lat.toFixed(2)),
-            lon: Number(lon.toFixed(2)),
+            lat: Number(lat.toFixed(5)),
+            lon: Number(lon.toFixed(5)),
           });
         }
       }
@@ -1976,20 +1981,15 @@ export function createIntelFeeds({
                 const lat = Number(fac.latitude);
                 const lon = Number(fac.longitude);
                 const fFull = Number(fac.full);
-                if (
-                  !Number.isFinite(lat) ||
-                  !Number.isFinite(lon) ||
-                  (lat === 0 && lon === 0) ||
-                  !Number.isFinite(fFull)
-                )
+                if (!isValidRealCoord(lat, lon) || !Number.isFinite(fFull))
                   continue;
                 storageFacilities.push({
                   id: `agsi:${cleanText(fac.code || storageFacilities.length, 32)}`,
                   name: cleanText(fac.name, 78),
                   countryCode: code,
                   operator: cleanText(op.name, 48),
-                  lat: Number(lat.toFixed(3)),
-                  lon: Number(lon.toFixed(3)),
+                  lat: Number(lat.toFixed(5)),
+                  lon: Number(lon.toFixed(5)),
                   fullPct: Number(fFull.toFixed(1)),
                   gasInStorageTwh: Number(Number(fac.gasInStorage || 0).toFixed(2)),
                   workingGasTwh: Number(Number(fac.workingGasVolume || 0).toFixed(2)),
@@ -2031,8 +2031,7 @@ export function createIntelFeeds({
                 if (t.status === "N") continue;
                 const lat = Number(t.latitude);
                 const lon = Number(t.longitude);
-                if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0))
-                  continue;
+                if (!isValidRealCoord(lat, lon)) continue;
                 const invGwh = Number(t.inventory?.gwh);
                 const dtmiGwh = Number(t.dtmi?.gwh);
                 const sendGwh = Number(t.sendOut);
@@ -2046,8 +2045,8 @@ export function createIntelFeeds({
                   name: cleanText(t.name, 78),
                   countryCode: code,
                   operator: cleanText(op.name, 48),
-                  lat: Number(lat.toFixed(3)),
-                  lon: Number(lon.toFixed(3)),
+                  lat: Number(lat.toFixed(5)),
+                  lon: Number(lon.toFixed(5)),
                   sendOutGwh: Number.isFinite(sendGwh) ? Number(sendGwh.toFixed(1)) : null,
                   dtrsGwh: Number.isFinite(dtrsGwh) ? Number(dtrsGwh.toFixed(1)) : null,
                   inventoryGwh: Number.isFinite(invGwh) ? Number(invGwh.toFixed(1)) : null,
@@ -2144,15 +2143,7 @@ export function createIntelFeeds({
             const troughTbps = Number.isFinite(troughKbps) && troughKbps > 0 ? troughKbps / 1e9 : 0;
             totalPeakTbps += peakTbps;
             totalAvgTbps += avgTbps;
-            if (
-              Number.isFinite(lat) &&
-              Number.isFinite(lon) &&
-              lat >= -90 &&
-              lat <= 90 &&
-              lon >= -180 &&
-              lon <= 180 &&
-              (lat !== 0 || lon !== 0)
-            ) {
+            if (isValidRealCoord(lat, lon)) {
               measured.push({
                 id: `ixp:${x.id}`,
                 name: cleanText(x.name, 70),
@@ -2160,8 +2151,8 @@ export function createIntelFeeds({
                 city: cleanText(x.cit, 36),
                 country: cleanText(x.ctry, 36),
                 region: cleanText(x.reg, 30),
-                lat: Number(lat.toFixed(3)),
-                lon: Number(lon.toFixed(3)),
+                lat: Number(lat.toFixed(5)),
+                lon: Number(lon.toFixed(5)),
                 peakTbps: Number(peakTbps.toFixed(3)),
                 avgTbps: Number(avgTbps.toFixed(3)),
                 troughTbps: Number(troughTbps.toFixed(3)),
@@ -2186,15 +2177,7 @@ export function createIntelFeeds({
         for (const f of pdbRes.value.data) {
           const lat = Number(f.latitude);
           const lon = Number(f.longitude);
-          if (
-            !Number.isFinite(lat) ||
-            !Number.isFinite(lon) ||
-            lat < -90 ||
-            lat > 90 ||
-            lon < -180 ||
-            lon > 180
-          )
-            continue;
+          if (!isValidRealCoord(lat, lon)) continue;
           const country = cleanText(f.country, 8).toUpperCase();
           if (country) dcCountrySet.add(country);
           dcFacilities.push({
@@ -2203,8 +2186,8 @@ export function createIntelFeeds({
             org: cleanText(f.org_name, 48),
             city: cleanText(f.city, 36),
             country,
-            lat: Number(lat.toFixed(3)),
-            lon: Number(lon.toFixed(3)),
+            lat: Number(lat.toFixed(5)),
+            lon: Number(lon.toFixed(5)),
             nets: Number(f.net_count) || 0,
             ixs: Number(f.ix_count) || 0,
             carriers: Number(f.carrier_count) || 0,
@@ -2444,11 +2427,14 @@ export function createIntelFeeds({
         for (const f of dbRes.value.features) {
           const a = f?.attributes;
           if (!a?.portid) continue;
+          const rawLat = Number(a.lat);
+          const rawLon = Number(a.lon);
+          const validCoords = isValidRealCoord(rawLat, rawLon);
           metaByPort[a.portid] = {
             portid: String(a.portid),
             portname: cleanText(a.portname, 60),
-            lat: Number(a.lat),
-            lon: Number(a.lon),
+            lat: validCoords ? Number(rawLat.toFixed(5)) : null,
+            lon: validCoords ? Number(rawLon.toFixed(5)) : null,
             annualTotal: Number(a.vessel_count_total) || 0,
             annualTanker: Number(a.vessel_count_tanker) || 0,
             annualContainer: Number(a.vessel_count_container) || 0,
@@ -2534,6 +2520,8 @@ export function createIntelFeeds({
         byPortId[pid] = {
           portid: pid,
           portname: base.portname || days.at(-1)?.portname || pid,
+          lat: base.lat ?? null,
+          lon: base.lon ?? null,
           latestDate: days.at(-1)?.date || latestDate,
           annualTotal: base.annualTotal || 0,
           industries: base.industries || [],
@@ -2666,16 +2654,16 @@ export function createIntelFeeds({
             const lon = Number(coords[0]);
             const lat = Number(coords[1]);
             const mmsi = String(p.mmsi || f.id || "").trim();
-            if (!mmsi || !Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+            if (!mmsi || !isValidRealCoord(lat, lon, { maxLat: 85, rejectNullIsland: true })) continue;
             const name = cleanText(p.name || "", 44);
             const vClass = classifyAisVessel(p.type, name);
             if (!vClass) continue;
             const rawSog = Number(p.sog);
             const sog = Number.isFinite(rawSog) && rawSog >= 0 && rawSog < 55 ? Number(rawSog.toFixed(1)) : 0;
             const rawCog = Number(p.cog);
-            const cog = Number.isFinite(rawCog) && rawCog >= 0 && rawCog < 360 ? Math.round(rawCog) : null;
+            const cog = Number.isFinite(rawCog) && rawCog >= 0 && rawCog < 360 ? Number(rawCog.toFixed(1)) : null;
             const rawHdg = Number(p.heading);
-            const heading = Number.isFinite(rawHdg) && rawHdg >= 0 && rawHdg < 360 ? Math.round(rawHdg) : cog;
+            const heading = Number.isFinite(rawHdg) && rawHdg >= 0 && rawHdg < 360 ? Math.round(rawHdg) : null;
             const rawDraught = Number(p.draught);
             const draught =
               Number.isFinite(rawDraught) && rawDraught > 0 && rawDraught < 30
@@ -2692,8 +2680,8 @@ export function createIntelFeeds({
               flag: cleanText(p.flag || "", 4).toUpperCase(),
               shipType: Number(p.type) || 0,
               vesselClass: vClass,
-              lat: Number(lat.toFixed(4)),
-              lon: Number(lon.toFixed(4)),
+              lat: Number(lat.toFixed(5)),
+              lon: Number(lon.toFixed(5)),
               sog,
               cog,
               heading,
@@ -2749,13 +2737,13 @@ export function createIntelFeeds({
           if (!vClass) continue;
           const lon = Number(coords[0]);
           const lat = Number(coords[1]);
-          if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          if (!isValidRealCoord(lat, lon, { maxLat: 85, rejectNullIsland: true })) continue;
           const rawSog = Number(f.properties?.sog);
           const sog = Number.isFinite(rawSog) && rawSog >= 0 && rawSog < 55 ? Number(rawSog.toFixed(1)) : 0;
           const rawCog = Number(f.properties?.cog);
-          const cog = Number.isFinite(rawCog) && rawCog >= 0 && rawCog < 360 ? Math.round(rawCog) : null;
+          const cog = Number.isFinite(rawCog) && rawCog >= 0 && rawCog < 360 ? Number(rawCog.toFixed(1)) : null;
           const rawHdg = Number(f.properties?.heading);
-          const heading = Number.isFinite(rawHdg) && rawHdg >= 0 && rawHdg < 360 ? Math.round(rawHdg) : cog;
+          const heading = Number.isFinite(rawHdg) && rawHdg >= 0 && rawHdg < 360 ? Math.round(rawHdg) : null;
           // Digitraffic draught is in decimeters (1/10 m)
           const rawDraught = Number(m.draught);
           const draught =
@@ -2775,8 +2763,8 @@ export function createIntelFeeds({
             flag: mmsi.startsWith("273") ? "RU" : mmsi.startsWith("230") ? "FI" : "",
             shipType: Number(m.shipType) || 0,
             vesselClass: vClass,
-            lat: Number(lat.toFixed(4)),
-            lon: Number(lon.toFixed(4)),
+            lat: Number(lat.toFixed(5)),
+            lon: Number(lon.toFixed(5)),
             sog,
             cog,
             heading,
@@ -2954,7 +2942,7 @@ export function createIntelFeeds({
         const lon = Number(coords[0]);
         const lat = Number(coords[1]);
         const name = cleanText(a?.Name || "", 84);
-        if (!name || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+        if (!name || !isValidRealCoord(lat, lon)) return;
         const id = `ct-${mode}:${a.Id}`;
         if (seenId.has(id)) return;
         seenId.add(id);
@@ -2997,8 +2985,8 @@ export function createIntelFeeds({
             operator: owner || "Regional Refining Operator",
             country,
             region: country,
-            lat: Number(lat.toFixed(4)),
-            lon: Number(lon.toFixed(4)),
+            lat: Number(lat.toFixed(5)),
+            lon: Number(lon.toFixed(5)),
             capacity: capText,
             capacityNumeric: Number.isFinite(rawCap) && rawCap > 0 ? Math.round(rawCap / 1000) : 50,
             annualThroughput: throughput,
@@ -3040,8 +3028,8 @@ export function createIntelFeeds({
             operator: owner || "Petrochemical Operator",
             country,
             region: country,
-            lat: Number(lat.toFixed(4)),
-            lon: Number(lon.toFixed(4)),
+            lat: Number(lat.toFixed(5)),
+            lon: Number(lon.toFixed(5)),
             capacity: capText,
             capacityNumeric: Number.isFinite(rawCap) && rawCap > 0 ? Math.round(rawCap / 10000) : 40,
             annualThroughput: throughput,
@@ -3081,8 +3069,8 @@ export function createIntelFeeds({
             operator: owner || "Global Metals Producer",
             country,
             region: country,
-            lat: Number(lat.toFixed(4)),
-            lon: Number(lon.toFixed(4)),
+            lat: Number(lat.toFixed(5)),
+            lon: Number(lon.toFixed(5)),
             capacity: capText,
             capacityNumeric: Number.isFinite(rawCap) && rawCap > 0 ? Math.round(rawCap / 10000) : 35,
             annualThroughput: throughput,
@@ -3126,8 +3114,8 @@ export function createIntelFeeds({
             operator: owner || "Chemical Complex Operator",
             country,
             region: country,
-            lat: Number(lat.toFixed(4)),
-            lon: Number(lon.toFixed(4)),
+            lat: Number(lat.toFixed(5)),
+            lon: Number(lon.toFixed(5)),
             capacity: capText,
             capacityNumeric: Number.isFinite(rawCap) && rawCap > 0 ? Math.round(rawCap / 15000) : 30,
             annualThroughput: throughput,
@@ -3179,7 +3167,7 @@ export function createIntelFeeds({
           if (!m) continue;
           const lon = Number(m[1]);
           const lat = Number(m[2]);
-          if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          if (!isValidRealCoord(lat, lon)) continue;
           seenId.add(id);
           const country = cleanText(b?.countryLabel?.value || "", 40);
           const operator = cleanText(b?.operator?.value || "", 60);
@@ -3192,8 +3180,8 @@ export function createIntelFeeds({
             operator: operator || "Regional Refining Operator",
             country: country || "Global",
             region: country || "Global",
-            lat: Number(lat.toFixed(4)),
-            lon: Number(lon.toFixed(4)),
+            lat: Number(lat.toFixed(5)),
+            lon: Number(lon.toFixed(5)),
             capacity: "Regional Refinery",
             capacityNumeric: 60,
             process: "Atmospheric & Vacuum Crude Distillation / Downstream Fuels",
@@ -3258,7 +3246,7 @@ export function createIntelFeeds({
         const lon = Number(coords[0]);
         const lat = Number(coords[1]);
         const name = cleanText(a?.Name || "", 80);
-        if (!name || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+        if (!name || !isValidRealCoord(lat, lon)) return null;
         const id = `ct-${mode}:${a.Id}`;
         if (seen.has(id)) return null;
         seen.add(id);
@@ -3287,8 +3275,8 @@ export function createIntelFeeds({
             operator: owner || "Mining Operator",
             country,
             region: country,
-            lat: Number(lat.toFixed(4)),
-            lon: Number(lon.toFixed(4)),
+            lat: Number(lat.toFixed(5)),
+            lon: Number(lon.toFixed(5)),
             nodeSpec: "Open-Pit / Underground Copper Extraction",
             capacity: oreText,
             activityNumeric: Number.isFinite(rawAct) ? rawAct : 0,
@@ -3312,8 +3300,8 @@ export function createIntelFeeds({
             operator: owner || "Bauxite Mining Operator",
             country,
             region: country,
-            lat: Number(lat.toFixed(4)),
-            lon: Number(lon.toFixed(4)),
+            lat: Number(lat.toFixed(5)),
+            lon: Number(lon.toFixed(5)),
             nodeSpec: "Lateritic Bauxite Extraction",
             capacity: oreText,
             activityNumeric: Number.isFinite(rawAct) ? rawAct : 0,
@@ -3336,8 +3324,8 @@ export function createIntelFeeds({
           operator: owner || "Iron Ore Producer",
           country,
           region: country,
-          lat: Number(lat.toFixed(4)),
-          lon: Number(lon.toFixed(4)),
+          lat: Number(lat.toFixed(5)),
+          lon: Number(lon.toFixed(5)),
           nodeSpec: "Large-Scale Hematite / Magnetite Extraction",
           capacity: oreText,
           activityNumeric: Number.isFinite(rawAct) ? rawAct : 0,
@@ -3418,8 +3406,6 @@ export function createIntelFeeds({
           cik && adsh
             ? `https://www.sec.gov/Archives/edgar/data/${cik}/${adsh}/${src.adsh}-index.htm`
             : "https://www.sec.gov/edgar/searchedgar/companysearch";
-        const jitterLat = ((idx % 4) - 1.5) * 0.25;
-        const jitterLon = (Math.floor(idx / 4) - 1) * 0.3;
         items.push({
           id: `sec8k:${src.adsh || idx}`,
           type: "sec-8k",
@@ -3430,8 +3416,8 @@ export function createIntelFeeds({
           shortName: symbol ? `${symbol} 8-K` : "SEC 8-K",
           headline: `${display} filed Form ${src.form || "8-K"} (${src.file_date || today})`,
           summary: `Official SEC EDGAR current report${src.biz_locations?.[0] ? ` · ${src.biz_locations[0]}` : ""}.`,
-          lat: Number((coords[0] + jitterLat).toFixed(3)),
-          lon: Number((coords[1] + jitterLon).toFixed(3)),
+          lat: coords[0],
+          lon: coords[1],
           severity: "normal",
           publishedAt: Date.parse(src.file_date) || Date.now(),
           url: safeLink(url),
@@ -3567,7 +3553,7 @@ export function createIntelFeeds({
             if (!CAMEO_CONFLICT_LABELS[rootCode]) continue;
             const lat = Number(cols[56]);
             const lon = Number(cols[57]);
-            if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) continue;
+            if (!isValidRealCoord(lat, lon)) continue;
             const mentions = Number(cols[31]) || 1;
             const goldstein = Number(cols[30]) || 0;
             const actor1 = cleanText(cols[6] || cols[5] || "", 42);
@@ -3582,8 +3568,8 @@ export function createIntelFeeds({
               id: `gdelt:${cols[0]}`,
               rootCode,
               eventCode: cols[26],
-              lat: Number(lat.toFixed(3)),
-              lon: Number(lon.toFixed(3)),
+              lat: Number(lat.toFixed(5)),
+              lon: Number(lon.toFixed(5)),
               place: place || theater?.name || "Global Conflict Zone",
               actor1,
               actor2,
@@ -3694,10 +3680,9 @@ export function createIntelFeeds({
         const kindMeta = classifyConflictKind(hay);
         const baseLat = geo?.lat ?? theater?.lat ?? primaryNation.lat;
         const baseLon = geo?.lon ?? theater?.lon ?? primaryNation.lon;
-        const angle = ((idx * 137.5) % 360) * (Math.PI / 180);
-        const rad = 0.24 + (idx % 4) * 0.2;
-        const lat = Number(Math.max(-80, Math.min(80, baseLat + Math.sin(angle) * rad)).toFixed(3));
-        const lon = Number((((baseLon + Math.cos(angle) * rad + 540) % 360) - 180).toFixed(3));
+        if (!isValidRealCoord(baseLat, baseLon)) continue;
+        const lat = Number(baseLat.toFixed(5));
+        const lon = Number(baseLon.toFixed(5));
 
         const eventInvolved = theater
           ? theater.involvedNations

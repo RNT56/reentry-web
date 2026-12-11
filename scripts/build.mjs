@@ -45,6 +45,7 @@ const [scripts, publicScripts, styles, theme] = await Promise.all([
     format: "esm",
     splitting: true,
     chunkNames: "chunks/[name]-[hash]",
+    external: ["node:module", "node:worker_threads"],
     legalComments: "eof",
   }),
   build({
@@ -156,7 +157,8 @@ await Promise.all([
 ]);
 for (const terrainJson of [
   "dist/public/data/terrain/rivers-10m.json",
-  "dist/public/data/terrain/lakes-50m.json",
+  "dist/public/data/terrain/lakes-10m.json",
+  "dist/public/data/terrain/hydro-labels.json",
   "dist/public/data/terrain/landforms.json",
 ]) {
   try {

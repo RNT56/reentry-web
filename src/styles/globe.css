@@ -121,6 +121,20 @@ body:has(.shell[data-view="globe"]) > .app-legal a:hover {
   transform: scale(1);
 }
 
+#globe-left-slot {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+#globe-bottom-right-slot {
+  position: absolute;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+}
+
 .globe-shell.is-booting .globe-top-left,
 .globe-shell.is-booting .globe-top-right,
 .globe-shell.is-booting .globe-bottom-center,
@@ -765,6 +779,21 @@ body:has(.shell[data-view="globe"]) > .app-legal a:hover {
 .globe-proxy-pill strong {
   font-family: "Geist Mono", monospace;
   color: #ffffff;
+}
+
+.globe-proxy-chg {
+  font-style: normal;
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  color: rgba(186, 198, 220, 0.72);
+}
+
+.globe-proxy-chg.is-pos {
+  color: #5ee6a8;
+}
+
+.globe-proxy-chg.is-neg {
+  color: #ff8b7b;
 }
 
 .globe-proxy-pill:hover {
@@ -1535,9 +1564,16 @@ a.globe-hover-quote.is-link:hover {
   bottom: 24px;
   z-index: 10;
   width: 274px;
+  max-height: calc(100dvh - 156px);
+  overflow-y: auto;
+  scrollbar-width: none;
   pointer-events: auto;
   color: #eef1f7;
   text-shadow: 0 2px 16px rgba(0, 0, 0, 0.92);
+}
+
+.globe-hud-left::-webkit-scrollbar {
+  display: none;
 }
 
 .globe-hud-kicker {
@@ -1620,14 +1656,67 @@ a.globe-hover-quote.is-link:hover {
   margin-top: 2px;
 }
 
+.globe-hud-kicker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.globe-hud-macro-btn,
+.globe-inline-matrix-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(243, 207, 116, 0.32);
+  background: rgba(243, 207, 116, 0.1);
+  color: #f3cf74;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.globe-hud-macro-btn:hover,
+.globe-inline-matrix-btn:hover {
+  background: rgba(243, 207, 116, 0.2);
+  border-color: rgba(243, 207, 116, 0.56);
+}
+
+.globe-hud-macro-btn svg,
+.globe-inline-matrix-btn svg {
+  width: 10px;
+  height: 10px;
+}
+
+.globe-spread-ribbon {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 0 4px;
+  font-size: 10px;
+  color: rgba(186, 198, 220, 0.72);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.globe-spread-ribbon strong {
+  font-family: "Geist Mono", monospace;
+  color: #f3cf74;
+  font-weight: 600;
+}
+
 .globe-macro-bar {
   margin-top: 10px;
   padding: 8px 0;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 14px;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px 10px;
 }
 
 .globe-macro-bar div span {
@@ -1747,7 +1836,7 @@ a.globe-hover-quote.is-link:hover {
   right: 24px;
   z-index: 20;
   width: 344px;
-  max-height: calc(100% - 196px);
+  max-height: calc(100% - 220px);
   display: flex;
   flex-direction: column;
   border-radius: 16px;
@@ -1950,6 +2039,91 @@ a.globe-hover-quote.is-link:hover {
   margin-top: 2px;
 }
 
+.globe-hud-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.globe-hud-section-head .globe-hud-section-title {
+  margin: 0;
+}
+
+.globe-cb-stance-card {
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(243, 207, 116, 0.09), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(243, 207, 116, 0.22);
+}
+
+.globe-cb-stance-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: rgba(210, 222, 240, 0.78);
+  margin-bottom: 6px;
+}
+
+.globe-cb-stance-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.06);
+  color: #dce6f7;
+}
+
+.globe-cb-stance-pill.is-restrictive {
+  color: #ff9c8a;
+  background: rgba(255, 110, 88, 0.14);
+  border-color: rgba(255, 110, 88, 0.34);
+}
+
+.globe-cb-stance-pill.is-accommodative {
+  color: #6ee7b7;
+  background: rgba(74, 222, 165, 0.12);
+  border-color: rgba(74, 222, 165, 0.3);
+}
+
+.globe-cb-stance-pill.is-neutral {
+  color: #f3cf74;
+  background: rgba(243, 207, 116, 0.12);
+  border-color: rgba(243, 207, 116, 0.3);
+}
+
+.globe-cb-stance-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.globe-cb-stance-metrics em {
+  display: block;
+  font-style: normal;
+  font-size: 8.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: rgba(178, 192, 216, 0.65);
+}
+
+.globe-cb-stance-metrics strong {
+  display: block;
+  margin-top: 1px;
+  font-family: "Geist Mono", monospace;
+  font-size: 11.5px;
+  color: #ffffff;
+}
+
 .globe-macro-strip {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1957,23 +2131,174 @@ a.globe-hover-quote.is-link:hover {
 }
 
 .globe-macro-pill {
-  padding: 6px 8px;
-  border-radius: 8px;
+  display: block;
+  padding: 7px 9px;
+  border-radius: 9px;
   background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  text-decoration: none;
+  transition: border-color 140ms ease, background 140ms ease;
 }
 
-.globe-macro-pill span {
+.globe-macro-pill.is-link:hover {
+  border-color: rgba(243, 207, 116, 0.42);
+  background: rgba(243, 207, 116, 0.07);
+}
+
+.globe-macro-pill-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+}
+
+.globe-macro-pill-top span {
   display: block;
   font-size: 9.5px;
-  color: rgba(186, 198, 220, 0.65);
+  color: rgba(196, 208, 228, 0.78);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.globe-macro-src {
+  flex: none;
+  font-style: normal;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(243, 207, 116, 0.13);
+  color: #f3cf74;
+}
+
+.globe-macro-pill-val {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  margin-top: 3px;
 }
 
 .globe-macro-pill strong {
   display: block;
-  margin-top: 2px;
+  font-family: "Geist Mono", monospace;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.globe-macro-chg {
+  font-style: normal;
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  color: rgba(190, 204, 226, 0.72);
+}
+
+.globe-macro-mini-spark {
+  margin-top: 4px;
+  opacity: 0.85;
+}
+
+.globe-macro-mini-spark svg {
+  display: block;
+  width: 100%;
+  height: 18px;
+}
+
+.globe-macro-pill-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 8.5px;
+  color: rgba(164, 178, 202, 0.56);
+}
+
+.globe-macro-real-val {
+  display: block;
+  font-style: normal;
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+  color: rgba(198, 210, 232, 0.75);
+}
+
+.globe-macro-real-val.is-pos {
+  color: #ff9c8a;
+}
+
+.globe-macro-real-val.is-neg {
+  color: #6ee7b7;
+}
+
+.globe-dir-summary-card {
+  flex: 0 0 auto;
+  margin: 4px 0 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, rgba(243, 207, 116, 0.08), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(243, 207, 116, 0.24);
+}
+
+.globe-dir-summary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 11.5px;
+  color: #ffffff;
+}
+
+.globe-dir-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
+.globe-dir-summary-grid span {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(186, 198, 220, 0.65);
+}
+
+.globe-dir-summary-grid strong {
+  display: block;
+  margin-top: 1px;
+  font-family: "Geist Mono", monospace;
   font-size: 12px;
   color: #ffffff;
+}
+
+.globe-dir-row.is-ext-link {
+  text-decoration: none;
+  color: inherit;
+}
+
+.globe-dir-sub-tag.is-live {
+  background: rgba(74, 222, 165, 0.14);
+  color: #6ee7b7;
+  border-color: rgba(74, 222, 165, 0.34);
+}
+
+.globe-dir-layer-btn.is-finint.is-active {
+  color: #f3cf74;
+  border-color: rgba(243, 207, 116, 0.45);
+  background: rgba(243, 207, 116, 0.14);
+}
+
+@media (max-width: 640px) {
+  .globe-dir-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .globe-cb-stance-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .globe-evidence-list {
@@ -2578,6 +2903,7 @@ a.globe-evidence-item:hover {
   flex-direction: column;
   align-items: flex-end;
   gap: 5px;
+  pointer-events: auto;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.9);
 }
 
@@ -2635,7 +2961,7 @@ a.globe-evidence-item:hover {
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
-  max-width: 310px;
+  max-width: 340px;
   gap: 3px 6px;
 }
 
@@ -2988,6 +3314,28 @@ a.globe-evidence-item:hover {
   to {
     opacity: 0;
     transform: translate3d(-50%, 10px, 0) scale(0.985);
+  }
+}
+
+@keyframes globeDockInUnshifted {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes globeDockOutUnshifted {
+  from {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.985);
   }
 }
 
@@ -3673,9 +4021,9 @@ a.globe-evidence-item:hover {
   bottom: 68px;
   transform: translateX(-50%);
   z-index: 18;
-  width: min(670px, calc(100% - 690px));
-  min-width: min(440px, calc(100% - 32px));
-  max-height: min(352px, calc(100dvh - 300px));
+  width: min(740px, calc(100% - 640px));
+  min-width: min(560px, calc(100% - 32px));
+  max-height: min(410px, calc(100dvh - 250px));
   display: flex;
   flex-direction: column;
   border-radius: 15px;
@@ -3695,6 +4043,22 @@ a.globe-evidence-item:hover {
   animation: globeDockIn 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+@media (min-width: 1121px) {
+  .globe-shell.has-dossier .globe-directory-drawer {
+    left: 312px;
+    right: 382px;
+    width: auto;
+    min-width: 0;
+    max-width: 780px;
+    margin-inline: auto;
+    transform: none;
+    animation-name: globeDockInUnshifted;
+  }
+  .globe-shell.has-dossier .globe-directory-drawer.is-closing {
+    animation-name: globeDockOutUnshifted;
+  }
+}
+
 .globe-directory-drawer.is-static {
   animation: none;
 }
@@ -3712,6 +4076,10 @@ a.globe-evidence-item:hover {
   right: 8%;
   height: 1.5px;
   pointer-events: none;
+}
+
+.globe-directory-drawer.is-macro::before {
+  background: linear-gradient(90deg, transparent, rgba(243, 207, 116, 0.94), transparent);
 }
 
 .globe-directory-drawer.is-chokepoints::before {
@@ -3749,11 +4117,13 @@ a.globe-evidence-item:hover {
 }
 
 .globe-dir-layers {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  flex-shrink: 0;
+  flex: 1 1 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .globe-dir-layer-btn {
@@ -3878,9 +4248,10 @@ a.globe-evidence-item:hover {
 
 .globe-dir-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 5px 8px;
   padding: 6px 11px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   flex-shrink: 0;
@@ -3946,7 +4317,10 @@ a.globe-evidence-item:hover {
 }
 
 .globe-dir-row {
+  flex: 0 0 auto;
   width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -3958,6 +4332,7 @@ a.globe-evidence-item:hover {
   color: inherit;
   text-align: left;
   cursor: pointer;
+  overflow: hidden;
   transition: background 120ms ease, border-color 120ms ease;
 }
 
@@ -4086,6 +4461,11 @@ a.globe-evidence-item:hover {
   color: rgba(176, 194, 224, 0.72);
   letter-spacing: 0.02em;
   white-space: nowrap;
+}
+
+.globe-dir-metric-sub .globe-spark-svg {
+  width: 78px;
+  height: 20px;
 }
 
 .globe-dir-delta {
@@ -4559,6 +4939,19 @@ a.globe-evidence-item:hover {
   outline-offset: 1px;
 }
 
+@media (max-width: 1640px) and (min-width: 901px) {
+  .globe-hud-left {
+    bottom: 68px;
+    max-height: calc(100dvh - 196px);
+  }
+  .globe-feed-ledger {
+    bottom: 68px;
+  }
+  .globe-modal {
+    max-height: calc(100% - 274px);
+  }
+}
+
 @media (max-width: 1340px) {
   .globe-bottom-center {
     gap: 5px;
@@ -4570,7 +4963,7 @@ a.globe-evidence-item:hover {
   }
   .globe-feed-ledger {
     right: 16px;
-    max-width: 268px;
+    max-width: 316px;
   }
 }
 
@@ -4693,6 +5086,7 @@ a.globe-evidence-item:hover {
 .globe-pipe-legend span.is-ter-mtn i { background: #a87b59; }
 .globe-pipe-legend span.is-ter-peak i { background: #dce5f2; }
 .globe-pipe-legend span.is-ter-river i { background: #4fd2ff; }
+.globe-pipe-legend span.is-ter-lake i { background: #1d6fa3; border: 1px solid rgba(116, 220, 255, 0.65); }
 
 .globe-pipe-legend span.is-con-war i { background: #ff3b30; }
 .globe-pipe-legend span.is-con-front i { background: #ff1e14; box-shadow: 0 0 6px #ff3b30; }
@@ -4816,9 +5210,19 @@ a.globe-evidence-item:hover {
 }
 
 .globe-pin-label.is-lf-river {
-  color: rgba(116, 220, 255, 0.88);
+  color: rgba(126, 224, 255, 0.92);
   font-style: italic;
   letter-spacing: 0.09em;
+  background: rgba(4, 10, 18, 0.56);
+}
+
+.globe-pin-label.is-lf-lake {
+  color: rgba(164, 226, 255, 0.94);
+  font-style: italic;
+  font-weight: 500;
+  letter-spacing: 0.1em;
+  background: rgba(5, 16, 28, 0.64);
+  border: 1px solid rgba(98, 212, 255, 0.24);
 }
 
 .globe-shell.is-terrain-active .globe-brand-block {
@@ -5831,5 +6235,619 @@ a.globe-evidence-item:hover {
   }
   .globe-wx-scale {
     min-width: 164px;
+  }
+}
+
+
+/* ── Global Live Satellite Streams, ISS Orbital PiP & 10m STAC Pass Dossiers ── */
+
+.globe-dock-layer-btn.is-satellite i,
+.globe-deck-tab.is-satellite i {
+  background: #4de8b4;
+  box-shadow: 0 0 8px rgba(77, 232, 180, 0.72);
+}
+
+.globe-dock-layer-btn.is-satellite.is-active {
+  background: rgba(77, 232, 180, 0.16);
+  border-color: rgba(77, 232, 180, 0.48);
+  color: #dcfff2;
+}
+
+.globe-dock-strip.is-satellite {
+  --dock-accent: #4de8b4;
+  border-color: rgba(77, 232, 180, 0.28);
+}
+
+.globe-dock-strip.is-satellite::before {
+  background: linear-gradient(90deg, transparent, rgba(77, 232, 180, 0.65), transparent);
+}
+
+.globe-dock-badge.is-satellite,
+.globe-int-pill.is-satellite {
+  background: rgba(77, 232, 180, 0.16);
+  color: #7bf5cb;
+  border-color: rgba(77, 232, 180, 0.42);
+}
+
+.globe-dock-explore-btn.is-satellite {
+  border-color: rgba(77, 232, 180, 0.42);
+  color: #c8ffea;
+  background: rgba(77, 232, 180, 0.12);
+}
+
+.globe-dock-explore-btn.is-satellite:hover,
+.globe-dock-explore-btn.is-satellite.is-active {
+  background: rgba(77, 232, 180, 0.24);
+  border-color: rgba(77, 232, 180, 0.72);
+  color: #ffffff;
+}
+
+.globe-wx-mode-pills.is-sat-pills button.is-active {
+  background: rgba(77, 232, 180, 0.2);
+  border-color: rgba(77, 232, 180, 0.56);
+  color: #e2fff5;
+}
+
+.globe-wx-toggles.is-sat-toggles button.is-active {
+  background: rgba(56, 217, 255, 0.16);
+  border-color: rgba(77, 232, 180, 0.5);
+  color: #dcfff2;
+}
+
+.globe-wx-play-btn.is-sat-play {
+  border-color: rgba(77, 232, 180, 0.46);
+  background: rgba(77, 232, 180, 0.14);
+  color: #dcfff2;
+}
+
+.globe-wx-play-btn.is-sat-play:hover:not(:disabled) {
+  background: rgba(77, 232, 180, 0.26);
+  border-color: rgba(77, 232, 180, 0.78);
+}
+
+.globe-wx-play-btn.is-sat-play.is-playing {
+  background: rgba(77, 232, 180, 0.28);
+  border-color: rgba(77, 232, 180, 0.85);
+  color: #ffffff;
+}
+
+.globe-wx-slider.is-sat-slider {
+  accent-color: #4de8b4;
+}
+
+.globe-sat-date-label {
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(154, 232, 206, 0.78);
+  white-space: nowrap;
+}
+
+.globe-sat-attrib {
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  color: rgba(176, 198, 224, 0.68);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 3D Orbital Spacecraft Badges */
+.globe-pin-label.is-sat-label {
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(7, 14, 22, 0.78);
+  border: 1px solid rgba(77, 232, 180, 0.45);
+  color: #d6fff0;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.globe-pin-label.is-sat-geo {
+  border-color: rgba(158, 124, 255, 0.52);
+  color: #e0d4ff;
+}
+
+.globe-pin-label.is-sat-optical {
+  border-color: rgba(56, 217, 255, 0.48);
+  color: #c8f4ff;
+}
+
+.globe-pin-label.is-sat-sar {
+  border-color: rgba(255, 157, 66, 0.54);
+  color: #ffe0be;
+}
+
+/* Floating Dockable ISS Live Video & 1m GOES Mesoscale PiP */
+#globe-sat-stream-slot {
+  position: absolute;
+  right: 18px;
+  bottom: 84px;
+  z-index: 28;
+  pointer-events: none;
+}
+
+.globe-shell.has-dossier #globe-sat-stream-slot {
+  right: 416px;
+}
+
+.globe-sat-pip {
+  pointer-events: auto;
+  width: 368px;
+  max-width: calc(100vw - 36px);
+  border-radius: 14px;
+  background: rgba(7, 11, 20, 0.88);
+  backdrop-filter: blur(20px) saturate(155%);
+  border: 1px solid rgba(77, 232, 180, 0.34);
+  box-shadow:
+    0 22px 54px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+  color: rgba(232, 242, 255, 0.94);
+}
+
+.globe-sat-pip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(12, 18, 30, 0.72);
+}
+
+.globe-sat-pip-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.globe-sat-pip-tabs button {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: rgba(186, 206, 232, 0.78);
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.globe-sat-pip-tabs button.is-active {
+  background: rgba(77, 232, 180, 0.16);
+  border-color: rgba(77, 232, 180, 0.42);
+  color: #e6fff6;
+}
+
+.globe-sat-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: #4de8b4;
+  box-shadow: 0 0 8px rgba(77, 232, 180, 0.9);
+  display: inline-block;
+}
+
+.globe-sat-pip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.globe-sat-pip-btn,
+.globe-sat-pip-close {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.05);
+  color: rgba(214, 228, 248, 0.88);
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.globe-sat-pip-close {
+  width: 24px;
+  padding: 0;
+}
+
+.globe-sat-pip-btn.is-active {
+  background: rgba(77, 232, 180, 0.22);
+  border-color: rgba(77, 232, 180, 0.6);
+  color: #ffffff;
+}
+
+.globe-sat-pip-btn:hover,
+.globe-sat-pip-close:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.globe-sat-pip-body {
+  padding: 9px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.globe-sat-iss-telem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+}
+
+.globe-sat-phase-pill {
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-weight: 700;
+  font-size: 8.5px;
+  letter-spacing: 0.05em;
+  white-space: nowrap;
+}
+
+.globe-sat-phase-pill.is-day {
+  background: rgba(77, 232, 180, 0.18);
+  border: 1px solid rgba(77, 232, 180, 0.45);
+  color: #8cf5d1;
+}
+
+.globe-sat-phase-pill.is-twilight {
+  background: rgba(255, 178, 76, 0.2);
+  border: 1px solid rgba(255, 178, 76, 0.48);
+  color: #ffd79e;
+}
+
+.globe-sat-phase-pill.is-night {
+  background: rgba(94, 134, 212, 0.22);
+  border: 1px solid rgba(122, 162, 238, 0.44);
+  color: #bcd6ff;
+}
+
+.globe-sat-coord-line {
+  color: rgba(196, 214, 238, 0.84);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.globe-sat-video-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #04070d;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.globe-sat-iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.globe-sat-consent {
+  padding: 12px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 22% 18%, rgba(77, 232, 180, 0.12), rgba(7, 12, 22, 0.86));
+  border: 1px solid rgba(77, 232, 180, 0.26);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.globe-sat-consent-kicker {
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #7df2ca;
+}
+
+.globe-sat-consent p {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: rgba(216, 228, 246, 0.86);
+}
+
+.globe-sat-consent code {
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+  color: #aef7df;
+}
+
+.globe-sat-consent-note {
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+  color: #ffd58e;
+}
+
+.globe-sat-consent-btns {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.globe-sat-load-btn {
+  appearance: none;
+  padding: 7px 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(77, 232, 180, 0.64);
+  background: rgba(77, 232, 180, 0.22);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.globe-sat-load-btn:hover {
+  background: rgba(77, 232, 180, 0.34);
+}
+
+.globe-sat-link {
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+  color: rgba(176, 212, 240, 0.86);
+  text-decoration: none;
+}
+
+.globe-sat-link:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+.globe-sat-pip-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  line-height: 1.35;
+  color: rgba(178, 198, 226, 0.78);
+}
+
+.globe-sat-foot-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.globe-sat-foot-links a {
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  color: #7df2ca;
+  text-decoration: none;
+}
+
+.globe-sat-stop-btn {
+  appearance: none;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(220, 232, 248, 0.88);
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.globe-sat-stop-btn:hover {
+  background: rgba(255, 73, 59, 0.22);
+  border-color: rgba(255, 92, 82, 0.5);
+  color: #ffffff;
+}
+
+.globe-sat-meso-pills {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.globe-sat-meso-pills button {
+  appearance: none;
+  padding: 3px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(196, 214, 238, 0.82);
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  cursor: pointer;
+}
+
+.globe-sat-meso-pills button.is-active {
+  background: rgba(77, 232, 180, 0.2);
+  border-color: rgba(77, 232, 180, 0.52);
+  color: #e6fff6;
+}
+
+.globe-sat-meso-frame {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  max-height: 248px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #04070d;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.globe-sat-meso-frame img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+/* Dossier Orbital Pass & Satellite Action Blocks */
+.globe-sat-dossier-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.globe-sat-pass-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.globe-sat-pass-btn {
+  appearance: none;
+  padding: 4px 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(77, 232, 180, 0.48);
+  background: rgba(77, 232, 180, 0.14);
+  color: #d6fff0;
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.globe-sat-pass-btn:hover {
+  background: rgba(77, 232, 180, 0.26);
+  color: #ffffff;
+}
+
+.globe-sat-pass-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.globe-sat-scene-card {
+  border-radius: 9px;
+  overflow: hidden;
+  background: rgba(8, 13, 24, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+}
+
+.globe-sat-scene-thumb {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  background: #05080f;
+  display: block;
+}
+
+.globe-sat-scene-thumb.is-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Geist Mono", monospace;
+  font-size: 10px;
+  color: rgba(164, 192, 224, 0.72);
+}
+
+.globe-sat-scene-meta {
+  padding: 6px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.globe-sat-scene-meta strong {
+  font-size: 10px;
+  color: #e6f2ff;
+}
+
+.globe-sat-scene-meta span {
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  color: rgba(172, 196, 228, 0.78);
+}
+
+.globe-sat-next-list {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.globe-sat-next-title {
+  font-family: "Geist Mono", monospace;
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  color: rgba(154, 186, 222, 0.74);
+}
+
+.globe-sat-next-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 4px 7px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  font-size: 10px;
+}
+
+.globe-sat-next-row strong {
+  color: #e4f4ff;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.globe-sat-next-row span {
+  color: rgba(174, 196, 224, 0.76);
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.globe-sat-next-row em {
+  font-style: normal;
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #7bf5cb;
+  white-space: nowrap;
+}
+
+@media (max-width: 900px) {
+  #globe-sat-stream-slot,
+  .globe-shell.has-dossier #globe-sat-stream-slot {
+    right: 12px;
+    left: 12px;
+    bottom: 136px;
+  }
+  .globe-sat-pip {
+    width: 100%;
+    max-width: 100%;
   }
 }

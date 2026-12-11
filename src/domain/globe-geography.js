@@ -423,12 +423,24 @@ export function geocodeHeadlineText(text = "") {
   return null;
 }
 
-export function haversineKm(a, b) {
+export function isValidRealCoord(lat, lon, { maxLat = 90, rejectNullIsland = true } = {}) {
+  if (typeof lat !== "number" || typeof lon !== "number") return false;
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false;
+  if (lat < -maxLat || lat > maxLat || lon < -180 || lon > 180) return false;
+  if (rejectNullIsland && Math.abs(lat) < 0.05 && Math.abs(lon) < 0.05) return false;
+  return true;
+}
+
+export function haversineKm(a, b, c, d) {
+  const lat1 = typeof a === "object" && a !== null ? a.lat : a;
+  const lon1 = typeof a === "object" && a !== null ? a.lon : b;
+  const lat2 = typeof a === "object" && a !== null ? b.lat : c;
+  const lon2 = typeof a === "object" && a !== null ? b.lon : d;
   const toRad = (deg) => (deg * Math.PI) / 180;
-  const dLat = toRad(b.lat - a.lat);
-  const dLon = toRad(b.lon - a.lon);
+  const dLat = toRad(lat2 - lat1);
+  const dLon = toRad(lon2 - lon1);
   const s =
     Math.sin(dLat / 2) ** 2 +
-    Math.cos(toRad(a.lat)) * Math.cos(toRad(b.lat)) * Math.sin(dLon / 2) ** 2;
-  return 6371 * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(1 - s));
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.atan2(Math.sqrt(s), Math.sqrt(Math.max(0, 1 - s)));
 }
