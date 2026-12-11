@@ -3139,6 +3139,9 @@ export function mountGlobe(
     );
     if (conflictTheaterMatch) {
       layers.conflicts = true;
+      if (conflictConfig.filter !== "all") {
+        conflictConfig.filter = "all";
+      }
       timelineOpen = false;
       updateTimeButtons();
       syncScene();
@@ -3149,9 +3152,19 @@ export function mountGlobe(
       }
       return;
     }
-    const conflictEventMatch = (overview?.conflictEvents || []).find((e) => e.id === id);
+    const conflictEventMatch =
+      (overview?.conflictEvents || []).find((e) => e.id === id) ||
+      (overview?.conflictUnrestEvents || []).find((e) => e.id === id);
     if (conflictEventMatch) {
+      const isUnrest =
+        conflictEventMatch.eventCategory === "civil_unrest" ||
+        conflictEventMatch.conflictKind === "civil_unrest";
       layers.conflicts = true;
+      if (isUnrest) {
+        conflictConfig.showUnrest = true;
+      } else if (conflictConfig.filter !== "all") {
+        conflictConfig.filter = "all";
+      }
       timelineOpen = false;
       updateTimeButtons();
       syncScene();
@@ -3159,8 +3172,12 @@ export function mountGlobe(
         {
           id: conflictEventMatch.id,
           type: "conflict-event",
-          intType: conflictEventMatch.eventCategory === "flashpoint_activity" ? "FLASHPOINT" : "CONFLICT",
-          severity: conflictEventMatch.severity || "critical",
+          intType: isUnrest
+            ? "UNREST"
+            : conflictEventMatch.eventCategory === "flashpoint_activity"
+              ? "FLASHPOINT"
+              : "CONFLICT",
+          severity: isUnrest ? "normal" : conflictEventMatch.severity || "critical",
           name: conflictEventMatch.name,
           lat: conflictEventMatch.lat,
           lon: conflictEventMatch.lon,
@@ -3168,7 +3185,9 @@ export function mountGlobe(
         },
         openOpts,
       );
-      if (!preserveZoom) engine?.flyTo(conflictEventMatch.lat, conflictEventMatch.lon, 1.48);
+      if (!preserveZoom && Number.isFinite(conflictEventMatch.lat) && Number.isFinite(conflictEventMatch.lon)) {
+        engine?.flyTo(conflictEventMatch.lat, conflictEventMatch.lon, 1.48);
+      }
       return;
     }
     const cpMatch = (overview?.maritimeChokepoints || []).find((c) => c.id === id);

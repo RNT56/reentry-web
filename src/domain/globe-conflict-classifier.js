@@ -20,7 +20,7 @@ import {
 } from "./globe-conflicts-catalog.js";
 import { haversineKm, isValidRealCoord } from "./globe-geography.js";
 
-export const CONFLICT_CLASSIFIER_VERSION = 4;
+export const CONFLICT_CLASSIFIER_VERSION = 5;
 export const FLASHPOINT_INTENSITY_CAP = 68;
 export const EMERGING_INTENSITY_CAP = 72;
 
@@ -490,9 +490,16 @@ export function classifyConflictDispatch({
     return { verdict: "non_conflict", reason: "empty_title" };
   }
 
-  // 0. Always reject multi-country roundups ("World News in Brief: ...") before kinetic check
+  // 0. Always reject multi-country roundups & domestic electoral/term-limit political framing before kinetic check
   if (/\bworld\s+news\s+in\s+brief\b/i.test(cleanTitle)) {
     return { verdict: "non_conflict", reason: "multi_topic_roundup" };
+  }
+  if (
+    /\b(seeks?\s+(?:a\s+)?(?:second|third|fourth)\s+term|re-?election\s+bid|draws?\s+scrutiny|election\s+win|wins?\s+election)\b/i.test(
+      cleanTitle,
+    )
+  ) {
+    return { verdict: "non_conflict", reason: "domestic_election_framing" };
   }
 
   // 1. Check for unambiguous kinetic warfare headline FIRST (so e.g. "Missile hits Kyiv shopping centre"
@@ -1299,4 +1306,178 @@ export function clusterUnmatchedKineticEvents(candidates = [], wikiRegistryByIso
   }
 
   return { promoted, droppedSingleWireCount };
+}
+
+// ── Multi-Source Incident Deduplication & Story Merging ───────────────────────
+// Collapses duplicate wire reports covering the exact same incident (e.g. 6 outlets reporting the
+// Riyadh Kingdom Tower Houthi strike or 4 outlets reporting a Kyiv car bomb) into ONE crisp pin
+// carrying corroboratingSources count + relatedDispatches[] links!
+
+const INCIDENT_ANCHOR_RES = [
+  /kingdom\s+tower/i,
+  /car\s+(?:bomb|explosion)/i,
+  /helicopter/i,
+  /southern\s+bridge/i,
+  /shopping\s+cent(?:re|er)|epicentr/i,
+  /humanitarian\s+guesthouse/i,
+  /hamas\s+military\s+chief/i,
+  /friendly\s+fire/i,
+  /school\s+raid|abduct\s+students/i,
+  /iskander|electronics\s+plant/i,
+  /ust-luga/i,
+  /furniture\s+factory/i,
+];
+
+function extractAnchorSignature(text = "") {
+  const hits = [];
+  for (let i = 0; i < INCIDENT_ANCHOR_RES.length; i++) {
+    if (INCIDENT_ANCHOR_RES[i].test(text)) hits.push(i);
+  }
+  return hits;
+}
+
+function eventQualityScore(ev = {}) {
+  let s = 0;
+  if (ev.verificationTier === "registry_verified") s += 35;
+  else if (ev.verificationTier === "multi_wire") s += 20;
+  if (ev.geoPrecision === "exact_site") s += 18;
+  else if (ev.geoPrecision === "theater_area") s += 8;
+  if (ev.url) s += 6;
+  if (ev.provenance && !/^global\s+wire$/i.test(ev.provenance)) s += 8;
+  if (/^live:/i.test(ev.headline || "")) s -= 5;
+  return s;
+}
+
+export function mergeCorroboratedConflictEvents(events = []) {
+  const list = Array.isArray(events) ? events.filter(Boolean) : [];
+  if (list.length <= 1) return { events: list, mergedDuplicateCount: 0 };
+
+  const fortyEightHoursMs = 48 * 3_600_000;
+  const clusters = [];
+
+  for (const ev of list) {
+    const tokens = incidentTokens(ev.headline || ev.name);
+    const anchors = extractAnchorSignature(ev.headline || "");
+    const evTs = Number(ev.publishedAt) || 0;
+    const evPrimaryIso = ev.involvedNations?.[0]?.iso || "";
+
+    let target = null;
+    for (const cl of clusters) {
+      if (cl.eventCategory !== ev.eventCategory) continue;
+      const sameZone =
+        (cl.theaterId && ev.theaterId && cl.theaterId === ev.theaterId) ||
+        (!cl.theaterId && !ev.theaterId && cl.primaryIso && cl.primaryIso === evPrimaryIso);
+      if (!sameZone) continue;
+      if (evTs && cl.latestTs && Math.abs(evTs - cl.latestTs) > fortyEightHoursMs) continue;
+
+      const sim = jaccardSimilarity(cl.tokens, tokens);
+      const sharedAnchor = anchors.length > 0 && anchors.some((a) => cl.anchors.has(a));
+      const samePin =
+        Number.isFinite(ev.lat) &&
+        Number.isFinite(ev.lon) &&
+        Number.isFinite(cl.lat) &&
+        Number.isFinite(cl.lon) &&
+        haversineKm({ lat: ev.lat, lon: ev.lon }, { lat: cl.lat, lon: cl.lon }) <= 30;
+
+      if (sim >= 0.28 || (sharedAnchor && (samePin || sim >= 0.14))) {
+        target = cl;
+        break;
+      }
+    }
+
+    if (target) {
+      target.items.push(ev);
+      for (const t of tokens) target.tokens.add(t);
+      for (const a of anchors) target.anchors.add(a);
+      if (evTs > target.latestTs) target.latestTs = evTs;
+    } else {
+      clusters.push({
+        eventCategory: ev.eventCategory,
+        theaterId: ev.theaterId || null,
+        primaryIso: evPrimaryIso,
+        lat: ev.lat,
+        lon: ev.lon,
+        latestTs: evTs,
+        tokens,
+        anchors: new Set(anchors),
+        items: [ev],
+      });
+    }
+  }
+
+  const merged = [];
+  let mergedDuplicateCount = 0;
+
+  for (const cl of clusters) {
+    if (cl.items.length === 1) {
+      merged.push(cl.items[0]);
+      continue;
+    }
+    mergedDuplicateCount += cl.items.length - 1;
+    // Choose highest-quality representative (preferring exact_site, registry_verified, direct wire over aggregator)
+    const ranked = [...cl.items].sort(
+      (a, b) => eventQualityScore(b) - eventQualityScore(a) || (b.publishedAt || 0) - (a.publishedAt || 0),
+    );
+    const primary = ranked[0];
+    const bestGeo = ranked.find((x) => x.geoPrecision === "exact_site") || primary;
+    const anyRegistry = ranked.some((x) => x.verificationTier === "registry_verified" || x.registryVerified);
+
+    const domainSet = new Set();
+    const pubSet = new Set();
+    const relatedDispatches = [];
+    const seenUrls = new Set();
+
+    for (const item of ranked) {
+      // Extract real publisher label even from "Headline - Reuters" Google News titles
+      const trailingSource = String(item.headline || "").match(/\s-\s([A-Za-z0-9 .&']{2,28})$/)?.[1]?.trim();
+      const pubLabel =
+        item.provenance && !/^global\s+wire$/i.test(item.provenance)
+          ? item.provenance
+          : trailingSource || item.provenance || "OSINT";
+      pubSet.add(pubLabel);
+      domainSet.add(extractPublisherDomain(item.url, pubLabel));
+      const uKey = item.url || item.headline;
+      if (!seenUrls.has(uKey) && relatedDispatches.length < 6) {
+        seenUrls.add(uKey);
+        relatedDispatches.push({
+          title: item.headline,
+          publisher: pubLabel,
+          url: item.url || null,
+          publishedAt: item.publishedAt || null,
+        });
+      }
+    }
+
+    const sourceCount = Math.max(
+      primary.corroboratingSources || 1,
+      domainSet.size,
+      pubSet.size,
+    );
+    const verificationTier = anyRegistry
+      ? "registry_verified"
+      : sourceCount >= 2
+        ? "multi_wire"
+        : primary.verificationTier;
+    const pubPreview = [...pubSet].slice(0, 3).join(", ");
+
+    merged.push({
+      ...primary,
+      lat: bestGeo.lat,
+      lon: bestGeo.lon,
+      geoPrecision: bestGeo.geoPrecision,
+      name: bestGeo.geoPrecision === "exact_site" ? bestGeo.name : primary.name,
+      shortName: bestGeo.geoPrecision === "exact_site" ? bestGeo.shortName : primary.shortName,
+      publishedAt: Math.max(...ranked.map((x) => x.publishedAt || 0)),
+      verificationTier,
+      corroboratingSources: sourceCount,
+      registryVerified: anyRegistry,
+      verificationBasis:
+        sourceCount >= 2
+          ? `Corroborated across ${sourceCount} sources (${pubPreview})${primary.theaterName ? ` · ${primary.theaterName}` : ""}`
+          : primary.verificationBasis,
+      relatedDispatches,
+    });
+  }
+
+  return { events: merged, mergedDuplicateCount };
 }

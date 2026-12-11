@@ -267,6 +267,9 @@ export const NATION_DIRECTORY = Object.freeze([
   { iso: "116", code: "KH", name: "Cambodia", lat: 11.56, lon: 104.92, re: /\b(cambodia|phnom penh)\b/i },
   { iso: "508", code: "MZ", name: "Mozambique", lat: -15.0, lon: 39.2, re: /\b(mozambique|cabo delgado)\b/i },
   { iso: "036", code: "AU", name: "Australia", lat: -35.28, lon: 149.13, re: /\b(australia|canberra)\b/i },
+  { iso: "360", code: "ID", name: "Indonesia", lat: -6.21, lon: 106.85, re: /\b(indonesia|indonesian|jakarta|papua)\b/i },
+  { iso: "604", code: "PE", name: "Peru", lat: -12.05, lon: -77.04, re: /\b(peru|peruvian|lima)\b/i },
+  { iso: "032", code: "AR", name: "Argentina", lat: -34.6, lon: -58.38, re: /\b(argentina|argentine|buenos aires)\b/i },
 ]);
 
 export const NATION_BY_ISO = Object.freeze(
@@ -301,6 +304,10 @@ export const CONFLICT_CITY_GAZETTEER = Object.freeze([
   { name: "Mykolaiv", theaterId: "ukraine-russia", lat: 46.97, lon: 31.99, re: /\bmykolaiv\b/i },
   { name: "Poltava", theaterId: "ukraine-russia", lat: 49.59, lon: 34.55, re: /\bpoltava\b/i },
   { name: "Lviv", theaterId: "ukraine-russia", lat: 49.84, lon: 24.03, re: /\blviv\b/i },
+  { name: "Kovel", theaterId: "ukraine-russia", lat: 51.21, lon: 24.71, re: /\bkovel\b/i },
+  { name: "Pavlohrad", theaterId: "ukraine-russia", lat: 48.53, lon: 35.87, re: /\bpavlohrad\b/i },
+  { name: "Marhanets", theaterId: "ukraine-russia", lat: 47.64, lon: 34.63, re: /\bmarhanets\b/i },
+  { name: "Taganrog", theaterId: "ukraine-russia", lat: 47.24, lon: 38.9, re: /\btaganrog\b/i },
   { name: "Sevastopol", theaterId: "ukraine-russia", lat: 44.62, lon: 33.52, re: /\b(sevastopol|crimea)\b/i },
   { name: "Belgorod", theaterId: "ukraine-russia", lat: 50.6, lon: 36.59, re: /\bbelgorod\b/i },
   { name: "Kursk", theaterId: "ukraine-russia", lat: 51.73, lon: 36.19, re: /\bkursk\b/i },
@@ -317,6 +324,8 @@ export const CONFLICT_CITY_GAZETTEER = Object.freeze([
   { name: "Khan Younis", theaterId: "gaza-levant", lat: 31.34, lon: 34.3, re: /\bkhan\s+younis\b/i },
   { name: "Tel Aviv", theaterId: "gaza-levant", lat: 32.08, lon: 34.78, re: /\btel\s+aviv\b/i },
   { name: "Haifa", theaterId: "gaza-levant", lat: 32.79, lon: 34.99, re: /\bhaifa\b/i },
+  { name: "West Bank", theaterId: "gaza-levant", lat: 31.95, lon: 35.25, re: /\bwest\s+bank\b/i },
+  { name: "Golan Heights", theaterId: "gaza-levant", lat: 33.0, lon: 35.75, re: /\bgolan\b/i },
   { name: "Beirut", theaterId: "gaza-levant", lat: 33.89, lon: 35.5, re: /\bbeirut\b/i },
   { name: "Southern Lebanon", theaterId: "gaza-levant", lat: 33.27, lon: 35.42, re: /\b(southern\s+lebanon|litani|blue\s+line)\b/i },
   { name: "Damascus", theaterId: "gaza-levant", lat: 33.51, lon: 36.29, re: /\bdamascus\b/i },
@@ -328,7 +337,8 @@ export const CONFLICT_CITY_GAZETTEER = Object.freeze([
   { name: "Hodeidah", theaterId: "red-sea-yemen", lat: 14.8, lon: 42.95, re: /\bhodeidah\b/i },
   { name: "Aden", theaterId: "red-sea-yemen", lat: 12.78, lon: 45.02, re: /\b(aden|gulf\s+of\s+aden)\b/i },
   { name: "Bab el-Mandeb", theaterId: "red-sea-yemen", lat: 12.58, lon: 43.33, re: /\bbab\s+el-mandeb\b/i },
-  { name: "Riyadh", theaterId: "red-sea-yemen", lat: 24.71, lon: 46.68, re: /\briyadh\b/i },
+  { name: "Riyadh", theaterId: "red-sea-yemen", lat: 24.71, lon: 46.68, re: /\b(riyadh|kingdom\s+tower)\b/i },
+  { name: "Jazan", theaterId: "red-sea-yemen", lat: 16.89, lon: 42.55, re: /\bjazan\b/i },
   // Sudan
   { name: "Khartoum", theaterId: "sudan-civil-war", lat: 15.5, lon: 32.56, re: /\bkhartoum\b/i },
   { name: "Omdurman", theaterId: "sudan-civil-war", lat: 15.65, lon: 32.48, re: /\bomdurman\b/i },
@@ -342,7 +352,7 @@ export const CONFLICT_CITY_GAZETTEER = Object.freeze([
   { name: "Mogadishu", theaterId: "horn-of-africa", lat: 2.05, lon: 45.32, re: /\bmogadishu\b/i },
   { name: "Amhara", theaterId: "horn-of-africa", lat: 11.6, lon: 37.39, re: /\bamhara\b/i },
   { name: "Maiduguri", theaterId: "lake-chad-basin", lat: 11.83, lon: 13.15, re: /\b(maiduguri|borno)\b/i },
-  { name: "Plateau State", theaterId: "lake-chad-basin", lat: 9.22, lon: 9.52, re: /\bplateau\s+state\b/i },
+  { name: "Plateau State", theaterId: "lake-chad-basin", lat: 9.22, lon: 9.52, re: /\bplateau(?:\s+state)?\b/i },
   { name: "Bamako", theaterId: "sahel-insurgency", lat: 12.64, lon: -8.0, re: /\bbamako\b/i },
   { name: "Kidal", theaterId: "sahel-insurgency", lat: 18.44, lon: 1.41, re: /\bkidal\b/i },
   { name: "Ouagadougou", theaterId: "sahel-insurgency", lat: 12.37, lon: -1.52, re: /\bouagadougou\b/i },
@@ -366,6 +376,9 @@ export const CONFLICT_CITY_GAZETTEER = Object.freeze([
   { name: "Ladakh", theaterId: "kashmir-loc", lat: 34.15, lon: 77.58, re: /\bladakh\b/i },
   { name: "Balochistan", theaterId: "kashmir-loc", lat: 28.49, lon: 65.1, re: /\bbalochistan\b/i },
   { name: "Khyber Pakhtunkhwa", theaterId: "kashmir-loc", lat: 34.01, lon: 71.58, re: /\bkhyber\s+pakhtunkhwa\b/i },
+  // Global Unrest & Security Sites
+  { name: "Papua", theaterId: null, lat: -4.27, lon: 138.08, re: /\b(indonesian\s+papua|west\s+papua|papua)\b/i },
+  { name: "Catatumbo", theaterId: null, lat: 8.65, lon: -72.85, re: /\bcatatumbo\b/i },
 ]);
 
 export function geocodeConflictSite(text = "", theater = null) {

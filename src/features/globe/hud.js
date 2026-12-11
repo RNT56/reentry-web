@@ -1623,6 +1623,21 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
     }
 
     ${
+      marker.type === "conflict-event"
+        ? (() => {
+            const isUnrest = d.eventCategory === "civil_unrest" || d.conflictKind === "civil_unrest";
+            const ver = formatConflictVerificationBadge(d);
+            const gp = formatGeoPrecisionBadge(d.geoPrecision);
+            return `<div class="globe-conflict-meta-pills globe-stagger" style="--stagger:2">
+              ${isUnrest ? `<span class="globe-conflict-pill is-unrest">NON-WAR · CIVIL UNREST</span>` : `<span class="globe-conflict-pill ${esc(ver.cls)}">${esc(ver.label)}</span>`}
+              ${gp ? `<span class="globe-conflict-pill ${esc(gp.cls)}">${esc(gp.label)}</span>` : ""}
+              ${d.relatedDispatches?.length > 1 ? `<span class="globe-conflict-pill is-multiwire">${d.relatedDispatches.length} merged reports</span>` : ""}
+            </div>`;
+          })()
+        : ""
+    }
+
+    ${
       (marker.type === "conflict-theater" || marker.type === "conflict-event") &&
       d.involvedNations?.length
         ? `<div class="globe-hover-spec-bar globe-stagger" style="--stagger:2">
@@ -2956,6 +2971,21 @@ export function renderDetailModal({
                 <button type="button" class="globe-conflict-terrain-btn" data-inspect-terrain="${lat},${lon}">Inspect Local Terrain & Rivers ${icon("arrowRight")}</button>
                 ${d.url ? `<a class="globe-conflict-source-link" href="${esc(d.url)}" target="_blank" rel="noopener noreferrer">Open Original Dispatch ${icon("arrowRight")}</a>` : ""}
               </div>
+              ${
+                d.relatedDispatches?.length > 1
+                  ? `<div class="globe-hud-section-title" style="margin-top:10px">CORROBORATING DISPATCHES (${d.relatedDispatches.length} MERGED REPORTS)</div>
+                     <div class="globe-dossier-wires">${d.relatedDispatches
+                       .slice(0, 6)
+                       .map(
+                         (w) =>
+                           `<div class="globe-dossier-wire-item">
+                              <span class="globe-wire-src">${esc(w.publisher || "OSINT")}</span>
+                              ${w.url ? `<a href="${esc(w.url)}" target="_blank" rel="noopener noreferrer">${esc(w.title)}</a>` : `<span>${esc(w.title)}</span>`}
+                            </div>`,
+                       )
+                       .join("")}</div>`
+                  : ""
+              }
             </div>`;
             })()
           : ""
@@ -5830,6 +5860,7 @@ function buildDirectoryRows({
         );
       }
       for (const e of evs) {
+        const hasCoords = Number.isFinite(e.lat) && Number.isFinite(e.lon);
         const inner = `<div class="globe-dir-row-main">
             <div class="globe-dir-row-title">
               <strong>${esc(e.headline || e.name)}</strong>
@@ -5839,12 +5870,14 @@ function buildDirectoryRows({
           </div>
           <div class="globe-dir-row-metric">
             <strong>${esc(e.name || "Domestic")}</strong>
-            <span>${Number.isFinite(e.lat) && Number.isFinite(e.lon) ? esc(formatCoords(e.lat, e.lon)) : "Non-War"}</span>
+            <span>${hasCoords ? esc(formatCoords(e.lat, e.lon)) : "Non-War"}</span>
           </div>`;
         rows.push({
-          html: e.url
-            ? `<a class="globe-dir-row" href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">${inner}</a>`
-            : `<div class="globe-dir-row">${inner}</div>`,
+          html: hasCoords
+            ? `<button type="button" class="globe-dir-row ${selectedId === e.id ? "is-selected" : ""}" data-focus-marker="${esc(e.id)}">${inner}</button>`
+            : e.url
+              ? `<a class="globe-dir-row" href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">${inner}</a>`
+              : `<div class="globe-dir-row">${inner}</div>`,
         });
       }
     } else if (activeTab === "events") {
@@ -5868,7 +5901,7 @@ function buildDirectoryRows({
                 <span class="globe-dir-sub-tag ${isFlashAct ? "is-flashpoint" : "is-critical"}">${esc(isFlashAct ? "FLASHPOINT" : (e.conflictKind || "KINETIC").toUpperCase())}</span>
                 <span class="globe-dir-sub-tag ${esc(ver.cls)}">${esc(ver.label.split("·")[0].trim())}</span>
               </div>
-              <div class="globe-dir-row-sub">${esc(e.provenance || "OSINT")}${e.theaterName ? ` · ${esc(e.theaterName)}` : ""}${gp ? ` · ${esc(gp.label)}` : ""} · ${esc(formatRelativeTime(e.publishedAt) || "Live")}</div>
+              <div class="globe-dir-row-sub">${esc(e.provenance || "OSINT")}${e.corroboratingSources > 1 ? ` · ${e.corroboratingSources} sources` : ""}${e.theaterName ? ` · ${esc(e.theaterName)}` : ""}${gp ? ` · ${esc(gp.label)}` : ""} · ${esc(formatRelativeTime(e.publishedAt) || "Live")}</div>
             </div>
             <div class="globe-dir-row-metric">
               <strong>${esc(e.theaterName || "Verified")}</strong>

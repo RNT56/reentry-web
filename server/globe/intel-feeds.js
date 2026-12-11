@@ -31,6 +31,7 @@ import {
   classifyConflictDispatch,
   clusterUnmatchedKineticEvents,
   evaluateGdeltRow,
+  mergeCorroboratedConflictEvents,
   normalizeConflictEvent,
   normalizeConflictTheater,
   parseReliefWebReportsPayload,
@@ -3954,8 +3955,9 @@ export function createIntelFeeds({
 
       const pushCivilUnrest = (it, nations, titleGeo, geo, idx) => {
         if (civilUnrestEvents.length >= 30) return;
-        const baseLat = titleGeo?.lat ?? nations[0]?.lat ?? geo?.lat ?? null;
-        const baseLon = titleGeo?.lon ?? nations[0]?.lon ?? geo?.lon ?? null;
+        const siteGeo = geocodeConflictSite(`${it.title} ${it.summary}`, null);
+        const baseLat = siteGeo?.lat ?? titleGeo?.lat ?? nations[0]?.lat ?? geo?.lat ?? null;
+        const baseLon = siteGeo?.lon ?? titleGeo?.lon ?? nations[0]?.lon ?? geo?.lon ?? null;
         const fpKey = titleFingerprint(it.title).slice(0, 28) || String(idx);
         civilUnrestEvents.push(
           normalizeConflictEvent({
@@ -3968,9 +3970,9 @@ export function createIntelFeeds({
             verificationBasis: "Separated Civil Unrest / Political Turmoil (Non-War)",
             verificationTier: "single_wire",
             attributionSource: "live_osint",
-            geoPrecision: titleGeo ? "exact_site" : "country_centroid",
-            name: nations[0]?.name || titleGeo?.place || geo?.place || "Internal Unrest",
-            shortName: nations[0]?.name || "Civil Unrest",
+            geoPrecision: siteGeo ? "exact_site" : "country_centroid",
+            name: siteGeo?.place || nations[0]?.name || titleGeo?.place || geo?.place || "Internal Unrest",
+            shortName: (siteGeo?.place || nations[0]?.name || "Civil Unrest").slice(0, 22),
             headline: it.title,
             summary: it.summary || `${it.publisher} internal unrest report (non-war).`,
             lat: isValidRealCoord(baseLat, baseLon) ? Number(baseLat.toFixed(5)) : null,
@@ -4015,7 +4017,10 @@ export function createIntelFeeds({
         const primaryNation = fallbackNations[0] || null;
         if (!theater && !geo && !primaryNation) continue;
 
-        // High-precision city/site geocoder -> titleGeo -> theater area -> country centroid
+        // Honest high-precision geocoding:
+        // - exact_site ONLY when an actual city/site from CONFLICT_CITY_GAZETTEER matches!
+        // - theater_area for theater-wide reports without a named city (never snap Ukraine/ISW reports to Moscow!)
+        // - country_centroid for country-only reports outside curated theaters
         const siteGeo = geocodeConflictSite(`${it.title} ${it.summary}`, theater);
         let baseLat;
         let baseLon;
@@ -4028,19 +4033,15 @@ export function createIntelFeeds({
           geoPrecision = "exact_site";
           resolvedPlace = siteGeo.place;
         } else if (theater) {
-          const titleNearTheater =
-            titleGeo &&
-            Math.abs(titleGeo.lat - theater.lat) < 12 &&
-            Math.abs(titleGeo.lon - theater.lon) < 16;
-          baseLat = titleNearTheater ? titleGeo.lat : theater.lat;
-          baseLon = titleNearTheater ? titleGeo.lon : theater.lon;
-          geoPrecision = titleNearTheater ? "exact_site" : "theater_area";
-          resolvedPlace = titleNearTheater ? titleGeo.place : theater.shortName;
+          baseLat = theater.lat;
+          baseLon = theater.lon;
+          geoPrecision = "theater_area";
+          resolvedPlace = theater.shortName;
         } else {
-          baseLat = titleGeo?.lat ?? primaryNation?.lat ?? geo?.lat;
-          baseLon = titleGeo?.lon ?? primaryNation?.lon ?? geo?.lon;
-          geoPrecision = titleGeo ? "exact_site" : "country_centroid";
-          resolvedPlace = titleGeo?.place || primaryNation?.name || geo?.place || "";
+          baseLat = primaryNation?.lat ?? titleGeo?.lat ?? geo?.lat;
+          baseLon = primaryNation?.lon ?? titleGeo?.lon ?? geo?.lon;
+          geoPrecision = "country_centroid";
+          resolvedPlace = primaryNation?.name || titleGeo?.place || geo?.place || "";
         }
 
         if (!isValidRealCoord(baseLat, baseLon)) continue;
@@ -4303,13 +4304,16 @@ export function createIntelFeeds({
         if (emergingTheaters.length >= 4) break;
       }
 
+      // Deduplicate & merge multi-source reports covering the exact same incident into single rich pins!
+      const { events: mergedEvents, mergedDuplicateCount } = mergeCorroboratedConflictEvents(events);
+
       const now = Date.now();
-      // Purge any legacy unverified pre-v4 conflict-event archive rows once a live refresh executes
+      // Purge any legacy unverified pre-v5 conflict-event archive rows once a live refresh executes
       eventStore?.purgeLegacyConflictEvents?.(CONFLICT_CLASSIFIER_VERSION);
       return {
-        status: events.length > 0 || civilUnrestEvents.length > 0 ? "live" : "offline",
+        status: mergedEvents.length > 0 || civilUnrestEvents.length > 0 ? "live" : "offline",
         checkedAt: now,
-        events,
+        events: mergedEvents,
         civilUnrestEvents,
         dispatchesByTheater,
         emergingTheaters,
@@ -4329,9 +4333,10 @@ export function createIntelFeeds({
           unrestCount: civilUnrestEvents.length,
           filteredNonConflictCount,
           uncorroboratedDroppedCount,
+          mergedDuplicateCount,
           semanticVerifierActive: conflictVerifier.isConfigured(),
           semanticDroppedCount,
-          totalEvents: events.length,
+          totalEvents: mergedEvents.length,
           updatedAt: now,
         },
       };

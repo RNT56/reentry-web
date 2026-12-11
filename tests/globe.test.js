@@ -41,6 +41,7 @@ import {
   clusterUnmatchedKineticEvents,
   evaluateGdeltRow,
   matchConflictTheater,
+  mergeCorroboratedConflictEvents,
   normalizeConflictEvent,
   normalizeConflictTheater,
   parseReliefWebReportsPayload,
@@ -2172,4 +2173,88 @@ test("conflict v4 institutional invariants: normalizers, registries, quorum, cac
   assert.match(conDockHtml, /data-conflict-toggle="showUnrest"/);
   assert.match(conDockHtml, /\+ Show Civil Unrest \(1 · Non-War\)/);
   assert.match(conDockHtml, /Flashpoint · No War \(Dashed\)/);
+
+  // 9. v5 polish: domestic election framing rejected before kinetic match, gazetteer sites exact,
+  //    and multi-outlet incident deduplication collapses stacked pins into single corroborated dossiers!
+  assert.equal(
+    classifyConflictDispatch({
+      title: "El Salvador's Bukele seeks third term as military offensive in Haiti draws scrutiny",
+      publisher: "Global Wire",
+    }).verdict,
+    "non_conflict",
+  );
+
+  const yemenTheater = CONFLICT_THEATERS.find((t) => t.id === "red-sea-yemen");
+  assert.equal(geocodeConflictSite("Damage seen at Saudi Arabia's Kingdom Tower after Houthi attack", yemenTheater)?.place, "Riyadh");
+  assert.equal(geocodeConflictSite("Houthis carried out a missile attack on Jazan", yemenTheater)?.place, "Jazan");
+  assert.equal(geocodeConflictSite("Shahed drone hits Epicentr shopping centre in Kovel", ukrTheater)?.place, "Kovel");
+  assert.equal(geocodeConflictSite("What led to Indonesian Papua's deadliest riots?", null)?.place, "Papua");
+
+  const { events: deduped, mergedDuplicateCount } = mergeCorroboratedConflictEvents([
+    {
+      id: "ev-1",
+      eventCategory: "armed_conflict",
+      theaterId: "red-sea-yemen",
+      theaterName: "Red Sea / Yemen",
+      headline: "Houthi missile attack on Riyadh's Kingdom Tower injures 13 - Al Jazeera",
+      provenance: "Global Wire",
+      url: "https://www.aljazeera.com/news/kingdom-tower-1",
+      lat: 24.71,
+      lon: 46.68,
+      geoPrecision: "exact_site",
+      verificationTier: "single_wire",
+      corroboratingSources: 1,
+      publishedAt: Date.now() - 1000,
+    },
+    {
+      id: "ev-2",
+      eventCategory: "armed_conflict",
+      theaterId: "red-sea-yemen",
+      theaterName: "Red Sea / Yemen",
+      headline: "Saudi Kingdom Tower damaged, 13 wounded in latest Houthi attack - Reuters",
+      provenance: "Reuters",
+      url: "https://www.reuters.com/world/kingdom-tower-2",
+      lat: 24.71,
+      lon: 46.68,
+      geoPrecision: "exact_site",
+      verificationTier: "single_wire",
+      corroboratingSources: 1,
+      publishedAt: Date.now(),
+    },
+    {
+      id: "ev-3",
+      eventCategory: "armed_conflict",
+      theaterId: "red-sea-yemen",
+      theaterName: "Red Sea / Yemen",
+      headline: "Houthis hit Saudi Arabia's Kingdom Tower in latest attack on Riyadh - The Guardian",
+      provenance: "The Guardian",
+      url: "https://www.theguardian.com/world/kingdom-tower-3",
+      lat: 24.71,
+      lon: 46.68,
+      geoPrecision: "exact_site",
+      verificationTier: "single_wire",
+      corroboratingSources: 1,
+      publishedAt: Date.now() - 2000,
+    },
+  ]);
+  assert.equal(deduped.length, 1);
+  assert.equal(mergedDuplicateCount, 2);
+  assert.equal(deduped[0].verificationTier, "multi_wire");
+  assert.equal(deduped[0].corroboratingSources, 3);
+  assert.equal(deduped[0].relatedDispatches.length, 3);
+
+  const mergedModal = renderDetailModal({
+    selection: {
+      id: deduped[0].id,
+      type: "conflict-event",
+      intType: "CONFLICT",
+      name: "Riyadh · Air / Missile / Drone Strike",
+      lat: deduped[0].lat,
+      lon: deduped[0].lon,
+      data: deduped[0],
+    },
+  });
+  assert.match(mergedModal, /CORROBORATING DISPATCHES \(3 MERGED REPORTS\)/);
+  assert.match(mergedModal, /Exact Site/);
+  assert.match(mergedModal, /CORROBORATED · 3 WIRES/);
 });
