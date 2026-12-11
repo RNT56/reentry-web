@@ -158,8 +158,8 @@ function createIrCloudMaterial(blankTex, overlayUniforms) {
 
         if (uShowTerminator > 0.5) {
           float sunDot = dot(N, normalize(uRealSunDir));
-          float nightSide = smoothstep(0.06, -0.22, sunDot);
-          float dusk = exp(-pow((sunDot + 0.015) / 0.075, 2.0));
+          float nightSide = (1.0 - smoothstep(-0.22, 0.06, sunDot));
+          float dusk = exp(-abs((sunDot + 0.015) / 0.075) * abs((sunDot + 0.015) / 0.075));
           col = mix(col, col * vec3(0.46, 0.58, 0.82), nightSide * 0.58);
           col += vec3(1.0, 0.56, 0.24) * dusk * 0.34 * density;
         }
@@ -263,8 +263,8 @@ function createViirsGlobalMaterial(blankTex, overlayUniforms) {
         vec3 col = tex.rgb * mix(0.84, 1.06, pow(ndotv, 0.42));
         if (uShowTerminator > 0.5) {
           float sunDot = dot(N, normalize(uRealSunDir));
-          float duskBand = exp(-pow((sunDot + 0.01) / 0.065, 2.0));
-          float nightTint = smoothstep(0.04, -0.22, sunDot);
+          float duskBand = exp(-abs((sunDot + 0.01) / 0.065) * abs((sunDot + 0.01) / 0.065));
+          float nightTint = (1.0 - smoothstep(-0.22, 0.04, sunDot));
           col = mix(col, col * vec3(0.55, 0.65, 0.88), nightTint * 0.48);
           col += vec3(1.0, 0.52, 0.20) * duskBand * 0.22;
         }
@@ -332,7 +332,7 @@ function createFirmsPointMaterial(overlayUniforms) {
         if (d > 0.5) discard;
         float core = exp(-d * d * 42.0);
         float halo = exp(-d * d * 12.0) * 0.36;
-        float shockRing = vRing * exp(-pow((d - 0.36) / 0.055, 2.0)) * 0.55;
+        float shockRing = vRing * exp(-abs((d - 0.36) / 0.055) * abs((d - 0.36) / 0.055)) * 0.55;
         vec3 col = mix(vColor, vec3(1.0, 0.96, 0.84), core * 0.72);
         float alpha = clamp((core + halo + shockRing) * vPulse * uOpacity * vis * 0.92, 0.0, 0.94);
         gl_FragColor = vec4(col, alpha);
@@ -998,6 +998,19 @@ export function createSatelliteSystem({
     }
   }
 
+  function displayTime() {
+    if (!config.enabled || config.mode !== "clouds") return null;
+    const frames = summary?.frames;
+    if (!frames?.length) return null;
+    const pos = Math.max(0, Math.min(frames.length-1, config.framePos ?? frames.length-1));
+    const a=frames[Math.floor(pos)], b=frames[Math.ceil(pos)];
+    if (!frameTextures.has(a.slotId)) return null;
+    const msA=Date.parse(a.validUtcIso), msB=Date.parse(b.validUtcIso);
+    if (!Number.isFinite(msA)) return null;
+    return frameTextures.has(b.slotId) && Number.isFinite(msB)
+      ? msA + (msB-msA)*(pos-Math.floor(pos)) : msA;
+  }
+
   function update({ dt = 0.016, elapsed = 0, closeZoom = 0, camDist = 3.0 }) {
     const targetOp = config.enabled ? 1.0 : 0.0;
     const ease = 1 - Math.exp(-7.5 * dt);
@@ -1011,7 +1024,7 @@ export function createSatelliteSystem({
     const wantClouds = config.enabled && config.mode === "clouds";
     irCloudMesh.visible = wantClouds && currentOpacity > 0.005;
     let hasIrFrames = false;
-    let frameSlotMs = Date.now();
+    const frameSlotMs = displayTime();
     if (wantClouds) {
       const frames = summary?.frames || [];
       if (frames.length) {
@@ -1029,16 +1042,9 @@ export function createSatelliteSystem({
           irCloudMat.uniforms.uBlend.value = tB && tB !== tA ? frac : 0.0;
           hasIrFrames = true;
         }
-        if (fA?.validUtcIso) {
-          const msA = Date.parse(fA.validUtcIso);
-          const msB = fB?.validUtcIso ? Date.parse(fB.validUtcIso) : msA;
-          if (Number.isFinite(msA)) {
-            frameSlotMs = msA + (Number.isFinite(msB) ? (msB - msA) * frac : 0);
-          }
-        }
       }
     }
-    const sub = subsolarLatLon(frameSlotMs);
+    const sub = subsolarLatLon(frameSlotMs ?? Date.now());
     const sunVec = latLonToVec3(sub.lat, sub.lon, 1.0).normalize();
     irCloudMat.uniforms.uRealSunDir.value.copy(sunVec);
     irCloudMat.uniforms.uHasFrames.value = hasIrFrames ? 1.0 : 0.0;
@@ -1314,6 +1320,7 @@ export function createSatelliteSystem({
     pickAtScreen,
     getProjectedLabels,
     getSatPosition,
+    displayTime,
     getTelemetry: () => lastTelemetry,
     predictPassesAt,
     isActive: () => config.enabled,

@@ -1,3 +1,5 @@
+import {voyagePanel,voyageChart} from "./voyage-panel.js";
+import {ageLabel,isFix,vesselQuery,FRESH_MS} from "../../domain/globe-voyage.js";
 // World-leading Multi-INT & Portfolio Constellation HUD renderers:
 // - Optical-aperture hover cards with animated sparklines, cross-asset market proxies,
 //   multi-wire corroboration, and live "Your Portfolio Exposure" indicators
@@ -31,6 +33,15 @@ export function renderProvenanceChip(kind, label, title = "") {
 }
 
 export function resolveEntityProvenance(type, d = {}, overview = null) {
+  if (type === "vessel") {
+    if (d.replay != null) return { kind: "curated", label: "REPLAY", title: "Historical AIS report" };
+    if (d.conflict) return { kind: "fallback", label: "CHECK", title: d.conflict };
+    if (!isFix(d)) return { kind: "fallback", label: "NO FIX" };
+    if (!d.seenAt || Date.now() - d.seenAt > FRESH_MS)
+      return { kind: "fallback", label: "LAST KNOWN", title: ageLabel(d.seenAt) };
+    return { kind: "live", label: "AIS", title: ageLabel(d.seenAt) };
+  }
+  if (type === "port") return { kind: "curated", label: "PORT REFERENCE" };
   if (type === "catalyst") {
     if (d.scheduleSource === "live-official") {
       return {
@@ -915,7 +926,7 @@ function renderChokepointTransitBlock(cp, { compact = false } = {}) {
       mix && Number.isFinite(cp.avg7dTotal)
         ? `<div class="globe-cp-mix">
             <div class="globe-cp-mix-head">
-              <span>IMF PORTWATCH AIS · <strong>${cp.avg7dTotal} ships/d</strong>${cp.avg7dTons ? ` · ${formatMetricTons(cp.avg7dTons)}` : ""}</span>
+              <span>IMF PORTWATCH AIS · <strong>${cp.avg7dTotal} transits/d</strong>${cp.avg7dTons ? ` · ${formatMetricTons(cp.avg7dTons)}` : ""}</span>
               ${deltaBadge}
             </div>
             <div class="globe-cp-mix-bar" title="Live 7-day vessel class mix (Tankers / Containers / Dry Bulk / Other)">
@@ -1206,7 +1217,7 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
     cells.push({ k: "Filed", v: recency || "Live" });
   } else if (marker.type === "chokepoint") {
     cells.push({
-      k: "Ships / Day",
+      k: "Transits / Day",
       v: Number.isFinite(d.avg7dTotal) ? `${d.avg7dTotal} /d` : "Tracked",
     });
     cells.push({
@@ -1218,18 +1229,18 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
       v: d.annualTotal ? `${(d.annualTotal / 1000).toFixed(1)}k /yr` : (d.region || "Global").slice(0, 14),
     });
   } else if (marker.type === "vessel") {
-    const hdgStr = formatHeadingCardinal(Number.isFinite(d.heading) ? d.heading : d.cog);
+    const hdgStr = formatHeadingCardinal(d.cog);
     cells.push({
       k: "Speed / Course",
-      v: `${Number.isFinite(d.sog) ? `${d.sog} kt` : "0 kt"}${hdgStr ? ` · ${hdgStr}` : ""}`,
+      v: `${Number.isFinite(d.sog) ? `${d.sog} kt` : "—"}${hdgStr ? ` · ${hdgStr}` : ""}`,
     });
     cells.push({
       k: "Draught",
-      v: Number.isFinite(d.draught) ? `${d.draught}m${d.loadState ? ` · ${d.loadState.split(" ")[0]}` : ""}` : "Live AIS",
+      v: Number.isFinite(d.draught) ? `${d.draught}m` : "—",
     });
     cells.push({
       k: "Destination",
-      v: (d.destination || d.corridor || "At Sea").slice(0, 14),
+      v: (d.destination || "Undeclared").slice(0, 14),
     });
   } else if (marker.type === "refinery") {
     cells.push({
@@ -1371,7 +1382,7 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
             : "Nominal",
     });
     cells.push({
-      k: Number.isFinite(d.liveTransitShips7d) ? "7D Ships" : "Transit",
+      k: Number.isFinite(d.liveTransitShips7d) ? "7D Transits" : "Transit",
       v: Number.isFinite(d.liveTransitShips7d)
         ? `${d.liveTransitShips7d}/d`
         : `${d.transitDays || "—"}d ref`,
@@ -1564,8 +1575,8 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
               dPct > 0
                 ? `<div class="globe-hover-storage-bar globe-stagger" style="--stagger:2">
                     <div class="globe-hover-storage-head">
-                      <span>DRAUGHT · CARGO LOAD</span>
-                      <strong>${d.draught} m${d.loadState ? ` · ${esc(d.loadState)}` : ""}</strong>
+                      <span>REPORTED DRAUGHT · 16.5 M SCALE</span>
+                      <strong>${d.draught} m</strong>
                     </div>
                     <div class="globe-storage-track"><div class="globe-storage-fill ${d.vesselClass === "lng" ? "is-lng" : ""}" style="width:${dPct}%"></div></div>
                   </div>`
@@ -1576,7 +1587,7 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
               ${flagCallsignHtml ? `<div class="globe-spec-line"><strong>Flag / Callsign</strong>${flagCallsignHtml}</div>` : ""}
               ${d.length || d.beam ? `<div class="globe-spec-line"><strong>Hull Size</strong><span>${d.length || "?"}m x ${d.beam || "?"}m</span></div>` : ""}
               ${d.corridor ? `<div class="globe-spec-line"><strong>Sea / Lane</strong><span>${esc(d.corridor)}</span></div>` : ""}
-              <div class="globe-spec-line"><strong>Kinematics</strong><span>${Number(d.sog) >= 0.5 ? "Underway · Live DR + 60s AIS" : esc(d.navStatus || "Anchored / Moored")}${d.eta ? ` · ETA ${esc(d.eta)}` : ""}</span></div>
+              <div class="globe-spec-line"><strong>Last report</strong><span>${esc(ageLabel(d.seenAt))} · ${esc(d.source||"AIS")}</span></div>
             </div>`;
           })()
         : ""
@@ -1733,7 +1744,7 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
             <div class="globe-hover-wx-metrics">
               <span>Wind <strong>${Math.round(localWeather.windKt)} kt ${esc(localWeather.windCompass || "")}</strong>${localWeather.gustKt > localWeather.windKt + 4 ? ` (G${Math.round(localWeather.gustKt)})` : ""}</span>
               <span>${esc(localWeather.precipPhase === "Snow" ? "Snow" : localWeather.precipPhase === "Wintry Mix" ? "Mix" : "Rain")} <strong>${localWeather.precipMmh >= 0.1 ? `${localWeather.precipMmh.toFixed(1)} mm/h` : "Dry"}</strong></span>
-              <span>${marker.type === "vessel" || marker.type === "chokepoint" ? `Waves <strong>${localWeather.waveHeightM || 0.5}m</strong>` : `RH <strong>${localWeather.rhPct ?? 60}%</strong>`}</span>
+              <span>${marker.type === "vessel" || marker.type === "chokepoint" ? `Waves <strong>${localWeather.waveHeightM ?? "—"}m</strong>` : `RH <strong>${localWeather.rhPct ?? "—"}%</strong>`}</span>
             </div>
           </div>`
         : ""
@@ -1790,7 +1801,7 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
                 const nd = nm.data || {};
                 const metric =
                   nm.type === "vessel"
-                    ? `${nd.sog ? `${nd.sog}kt` : "0kt"}${nd.draught ? ` · ${nd.draught}m` : ""}`
+                    ? `${Number.isFinite(nd.sog) ? `${nd.sog}kt` : "—"}${nd.draught ? ` · ${nd.draught}m` : ""}`
                     : nm.type === "refinery"
                       ? nd.capacity || nd.country || ""
                       : nm.type === "ixp" && Number.isFinite(nd.peakTbps)
@@ -1827,7 +1838,7 @@ export function renderHoverCardContent(marker, { localWeather = null, overview =
             : `<span class="globe-hover-coord-foot">${esc(d.provenance || d.region || "Multi-INT Signal")}</span>`
         }
       </div>
-      <button type="button" class="globe-hover-open" data-open-hovered>${marker.type === "vessel" ? "Trace Wake" : marker.type === "starlink" ? "Trace Orbit & Train" : marker.type === "starlink-gateway" ? "Trace Overhead Beams" : marker.type === "satellite" ? "Orbital Dossier" : marker.type === "firms-thermal" ? "Inspect 10m Pass" : "Full Dossier"} ${icon("arrowRight")}</button>
+      <button type="button" class="globe-hover-open" data-open-hovered>${marker.type === "vessel" ? "Inspect voyage" : marker.type === "starlink" ? "Trace Orbit & Train" : marker.type === "starlink-gateway" ? "Trace Overhead Beams" : marker.type === "satellite" ? "Orbital Dossier" : marker.type === "firms-thermal" ? "Inspect 10m Pass" : "Full Dossier"} ${icon("arrowRight")}</button>
     </div>
   </div>`;
 }
@@ -1942,7 +1953,7 @@ function renderWeatherDossierSection({ weatherPointDetail, weatherPointLoading, 
     }
     <div class="globe-hover-spec-bar" style="margin-bottom:8px">
       <div class="globe-spec-line is-wrap"><strong>Surface Wind (10m)</strong><span>${cur.windKt} kt ${esc(cur.windCompass)} (${cur.windDirDeg}°) · Gusts ${cur.gustKt} kt · BF ${cur.beaufortForce} ${esc(cur.beaufortLabel)}</span></div>
-      <div class="globe-spec-line is-wrap"><strong>250 hPa Jet & Sea</strong><span>Jet ${cur.jetKt} kt ${esc(cur.jetCompass)} · ${esc(cur.seaState)} (~${cur.waveHeightM ?? 0.5}m Hs)</span></div>
+      <div class="globe-spec-line is-wrap"><strong>250 hPa Jet & Sea</strong><span>Jet ${cur.jetKt} kt ${esc(cur.jetCompass)} · ${esc(cur.seaState)} (~${cur.waveHeightM ?? "—"}m Hs)</span></div>
       <div class="globe-spec-line is-wrap"><strong>Thermal & Moisture</strong><span>${cur.tempC > 0 ? "+" : ""}${cur.tempC}°C${Number.isFinite(cur.feelsLikeC) ? ` (Feels ${cur.feelsLikeC > 0 ? "+" : ""}${cur.feelsLikeC}°)` : ""} · Dew ${cur.dewpointC ?? "—"}°C · RH ${cur.rhPct ?? "—"}%</span></div>
       <div class="globe-spec-line is-wrap"><strong>Pressure & Precip</strong><span>${cur.mslpHpa} hPa · Cloud ${cur.cloudPct}% · ${esc(cur.precipPhase || "Dry")}${cur.precipMmh >= 0.05 ? ` (${cur.precipMmh.toFixed(2)} mm/h)` : ""} · CAPE ${cur.cape}</span></div>
     </div>
@@ -2040,8 +2051,9 @@ export function renderDetailModal({
     selection.intType || d.intType,
     selection.severity || d.severity,
   );
-  const lat = selection.lat ?? d.lat ?? 20;
-  const lon = selection.lon ?? d.lon ?? 12;
+  const ship=selection.type==="vessel"?{...d,...(entityDetail?.kind==="vessel"?entityDetail:{})}:null;
+  const lat = ship?ship.lat:selection.lat ?? d.lat ?? 20;
+  const lon = ship?ship.lon:selection.lon ?? d.lon ?? 12;
 
   const touchingCorridors =
     selection.type === "node"
@@ -2051,7 +2063,7 @@ export function renderDetailModal({
         )
       : [];
 
-  const mapSvg = renderMiniMapSVG({
+  const mapSvg = ship?voyageChart(ship,countriesGeo):renderMiniMapSVG({
     countriesGeo,
     centerLat: lat,
     centerLon: lon,
@@ -2176,7 +2188,7 @@ export function renderDetailModal({
       val: Number.isFinite(d.liveTransitShips7d)
         ? `${d.liveTransitShips7d}/d`
         : `${d.transitDays}d`,
-      label: Number.isFinite(d.liveTransitShips7d) ? "7D Chokepoint Ships" : "Ref. Transit",
+      label: Number.isFinite(d.liveTransitShips7d) ? "7D Chokepoint Transits" : "Ref. Transit",
     });
     kpis.push({
       val: Number.isFinite(d.worstDeltaPct)
@@ -2396,14 +2408,14 @@ export function renderDetailModal({
     });
   } else if (selection.type === "vessel") {
     const v = entityDetail?.kind === "vessel" ? { ...d, ...entityDetail } : d;
-    const hdgStr = formatHeadingCardinal(Number.isFinite(v.heading) ? v.heading : v.cog);
+    const hdgStr = Number.isFinite(v.cog)?formatHeadingCardinal(v.cog):"";
     kpis.push({
-      val: Number.isFinite(v.sog) ? `${v.sog} kt` : "0 kt",
-      label: hdgStr ? `Course ${hdgStr}` : "Live Speed",
+      val: Number.isFinite(v.sog) ? `${v.sog} kt` : "—",
+      label: hdgStr ? `Course ${hdgStr}` : "Reported speed",
     });
     kpis.push({
       val: Number.isFinite(v.draught) ? `${v.draught} m` : "—",
-      label: v.loadState || "Vessel Draught",
+      label: "Draught",
     });
     kpis.push({
       val:
@@ -2411,7 +2423,7 @@ export function renderDetailModal({
           ? `${entityDetail.trackDistanceNm.toLocaleString("en-US")} nm`
           : v.length
             ? `${v.length} m`
-            : "Live",
+            : "—",
       label:
         Number.isFinite(entityDetail?.trackDistanceNm) && entityDetail.trackDistanceNm > 0
           ? `Traced (${entityDetail.trackPointsCount || 0} pts)`
@@ -2511,23 +2523,26 @@ export function renderDetailModal({
   ].slice(0, 4);
   const secFilings = stockProfile?.secFilings?.slice(0, 4) || [];
 
-  const modalProv = resolveEntityProvenance(selection.type, d, overview);
+  const modalProv = resolveEntityProvenance(selection.type, ship || d, overview);
 
-  return `<aside class="globe-modal${animate ? "" : " is-static"}" role="dialog" style="--card-accent:${im.color}" aria-label="${esc(selection.name || d.name || "Intelligence Dossier")}">
+  return `<aside class="globe-modal${ship?" is-voyage":""}${animate ? "" : " is-static"}" role="dialog" style="--card-accent:${im.color}" aria-label="${esc(selection.name || d.name || "Intelligence Dossier")}">
     <div class="globe-hover-rim" aria-hidden="true"></div>
     <div class="globe-modal-map">
       ${mapSvg}
+      ${ship ? `<button type="button" class="voyage-fold" data-voyage="fold" aria-expanded="${!ship.folded}">${ship.folded?"Expand":"Minimize"}</button>` : ""}
+      ${ship && isFix(ship) ? `<button type="button" class="voyage-chart-toggle" data-voyage="chart" aria-pressed="${!!ship.localChart}">${ship.localChart ? "Full track" : "Local chart"}</button>` : ""}
       <button type="button" class="globe-modal-close" data-close-modal aria-label="Close dossier">${icon("close")}</button>
       <div class="globe-modal-map-badges">
-        <span class="globe-int-pill ${im.cls}">${esc(im.label)}</span>
+        <span class="globe-int-pill ${im.cls}">${esc(ship?.subtypeInferred ? im.label+"?" : im.label)}</span>
         ${modalProv ? renderProvenanceChip(modalProv.kind, modalProv.label, modalProv.title) : ""}
-        <span class="globe-coord-pill">${esc(formatCoords(lat, lon))}</span>
+        <span class="globe-coord-pill">${ship&&!isFix(ship)?"No position":esc(formatCoords(lat, lon))}</span>
       </div>
     </div>
     <div class="globe-modal-body">
       <div class="globe-modal-head">
         <h2>${esc(selection.name || d.name || d.title)}</h2>
       </div>
+      ${ship?voyagePanel(ship,entityLoading):""}
       <p class="globe-modal-sub">${esc(d.subType || d.connection || d.place || d.region || d.provenance || "")}</p>
 
       ${
@@ -2555,7 +2570,7 @@ export function renderDetailModal({
               <div class="globe-hover-spec-bar is-dossier">
                 <div class="globe-spec-line"><strong>Live Route Status</strong><span>${esc(String(d.liveStatus || "nominal").toUpperCase())}</span></div>
                 <div class="globe-spec-line"><strong>Reference Transit</strong><span>${d.transitDays} days · ${d.lengthKm.toLocaleString("en-US")} km</span></div>
-                ${Number.isFinite(d.liveTransitShips7d) ? `<div class="globe-spec-line"><strong>Live Chokepoint Flow</strong><span>${d.liveTransitShips7d.toLocaleString("en-US")} ships/day (7d avg)</span></div>` : ""}
+                ${Number.isFinite(d.liveTransitShips7d) ? `<div class="globe-spec-line"><strong>Live Chokepoint Flow</strong><span>${d.liveTransitShips7d.toLocaleString("en-US")} transits/day (7d avg across checkpoints)</span></div>` : ""}
                 ${Number.isFinite(d.worstDeltaPct) ? `<div class="globe-spec-line"><strong>Worst Strait Deviation</strong><span>${d.worstDeltaPct >= 0 ? "+" : ""}${d.worstDeltaPct}% vs baseline</span></div>` : ""}
               </div>
               ${
@@ -2674,13 +2689,13 @@ export function renderDetailModal({
                 ? Math.max(8, Math.min(100, Math.round((v.draught / 16.5) * 100)))
                 : 0;
               return `<div class="globe-dossier-block">
-                <div class="globe-hud-section-title">LIVE AIS VESSEL TELEMETRY & TRACK TRACE</div>
+                <div class="globe-hud-section-title">VESSEL PARTICULARS</div>
                 ${
                   draughtPct > 0
                     ? `<div class="globe-hover-storage-bar is-dossier" style="margin-bottom:6px">
                         <div class="globe-hover-storage-head">
-                          <span>DRAUGHT / CARGO LOAD INDICATOR</span>
-                          <strong>${v.draught} m${v.loadState ? ` · ${esc(v.loadState)}` : ""}</strong>
+                          <span>REPORTED DRAUGHT · 16.5 M SCALE</span>
+                          <strong>${v.draught} m</strong>
                         </div>
                         <div class="globe-storage-track"><div class="globe-storage-fill ${v.vesselClass === "lng" ? "is-lng" : ""}" style="width:${draughtPct}%"></div></div>
                       </div>`
@@ -2689,12 +2704,11 @@ export function renderDetailModal({
                 <div class="globe-hover-spec-bar is-dossier">
                   <div class="globe-spec-line"><strong>MMSI / IMO</strong><span>${esc(v.mmsi || v.id || "—")}${v.imo ? ` · IMO ${esc(v.imo)}` : ""}</span></div>
                   ${flagCallsignHtml ? `<div class="globe-spec-line"><strong>Flag / Callsign</strong>${flagCallsignHtml}</div>` : ""}
-                  ${v.destination ? `<div class="globe-spec-line"><strong>Declared Destination</strong><span>${esc(v.destination)}${v.eta ? ` (ETA ${esc(v.eta)})` : ""}</span></div>` : ""}
+                  ${v.destination ? `<div class="globe-spec-line"><strong>Declared Destination</strong><span>${esc(v.destination)}${v.eta && v.nextCall ? ` (Reported ETA ${esc(v.eta)})` : ""}</span></div>` : ""}
                   ${v.length || v.beam ? `<div class="globe-spec-line"><strong>Dimensions (L x B)</strong><span>${v.length || "?"}m x ${v.beam || "?"}m</span></div>` : ""}
                   ${v.navStatus ? `<div class="globe-spec-line"><strong>Nav Status</strong><span>${esc(v.navStatus)}</span></div>` : ""}
                   ${v.corridor ? `<div class="globe-spec-line"><strong>Maritime Corridor</strong><span>${esc(v.corridor)}</span></div>` : ""}
-                  <div class="globe-spec-line"><strong>Motion Feed</strong><span>${Number(v.sog) >= 0.5 ? "Real-time dead-reckoning + 60s AIS sync" : esc(v.navStatus || "Stationary / Anchored")}</span></div>
-                  <div class="globe-spec-line"><strong>Track Status</strong><span>${entityLoading ? "Fetching multi-day GPS wake..." : entityDetail?.track?.length >= 2 ? `Live wake plotted (${entityDetail.track.length} pts · ${entityDetail.trackDistanceNm} nm)` : "Live AIS position lock"}</span></div>
+                  <div class="globe-spec-line"><strong>Source</strong><span>${esc(v.source||"AIS")}</span></div>
                 </div>
                 ${
                   entityDetail?.nearestChokepoint || entityDetail?.nearestTerminal
@@ -3793,7 +3807,7 @@ export function renderSearchDropdown({
   ];
 
   const trimmed = query.trim();
-  const upperTicker = globeSymbol(trimmed);
+  const upperTicker = !comparing&&vesselQuery(trimmed)?"":globeSymbol(trimmed);
   const stockList = rankGlobeStocks(trimmed, trimmed ? stocks : featuredStocks)
     .filter((s) => !comparing || !activeSymbols.includes(s.symbol)).slice(0, 7);
   if (upperTicker && !stockList.some((s) => s.symbol === upperTicker)) {
@@ -3902,7 +3916,7 @@ export function renderFeedLedger({
     ["WX", feeds.weather],
     ["SAT", feeds.satellites],
   ];
-  const updated = refreshedAt ? formatRelativeTime(refreshedAt) : "Live";
+  const updated = refreshedAt ? formatRelativeTime(refreshedAt) : "Time unknown";
   const countLine = scopeLabel
     ? `<strong>${esc(scopeLabel)}</strong> · ${totalSignals} relevant node${totalSignals === 1 ? "" : "s"} · ${esc(updated)}`
     : `<strong>${totalSignals}</strong> live signals${wireCount ? ` · ${wireCount} wires` : ""} · ${esc(updated)}`;
@@ -3915,7 +3929,7 @@ export function renderFeedLedger({
       ${entries
         .map(
           ([label, st]) =>
-            `<span class="globe-ledger-item ${st === "live" ? "is-live" : st === "ready" || st === "warming" ? "is-ready" : "is-off"}" title="${esc(label)}: ${esc(st || "offline")}"><i></i>${esc(label)}</span>`,
+            `<span class="globe-ledger-item ${st === "live" ? "is-live" : ["ready","warming","cached","partial"].includes(st) ? "is-ready" : "is-off"}" title="${esc(label)}: ${esc(st || "offline")}"><i></i>${esc(label)}</span>`,
         )
         .join("")}
     </div>
@@ -3937,7 +3951,7 @@ export function renderTimelineScrubber({
   const maxCount = Math.max(1, ...buckets.map((b) => b.count || 0));
   return `<div class="globe-timeline-bar" role="region" aria-label="Historical Multi-INT event timeline scrubber">
     <div class="globe-timeline-head">
-      <span class="globe-timeline-title">SQLITE EVENT ARCHIVE · <strong>${esc(cutoffDateLabel)}</strong></span>
+      <span class="globe-timeline-title">Event archive · <strong>${esc(cutoffDateLabel)}</strong></span>
       <span class="globe-timeline-meta">${matchedCount} signals shown · ${totalArchived} archived (${days}D window)</span>
       <div class="globe-timeline-days">
         ${[7, 30, 90]
@@ -3949,20 +3963,21 @@ export function renderTimelineScrubber({
         <button type="button" data-close-timeline aria-label="Close timeline">${icon("close")}</button>
       </div>
     </div>
+    <div class="globe-timeline-meta">Events only · latest 300 through the cutoff. Other layers keep their own clocks.</div>
     <div class="globe-timeline-bars" aria-hidden="true">
       ${
         buckets.length
           ? buckets
-              .slice(-30)
+              .slice(-(days+1))
               .map((b) => {
-                const h = Math.max(18, Math.round((b.count / maxCount) * 100));
+                const h = b.count ? Math.max(5, Math.round((b.count / maxCount) * 100)) : 0;
                 return `<span class="${b.critical ? "is-crit" : ""}" style="height:${h}%" title="${esc(b.date)}: ${b.count} signals"></span>`;
               })
               .join("")
-          : `<span style="height:40%"></span>`
+          : ""
       }
     </div>
-    <input type="range" class="globe-timeline-range" id="globe-timeline-range" min="10" max="100" value="${scrubPct}" aria-label="Scrub historical Multi-INT timeline" />
+    <input type="range" class="globe-timeline-range" id="globe-timeline-range" min="0" max="100" value="${scrubPct}" aria-label="Scrub historical Multi-INT timeline" />
   </div>`;
 }
 
@@ -4016,12 +4031,8 @@ function buildVesselQuickRail(overview) {
   return list.slice(0, 18).map((v) => ({
     attr: `data-open-vessel="${esc(v.mmsi)}" data-vessel-name="${esc(v.name)}"`,
     label: v.name.slice(0, 16),
-    metric:
-      v.vesselClass === "lng"
-        ? `LNG ${v.sog}kt`
-        : v.vesselClass === "tanker"
-          ? `${v.draught ? `${v.draught}m` : `${v.sog}kt`}`
-          : `${v.sog}kt`,
+    metric: v.vesselClass === "tanker" && v.draught ? `${v.draught}m`
+      : Number.isFinite(v.sog) ? `${v.vesselClass === "lng" ? "LNG? " : ""}${v.sog}kt` : "—",
     alert: v.vesselClass === "lng" || (v.vesselClass === "tanker" && v.draught >= 12),
   }));
 }
@@ -4870,15 +4881,10 @@ export function renderLayerTelemetryDock({
     const cargoTot = (vm.containerCount || 0) + (vm.cargoCount || 0);
     const netTxt = vm.networkActiveVessels
       ? `${vm.networkActiveVessels.toLocaleString("en-US")} active AIS`
-      : "Live AIS";
+      : "AIS coverage";
 
-    const motionLabel =
-      vesselLiveSync?.polls > 0
-        ? vesselLiveSync.movedCount > 0
-          ? `Live AIS synced · ${vesselLiveSync.movedCount} moved`
-          : `Live AIS synced · ${vm.underwayCount || 0} underway`
-        : `Live DR + 60s AIS · ${vm.underwayCount || 0} underway`;
-
+    const motionLabel=vm.cached?"Cached reports":(vm.zonesAnswered!=null?vm.zonesAnswered+"/"+vm.zonesTotal+" areas"+(vm.zonesTruncated?" · "+vm.zonesTruncated+" capped":"")+" · ":"")+
+      (vesselLiveSync?.polls?vesselLiveSync.movedCount+" updated":(vm.underwayCount||0)+" underway");
     strips.push({
       id: "vessels",
       label: "Vessels",
@@ -4886,7 +4892,7 @@ export function renderLayerTelemetryDock({
       cls: "is-vessels",
       html: `<div class="globe-dock-strip is-vessels" data-dock-layer="vessels">
       <div class="globe-dock-strip-head">
-        <span class="globe-dock-badge is-vessels">LIVE VESSELS</span>
+        <span class="globe-dock-badge is-vessels" title="${esc(vm.availableCount ? "Showing "+vessels.length+" of "+vm.availableCount+" reports across queried areas" : "Sample of commercial reports")}">AIS SAMPLE</span>
         <strong class="globe-dock-stat">${vessels.length.toLocaleString("en-US")}</strong>
         <span class="globe-dock-meta">${tankerTot} tankers/LNG · ${cargoTot} cargo · ${netTxt}${vm.eventsPerSec ? ` (${vm.eventsPerSec}/s)` : ""}</span>
         <button type="button" class="globe-dock-explore-btn is-vessels" data-open-directory="vessels">Explore all ${vessels.length.toLocaleString("en-US")} ${icon("arrowRight")}</button>
@@ -4898,7 +4904,7 @@ export function renderLayerTelemetryDock({
           <span class="is-container"><i></i>${vm.containerCount || 0} Containers</span>
           <span class="is-gas"><i></i>${vm.cargoCount || 0} Bulk/Cargo</span>
         </div>
-        <span class="globe-live-motion-pill" title="Underway vessels advance smoothly in real time via spherical dead-reckoning and reconcile against live Open Waters & Digitraffic AIS fixes every 60s"><i></i>${esc(motionLabel)}</span>
+        <span class="globe-live-motion-pill" title="Reported positions from Open Waters and Digitraffic. Checked every 45 seconds. Vectors indicate one hour at reported course and speed. Vessel subtypes are estimates."><i></i>${esc(motionLabel)}</span>
       </div>
       ${renderQuickJumpRail(buildVesselQuickRail(overview))}
     </div>`,
@@ -4924,7 +4930,7 @@ export function renderLayerTelemetryDock({
       <div class="globe-dock-strip-head">
         <span class="globe-dock-badge is-chokepoint">CHOKEPOINTS</span>
         <strong class="globe-dock-stat">${cps.length} straits</strong>
-        <span class="globe-dock-meta">${shipsDay ? `${shipsDay.toLocaleString("en-US")} ships/d` : ""}${mTonsDay ? ` · ${mTonsDay}M t/d` : ""} · IMF PortWatch</span>
+        <span class="globe-dock-meta">${shipsDay ? `${shipsDay.toLocaleString("en-US")} transits/d` : ""}${mTonsDay ? ` · ${mTonsDay}M t/d` : ""} · IMF PortWatch</span>
         <button type="button" class="globe-dock-explore-btn is-chokepoint" data-open-directory="chokepoints">Explore all ${cps.length} ${icon("arrowRight")}</button>
       </div>
       ${
@@ -5264,7 +5270,7 @@ function getDirectorySubTabs(layer, overview, weatherSummary = null, satSummary 
       ["tanker", `Tankers (${tankers})`],
       ["lng", `LNG/Gas (${lng})`],
       ["cargo", `Cargo (${cargo})`],
-      ["laden", `Deep Laden (${laden})`],
+      ["laden", `Draught ≥11 m (${laden})`],
       ["russia", `Russia/Baltic (${ru})`],
       ["china", `China/APAC (${cn})`],
     ];
@@ -5328,6 +5334,7 @@ function getDirectorySubTabs(layer, overview, weatherSummary = null, satSummary 
 }
 
 function buildDirectoryRows({
+  pageSize = DIR_ROW_CAP,
   layer,
   subTab,
   query = "",
@@ -5374,7 +5381,7 @@ function buildDirectoryRows({
           !ql && (satTelemetry?.starlink?.totalCount || 0) > rows.length
             ? satTelemetry.starlink.totalCount
             : rows.length,
-        rows: rows.slice(0, DIR_ROW_CAP),
+        rows: rows.slice(0, pageSize),
       };
     }
 
@@ -5406,7 +5413,7 @@ function buildDirectoryRows({
           </button>`,
         });
       }
-      return { totalMatched: rows.length, rows: rows.slice(0, DIR_ROW_CAP) };
+      return { totalMatched: rows.length, rows: rows.slice(0, pageSize) };
     }
 
     if (activeTab === "orbits") {
@@ -5459,7 +5466,7 @@ function buildDirectoryRows({
           </button>`,
         });
       }
-      return { totalMatched: rows.length, rows: rows.slice(0, DIR_ROW_CAP) };
+      return { totalMatched: rows.length, rows: rows.slice(0, pageSize) };
     }
 
     const baseList =
@@ -5505,7 +5512,7 @@ function buildDirectoryRows({
         </button>`,
       });
     }
-    return { totalMatched: rows.length, rows: rows.slice(0, DIR_ROW_CAP) };
+    return { totalMatched: rows.length, rows: rows.slice(0, pageSize) };
   }
 
   if (layer === "macro") {
@@ -5715,7 +5722,7 @@ function buildDirectoryRows({
         });
       }
     }
-    return { totalMatched: rows.length, rows: rows.slice(0, DIR_ROW_CAP) };
+    return { totalMatched: rows.length, rows: rows.slice(0, pageSize) };
   }
 
   if (layer === "weather") {
@@ -6047,12 +6054,13 @@ function buildDirectoryRows({
     }
   } else if (layer === "vessels") {
     const rawQ = String(query || "").trim();
-    if (/^\d{7,9}$/.test(rawQ)) {
+    const key=vesselQuery(rawQ);
+    if (key && !(overview.vessels||[]).some(v=>v[key.type.toLowerCase()]===key.id)) {
       rows.push({
-        html: `<button type="button" class="globe-dir-row is-selected" data-open-vessel="${esc(rawQ)}" data-vessel-name="MMSI ${esc(rawQ)}">
+        html: `<button type="button" class="globe-dir-row is-selected" data-open-vessel="${key.id}" data-vessel-name="${key.type} ${key.id}">
           <div class="globe-dir-row-main">
             <div class="globe-dir-row-title">
-              <strong>Trace Live Global MMSI ${esc(rawQ)}</strong>
+              <strong>Trace ${key.type} ${key.id}</strong>
               <span class="globe-dir-sub-tag is-subsea">ON-DEMAND AIS</span>
             </div>
             <div class="globe-dir-row-sub">Query Open Waters global AIS network & plot multi-day GPS wake trail</div>
@@ -6111,11 +6119,11 @@ function buildDirectoryRows({
               <span class="globe-dir-sub-tag ${clsTag}">${clsLabel}</span>
               ${vFlag ? `<span class="globe-dir-sub-tag is-flag" title="${esc(vFlag.name)} (${esc(vFlag.code)})">${renderMaritimeFlagSvg(vFlag.code, vFlag.name)}<span>${esc(vFlag.code)}</span></span>` : ""}
             </div>
-            <div class="globe-dir-row-sub">${esc(v.corridor || v.region || "Live AIS")}${v.destination ? ` -> ${esc(v.destination)}` : ""}${v.imo ? ` · IMO ${esc(v.imo)}` : ` · MMSI ${esc(v.mmsi)}`}</div>
+            <div class="globe-dir-row-sub">${esc(ageLabel(v.seenAt))} · ${esc(v.corridor || v.region || "AIS")}${v.destination ? ` -> ${esc(v.destination)}` : ""}${v.imo ? ` · IMO ${esc(v.imo)}` : ` · MMSI ${esc(v.mmsi)}`}</div>
           </div>
           <div class="globe-dir-row-metrics">
             <div class="globe-dir-metric-top">
-              <strong>${v.sog ? `${v.sog} kt` : "Moored"}</strong>
+              <strong>${Number.isFinite(v.sog) ? `${v.sog} kt` : "—"}</strong>
               ${Number.isFinite(v.heading ?? v.cog) && v.sog >= 0.5 ? `<span>${esc(formatHeadingCardinal(v.heading ?? v.cog).replace(" deg ", " "))}</span>` : ""}
               ${Number.isFinite(v.draught) ? `<span>${v.draught}m</span>` : ""}
             </div>
@@ -6569,7 +6577,7 @@ function buildDirectoryRows({
     }
   }
 
-  return { totalMatched: rows.length, rows: rows.slice(0, DIR_ROW_CAP) };
+  return { totalMatched: rows.length, rows: rows.slice(0, pageSize) };
 }
 
 export function renderInfrastructureDirectoryList(opts) {
@@ -6579,12 +6587,13 @@ export function renderInfrastructureDirectoryList(opts) {
   }
   const footer =
     totalMatched > rows.length
-      ? `<div class="globe-dir-footer">Showing top ${rows.length.toLocaleString("en-US")} of ${totalMatched.toLocaleString("en-US")} matches — type in filter above to narrow</div>`
+      ? `<div class="globe-dir-footer"><button type="button" data-dir-more>Show more · ${rows.length.toLocaleString("en-US")} of ${totalMatched.toLocaleString("en-US")}</button></div>`
       : `<div class="globe-dir-footer">Showing all ${totalMatched.toLocaleString("en-US")} ${totalMatched === 1 ? "entity" : "entities"} · Click any row to fly & inspect live dossier</div>`;
   return `${rows.map((r) => r.html).join("")}${footer}`;
 }
 
 export function renderInfrastructureDirectory({
+  pageSize = DIR_ROW_CAP,
   layer = null,
   subTab = "",
   query = "",
@@ -6797,6 +6806,7 @@ export function renderInfrastructureDirectory({
     </div>
     <div class="globe-dir-list" id="globe-dir-list">
       ${renderInfrastructureDirectoryList({
+        pageSize,
         layer,
         subTab: activeTab,
         query,

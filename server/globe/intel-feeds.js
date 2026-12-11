@@ -1,3 +1,4 @@
+import {aisNumber,isFix,reportTime,preferredReport} from "../../src/domain/globe-voyage.js";
 // Institutional-grade Multi-INT Data Harness with Stale-While-Revalidate caching,
 // independent per-source circuit isolation, multi-wire deduplication, and background refresh.
 //
@@ -328,29 +329,17 @@ const AIS_NAV_STATUS_MAP = Object.freeze({
   15: "Not defined",
 });
 
-function classifyAisVessel(shipType, name = "") {
+export function classifyAisVessel(shipType, name = "") {
   const t = Number(shipType) || 0;
   if (t >= 80 && t <= 89) {
-    if (t === 84 || AIS_LNG_NAME_RE.test(name)) return "lng";
+    if (AIS_LNG_NAME_RE.test(name)) return "lng";
     return "tanker";
   }
   if (t >= 70 && t <= 79) {
-    if (AIS_CONTAINER_NAME_RE.test(name) || (t >= 71 && t <= 74)) return "container";
+    if (AIS_CONTAINER_NAME_RE.test(name)) return "container";
     return "cargo";
   }
   return null;
-}
-
-function inferVesselLoadState(vClass, draughtM) {
-  if (!Number.isFinite(draughtM) || draughtM <= 0) return "";
-  if (vClass === "tanker" || vClass === "lng") {
-    if (draughtM >= 11.5) return "Deep Laden";
-    if (draughtM >= 8.2) return "Laden";
-    return "Ballast / Light";
-  }
-  if (draughtM >= 12.0) return "Deep Laden";
-  if (draughtM >= 8.5) return "Loaded";
-  return "Light / Coastal";
 }
 
 function mapCisaVendor(vendor = "", product = "") {
@@ -2782,6 +2771,30 @@ export function createIntelFeeds({
   // ── Real-Time Global Live AIS Commercial Fleet Slot (Open Waters + Digitraffic) ──
   let lastGoodVessels = cachedSnapshots.vessels?.data?.vessels || [];
   let lastGoodVesselsMeta = cachedSnapshots.vessels?.data?.meta || null;
+  // Keep the latest accepted reports in memory for name and identity lookup.
+  // The draw budget applies only to the public fleet snapshot.
+  let reportsByMmsi = new Map(lastGoodVessels.map((v) => [v.mmsi, v]));
+  function findVessels(query) {
+    const term = String(query || "")
+      .trim()
+      .toUpperCase();
+    if (term.length < 2) return [];
+    const exact = [],
+      partial = [];
+    for (const v of reportsByMmsi.values()) {
+      const fields = [v.mmsi, v.imo, v.name, v.callsign]
+        .filter(Boolean)
+        .map((s) => String(s).toUpperCase());
+      if (fields.includes(term)) exact.push(v);
+      else if (
+        partial.length < 10 &&
+        [...fields, v.destination, v.corridor, v.flag].some((s) => s && s.toUpperCase().includes(term))
+      )
+        partial.push(v);
+    }
+    return exact.concat(partial).slice(0, 10);
+  }
+
   const vesselsSlot = createFeedSlot({
     name: "vessels",
     initial: cachedSnapshots.vessels,
@@ -2806,6 +2819,9 @@ export function createIntelFeeds({
     },
     async load() {
       const byMmsi = new Map();
+      const selected=new Set();
+      const retain=v=>byMmsi.set(v.mmsi,preferredReport(byMmsi.get(v.mmsi),v));
+      let answered=0,truncated=0;
       let corridorsCovered = 0;
 
       const scoreVessel = (v) =>
@@ -2842,7 +2858,7 @@ export function createIntelFeeds({
         return picked;
       };
 
-      // 1. Open Waters Network Stats + 32 Wide 10x10 Global Ocean Grids (in polite batches of 8)
+      // Open Waters network stats and regional queries in batches of eight.
       const statsPromise = fetchBoundedJSON(
         "https://ais.openwaters.io/v1/stats",
         100_000,
@@ -2864,24 +2880,23 @@ export function createIntelFeeds({
           const z = batch[j];
           const res = settled[j];
           if (res.status !== "fulfilled" || !Array.isArray(res.value?.features)) continue;
+          answered++;
+          if(res.value.truncated)truncated++;
           const zoneList = [];
           for (const f of res.value.features) {
             const p = f?.properties;
             const coords = f?.geometry?.coordinates;
             if (!p || !Array.isArray(coords) || coords.length < 2) continue;
-            const lon = Number(coords[0]);
-            const lat = Number(coords[1]);
+            const lon = coords[0];
+            const lat = coords[1];
             const mmsi = String(p.mmsi || f.id || "").trim();
-            if (!mmsi || !isValidRealCoord(lat, lon, { maxLat: 85, rejectNullIsland: true })) continue;
+            if (!mmsi || !isFix({lat,lon}) || !/^\d{9}$/.test(mmsi)) continue;
             const name = cleanText(p.name || "", 44);
             const vClass = classifyAisVessel(p.type, name);
             if (!vClass) continue;
-            const rawSog = Number(p.sog);
-            const sog = Number.isFinite(rawSog) && rawSog >= 0 && rawSog < 55 ? Number(rawSog.toFixed(1)) : 0;
-            const rawCog = Number(p.cog);
-            const cog = Number.isFinite(rawCog) && rawCog >= 0 && rawCog < 360 ? Number(rawCog.toFixed(1)) : null;
-            const rawHdg = Number(p.heading);
-            const heading = Number.isFinite(rawHdg) && rawHdg >= 0 && rawHdg < 360 ? Math.round(rawHdg) : null;
+            const sog=aisNumber(p.sog,102.3);
+            const cog=aisNumber(p.cog);
+            const heading=aisNumber(p.heading);
             const rawDraught = Number(p.draught);
             const draught =
               Number.isFinite(rawDraught) && rawDraught > 0 && rawDraught < 30
@@ -2898,13 +2913,13 @@ export function createIntelFeeds({
               flag: cleanText(p.flag || "", 4).toUpperCase(),
               shipType: Number(p.type) || 0,
               vesselClass: vClass,
-              lat: Number(lat.toFixed(5)),
-              lon: Number(lon.toFixed(5)),
+              lat,
+              lon,
               sog,
               cog,
               heading,
               draught,
-              loadState: inferVesselLoadState(vClass, draught),
+              subtypeInferred: vClass==="lng"||vClass==="container",
               length,
               beam,
               destination: cleanText(p.destination || "", 36),
@@ -2912,14 +2927,15 @@ export function createIntelFeeds({
               navStatus: AIS_NAV_STATUS_MAP[p.nav_status] || "",
               corridor: z.name,
               region: z.region,
-              seenAt: Date.parse(p.seen) || Date.now(),
+              seenAt: reportTime(p.seen),
               source: "Open Waters AIS",
             });
           }
+          zoneList.forEach(retain);
           if (zoneList.length > 0) {
             corridorsCovered += 1;
             for (const v of spatiallySelect(zoneList, z.cap, 0.36, 2)) {
-              if (!byMmsi.has(v.mmsi)) byMmsi.set(v.mmsi, v);
+              selected.add(v.mmsi);
             }
           }
         }
@@ -2953,16 +2969,12 @@ export function createIntelFeeds({
           const name = cleanText(m.name || "", 44);
           const vClass = classifyAisVessel(m.shipType, name);
           if (!vClass) continue;
-          const lon = Number(coords[0]);
-          const lat = Number(coords[1]);
-          if (!isValidRealCoord(lat, lon, { maxLat: 85, rejectNullIsland: true })) continue;
-          const rawSog = Number(f.properties?.sog);
-          const sog = Number.isFinite(rawSog) && rawSog >= 0 && rawSog < 55 ? Number(rawSog.toFixed(1)) : 0;
-          const rawCog = Number(f.properties?.cog);
-          const cog = Number.isFinite(rawCog) && rawCog >= 0 && rawCog < 360 ? Number(rawCog.toFixed(1)) : null;
-          const rawHdg = Number(f.properties?.heading);
-          const heading = Number.isFinite(rawHdg) && rawHdg >= 0 && rawHdg < 360 ? Math.round(rawHdg) : null;
-          // Digitraffic draught is in decimeters (1/10 m)
+          const lon = coords[0];
+          const lat = coords[1];
+          if (!isFix({lat,lon}) || !/^\d{9}$/.test(mmsi)) continue;
+          const sog=aisNumber(f.properties?.sog,102.3);
+          const cog=aisNumber(f.properties?.cog);
+          const heading=aisNumber(f.properties?.heading);
           const rawDraught = Number(m.draught);
           const draught =
             Number.isFinite(rawDraught) && rawDraught > 0 && rawDraught < 300
@@ -2981,13 +2993,13 @@ export function createIntelFeeds({
             flag: resolveVesselFlag("", mmsi)?.code || "",
             shipType: Number(m.shipType) || 0,
             vesselClass: vClass,
-            lat: Number(lat.toFixed(5)),
-            lon: Number(lon.toFixed(5)),
+            lat,
+            lon,
             sog,
             cog,
             heading,
             draught,
-            loadState: inferVesselLoadState(vClass, draught),
+            subtypeInferred: vClass==="lng"||vClass==="container",
             length,
             beam,
             destination: cleanText(m.destination || "", 36),
@@ -2995,14 +3007,15 @@ export function createIntelFeeds({
             navStatus: AIS_NAV_STATUS_MAP[f.properties?.navStat] || "",
             corridor: "Gulf of Finland / Ust-Luga",
             region: "Russia / Baltic",
-            seenAt: Number(f.properties?.timestampExternal) || Date.now(),
+            seenAt: reportTime(f.properties?.timestampExternal),
             source: "Digitraffic Finland AIS",
           });
         }
+        dtList.forEach(retain);
         if (dtList.length > 0) {
           corridorsCovered += 1;
           for (const v of spatiallySelect(dtList, 100, 0.25, 2)) {
-            byMmsi.set(v.mmsi, v);
+            selected.add(v.mmsi);
           }
         }
       } catch {
@@ -3010,7 +3023,14 @@ export function createIntelFeeds({
       }
 
       const owStats = await statsPromise;
-      const freshList = spatiallySelect([...byMmsi.values()], 1850, 0.24, 3);
+      for (const [id, report] of byMmsi) byMmsi.set(id, preferredReport(reportsByMmsi.get(id), report));
+      if (byMmsi.size) reportsByMmsi = byMmsi;
+      const freshList = spatiallySelect(
+        [...selected].map((id) => byMmsi.get(id)),
+        1850,
+        0.24,
+        3,
+      );
 
       if (freshList.length > 0) {
         lastGoodVessels = freshList;
@@ -3028,6 +3048,11 @@ export function createIntelFeeds({
         }
         lastGoodVesselsMeta = {
           trackedCount: freshList.length,
+          lastSuccessAt: Date.now(),
+          zonesAnswered: answered,
+          zonesTotal: AIS_GLOBAL_ZONES.length,
+          zonesTruncated: truncated,
+          availableCount: byMmsi.size,
           tankerCount,
           lngCount,
           containerCount,
@@ -3042,10 +3067,10 @@ export function createIntelFeeds({
 
       const hasData = lastGoodVessels.length > 0;
       return {
-        status: hasData ? "live" : "offline",
-        checkedAt: Date.now(),
+        status: freshList.length ? (answered<AIS_GLOBAL_ZONES.length?"partial":"live") : hasData?"cached":"offline",
+        checkedAt: lastGoodVesselsMeta?.lastSuccessAt||0,
         vessels: lastGoodVessels,
-        meta: lastGoodVesselsMeta || {
+        meta: lastGoodVesselsMeta ? {...lastGoodVesselsMeta,cached:!freshList.length} : {
           trackedCount: 0,
           tankerCount: 0,
           lngCount: 0,
@@ -4718,7 +4743,7 @@ export function createIntelFeeds({
     const res = await vesselsSlot.read({ force });
     return {
       status: res.status || "offline",
-      checkedAt: res.checkedAt || Date.now(),
+      checkedAt: res.checkedAt || 0,
       vessels: res.vessels || [],
       vesselsMeta: res.meta || {
         trackedCount: 0,
@@ -4735,5 +4760,6 @@ export function createIntelFeeds({
     };
   }
 
-  return { collectAll, readStockHeadlines, readVessels, startBackgroundRefresh, stop };
+  return { collectAll, readStockHeadlines, readVessels, findVessels,
+    vesselByMmsi: id => reportsByMmsi.get(String(id)), startBackgroundRefresh, stop };
 }

@@ -133,7 +133,7 @@ const WEATHER_SHARED_GLSL = `
 
     // Crystalline glacial periwinkle -> frost white snowfall below 0°C
     vec3 snow = mix(vec3(0.66, 0.86, 1.0), vec3(0.97, 0.99, 1.0), smoothstep(0.08, 0.58, t));
-    float snowBlend = smoothstep(1.8, -0.6, tempC);
+    float snowBlend = (1.0 - smoothstep(-0.6, 1.8, tempC));
     return mix(rain, snow, snowBlend);
   }
 
@@ -447,8 +447,8 @@ function createAtmosFieldMaterial(blankWind, blankAtmos, blankHazard, blankSat, 
         // Real-Time Astronomical Day/Night Solar Terminator (synced to active 72h forecast UTC time)
         if (uShowTerminator > 0.5) {
           float sunDot = dot(N, normalize(uRealSunDir));
-          float nightMask = smoothstep(0.06, -0.18, sunDot);
-          float twilightBand = exp(-pow((sunDot + 0.02) / 0.065, 2.0));
+          float nightMask = (1.0 - smoothstep(-0.18, 0.06, sunDot));
+          float twilightBand = exp(-abs((sunDot + 0.02) / 0.065) * abs((sunDot + 0.02) / 0.065));
           float fTerm = abs(sunDot) / max(0.0001, fwidth(sunDot));
           float termLine = (1.0 - smoothstep(0.4, 1.85, fTerm)) * 0.56;
 
@@ -478,7 +478,7 @@ function createAtmosFieldMaterial(blankWind, blankAtmos, blankHazard, blankSat, 
           float haloMin = (1.0 - smoothstep(1.0, 2.5, fMin)) * 0.24 * brightMap * smoothstep(0.08, 0.30, ndotv);
           float halo = max(haloMaj, haloMin);
 
-          float lowTint = smoothstep(1006.0, 978.0, mslpHpa);
+          float lowTint = (1.0 - smoothstep(978.0, 1006.0, mslpHpa));
           vec3 highIso = mix(vec3(0.76, 0.92, 1.0), vec3(0.98, 0.95, 0.84), brightMap * 0.65);
           vec3 lowIso = mix(vec3(1.0, 0.56, 0.36), vec3(1.0, 0.44, 0.26), brightMap);
           vec3 isoCol = mix(highIso, lowIso, lowTint);
@@ -732,8 +732,8 @@ function createCloudShellMaterial(blankAtmos, blankClouds, blankSat, overlayUnif
 
         if (uShowTerminator > 0.5) {
           float sunDot = dot(N, normalize(uRealSunDir));
-          float nightSide = smoothstep(0.06, -0.22, sunDot);
-          float dusk = exp(-pow((sunDot + 0.02) / 0.08, 2.0));
+          float nightSide = (1.0 - smoothstep(-0.22, 0.06, sunDot));
+          float dusk = exp(-abs((sunDot + 0.02) / 0.08) * abs((sunDot + 0.02) / 0.08));
           cloudCol = mix(cloudCol, cloudCol * vec3(0.38, 0.48, 0.70), nightSide * 0.72);
           cloudCol += vec3(1.0, 0.55, 0.22) * dusk * 0.42 * dC;
         }
@@ -1175,10 +1175,12 @@ export function createWeatherSystem({
     const idxA = Math.floor(clampedPos);
     const idxB = Math.min(count - 1, idxA + 1);
     const blend = clampedPos - idxA;
-    const fA = loadedFrames.get(idxA) || loadedFrames.get(0) || null;
-    const fB = loadedFrames.get(idxB) || fA;
-    const mA = summaryData.frames[idxA];
-    const mB = summaryData.frames[idxB] || mA;
+    let displayed=idxA;
+    while(displayed>0&&!loadedFrames.has(displayed))displayed--;
+    const fA=loadedFrames.get(displayed)||null;
+    const fB=displayed===idxA?loadedFrames.get(idxB)||fA:fA;
+    const mA=summaryData.frames[displayed];
+    const mB=fB===fA?mA:summaryData.frames[idxB];
     const tA = Date.parse(mA?.validUtcIso) || Date.now();
     const tB = Date.parse(mB?.validUtcIso) || tA;
     const validMs = tA + (tB - tA) * blend;
@@ -1695,6 +1697,7 @@ export function createWeatherSystem({
     sampleAt,
     getProjectedPressureCenters,
     isLoaded: () => loadedFrames.size > 0,
+    displayTime:()=>{if(!active)return null;const p=getActiveFramePair();return p.a?p.validMs:null;},
     isActive: () => active,
     destroy,
   };

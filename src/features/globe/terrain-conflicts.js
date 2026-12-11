@@ -231,7 +231,7 @@ export const TERRAIN_SHADING_GLSL = `
 
     // Deep seamless ocean bathymetry (mid-ocean ridges, trenches, shelves — ZERO Esri Arctic ice-seam step!)
     float depthT = clamp(-elevM / 6200.0, 0.0, 1.0);
-    float shelf = smoothstep(0.11, 0.0, depthT);
+    float shelf = (1.0 - smoothstep(0.0, 0.11, depthT));
     float ridgeShade = mix(0.76, 1.24, clamp(analyticShade, 0.0, 1.0));
 
     vec3 tacOcean = mix(vec3(0.036, 0.088, 0.172), vec3(0.010, 0.022, 0.052), pow(depthT, 0.58));
@@ -362,6 +362,7 @@ function createTerrainTileMaterial(
       // Unified terrain relief scale matched 1:1 with pinned surface nodes across every LOD
       uReliefScale: { value: reliefScale },
       uSunDir: { value: sunDir.clone() },
+      uSolar: {value:0},
     },
     vertexShader: `
       uniform sampler2D uDemTile;
@@ -427,6 +428,7 @@ function createTerrainTileMaterial(
       uniform float uTileZoom;
       uniform float uOpacity;
       uniform vec3 uSunDir;
+      uniform float uSolar;
       varying vec2 vUv;
       varying vec3 vSphereDir;
       varying vec3 vNormalWorld;
@@ -514,9 +516,9 @@ function createTerrainTileMaterial(
           float eqU = fract(atan(sd.z, -sd.x) / 6.28318530718 + 1.0);
           float eqV = clamp(asin(clamp(sd.y, -1.0, 1.0)) / 3.14159265359 + 0.5, 0.001, 0.999);
           float globOcean = texture2D(uGlobalOceanMask, vec2(eqU, eqV)).r;
-          isOcean = globOcean * smoothstep(14.0, -2.0, hC);
+          isOcean = globOcean * (1.0 - smoothstep(-2.0, 14.0, hC));
         } else {
-          isOcean = smoothstep(2.0, -4.0, hC);
+          isOcean = (1.0 - smoothstep(-4.0, 2.0, hC));
         }
 
         // Multi-directional analytical hillshade + multiplicative Esri Swiss Hillshade for razor-sharp crags!
@@ -544,7 +546,7 @@ function createTerrainTileMaterial(
         contourMask *= 1.0 - smoothstep(0.08, 0.48, hydroC.r);
 
         float fBathy = abs(fract(-hC / 1000.0 + 0.5) - 0.5) / max(0.0001, fwidth(-hC / 1000.0));
-        float bathyContour = (1.0 - smoothstep(0.0, 1.4, fBathy)) * isOcean * smoothstep(-120.0, -500.0, hC);
+        float bathyContour = (1.0 - smoothstep(0.0, 1.4, fBathy)) * isOcean * (1.0 - smoothstep(-500.0, -120.0, hC));
 
         vec3 col = composeTerrainColor(
           hC,
@@ -584,9 +586,22 @@ function createTerrainTileMaterial(
         }
 
         // Atmospheric aerial-perspective depth haze on grazing oblique angles (gives true 3D mountain depth!)
-        float horizonHaze = pow(1.0 - clamp(ndotv, 0.0, 1.0), 2.4) * smoothstep(0.65, 0.05, ndotv);
+        float horizonHaze = pow(1.0 - clamp(ndotv, 0.0, 1.0), 2.4) * (1.0 - smoothstep(0.05, 0.65, ndotv));
         vec3 hazeCol = uSurfaceMode > 1.5 ? vec3(0.46, 0.62, 0.82) : vec3(0.10, 0.19, 0.30);
         col = mix(col, hazeCol, horizonHaze * 0.36);
+
+        if(uSolar > 0.5) {
+          vec3 L=normalize(uSunDir);
+          float mu=dot(N,L);
+          float day=smoothstep(-0.10,0.16,mu);
+          float dusk=(mu+0.015)/0.075;
+          float shadow=clamp(dot(perturbedN,L)-mu,-0.5,0.5);
+          col *= mix(vec3(0.24,0.30,0.44),mix(vec3(0.95,0.98,1.04),vec3(1.16,1.12,1.04),smoothstep(0.0,0.75,mu)),day);
+          col *= 1.0+day*shadow*(1.0-isOcean)*0.34;
+          col += vec3(1.0,0.44,0.16)*exp(-dusk*dusk)*mix(0.26,0.18,isOcean);
+          float spec=clamp(dot(reflect(-L,N),V),0.0,1.0);
+          col += vec3(1.0,0.92,0.78)*isOcean*day*(0.72*pow(spec,64.0)+0.28*pow(spec,12.0))*0.31;
+        }
 
         // Seamless opaque tile blending (zero translucent edge gaps between neighboring tiles!)
         float alpha = uOpacity * smoothstep(0.02, 0.10, ndotv);
@@ -643,6 +658,7 @@ export function createTerrainSystem({
   // Live Zoom-In Multi-Layer Tile Cache (DEM + Imagery + Hillshade + 512x512 Hydro, LRU max 110 GPU tiles)
   const tileCache = new Map();
   const inflightTiles = new Set();
+  const retryAfter = new Map();
   const MAX_CACHED_TILES = 110;
   let lastTileUpdateMs = 0;
   let activeTileZoom = 3;
@@ -999,6 +1015,7 @@ export function createTerrainSystem({
     }
     tileCache.clear();
     inflightTiles.clear();
+    retryAfter.clear();
     visibleZoomLevels = [];
     visibleTilesSig = "";
     demVersion++;
@@ -1006,9 +1023,16 @@ export function createTerrainSystem({
 
   function requestTile(z, x, y, sunDir) {
     const key = `${imagerySource}:${imageryDate}:${z}/${x}/${y}`;
-    if (tileCache.has(key) || inflightTiles.has(key)) return;
+    if (tileCache.has(key) || inflightTiles.has(key) || (retryAfter.get(key) || 0) > performance.now()) return;
+    retryAfter.delete(key);
     inflightTiles.add(key);
     const reqEpoch = sourceEpoch;
+    const backoff = () => {
+      if (reqEpoch !== sourceEpoch) return;
+      inflightTiles.delete(key);
+      if (retryAfter.size >= 256) retryAfter.delete(retryAfter.keys().next().value);
+      retryAfter.set(key, performance.now() + 15000);
+    };
 
     const imgQs = imageryDate && (imagerySource === "viirs-day" || imagerySource === "viirs-night")
       ? `?date=${encodeURIComponent(imageryDate)}`
@@ -1027,8 +1051,9 @@ export function createTerrainSystem({
       loadImageTexture(imgUrl, { srgb: true }),
     ])
       .then(([demTex, imageryTex]) => {
-        inflightTiles.delete(key);
-        if (reqEpoch !== sourceEpoch || !demTex) {
+        if (reqEpoch === sourceEpoch) inflightTiles.delete(key);
+        if (reqEpoch !== sourceEpoch || !demTex || (!imageryTex && mode === "physical")) {
+          backoff();
           demTex?.dispose?.();
           imageryTex?.dispose?.();
           hillshadePromise.then((t) => t?.dispose?.());
@@ -1131,12 +1156,10 @@ export function createTerrainSystem({
           });
         });
       })
-      .catch(() => {
-        inflightTiles.delete(key);
-      });
+      .catch(backoff);
   }
 
-  function update({ camLatDeg, camLonDeg, distance, dt, sunDir }) {
+  function update({ camLatDeg, camLonDeg, distance, dt, sunDir,solar=false }) {
     const zoomFactor = THREE.MathUtils.clamp((2.6 - distance) / 1.58, 0, 1);
     if (earthMaterial.uniforms.uZoomFactor) {
       earthMaterial.uniforms.uZoomFactor.value = zoomFactor;
@@ -1202,11 +1225,16 @@ export function createTerrainSystem({
     }
 
     // Keep parent/previous LOD tiles visible as fallback while higher-res tiles finish loading!
-    let desiredLoaded = 0;
-    for (const k of desiredKeys) {
-      if (tileCache.has(k)) desiredLoaded++;
+    const fallbacks = new Set();
+    const prefix = imagerySource + ":" + imageryDate + ":";
+    for (const key of desiredKeys) {
+      const replacement = tileCache.get(key);
+      if (replacement && replacement.mat.uniforms.uOpacity.value > 0.92) continue;
+      const [z,x,y] = key.slice(prefix.length).split("/").map(Number);
+      fallbacks.add(prefix + (z-1) + "/" + (x>>1) + "/" + (y>>1));
+      for (let dx=0;dx<2;dx++) for (let dy=0;dy<2;dy++)
+        fallbacks.add(prefix + (z+1) + "/" + (2*x+dx) + "/" + (2*y+dy));
     }
-    const desiredReadyRatio = desiredKeys.size > 0 ? desiredLoaded / desiredKeys.size : 1;
 
     let visibleCount = 0;
     let liveHydroVisible = 0;
@@ -1216,11 +1244,14 @@ export function createTerrainSystem({
     const ease = 1 - Math.exp(-8.5 * dt);
     for (const [key, entry] of tileCache) {
       const want = desiredKeys.has(key);
-      const keepFallback = !want && desiredReadyRatio < 0.75 && Math.abs(entry.z - targetZ) === 1 && entry.mesh.visible;
+      const keepFallback = !want && entry.mesh.visible && fallbacks.has(key);
+      if (want || entry.mesh.visible) {
+        entry.mat.uniforms.uSolar.value = solar ? 1 : 0;
+        entry.mat.uniforms.uSunDir.value.copy(sunDir);
+      }
       if (want) {
         entry.lastUsed = now;
         entry.targetOpacity = 1.0;
-        entry.mat.uniforms.uSunDir.value.copy(sunDir);
         visibleCount++;
         if (entry.hasLiveHydro) liveHydroVisible++;
       } else if (keepFallback) {
@@ -1368,6 +1399,9 @@ export function createTerrainSystem({
   }
 
   function dispose() {
+    sourceEpoch++;
+    retryAfter.clear();
+    inflightTiles.clear();
     for (const entry of tileCache.values()) {
       disposeTileEntry(entry);
     }

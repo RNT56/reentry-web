@@ -1,3 +1,5 @@
+import {isFix,vesselResult,vesselQuery,preferredReport,mergeFleet,voyageAt,wrappedBounds,FRESH_MS} from "../../domain/globe-voyage.js";
+import {voyagePoints} from "./voyage-panel.js";
 // World-Leading Multi-INT & Portfolio Constellation 3D Globe Controller:
 // - Displays all user portfolio holdings (weighted by EUR value, colocated hub clustering)
 // - Allows instant search & deep inspection of ANY global ticker + Multi-Asset Compare (2-3 stocks)
@@ -176,6 +178,7 @@ export function mountGlobe(
   let dirSubTab = "";
   let dirQuery = "";
   let dirSort = "";
+  let dirLimit = 120;
   let lastDirFrameKey = "";
   let timelineOpen = false;
   let historyDays = 30;
@@ -185,7 +188,10 @@ export function mountGlobe(
   let entityDetail = null;
   let entityLoading = false;
   let entityToken = 0;
-  let autoOrbit = true;
+  let voyageRequest=null, replayBase=null, followShip=false, staleTimer=null;
+  let historyToken=0;
+
+  let autoOrbit = !window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
   let refreshingFeeds = false;
   let autoRefreshTimer = null;
   let vesselPollTimer = null;
@@ -225,7 +231,6 @@ export function mountGlobe(
   let solarLighting = false;
   let rulerActive = false;
   let rulerPoints = [];
-  let lastPointerLatLon = null;
   let mobileDrawerOpen = false;
   let aviationEnabled = false;
   let aviationPollTimer = null;
@@ -244,12 +249,12 @@ export function mountGlobe(
     }
     const nm = totalKm / 1.852;
     const flightHr = totalKm / 870;
-    const seaDays = (nm * 1.18) / (14 * 24);
+    const seaDays = nm / (14 * 24);
     bar.hidden = false;
     bar.innerHTML =
       rulerPoints.length < 2
         ? `<span class="globe-ruler-hint">Ruler active · Click ${rulerPoints.length === 0 ? "two points" : "a second point"} on the globe to measure distance &amp; transit</span><button type="button" data-ruler-clear>Clear</button>`
-        : `<span><strong>${Math.round(totalKm).toLocaleString()} km</strong> · ${Math.round(nm).toLocaleString()} nm · Flight ${flightHr.toFixed(1)}h · 14kn Sea ~${seaDays.toFixed(1)}d</span><button type="button" data-ruler-clear>Clear</button>`;
+        : `<span><strong>${Math.round(totalKm).toLocaleString()} km</strong> · ${Math.round(nm).toLocaleString()} nm · Flight ${flightHr.toFixed(1)}h · 14 kt direct ~${seaDays.toFixed(1)}d</span><button type="button" data-ruler-clear>Clear</button>`;
   }
 
   function applyPreset(preset) {
@@ -297,9 +302,19 @@ export function mountGlobe(
       layers.weather = true;
       layers.satellites = true;
       activeDockTab = "satellites";
-      syncWeatherPoller();
-      syncSatPoller();
+    } else if (preset === "maritime") {
+      if (activeStockProfiles().length) clearStock();
+      layers.vessels = true;
+      layers.chokepoints = true;
+      activeDockTab = "vessels";
+      activeDirectory = null;
+      dockCollapsed = false;
+      timelineOpen = false;
+      updateTimeButtons();
     }
+    syncWeatherPoller();
+    syncSatPoller();
+    syncVesselPoller();
     updateLayerControls();
     syncScene();
   }
@@ -433,12 +448,24 @@ export function mountGlobe(
       qs.set("lon", String(cam.lon));
       qs.set("d", String(cam.distance));
     }
+    const enabled = Object.keys(layers).filter((k) => layers[k]);
+    if (enabled.length) qs.set("layers", enabled.join(","));
+    if (layers.satellites) {
+      qs.set("mode", "satellites");
+      qs.set("satMode", satConfig.mode);
+    }
+    if (timeWindow !== "ALL") qs.set("window", timeWindow);
+    if (activeDockTab && layers[activeDockTab]) qs.set("deck", activeDockTab);
+    if (cam?.pitchDeg) qs.set("pitch", String(cam.pitchDeg));
+    if (cam?.headingDeg) qs.set("heading", String(cam.headingDeg));
+    if (!terrainTilt) qs.set("tilt", "0");
     if (surfaceMode !== "obsidian") qs.set("ground", surfaceMode);
     if (solarLighting) qs.set("solar", "1");
-    if (stockProfile?.symbol) qs.set("symbol", stockProfile.symbol);
+    if (selection?.type === "vessel") qs.set("node", selection.id);
+    else if (stockProfile?.symbol) qs.set("symbol", stockProfile.symbol);
     const url = `${location.origin}/#/globe?${qs.toString()}`;
     try {
-      await navigator.clipboard?.writeText(url);
+      await navigator.clipboard.writeText(url);
       const badge = root.querySelector("[data-permalink-badge]");
       if (badge) {
         badge.textContent = "Copied!";
@@ -447,7 +474,11 @@ export function mountGlobe(
         }, 1800);
       }
     } catch {
-      location.hash = `#/globe?${qs.toString()}`;
+      const slot = root.querySelector("#globe-tools-modal-slot");
+      slot.innerHTML = `<div class="globe-tools-modal" role="dialog" aria-label="Copy globe view">
+          <div class="globe-tools-head"><h3>Copy globe view</h3><button type="button" data-close-tools-modal aria-label="Close">×</button></div>
+          <input aria-label="Globe link" readonly value="${esc(url)}" style="width:100%"></div>`;
+      slot.querySelector("input").select();
     }
   }
 
@@ -457,6 +488,7 @@ export function mountGlobe(
 
   root.innerHTML = `<div class="globe-shell is-booting">
     <div class="globe-stage" id="globe-stage"></div>
+    <div class="globe-recovery" role="status">Restoring the 3D view. Search and dossiers remain available.</div>
     <div class="globe-labels-layer" id="globe-labels" aria-hidden="true"></div>
     <div class="globe-wx-probe" id="globe-wx-probe" aria-hidden="true"></div>
 
@@ -481,7 +513,7 @@ export function mountGlobe(
     <div class="globe-top-right">
       <div class="globe-search-box" id="globe-search-box">
         ${icon("research", "globe-search-icon")}
-        <input id="globe-search-input" type="text" role="combobox" aria-expanded="false" aria-controls="globe-search-list" aria-autocomplete="list" placeholder="Search assets, events or hubs" autocomplete="off" spellcheck="false" aria-label="Search any stock, event, or global hub" />
+        <input id="globe-search-input" type="text" role="combobox" aria-expanded="false" aria-controls="globe-search-list" aria-autocomplete="list" placeholder="Search stocks, ships, ports or events" autocomplete="off" spellcheck="false" aria-label="Search any stock, vessel, MMSI, IMO, port or event" />
         <kbd class="globe-kbd" aria-hidden="true">/</kbd>
       </div>
       <div class="globe-int-bar" id="globe-int-bar" role="tablist" aria-label="Intelligence discipline filter">
@@ -503,6 +535,13 @@ export function mountGlobe(
     <div class="globe-ruler-bar" id="globe-ruler-bar" hidden></div>
 
     <div class="globe-bottom-center" role="toolbar" aria-label="Globe camera, time window, and infrastructure controls">
+      <div class="globe-compact-bar">
+        <button type="button" data-tray="view" aria-expanded="false">View</button>
+        <button type="button" data-toggle-layer="vessels" aria-pressed="false">Ships</button>
+        <button type="button" data-tray="layers" aria-expanded="false">Layers</button>
+        <button type="button" data-toggle-layers-menu aria-expanded="false">More</button>
+        <button type="button" data-mobile-drawer aria-expanded="false">Feed</button>
+      </div>
       <div class="globe-layers-popover" id="globe-layers-popover" aria-hidden="true">
         <div class="globe-layers-head">OBSERVATORY PRESETS</div>
         <div class="globe-preset-row">
@@ -510,6 +549,7 @@ export function mountGlobe(
           <button type="button" class="globe-preset-chip" data-preset="energy">Energy</button>
           <button type="button" class="globe-preset-chip" data-preset="warroom">War Room</button>
           <button type="button" class="globe-preset-chip" data-preset="tech">Tech</button>
+          <button type="button" class="globe-preset-chip" data-preset="maritime">Maritime</button>
           <button type="button" class="globe-preset-chip" data-preset="orbit">Orbit</button>
         </div>
         <div class="globe-layers-head">ADDITIONAL OVERLAYS &amp; TOOLS</div>
@@ -519,7 +559,7 @@ export function mountGlobe(
         <button type="button" class="globe-layer-item" data-toggle-aviation><span class="globe-layer-dot" style="background:#ff7b42"></span><span>Live Military / VIP Aviation (ADS-B)</span><em data-aviation-badge>OFF</em></button>
         <button type="button" class="globe-layer-item" data-open-hydro-gauges><span class="globe-layer-dot" style="background:#4de8b4"></span><span>River &amp; Canal Hydro Gauges</span><em>Live</em></button>
         <button type="button" class="globe-layer-item" data-open-stress-test><span class="globe-layer-dot" style="background:#ff5c7a"></span><span>Portfolio Supply-Chain Stress Test</span><em>Sim</em></button>
-        <button type="button" class="globe-layer-item" data-copy-permalink><span class="globe-layer-dot" style="background:#5ce1ff"></span><span>Copy Exact View Permalink</span><em data-permalink-badge>Link</em></button>
+        <button type="button" class="globe-layer-item" data-copy-permalink><span class="globe-layer-dot" style="background:#5ce1ff"></span><span>Copy Globe View Link</span><em data-permalink-badge>Link</em></button>
         <button type="button" class="globe-layer-item" data-globe-snapshot><span class="globe-layer-dot" style="background:#a78bfa"></span><span>${isAuthor ? "Capture Snapshot (PNG + Studio)" : "Download High-Res PNG Snapshot"}</span><em data-snapshot-badge>PNG</em></button>
       </div>
       <div class="globe-control-pill">
@@ -528,9 +568,8 @@ export function mountGlobe(
         <button type="button" data-reset-cam title="Reset view" aria-label="Reset view">${icon("refresh")}</button>
         <button type="button" data-compass-reset class="globe-compass-btn" title="Compass North / Reset tilt (N)" aria-label="Reset North and tilt"><span class="globe-compass-needle" id="globe-compass-needle">N</span></button>
         <button type="button" data-toggle-solar title="Toggle Live Solar Day/Night Terminator" aria-label="Toggle Live Solar Day/Night">☀</button>
-        <button type="button" data-toggle-ruler title="Measure Great-Circle & Maritime Reroute Distance" aria-label="Measure distance">⌖</button>
+        <button type="button" data-toggle-ruler title="Measure direct great-circle distance" aria-label="Measure distance">⌖</button>
         <button type="button" data-toggle-orbit class="is-active" title="Toggle auto-orbit" aria-label="Toggle auto-orbit">${icon("compass")}</button>
-        <button type="button" data-mobile-drawer class="globe-mobile-drawer-btn" title="Toggle Intel Feed" aria-label="Toggle Intel Feed">Feed</button>
       </div>
       <div class="globe-ground-pill" role="group" aria-label="Ground surface display mode">
         <span class="globe-ground-label">GROUND</span>
@@ -547,7 +586,7 @@ export function mountGlobe(
         <button type="button" class="globe-dock-layer-btn is-energy" data-toggle-layer="energy" title="Toggle strategic oil/gas/HVDC pipelines, live GIE gas sites, EU power grids & energy hubs"><i></i>Energy</button>
         <button type="button" class="globe-dock-layer-btn is-cloud" data-toggle-layer="cloud" title="Toggle hyperscale cloud/AI regions, live PeeringDB data centers & live PCH IXPs"><i></i>Cloud & AI</button>
         <button type="button" class="globe-dock-layer-btn is-chokepoint" data-toggle-layer="chokepoints" title="Toggle IMF PortWatch maritime chokepoints & live daily AIS transits"><i></i>Straits</button>
-        <button type="button" class="globe-dock-layer-btn is-vessels" data-toggle-layer="vessels" title="Toggle real-time global AIS tankers, LNG carriers & cargo vessels with live wake tracing"><i></i>Vessels</button>
+        <button type="button" class="globe-dock-layer-btn is-vessels" data-toggle-layer="vessels" title="Explore the AIS vessel sample and select a ship to inspect its track"><i></i>Vessels</button>
         <button type="button" class="globe-dock-layer-btn is-refineries" data-toggle-layer="refineries" title="Toggle global Oil, Gas/LNG, Petrochem, Rare Earths & Critical Metals refineries (Climate TRACE + flagship I/O profiles)"><i></i>Refineries</button>
         <span class="globe-pill-sep" aria-hidden="true"></span>
         <button type="button" data-toggle-layers-menu>More</button>
@@ -603,11 +642,6 @@ export function mountGlobe(
   setLoaderStage("Syncing Multi-INT feeds & world atlas…", 42);
 
   const stageEl = root.querySelector("#globe-stage");
-  stageEl?.addEventListener("pointerdown", (ev) => {
-    if (rulerActive) {
-      lastPointerLatLon = engine?.pickGlobeLatLon?.(ev.clientX, ev.clientY) || null;
-    }
-  });
   const labelsEl = root.querySelector("#globe-labels");
   const wxProbeEl = root.querySelector("#globe-wx-probe");
   const hoverLayerEl = root.querySelector("#globe-hover-layer");
@@ -635,7 +669,7 @@ export function mountGlobe(
   function timelineCutoffMs() {
     if (!timelineOpen || timelineScrubPct >= 100) return Date.now();
     const spanMs = historyDays * 86_400_000;
-    const startMs = Date.now() - spanMs;
+    const startMs = historyData?.sinceMs??Date.now() - spanMs;
     return startMs + (spanMs * timelineScrubPct) / 100;
   }
 
@@ -643,7 +677,7 @@ export function mountGlobe(
     if (!ts) return true;
     if (timelineOpen) {
       const cutoff = timelineCutoffMs();
-      const startMs = Date.now() - historyDays * 86_400_000;
+      const startMs = historyData?.sinceMs??Date.now() - historyDays * 86_400_000;
       return ts >= startMs && ts <= cutoff;
     }
     if (timeWindow === "ALL") return true;
@@ -1349,6 +1383,8 @@ export function mountGlobe(
       });
     }
 
+    if (selection?.type === "port" && isFix(selection))
+      list.push({...selection, shortName:selection.name, pinLabel:true, highlighted:true});
     markerById = new Map(list.map((m) => [m.id, m]));
     return list;
   }
@@ -1677,24 +1713,369 @@ export function mountGlobe(
     scheduleHideHover(false, 165);
   });
 
+  let lastDockHtml = null;
+  function renderLayerPanels() {
+    const stockFocused = activeStockProfiles().length > 0;
+    if (
+      activeDirectory &&
+      ((activeDirectory !== "macro" && !layers[activeDirectory]) ||
+        timelineOpen ||
+        (stockFocused &&
+          activeDirectory !== "weather" &&
+          activeDirectory !== "satellites" &&
+          activeDirectory !== "macro"))
+    ) {
+      activeDirectory = null;
+    }
+    const dockHtml =
+      !timelineOpen && !activeDirectory && (!stockFocused || layers.weather || layers.satellites)
+        ? renderLayerTelemetryDock({
+            layers: stockFocused ? { weather: layers.weather, satellites: layers.satellites } : layers,
+            overview,
+            vesselLiveSync,
+            surfaceMode,
+            terrainTilt,
+            terrainTelemetry: lastTerrainTelemetry,
+            weatherSummary,
+            weatherConfig,
+            weatherPlaying,
+            weatherLoading,
+            satSummary,
+            satConfig,
+            satPlaying,
+            satLoading,
+            starlinkLoading,
+            satTelemetry: lastSatTelemetry,
+            conflictConfig,
+            followSatId,
+            activeDockTab: stockFocused ? (layers.satellites ? "satellites" : "weather") : activeDockTab,
+            dockCollapsed,
+            animate: !lastDockMounted,
+          })
+        : "";
+    if (dockHtml !== lastDockHtml) {
+      lastDockHtml = dockHtml;
+      layerDockSlot.innerHTML = dockHtml;
+      const tabs = layerDockSlot.querySelector(".globe-deck-tabs");
+      const active = tabs?.querySelector(".is-active");
+      if (active) tabs.scrollLeft = active.offsetLeft - (tabs.clientWidth - active.clientWidth) / 2;
+    }
+    lastDockMounted = Boolean(dockHtml);
+
+    if (
+      activeDirectory &&
+      !timelineOpen &&
+      (!stockFocused ||
+        activeDirectory === "weather" ||
+        activeDirectory === "satellites" ||
+        activeDirectory === "macro")
+    ) {
+      clearTimeout(directoryCloseTimer);
+      const starlinkMatches =
+        activeDirectory === "satellites" &&
+        (dirSubTab === "starlink" || (!dirSubTab && satConfig.mode === "starlink"))
+          ? engine?.searchStarlinks?.(dirQuery, { limit: 120, filter: "all" }) || []
+          : null;
+      const frameKey = `${activeDirectory}|${dirSubTab}|${dirSort}`;
+      const existingList = directorySlot.querySelector("#globe-dir-list");
+      if (existingList && frameKey === lastDirFrameKey) {
+        const prevScroll = existingList.scrollTop;
+        existingList.innerHTML = renderInfrastructureDirectoryList({
+          layer: activeDirectory,
+          subTab: dirSubTab,
+          query: dirQuery,
+          sortBy: dirSort,
+          pageSize: dirLimit,
+          overview,
+          weatherSummary,
+          satSummary,
+          satTelemetry: lastSatTelemetry,
+          starlinkMatches,
+          selectedId: selection?.id || null,
+        });
+        existingList.scrollTop = prevScroll;
+      } else {
+        lastDirFrameKey = frameKey;
+        directorySlot.innerHTML = renderInfrastructureDirectory({
+          layer: activeDirectory,
+          subTab: dirSubTab,
+          query: dirQuery,
+          sortBy: dirSort,
+          pageSize: dirLimit,
+          overview,
+          weatherSummary,
+          satSummary,
+          satTelemetry: lastSatTelemetry,
+          starlinkMatches,
+          selectedId: selection?.id || null,
+          animate: !lastDirMounted,
+        });
+      }
+      lastDirMounted = true;
+    } else {
+      lastDirFrameKey = "";
+      lastDirMounted = false;
+      directorySlot.innerHTML = "";
+    }
+  }
+  function renderInspector() {
+    saveDossierPosition();
+    shellEl.classList.toggle("has-dossier", Boolean(selection));
+    const folded = selection?.type === "vessel" && !!selection.data?.folded;
+    shellEl.classList.toggle("voyage-folded", folded);
+    engine?.setInspectorActive?.(Boolean(selection), folded);
+    if (selection) {
+      clearTimeout(dossierCloseTimer);
+      const existingModal = modalSlot.querySelector(".globe-modal:not(.is-closing)");
+      const sameModal = Boolean(existingModal && lastRenderedModalId === selection.id);
+      const focusVoyage = sameModal && document.activeElement?.dataset?.voyage;
+      const evidenceOpen = sameModal && existingModal.querySelector(".voyage details")?.open;
+      const activeTab = sameModal && document.activeElement?.dataset?.assetJump;
+      const prevBodyScroll = sameModal
+        ? existingModal.querySelector(".globe-modal-body")?.scrollTop || 0
+        : 0;
+      const slTel = engine?.getStarlinkTelemetry?.() || lastSatTelemetry?.starlink || null;
+      const slCov =
+        layers.satellites &&
+        (satConfig.mode === "starlink" || satConfig.showStarlink || satConfig.showStarlinkGateways) &&
+        slTel?.groundCoverage &&
+        Number.isFinite(selection.lat) &&
+        Math.abs(slTel.groundCoverage.lat - selection.lat) < 0.05 &&
+        Math.abs(slTel.groundCoverage.lon - selection.lon) < 0.05
+          ? slTel.groundCoverage
+          : null;
+      modalSlot.innerHTML = renderDetailModal({
+        selection,
+        entityDetail: selection.type === "vessel" ? selection.data : entityDetail,
+        entityLoading,
+        weatherPointDetail,
+        weatherPointLoading,
+        satPassesDetail,
+        satPassesLoading,
+        starlinkTelemetry: slTel,
+        starlinkCoverage: slCov,
+        followSatId,
+        countriesGeo: engine?.countriesGeo,
+        corridors: overview?.corridors || [],
+        stockProfile: stockProfile || compareProfiles.find((p) => p.symbol === inspectedSymbol),
+        trackedStocks: overview?.trackedStocks || [],
+        overview,
+        authenticated: isSignedIn(),
+        isAuthor,
+        animate: !sameModal,
+      });
+      if (selection.profile && selection.type === "stock-origin") {
+        restoreDossierPosition();
+        if (activeTab) modalSlot.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+      } else if (sameModal && prevBodyScroll > 0) {
+        const newBody = modalSlot.querySelector(".globe-modal-body");
+        if (newBody) newBody.scrollTop = prevBodyScroll;
+      }
+      if (evidenceOpen && modalSlot.querySelector(".voyage details"))
+        modalSlot.querySelector(".voyage details").open = true;
+      if (focusVoyage)
+        modalSlot.querySelector('[data-voyage="' + focusVoyage + '"]')?.focus({ preventScroll: true });
+      lastRenderedModalId = selection.id;
+    } else {
+      lastRenderedModalId = null;
+      modalSlot.innerHTML = "";
+    }
+  }
+
+  function fleetForDisplay(stockFocused = activeStockProfiles().length > 0) {
+    const ships = layers.vessels && !stockFocused ? overview?.vessels || [] : [];
+    if (selection?.type !== "vessel" || !layers.vessels) return ships;
+    const active = selection.data;
+    const rest = ships.filter((v) => v.id !== selection.id);
+    if (isFix(active) && active.replay == null) rest.push(active);
+    return rest;
+  }
+
+  function updateVoyageOverlay() {
+    let ship = layers.vessels && selection?.type === "vessel" ? selection.data : null;
+    clearTimeout(staleTimer);
+    if (ship?.seenAt && ship.replay == null) {
+      const remaining = ship.seenAt + FRESH_MS - Date.now();
+      if (remaining >= 0)
+        staleTimer = setTimeout(() => {
+          if (
+            destroyed ||
+            selection?.type !== "vessel" ||
+            selection.data.replay != null ||
+            selection.data.seenAt !== ship.seenAt
+          )
+            return;
+          if (entityDetail) entityDetail = { ...entityDetail, route: null, live: false };
+          showReport({ ...selection.data, route: null, live: false });
+        }, remaining + 1);
+      else if (ship.route) {
+        ship = { ...ship, route: null, live: false };
+        selection.data = ship;
+      }
+    }
+    engine?.setVoyage?.(ship);
+    shellEl.classList.toggle("has-voyage", !!ship);
+  }
+
+  function showReport(next, move = false, rerender = true) {
+    if (selection?.type !== "vessel") return;
+    const data = {
+      ...next,
+      follow: followShip,
+      localChart: selection.data?.localChart || false,
+      folded: selection.data?.folded || false,
+    };
+    const id = data.mmsi ? "ais:" + data.mmsi : selection.id;
+    data.id = id;
+    selection = {
+      ...selection,
+      id,
+      name: data.name || selection.name,
+      lat: data.lat,
+      lon: data.lon,
+      data,
+    };
+    engine?.setSelectedId?.(id);
+    updateVoyageOverlay();
+    if (!replayBase || !scrubbing) engine?.updateVesselsLive?.(fleetForDisplay());
+    if ((move || followShip) && isFix(data)) engine?.flyTo(data.lat, data.lon, move ? 1.26 : null);
+    if (rerender) renderInspector();
+  }
+
+  function reconcileShip(data) {
+    const current = entityDetail || selection?.data;
+    const freshest = overview?.vessels?.find((v) => v.mmsi === data.mmsi);
+    const latest = preferredReport(preferredReport(data, current), freshest);
+    const changed = latest && latest !== data;
+    const merged = { ...current, ...data, kind: "vessel" };
+    if (latest?.conflict === "Identity conflict")
+      return { ...current, conflict: latest.conflict, route: null, live: false };
+    if (data.unresolved) return { ...current, conflict: "Identity unavailable", route: null, live: false };
+    const previousEnd = current?.segments?.at(-1)?.at(-1)?.seenAt;
+    const incomingEnd = data.segments?.at(-1)?.at(-1)?.seenAt;
+    if (
+      (!data.historyAvailable || (previousEnd && previousEnd > (incomingEnd || 0))) &&
+      current?.segments?.length
+    ) {
+      for (const field of [
+        "segments",
+        "trackDistanceNm",
+        "trackPointsCount",
+        "track",
+        "departure",
+        "simplified",
+        "truncated",
+      ])
+        merged[field] = current[field];
+    }
+    if (changed) {
+      for (const field of [
+        "lat",
+        "lon",
+        "sog",
+        "heading",
+        "cog",
+        "seenAt",
+        "source",
+        "conflict",
+        "navStatus",
+      ])
+        merged[field] = latest[field];
+      if (latest.destination !== merged.destination) {
+        merged.destination = latest.destination;
+        merged.eta = latest.eta;
+        merged.nextCall = null;
+        merged.route = null;
+        if (merged.departure?.status === "Declared") merged.departure = null;
+      }
+      if (latest.lat !== data.lat || latest.lon !== data.lon) {
+        merged.route = null;
+        merged.nearestTerminal = null;
+        merged.nearestChokepoint = null;
+      }
+    }
+    if (!merged.seenAt || Date.now() - merged.seenAt > FRESH_MS || merged.conflict) merged.route = null;
+    for (const field of ["name", "flag", "callsign", "imo", "vesselClass", "mmsi"])
+      if (!merged[field] || (field === "name" && merged.name.startsWith("MMSI ")))
+        merged[field] = current?.[field] || merged[field];
+    merged.live = !!merged.seenAt && !merged.conflict && Date.now() - merged.seenAt <= FRESH_MS;
+    return merged;
+  }
+
+  async function loadVoyage({ initial = false } = {}) {
+    if (selection?.type !== "vessel") return;
+    const requested = selection.id;
+    const token = ++entityToken;
+    voyageRequest?.abort();
+    voyageRequest = new AbortController();
+    const before = isFix(selection) || selection.keepCamera;
+    entityLoading = true;
+    if (!replayBase && initial) renderInspector();
+    try {
+      const data = await request(
+        "/api/globe/entity/vessel/" + encodeURIComponent(requested.slice(4)),
+        "GET",
+        undefined,
+        { signal: voyageRequest.signal, timeout: 18000 },
+      );
+      if (destroyed || token !== entityToken || selection?.id !== requested) return;
+      entityLoading = false;
+      entityDetail = reconcileShip(data);
+      if (!replayBase) showReport(entityDetail, initial && !before);
+    } catch {
+      if (destroyed || token !== entityToken || selection?.id !== requested) return;
+      entityLoading = false;
+      entityDetail = {
+        ...(entityDetail || selection.data),
+        route: null,
+        live: false,
+        conflict: "Refresh unavailable",
+      };
+      if (!replayBase) showReport(entityDetail);
+    } finally {
+      if (token === entityToken) voyageRequest = null;
+    }
+  }
+
+  let scrubbing = false;
+  function replayReport(index, commit = true) {
+    if (!(replayBase || entityDetail)?.segments?.length || selection?.type !== "vessel") return;
+    replayBase ??= entityDetail;
+    const reports = replayBase.trackPointsCount;
+    const state = voyageAt(replayBase, Math.max(0, Math.min(index, reports - 1)));
+    showReport({ ...state, reports }, false, commit);
+    scrubbing = !commit;
+    if (!commit) {
+      const label = modalSlot.querySelector(".voyage-status span");
+      if (label) label.textContent = "Replay";
+      const clock = modalSlot.querySelector(".voyage time");
+      if (clock) {
+        clock.textContent = state.seenAt
+          ? new Date(state.seenAt).toISOString().slice(5, 16).replace("T", " ") + " UTC"
+          : "Time unknown";
+        modalSlot
+          .querySelector('[data-voyage="report"]')
+          ?.setAttribute("aria-valuetext", clock.textContent);
+      }
+      const distance = modalSlot.querySelector(".voyage-miles b");
+      if (distance) distance.textContent = state.trackDistanceNm.toFixed(1) + " nm";
+    }
+  }
+
+  let sceneInputs = [];
   function syncScene({ preserveTimelineSlider = false } = {}) {
+    updateVoyageOverlay();
     const markers = buildAllMarkers();
-    const comparison =
-      compareProfiles.length >= 2
-        ? buildMultiAssetComparison(compareProfiles)
-        : null;
+    const comparison = compareProfiles.length >= 2 ? buildMultiAssetComparison(compareProfiles) : null;
 
     const activeProfiles = activeStockProfiles();
     const stockFocused = activeProfiles.length > 0;
     const exposedIds = new Set(
-      activeProfiles.flatMap((p) =>
-        (p.exposures || []).map((e) => e.nodeId || e.id),
-      ),
+      activeProfiles.flatMap((p) => (p.exposures || []).map((e) => e.nodeId || e.id)),
     );
     const activeSectors = new Set(activeProfiles.map((p) => p.sector));
 
-    const showCorridors =
-      activeIntFilter === "ALL" || activeIntFilter === "GEOINT";
+    const showCorridors = activeIntFilter === "ALL" || activeIntFilter === "GEOINT";
     const visibleCorridors = !showCorridors
       ? []
       : stockFocused
@@ -1712,8 +2093,7 @@ export function mountGlobe(
         activeSectors.has("cloud") ||
         activeSectors.has("tech") ||
         activeSectors.has("semis"));
-    const showPipes =
-      layers.energy && (!stockFocused || activeSectors.has("energy"));
+    const showPipes = layers.energy && (!stockFocused || activeSectors.has("energy"));
     const activeStorms = (() => {
       const base =
         !stockFocused && (activeIntFilter === "ALL" || activeIntFilter === "GEOINT")
@@ -1739,67 +2119,86 @@ export function mountGlobe(
           ]
         : [];
 
-    engine?.setData({
-      markers,
-      corridors: visibleCorridors,
-      subseaCables: showFiber ? overview?.subseaCables || [] : [],
-      subseaLandingPoints:
-        layers.subsea && !stockFocused ? overview?.subseaLandingPoints || [] : [],
-      dcFacilities:
-        layers.cloud && !stockFocused ? overview?.dcFacilities || [] : [],
-      ixpPoints:
-        layers.cloud && !stockFocused ? (overview?.topIxps || []).slice(16) : [],
-      energyFacilities,
-      refineries: layers.refineries && !stockFocused ? overview?.refineries || [] : [],
-      fabMinerals: layers.fabs && !stockFocused ? overview?.fabMinerals || [] : [],
-      vessels: layers.vessels && !stockFocused ? overview?.vessels || [] : [],
-      pipelines: showPipes ? overview?.pipelines || [] : [],
-      stormTracks: activeStorms,
-      conflictTheaters:
-        layers.conflicts && !stockFocused
-          ? (overview?.conflictTheaters || []).filter((t) => {
-              if (conflictConfig.filter === "wars") return t.status === "war";
-              if (conflictConfig.filter === "insurgencies") {
-                return t.status === "active" || t.status === "emerging";
-              }
-              if (conflictConfig.filter === "flashpoints") {
-                return t.status === "flashpoint" || t.status === "escalated";
-              }
-              return true;
-            })
-          : [],
-      conflictEvents:
-        layers.conflicts && !stockFocused
-          ? (overview?.conflictEvents || []).filter((e) => {
-              if (conflictConfig.filter === "all") return true;
-              const isFlash = e.eventCategory === "flashpoint_activity";
-              if (conflictConfig.filter === "flashpoints") return isFlash;
-              if (isFlash) return false;
-              const linked = (overview?.conflictTheaters || []).find((t) => t.id === e.theaterId);
-              if (conflictConfig.filter === "wars") return !linked || linked.status === "war";
-              if (conflictConfig.filter === "insurgencies") {
-                return !linked || linked.status === "active" || linked.status === "emerging";
-              }
-              return true;
-            })
-          : [],
-      conflictUnrestEvents:
-        layers.conflicts && !stockFocused && conflictConfig.showUnrest
-          ? overview?.conflictUnrestEvents || []
-          : [],
-      conflictArcs:
-        layers.conflicts && !stockFocused
-          ? (overview?.conflictArcs || []).filter((a) => {
-              if (conflictConfig.filter === "all") return true;
-              if (conflictConfig.filter === "flashpoints") return a.kind === "flashpoint";
-              if (conflictConfig.filter === "wars") return a.kind !== "flashpoint";
-              return false;
-            })
-          : [],
-      stockArcs: buildActiveArcs(),
-      selectedMarkerId: selection?.id || null,
-      dimCorridors: stockFocused,
-    });
+    // Keep GPU buffers when only a drawer, probe or playback control changed.
+    // Marker membership can change between overview revisions as events age out.
+    const inputs = [
+      engine,
+      overview,
+      viewMode,
+      activeIntFilter,
+      timeWindow,
+      historyData,
+      timelineOpen,
+      timelineScrubPct,
+      selection?.id,
+      ...activeProfiles,
+      weatherSummary,
+      satSummary,
+      JSON.stringify(layers),
+      JSON.stringify(conflictConfig),
+      markers.map((m) => [m.id, m.lat, m.lon, m.severity, m.intType].join("/")).join("|"),
+    ];
+    if (inputs.length !== sceneInputs.length || inputs.some((item, i) => item !== sceneInputs[i])) {
+      sceneInputs = inputs;
+      engine?.setData({
+        markers,
+        corridors: visibleCorridors,
+        subseaCables: showFiber ? overview?.subseaCables || [] : [],
+        subseaLandingPoints: layers.subsea && !stockFocused ? overview?.subseaLandingPoints || [] : [],
+        dcFacilities: layers.cloud && !stockFocused ? overview?.dcFacilities || [] : [],
+        ixpPoints: layers.cloud && !stockFocused ? (overview?.topIxps || []).slice(16) : [],
+        energyFacilities,
+        refineries: layers.refineries && !stockFocused ? overview?.refineries || [] : [],
+        fabMinerals: layers.fabs && !stockFocused ? overview?.fabMinerals || [] : [],
+        vessels: fleetForDisplay(stockFocused),
+        pipelines: showPipes ? overview?.pipelines || [] : [],
+        stormTracks: activeStorms,
+        conflictTheaters:
+          layers.conflicts && !stockFocused
+            ? (overview?.conflictTheaters || []).filter((t) => {
+                if (conflictConfig.filter === "wars") return t.status === "war";
+                if (conflictConfig.filter === "insurgencies") {
+                  return t.status === "active" || t.status === "emerging";
+                }
+                if (conflictConfig.filter === "flashpoints") {
+                  return t.status === "flashpoint" || t.status === "escalated";
+                }
+                return true;
+              })
+            : [],
+        conflictEvents:
+          layers.conflicts && !stockFocused
+            ? (overview?.conflictEvents || []).filter((e) => {
+                if (conflictConfig.filter === "all") return true;
+                const isFlash = e.eventCategory === "flashpoint_activity";
+                if (conflictConfig.filter === "flashpoints") return isFlash;
+                if (isFlash) return false;
+                const linked = (overview?.conflictTheaters || []).find((t) => t.id === e.theaterId);
+                if (conflictConfig.filter === "wars") return !linked || linked.status === "war";
+                if (conflictConfig.filter === "insurgencies") {
+                  return !linked || linked.status === "active" || linked.status === "emerging";
+                }
+                return true;
+              })
+            : [],
+        conflictUnrestEvents:
+          layers.conflicts && !stockFocused && conflictConfig.showUnrest
+            ? overview?.conflictUnrestEvents || []
+            : [],
+        conflictArcs:
+          layers.conflicts && !stockFocused
+            ? (overview?.conflictArcs || []).filter((a) => {
+                if (conflictConfig.filter === "all") return true;
+                if (conflictConfig.filter === "flashpoints") return a.kind === "flashpoint";
+                if (conflictConfig.filter === "wars") return a.kind !== "flashpoint";
+                return false;
+              })
+            : [],
+        stockArcs: buildActiveArcs(),
+        selectedMarkerId: selection?.id || null,
+        dimCorridors: stockFocused || selection?.type === "vessel",
+      });
+    }
 
     engine?.setWeatherConfig?.({
       active: layers.weather,
@@ -1824,11 +2223,7 @@ export function mountGlobe(
     renderSatLightboxSlot();
 
     engine?.setBorderMode?.(
-      layers.conflicts
-        ? "conflicts"
-        : surfaceMode !== "obsidian"
-          ? "terrain"
-          : "obsidian",
+      layers.conflicts ? "conflicts" : surfaceMode !== "obsidian" ? "terrain" : "obsidian",
     );
     syncNationHighlight(activeHoverMarker);
 
@@ -1836,11 +2231,9 @@ export function mountGlobe(
     updateLayerControls();
     renderBrandAndRail();
     const cutoffDateLabel =
-      timelineScrubPct >= 100
-        ? "Live Now"
-        : new Date(timelineCutoffMs()).toISOString().slice(0, 10);
+      timelineScrubPct >= 100 ? "Live Now" : new Date(timelineCutoffMs()).toISOString().slice(0, 10);
     const liveMatchedCount = markers.filter((m) => m.liveEvent).length;
-    const totalArchived = historyData?.total || overview?.archiveTotal || 0;
+    const totalArchived = historyData?.total ?? 0;
     if (preserveTimelineSlider && timelineSlot.querySelector("#globe-timeline-range")) {
       const titleStrong = timelineSlot.querySelector(".globe-timeline-title strong");
       const metaEl = timelineSlot.querySelector(".globe-timeline-meta");
@@ -1858,104 +2251,7 @@ export function mountGlobe(
         totalArchived,
       });
     }
-    if (
-      activeDirectory &&
-      ((activeDirectory !== "macro" && !layers[activeDirectory]) ||
-        timelineOpen ||
-        (stockFocused &&
-          activeDirectory !== "weather" &&
-          activeDirectory !== "satellites" &&
-          activeDirectory !== "macro"))
-    ) {
-      activeDirectory = null;
-    }
-    const dockHtml =
-      !timelineOpen && !activeDirectory && (!stockFocused || layers.weather || layers.satellites)
-        ? renderLayerTelemetryDock({
-            layers: stockFocused
-              ? { weather: layers.weather, satellites: layers.satellites }
-              : layers,
-            overview,
-            vesselLiveSync,
-            surfaceMode,
-            terrainTilt,
-            terrainTelemetry: lastTerrainTelemetry,
-            weatherSummary,
-            weatherConfig,
-            weatherPlaying,
-            weatherLoading,
-            satSummary,
-            satConfig,
-            satPlaying,
-            satLoading,
-            starlinkLoading,
-            satTelemetry: lastSatTelemetry,
-            conflictConfig,
-            followSatId,
-            activeDockTab: stockFocused
-              ? layers.satellites
-                ? "satellites"
-                : "weather"
-              : activeDockTab,
-            dockCollapsed,
-            animate: !lastDockMounted,
-          })
-        : "";
-    layerDockSlot.innerHTML = dockHtml;
-    lastDockMounted = Boolean(dockHtml);
-
-    if (
-      activeDirectory &&
-      !timelineOpen &&
-      (!stockFocused ||
-        activeDirectory === "weather" ||
-        activeDirectory === "satellites" ||
-        activeDirectory === "macro")
-    ) {
-      clearTimeout(directoryCloseTimer);
-      const starlinkMatches =
-        activeDirectory === "satellites" && (dirSubTab === "starlink" || (!dirSubTab && satConfig.mode === "starlink"))
-          ? engine?.searchStarlinks?.(dirQuery, { limit: 120, filter: "all" }) || []
-          : null;
-      const frameKey = `${activeDirectory}|${dirSubTab}|${dirSort}`;
-      const existingList = directorySlot.querySelector("#globe-dir-list");
-      if (existingList && frameKey === lastDirFrameKey) {
-        const prevScroll = existingList.scrollTop;
-        existingList.innerHTML = renderInfrastructureDirectoryList({
-          layer: activeDirectory,
-          subTab: dirSubTab,
-          query: dirQuery,
-          sortBy: dirSort,
-          overview,
-          weatherSummary,
-          satSummary,
-          satTelemetry: lastSatTelemetry,
-          starlinkMatches,
-          selectedId: selection?.id || null,
-        });
-        existingList.scrollTop = prevScroll;
-      } else {
-        lastDirFrameKey = frameKey;
-        directorySlot.innerHTML = renderInfrastructureDirectory({
-          layer: activeDirectory,
-          subTab: dirSubTab,
-          query: dirQuery,
-          sortBy: dirSort,
-          overview,
-          weatherSummary,
-          satSummary,
-          satTelemetry: lastSatTelemetry,
-          starlinkMatches,
-          selectedId: selection?.id || null,
-          animate: !lastDirMounted,
-        });
-      }
-      lastDirMounted = true;
-    } else {
-      lastDirFrameKey = "";
-      lastDirMounted = false;
-      directorySlot.innerHTML = "";
-    }
+    renderLayerPanels();
     leftSlot.innerHTML = renderLeftHUD({
       overview,
       viewMode,
@@ -1966,58 +2262,7 @@ export function mountGlobe(
       activeIntFilter,
       timeWindow,
     });
-    saveDossierPosition();
-    shellEl.classList.toggle("has-dossier", Boolean(selection));
-    if (selection) {
-      clearTimeout(dossierCloseTimer);
-      const existingModal = modalSlot.querySelector(".globe-modal:not(.is-closing)");
-      const sameModal = Boolean(existingModal && lastRenderedModalId === selection.id);
-      const activeTab = sameModal && document.activeElement?.dataset?.assetJump;
-      const prevBodyScroll = sameModal
-        ? existingModal.querySelector(".globe-modal-body")?.scrollTop || 0
-        : 0;
-      const slTel = engine?.getStarlinkTelemetry?.() || lastSatTelemetry?.starlink || null;
-      const slCov =
-        layers.satellites &&
-        (satConfig.mode === "starlink" || satConfig.showStarlink || satConfig.showStarlinkGateways) &&
-        slTel?.groundCoverage &&
-        Number.isFinite(selection.lat) &&
-        Math.abs(slTel.groundCoverage.lat - selection.lat) < 0.05 &&
-        Math.abs(slTel.groundCoverage.lon - selection.lon) < 0.05
-          ? slTel.groundCoverage
-          : null;
-      modalSlot.innerHTML = renderDetailModal({
-        selection,
-        entityDetail,
-        entityLoading,
-        weatherPointDetail,
-        weatherPointLoading,
-        satPassesDetail,
-        satPassesLoading,
-        starlinkTelemetry: slTel,
-        starlinkCoverage: slCov,
-        followSatId,
-        countriesGeo: engine?.countriesGeo,
-        corridors: overview?.corridors || [],
-        stockProfile: stockProfile || compareProfiles.find((p) => p.symbol === inspectedSymbol),
-        trackedStocks: overview?.trackedStocks || [],
-        overview,
-        authenticated: isSignedIn(),
-        isAuthor,
-        animate: !sameModal,
-      });
-      if (selection.profile && selection.type === "stock-origin") {
-        restoreDossierPosition();
-        if (activeTab) modalSlot.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
-      } else if (sameModal && prevBodyScroll > 0) {
-        const newBody = modalSlot.querySelector(".globe-modal-body");
-        if (newBody) newBody.scrollTop = prevBodyScroll;
-      }
-      lastRenderedModalId = selection.id;
-    } else {
-      lastRenderedModalId = null;
-      modalSlot.innerHTML = "";
-    }
+    renderInspector();
     bottomRightSlot.innerHTML = renderFeedLedger({
       feeds: overview?.feeds,
       totalSignals: totalLiveSignalCount(),
@@ -2046,6 +2291,11 @@ export function mountGlobe(
     const needle = root.querySelector("#globe-compass-needle");
     if (needle) {
       needle.style.transform = `rotate(${(-headingDeg).toFixed(1)}deg)`;
+    }
+    if ((layers.weather || layers.satellites) && performance.now() - lastClockUpdate > 250) {
+      if (layers.weather && !weatherPlaying) updateWeatherLiveHud();
+      if (layers.satellites && satConfig.mode === "clouds" && !satPlaying) updateSatLiveHud();
+      lastClockUpdate = performance.now();
     }
     if (satTelemetry) {
       lastSatTelemetry = satTelemetry;
@@ -2090,15 +2340,16 @@ export function mountGlobe(
     const bottomClamp = bottomDockClearance() + 6;
     const placed = [];
     for (const p of sorted) {
+      if (selection?.type === "vessel" && p.severity !== "critical" && !p.isSelected) continue;
       if (placed.length >= 10) break;
       if (
         p.screenX < 42 ||
         p.screenX > rect.width - 120 ||
         p.screenY < 54 ||
         p.screenY > rect.height - bottomClamp ||
-        (p.screenX < 360 && p.screenY < 145) ||
-        (p.screenX > rect.width - 420 && p.screenY < 118) ||
-        (p.screenX < 312 && p.screenY > rect.height - 440)
+        (rect.width > 900 && p.screenX < 312) ||
+        (rect.width > 900 && p.screenX > rect.width - 420 && (p.screenY < 118 || selection)) ||
+        (rect.width <= 900 && (p.screenY < 70 || (selection && p.screenY > rect.height * 0.4)))
       )
         continue;
       if (activeHoverMarker && p.id === activeHoverMarker.id) continue;
@@ -2203,6 +2454,8 @@ export function mountGlobe(
     // Zero-trash keyed DOM label reconciler (eliminates 60fps innerHTML text morphing & GC)
     const activeIds = new Set();
     for (const p of placed) {
+      if (!p.isSelected && rect.width>900 && (p.screenX<308 || (selection && p.screenX>rect.width-395))) continue;
+      if (selection?.type==="vessel" && p.severity!=="critical" && !p.isSelected && !p.satRole) continue;
       activeIds.add(p.id);
       let el = labelNodes.get(p.id);
       const cls = p.satRole
@@ -2257,6 +2510,7 @@ export function mountGlobe(
   }
 
   async function hydrateEntityDetail(sel) {
+    if(sel.type==="vessel")return loadVoyage({initial:true});
     const token = ++entityToken;
     entityDetail = null;
     entityLoading = false;
@@ -2275,9 +2529,6 @@ export function mountGlobe(
     } else if (sel.type === "tg-cable") {
       kind = "cable";
       slug = String(sel.data?.slug || sel.data?.id || sel.id || "").replace(/^tg:/, "");
-    } else if (sel.type === "vessel") {
-      kind = "vessel";
-      slug = String(sel.data?.mmsi || sel.id || "").replace(/^ais:/, "");
     }
 
     if (!kind || !slug) {
@@ -2293,27 +2544,7 @@ export function mountGlobe(
       if (destroyed || token !== entityToken) return;
       entityDetail = data;
       entityLoading = false;
-      if (kind === "vessel") {
-        if (Number.isFinite(data?.lat) && Number.isFinite(data?.lon)) {
-          selection = {
-            ...selection,
-            name: data.name || selection.name,
-            lat: data.lat,
-            lon: data.lon,
-            data: { ...selection.data, ...data },
-          };
-          engine?.flyTo(data.lat, data.lon, null);
-        }
-        const accentHex =
-          data?.vesselClass === "lng"
-            ? 0xff62c8
-            : data?.vesselClass === "tanker"
-              ? 0xff7d2e
-              : 0x38e4ff;
-        engine?.setVesselTrack?.(data?.track || [], accentHex);
-      } else {
-        engine?.setVesselTrack?.([]);
-      }
+      engine?.setVesselTrack?.([]);
       syncScene();
     } catch {
       if (destroyed || token !== entityToken) return;
@@ -2324,6 +2555,7 @@ export function mountGlobe(
 
   function openMarker(marker, { preserveZoom = false } = {}) {
     if (!marker) return;
+    voyageRequest?.abort();voyageRequest=null;replayBase=null;followShip=false;scrubbing=false;
     clearTimeout(dossierCloseTimer);
     scheduleHideHover(true);
     closeSearchSmooth(true);
@@ -2352,6 +2584,7 @@ export function mountGlobe(
     }
 
     selection = {
+      keepCamera: preserveZoom && !isFix(marker),
       id: marker.id,
       type: marker.type,
       intType: marker.intType,
@@ -2421,14 +2654,15 @@ export function mountGlobe(
         label: marker.name,
       });
     }
-    if (marker.type !== "vessel") engine?.setVesselTrack?.([]);
-    engine?.flyTo(
+    engine?.setVesselTrack?.([]);
+    if(Number.isFinite(marker.lat)&&Number.isFinite(marker.lon))engine?.flyTo(
       marker.lat,
       marker.lon,
       preserveZoom ? null : marker.type === "vessel" ? 1.72 : marker.type === "starlink" ? 1.88 : 2.42,
     );
     syncScene();
     hydrateEntityDetail(selection);
+    if(!Number.isFinite(marker.lat)||!Number.isFinite(marker.lon))return;
     if (
       layers.satellites &&
       marker.type !== "satellite" &&
@@ -2545,15 +2779,24 @@ export function mountGlobe(
     hydrateWeatherPoint(lat, lon);
   }
 
+  // Use the time of the loaded texture pair, even while the next frame is downloading.
+  let lastClockUpdate = 0;
+  function refreshFrameLabel(selector, requested, displayed) {
+    const el = root.querySelector(selector);
+    if (!el || !requested?.validUtcIso) return;
+    const label = Number.isFinite(displayed)
+      ? new Date(displayed).toISOString().slice(5, 16).replace("T", " ") + "Z"
+      : "Loading frame…";
+    if (el.textContent !== label) el.textContent = label;
+    el.title = "Requested " + requested.validUtcIso;
+  }
+
   function updateWeatherLiveHud() {
     const frames = weatherSummary?.frames || [];
     const maxPos = Math.max(0, frames.length - 1);
     const curIdx = Math.min(maxPos, Math.round(weatherConfig.forecastPos));
     const curFrame = frames[curIdx];
-    const validEl = root.querySelector("#globe-wx-valid");
-    if (validEl && curFrame?.validUtcIso) {
-      validEl.textContent = `${curFrame.label} · ${curFrame.validUtcIso.slice(11, 16)}Z`;
-    }
+    refreshFrameLabel("#globe-wx-valid",curFrame,engine?.weatherTime?.());
     const slider = root.querySelector("#globe-wx-forecast-range");
     if (slider) slider.value = String(Math.round(weatherConfig.forecastPos * 100));
     root.querySelectorAll("[data-wx-step]").forEach((btn) => {
@@ -2808,10 +3051,7 @@ export function mountGlobe(
     const maxPos = Math.max(0, frames.length - 1);
     const curIdx = Math.min(maxPos, Math.round(satConfig.framePos ?? maxPos));
     const curFrame = frames[curIdx];
-    const validEl = root.querySelector("#globe-sat-valid");
-    if (validEl && curFrame?.validUtcIso) {
-      validEl.textContent = `${satPlaying ? "LOOP" : "10m IR"} · ${curFrame.validUtcIso.slice(11, 16)}Z`;
-    }
+    if(satConfig.mode==="clouds") refreshFrameLabel("#globe-sat-valid",curFrame,engine?.satelliteTime?.());
     const slider = root.querySelector("#globe-sat-frame-range");
     if (slider) slider.value = String(Math.round((satConfig.framePos ?? maxPos) * 100));
     root.querySelectorAll("[data-sat-step]").forEach((btn) => {
@@ -2901,7 +3141,7 @@ export function mountGlobe(
     const precipTag =
       w.precipMmh >= 0.1
         ? `<em class="${w.precipPhase === "Snow" ? "is-snow" : "is-rain"}">${esc(w.precipPhase === "Snow" ? "Snow" : "Rain")} ${w.precipMmh.toFixed(1)} mm/h</em>`
-        : `<em>${w.rhPct ?? 60}% RH</em>`;
+        : `<em>${w.rhPct ?? "—"}% RH</em>`;
     wxProbeEl.innerHTML = `<span class="globe-wx-probe-coord">${esc(coord)}</span>
       <strong>${w.tempC > 0 ? "+" : ""}${w.tempC}°C</strong>
       <span>${Math.round(w.windKt)} kt ${esc(w.windCompass)}${w.windArrow ? ` ${w.windArrow}` : ""}</span>
@@ -2912,24 +3152,27 @@ export function mountGlobe(
   }
 
   function openVesselMmsi(mmsi, name = "", opts = {}) {
-    const clean = String(mmsi || "").replace(/^ais:/, "").trim();
-    if (!clean) return;
-    const known = (overview?.vessels || []).find((v) => v.mmsi === clean);
+    const key = vesselQuery(mmsi);
+    if (!key) return;
+    const matches = (overview?.vessels || []).filter((v) => String(v[key.type.toLowerCase()]) === key.id);
+    const known = matches.length === 1 ? matches[0] : null;
+    const clean = known?.mmsi || key.id;
+    const label = known?.name || name || key.type + " " + clean;
     layers.vessels = true;
     syncVesselPoller();
     timelineOpen = false;
     updateTimeButtons();
-    const vClass = known?.vesselClass || "cargo";
+    const vClass = known?.vesselClass || "vessel";
     openMarker(
       {
         id: `ais:${clean}`,
         type: "vessel",
         intType: vClass === "lng" ? "LNG" : vClass === "tanker" ? "TANKER" : "VESSEL",
         severity: known?.draught >= 12 ? "elevated" : "normal",
-        name: name || known?.name || `MMSI ${clean}`,
-        lat: known?.lat ?? selection?.lat ?? 30,
-        lon: known?.lon ?? selection?.lon ?? 20,
-        data: known || { mmsi: clean, name: name || `MMSI ${clean}` },
+        name: label,
+        lat: known?.lat ?? null,
+        lon: known?.lon ?? null,
+        data: known || { [key.type.toLowerCase()]: clean, name: label },
       },
       opts,
     );
@@ -2977,6 +3220,14 @@ export function mountGlobe(
 
   function focusMarkerById(id, { preserveZoom = false } = {}) {
     const openOpts = { preserveZoom };
+    if(typeof id!=="string")return;
+    if(id.startsWith("vessel:"))id="ais:"+id.slice(7);
+    if(id.startsWith("port:")){
+      const port=searchResults?.nodes?.find(n=>n.id===id)?.port;
+      if(port)openMarker({id,name:port.name,type:"port",intType:"PORT",lat:port.lat,lon:port.lon,
+        data:{...port,region:[port.country,port.code,"Port reference · NGA WPI"].filter(Boolean).join(" · ")}},openOpts);
+      return;
+    }
     if (!markerById.has(id) && activeStockProfiles().some((profile) =>
       profile.exposures.some((e) => (e.nodeId || e.id) === id))) {
       activeIntFilter = "ALL";
@@ -3737,7 +3988,10 @@ export function mountGlobe(
 
   function updateOrbitBtn() {
     const btn = root.querySelector("[data-toggle-orbit]");
-    if (btn) btn.classList.toggle("is-active", autoOrbit);
+    if (btn) {
+      btn.classList.toggle("is-active", autoOrbit);
+      btn.setAttribute("aria-pressed", String(autoOrbit));
+    }
   }
 
   function updateIntTabs() {
@@ -3768,9 +4022,12 @@ export function mountGlobe(
   }
 
   function updateLayerControls() {
+    updateOrbitBtn();
+    root.querySelector("[data-toggle-solar]")?.setAttribute("aria-pressed", String(solarLighting));
+    root.querySelector("[data-toggle-ruler]")?.setAttribute("aria-pressed", String(rulerActive));
     const extraCount = Number(layers.fabs) + Number(layers.catalysts);
-    const layersBtn = root.querySelector("[data-toggle-layers-menu]");
-    if (layersBtn) {
+    for (const layersBtn of root.querySelectorAll("[data-toggle-layers-menu]")) {
+      layersBtn.setAttribute("aria-expanded", String(layersMenuOpen));
       layersBtn.classList.toggle("is-active", layersMenuOpen || extraCount > 0);
       layersBtn.textContent = extraCount > 0 ? `More (${extraCount})` : "More";
     }
@@ -3841,13 +4098,17 @@ export function mountGlobe(
     }
   }
 
-  async function loadHistory(days = historyDays) {
+  async function loadHistory(days = historyDays, cutoff = null) {
     historyDays = days;
+    const token = ++historyToken;
     try {
-      const data = await request(`/api/globe/history?days=${days}`);
-      if (destroyed) return;
-      historyData = data;
-      syncScene();
+      const data = await request(
+        `/api/globe/history?days=${days}` + (cutoff ? "&untilMs=" + Math.round(cutoff) : ""),
+      );
+      if (destroyed || token !== historyToken) return;
+      if (!timelineOpen) return;
+      historyData = cutoff && historyData?.days === days ? { ...historyData, events: data.events } : data;
+      syncScene({ preserveTimelineSlider: cutoff != null });
     } catch {
       // Retain existing view if history fetch fails
     }
@@ -3857,11 +4118,13 @@ export function mountGlobe(
     const ql = String(q || "")
       .trim()
       .toLowerCase();
+    const vessel=!comparing&&vesselResult(q,overview?.vessels);
+    if(vessel)return {query:q,nodes:[vessel],stocks:[],corridors:[]};
     const infraHits = [
       ...(overview?.maritimeChokepoints || []).map((cp) => ({
         id: cp.id,
         title: cp.name,
-        subtitle: `${cp.tradeShare}${Number.isFinite(cp.avg7dTotal) ? ` · ${cp.avg7dTotal} ships/d` : ""}`,
+        subtitle: `${cp.tradeShare}${Number.isFinite(cp.avg7dTotal) ? ` · ${cp.avg7dTotal} transits/d` : ""}`,
         intType: "CHOKEPOINT",
         status: "open",
         hay: `${cp.name} ${cp.shortName} ${cp.region} ${cp.tradeShare} ${(cp.commodities || []).join(" ")} chokepoint strait canal`.toLowerCase(),
@@ -3869,23 +4132,11 @@ export function mountGlobe(
       ...(overview?.vessels || []).map((v) => ({
         id: v.id,
         title: v.name,
-        subtitle: `${v.vesselClass.toUpperCase()} · ${v.corridor}${v.sog ? ` · ${v.sog} kt` : ""}${v.destination ? ` -> ${v.destination}` : ""}`,
+        subtitle: `${v.vesselClass.toUpperCase()} · ${v.corridor || "AIS"}${Number.isFinite(v.sog) ? ` · ${v.sog} kt` : ""}${v.destination ? ` -> ${v.destination}` : ""}`,
         intType: v.vesselClass === "lng" ? "LNG" : v.vesselClass === "tanker" ? "TANKER" : "VESSEL",
         status: "open",
         hay: `${v.name} ${v.mmsi} ${v.imo} ${v.flag} ${v.destination} ${v.corridor} ${v.vesselClass} ship vessel tanker`.toLowerCase(),
       })),
-      ...(/^\d{7,9}$/.test(ql)
-        ? [
-            {
-              id: `ais:${ql}`,
-              title: `Trace Live Vessel MMSI ${ql}`,
-              subtitle: "Live Open Waters Global AIS + GPS Wake Trail",
-              intType: "VESSEL",
-              status: "open",
-              hay: ql,
-            },
-          ]
-        : []),
       ...(overview?.subseaLandings || []).map((t) => ({
         id: t.id,
         title: t.name,
@@ -4216,6 +4467,7 @@ export function mountGlobe(
   function startMarketSearch() {
     clearTimeout(searchTimer);
     const q = searchQuery;
+    if(!comparing&&vesselResult(q,overview?.vessels))return;
     const { signal } = searchRequest;
     searchTask = request("/api/globe/search?" + new URLSearchParams({ q }),
       "GET", undefined, { signal, timeout: 5000 }).then((data) => {
@@ -4248,6 +4500,8 @@ export function mountGlobe(
     if (!q.trim()) return;
     if (!searchOpen || q !== searchQuery) runSearch(q);
     const { signal } = searchRequest;
+    const exactVessel=!comparing&&vesselResult(q,overview?.vessels);
+    if(exactVessel){focusMarkerById(exactVessel.id);return;}
     const symbol = globeSymbol(q);
     // Exact local tickers never have to wait. For company names, submit the
     // current query immediately even if the debounce hasn't fired yet.
@@ -4265,8 +4519,9 @@ export function mountGlobe(
     if (comparing && activeStockProfiles().some((p) => p.symbol === symbol)) return;
     closeSearchSmooth(true);
     searchInput.blur();
-    if (/^\d{7,9}$/.test(symbol) && searchResults.nodes?.some((n) => n.id === "ais:" + symbol)) {
-      focusMarkerById("ais:" + symbol);
+    const exactPort=!comparing&&searchResults.nodes?.find(n=>n.port&&(n.port.code===q.toUpperCase().replace(/\s/g,"") || /^port\s+/i.test(q) || n.port.name.toLowerCase()===q.trim().toLowerCase()));
+    if(exactPort){
+      focusMarkerById(exactPort.id);
     } else if (stock && (stock.symbol === symbol || symbol.length !== 1)) {
       choose(stock.symbol, stock.name);
     } else if (node?.id && symbol.length !== 1) {
@@ -4279,6 +4534,7 @@ export function mountGlobe(
   }
 
   function closeDossierSmooth() {
+    ++entityToken;voyageRequest?.abort();voyageRequest=null;replayBase=null;followShip=false;
     saveDossierPosition();
     if (loadingStock && selection?.type === "stock-origin") {
       clearStock();
@@ -4338,104 +4594,42 @@ export function mountGlobe(
     vesselPollBusy = true;
     try {
       const data = await request("/api/globe/vessels");
-      if (destroyed || !Array.isArray(data?.vessels) || !data.vessels.length) return;
-      overview = {
-        ...overview,
-        vessels: data.vessels,
-        vesselsMeta: data.vesselsMeta || overview.vesselsMeta,
-      };
-      const res = engine?.updateVesselsLive?.(data.vessels);
+      if (destroyed || !layers.vessels || !Array.isArray(data?.vessels)) return;
+      const newer =
+        (data.vesselsMeta?.lastSuccessAt || data.checkedAt || 0) >=
+        (overview.vesselsMeta?.lastSuccessAt || 0);
+      if (newer && (data.vessels.length || data.status === "live")) {
+        overview = {
+          ...overview,
+          vessels: mergeFleet(overview.vessels, data.vessels),
+          vesselsMeta: data.vesselsMeta || overview.vesselsMeta,
+        };
+      }
+      const res = engine?.updateVesselsLive?.(fleetForDisplay());
       vesselLiveSync = {
-        lastSyncAt: data.checkedAt || Date.now(),
+        lastSyncAt: data.checkedAt || 0,
         movedCount: res?.movedCount || 0,
         polls: vesselLiveSync.polls + 1,
       };
-      if (res?.rebuilt) {
-        syncScene();
-        return;
-      }
-      // Update telemetry dock & active vessel dossier/wake seamlessly in place (zero flash!)
-      const stockFocused = activeStockProfiles().length > 0;
-      if (!timelineOpen && !stockFocused && !activeDirectory) {
-        layerDockSlot.innerHTML = renderLayerTelemetryDock({
-          layers,
-          overview,
-          vesselLiveSync,
-        });
-      }
-      if (activeDirectory === "vessels" && !timelineOpen && !stockFocused) {
-        const existingList = directorySlot.querySelector("#globe-dir-list");
-        if (existingList) {
-          const prevScroll = existingList.scrollTop;
-          existingList.innerHTML = renderInfrastructureDirectoryList({
-            layer: "vessels",
-            subTab: dirSubTab,
-            query: dirQuery,
-            sortBy: dirSort,
-            overview,
-            selectedId: selection?.id || null,
-          });
-          existingList.scrollTop = prevScroll;
-        }
-      }
-      if (selection?.type === "vessel") {
-        const fresh = data.vessels.find((v) => v.id === selection.id);
-        if (fresh) {
-          const prevLat = selection.lat;
-          const prevLon = selection.lon;
-          selection = {
-            ...selection,
-            lat: fresh.lat,
-            lon: fresh.lon,
-            data: { ...selection.data, ...fresh },
-          };
-          if (entityDetail?.kind === "vessel") {
-            const track = Array.isArray(entityDetail.track) ? [...entityDetail.track] : [];
-            const lastPt = track.at(-1);
-            if (
-              !lastPt ||
-              Math.abs(lastPt[0] - fresh.lat) > 0.0001 ||
-              Math.abs(lastPt[1] - fresh.lon) > 0.0001
-            ) {
-              if (!track.length && Number.isFinite(prevLat) && Number.isFinite(prevLon)) {
-                track.push([prevLat, prevLon]);
-              }
-              track.push([fresh.lat, fresh.lon]);
-              entityDetail = {
-                ...entityDetail,
-                ...fresh,
-                track: track.slice(-40),
-                trackPoints: track.length,
-              };
-              const accentHex =
-                fresh.vesselClass === "lng"
-                  ? 0xff62c8
-                  : fresh.vesselClass === "tanker"
-                    ? 0xff7d2e
-                    : 0x38e4ff;
-              engine?.setVesselTrack?.(entityDetail.track, accentHex);
-            }
-          }
-          root.querySelector(".globe-shell")?.classList.toggle("has-dossier", Boolean(selection));
-    modalSlot.innerHTML = renderDetailModal({
-            selection,
-            entityDetail,
-            entityLoading,
-            countriesGeo: engine?.countriesGeo,
-            corridors: overview?.corridors || [],
-            stockProfile,
-            trackedStocks: overview?.trackedStocks || [],
-            overview,
-            authenticated: isSignedIn(),
-            isAuthor,
-          });
-        }
+      if (selection?.type === "vessel" && !voyageRequest) loadVoyage();
+      if (
+        activeDirectory === "vessels" ||
+        (!activeDirectory && !timelineOpen && !activeStockProfiles().length)
+      ) {
+        renderLayerPanels();
       }
     } catch {
-      // Keep dead-reckoning smoothly on last live AIS fix
+      if (selection?.type === "vessel" && !voyageRequest) loadVoyage();
     } finally {
       vesselPollBusy = false;
     }
+  }
+
+  function onResume() {
+    if (document.hidden || destroyed || !layers.vessels) return;
+    if (selection?.type === "vessel" && !replayBase && Date.now() - selection.data.seenAt > FRESH_MS)
+      showReport({ ...selection.data, live: false, route: null });
+    pollLiveVessels();
   }
 
   function syncVesselPoller() {
@@ -4473,7 +4667,15 @@ export function mountGlobe(
         `/api/globe/overview${force ? "?refresh=1" : ""}`,
       );
       if (destroyed) return;
-      overview = next;
+      if (next) {
+        const keep = !Array.isArray(next.vessels) ||
+          (overview?.vesselsMeta?.lastSuccessAt || 0) > (next.vesselsMeta?.lastSuccessAt || 0);
+        overview = {
+          ...next,
+          vessels: keep ? overview?.vessels || [] : mergeFleet(overview?.vessels, next.vessels),
+          vesselsMeta: keep ? overview?.vesselsMeta : next.vesselsMeta,
+        };
+      }
       // Refresh the focused dossier too, without reopening a dismissed panel,
       // stealing the camera from a node or losing a good response on failure.
       if (stockProfile && !stockRequest) {
@@ -4501,7 +4703,91 @@ export function mountGlobe(
     }
   }
 
+  function setTray(name = "") {
+    if (name) shellEl.dataset.tray = name;
+    else delete shellEl.dataset.tray;
+    for (const button of root.querySelectorAll("button[data-tray]"))
+      button.setAttribute("aria-expanded", String(name === button.dataset.tray));
+  }
+
+  function setFeed(open) {
+    mobileDrawerOpen = open;
+    shellEl.classList.toggle("is-mobile-drawer", open);
+    root.querySelector("[data-mobile-drawer]")?.setAttribute("aria-expanded", String(open));
+  }
+
   function onRootClick(e) {
+    if (mobileDrawerOpen && !e.target.closest("[data-mobile-drawer], .globe-int-bar, .globe-hud-left input")) setFeed(false);
+    const tray = e.target.closest("button[data-tray]")?.dataset.tray;
+    if (tray) {
+      layersMenuOpen = false;
+      updateLayerControls();
+      setTray(tray === shellEl.dataset.tray ? "" : tray);
+      return;
+    }
+    if (shellEl.dataset?.tray && !e.target.closest("[data-zoom], [data-toggle-solar], [data-toggle-orbit]"))
+      setTray();
+
+    const action = e.target.closest("[data-voyage]")?.dataset.voyage;
+    if (action && selection?.type === "vessel") {
+      const v = selection.data;
+      if (action === "fold") {
+        selection.data = { ...v, folded: !v.folded };
+        renderInspector();
+      } else if (action === "chart") {
+        selection.data = { ...v, localChart: !v.localChart };
+        renderInspector();
+      } else if (action === "latest") {
+        if (replayBase) {
+          replayBase = null;
+          scrubbing = false;
+          showReport(entityDetail);
+        } else loadVoyage();
+      } else if (action === "follow") {
+        followShip = !followShip;
+        if (followShip) {
+          autoOrbit = false;
+          engine?.setAutoOrbit(false);
+          updateOrbitBtn();
+        }
+        showReport(v);
+      } else if (action === "fit") {
+        const b = wrappedBounds(voyagePoints(v));
+        if (b) {
+          followShip = false;
+          if (shellEl.clientWidth <= 900 && shellEl.clientHeight < 665) {
+            selection.data = { ...v, folded: true };
+          }
+          showReport(v);
+          if (selection.data.folded)
+            modalSlot.querySelector("[data-voyage=fold]")?.focus({ preventScroll: true });
+          const size = Math.max(b.north - b.south, b.span * Math.cos((b.lat * Math.PI) / 180));
+          const room = shellEl.clientWidth <= 900 ? 0.15 : 0.215;
+          const safeWidth =
+            shellEl.clientWidth <= 900 ? shellEl.clientWidth - 48 : Math.max(185, shellEl.clientWidth - 765);
+          const extent = Math.max(
+            size,
+            (b.span * Math.cos((b.lat * Math.PI) / 180) * shellEl.clientHeight * room * 2) / safeWidth,
+          );
+          engine?.flyTo(
+            b.lat,
+            b.lon,
+            Math.max(1.035, 1 + (extent * Math.PI) / (360 * Math.tan((19 * Math.PI) / 180) * room * 2)),
+            { allowZoomOut: true },
+          );
+        }
+      } else if (action === "back" || action === "next") {
+        replayReport((v.replay ?? v.trackPointsCount - 1) + (action === "back" ? -1 : 1));
+      } else if (action === "from" || action === "to") {
+        followShip = false;
+        showReport(v);
+        const port = action === "from" ? v.departure : v.nextCall;
+        const p = port.approach || port;
+        engine?.flyTo(p.lat, p.lon, 1.065);
+      }
+      return;
+    }
+
     if (
       layersMenuOpen &&
       !e.target.closest(".globe-layers-popover") &&
@@ -4742,6 +5028,7 @@ export function mountGlobe(
         updateTimeButtons();
         if (activeDirectory !== targetLayer) {
           dirSubTab = targetLayer === "satellites" && satConfig.mode === "starlink" ? "starlink" : "";
+          dirLimit = 120;
           dirQuery = "";
           dirSort = "";
         }
@@ -4758,8 +5045,14 @@ export function mountGlobe(
       closeDirectorySmooth();
       return;
     }
+    if (e.target.closest("[data-dir-more]")) {
+      dirLimit += 120;
+      renderLayerPanels();
+      return;
+    }
     const dirTabBtn = e.target.closest("[data-dir-tab]");
     if (dirTabBtn) {
+      dirLimit = 120;
       dirSubTab = dirTabBtn.dataset.dirTab;
       if (activeDirectory === "satellites" && (dirSubTab === "starlink" || dirSubTab === "gateways")) {
         loadStarlinkData({ force: false });
@@ -4769,6 +5062,7 @@ export function mountGlobe(
     }
     const dirSortBtn = e.target.closest("[data-dir-sort]");
     if (dirSortBtn) {
+      dirLimit = 120;
       dirSort = dirSortBtn.dataset.dirSort;
       syncScene();
       return;
@@ -4778,7 +5072,9 @@ export function mountGlobe(
       if (timelineOpen) activeDirectory = null;
       layersMenuOpen = false;
       updateTimeButtons();
-      if (timelineOpen && !historyData) {
+      if (timelineOpen) {
+        timelineScrubPct = 100;
+        syncScene();
         loadHistory(historyDays);
       } else {
         syncScene();
@@ -5312,6 +5608,7 @@ export function mountGlobe(
           updateTimeButtons();
         }
         if (!layers[key] && key === "vessels") {
+          if (selection?.type === "vessel") closeDossierSmooth();
           engine?.setVesselTrack?.([]);
         }
         if (key === "vessels") {
@@ -5351,6 +5648,7 @@ export function mountGlobe(
       solarLighting = !solarLighting;
       engine?.setLightingMode?.(solarLighting ? "solar" : "eclipse");
       e.target.closest("[data-toggle-solar]").classList.toggle("is-active", solarLighting);
+      e.target.closest("[data-toggle-solar]").setAttribute("aria-pressed", String(solarLighting));
       return;
     }
     if (e.target.closest("[data-toggle-ruler]")) {
@@ -5360,6 +5658,7 @@ export function mountGlobe(
         engine?.setRulerPoints?.([]);
       }
       e.target.closest("[data-toggle-ruler]").classList.toggle("is-active", rulerActive);
+      e.target.closest("[data-toggle-ruler]").setAttribute("aria-pressed", String(rulerActive));
       renderRulerBar();
       return;
     }
@@ -5370,9 +5669,7 @@ export function mountGlobe(
       return;
     }
     if (e.target.closest("[data-mobile-drawer]")) {
-      mobileDrawerOpen = !mobileDrawerOpen;
-      shellEl.classList.toggle("is-mobile-drawer", mobileDrawerOpen);
-      e.target.closest("[data-mobile-drawer]").classList.toggle("is-active", mobileDrawerOpen);
+      setFeed(!mobileDrawerOpen);
       return;
     }
     const presetBtn = e.target.closest("[data-preset]");
@@ -5422,6 +5719,10 @@ export function mountGlobe(
     }
     if (e.target.closest("[data-toggle-orbit]")) {
       autoOrbit = !autoOrbit;
+      if (autoOrbit && followShip) {
+        followShip = false;
+        showReport(selection.data);
+      }
       engine?.setAutoOrbit(autoOrbit);
       updateOrbitBtn();
       return;
@@ -5472,6 +5773,15 @@ export function mountGlobe(
       switchAssetTab(tabs[next]);
       return;
     }
+    if (e.key === "Escape" && root.querySelector("#globe-tools-modal-slot")?.querySelector(".globe-tools-modal")) {
+      root.querySelector("#globe-tools-modal-slot").innerHTML="";
+      return;
+    }
+    if (e.key === "Escape" && (shellEl.dataset?.tray || mobileDrawerOpen)) {
+      setTray();
+      setFeed(false);
+      return;
+    }
     if (e.key !== "Escape" && e.target?.closest?.(".globe-asset")) return;
     if (
       e.key === "/" &&
@@ -5510,7 +5820,8 @@ export function mountGlobe(
       } else if (stockProfile || compareProfiles.length) {
         clearStock();
       }
-    } else if (layers.weather && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    } else if (layers.weather && activeDockTab !== "satellites" && (e.code === "Space" || e.key === "[" || e.key === "]") &&
+      !e.target?.closest?.("button,a,summary") && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       const frameCount = weatherSummary?.frames?.length || 0;
@@ -5531,7 +5842,8 @@ export function mountGlobe(
         engine?.setWeatherConfig?.({ active: true, ...weatherConfig });
         syncScene();
       }
-    } else if (layers.satellites && satConfig.mode === "clouds" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+    } else if (layers.satellites && satConfig.mode === "clouds" &&
+      (e.code === "Space" || e.key === "[" || e.key === "]") && !e.target?.closest?.("button,a,summary") && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const tag = document.activeElement?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       const frameCount = satSummary?.frames?.length || 0;
@@ -5612,7 +5924,13 @@ export function mountGlobe(
   searchInput.addEventListener("focus", () => runSearch(searchInput.value));
   searchInput.addEventListener("input", () => runSearch(searchInput.value, true));
 
-  root.addEventListener("input", (e) => {
+  function onRangeChange(e) {
+    if (e.target.id === "globe-timeline-range")
+      loadHistory(historyDays, timelineScrubPct < 100 ? timelineCutoffMs() : null);
+    if(e.target.dataset?.voyage==="report")replayReport(Number(e.target.value));
+  }
+  function onRootInput(e) {
+    if(e.target.dataset?.voyage==="report"){replayReport(Number(e.target.value),false);return;}
     if (e.target?.id === "globe-sat-frame-range") {
       stopSatPlayback();
       satConfig.framePos = (Number(e.target.value) || 0) / 100;
@@ -5642,9 +5960,11 @@ export function mountGlobe(
       return;
     }
     if (e.target?.id === "globe-timeline-range") {
-      timelineScrubPct = Number(e.target.value) || 100;
+      historyToken++;
+      timelineScrubPct = Number(e.target.value);
       syncScene({ preserveTimelineSlider: true });
     } else if (e.target?.id === "globe-dir-search") {
+      dirLimit = 120;
       dirQuery = e.target.value;
       const listEl = directorySlot.querySelector("#globe-dir-list");
       if (listEl && activeDirectory) {
@@ -5658,6 +5978,7 @@ export function mountGlobe(
           subTab: dirSubTab,
           query: dirQuery,
           sortBy: dirSort,
+          pageSize: dirLimit,
           overview,
           weatherSummary,
           satSummary,
@@ -5668,8 +5989,9 @@ export function mountGlobe(
         listEl.scrollTop = 0;
       }
     }
-  });
+  }
   function onDocumentPointerDown(e) {
+    if (shellEl.dataset?.tray && !e.target.closest?.(".globe-bottom-center")) setTray();
     if (
       layersMenuOpen &&
       !e.target.closest?.(".globe-layers-popover") &&
@@ -5683,9 +6005,26 @@ export function mountGlobe(
     }
   }
 
+  const intro = shellEl.querySelector(".globe-top-left");
+  const layoutObserver = typeof ResizeObserver === "function" && new ResizeObserver(() => {
+    shellEl.style.setProperty("--globe-intro", intro.offsetHeight + "px");
+    if (shellEl.clientWidth > 900 && mobileDrawerOpen) setFeed(false);
+    if (shellEl.clientWidth > 900 && selection?.data?.folded) {
+      selection.data={...selection.data,folded:false};
+      renderInspector();
+    }
+    if (shellEl.clientWidth > 1260 && shellEl.dataset.tray) setTray();
+  });
+  if (layoutObserver) {
+    layoutObserver.observe(intro);
+    layoutObserver.observe(shellEl);
+  }
+  root.addEventListener("change", onRangeChange);
+  root.addEventListener("input", onRootInput);
   root.addEventListener("click", onRootClick);
   root.addEventListener("pointerover", onRootPointerOver);
   root.addEventListener("pointerout", onRootPointerOut);
+  document.addEventListener("visibilitychange", onResume);
   document.addEventListener("pointerdown", onDocumentPointerDown, true);
   window.addEventListener("keydown", onKeyDown, true);
 
@@ -5715,6 +6054,7 @@ export function mountGlobe(
           },
           onSelect: (marker) => openMarker(marker, { preserveZoom: true }),
           onSurfaceHover: handleSurfaceHover,
+          measuring: () => rulerActive,
           onSurfaceClick: (surf) => {
             if (rulerActive && surf) {
               rulerPoints = [...rulerPoints.slice(-5), { lat: surf.lat, lon: surf.lon }];
@@ -5729,6 +6069,8 @@ export function mountGlobe(
             }
           },
           onCanvasPointerDown: () => {
+            if(autoOrbit){autoOrbit=false;engine?.setAutoOrbit(false);updateOrbitBtn();}
+            if(followShip&&selection?.type==="vessel"){followShip=false;showReport(selection.data);}
             if (layersMenuOpen) {
               layersMenuOpen = false;
               updateLayerControls();
@@ -5739,12 +6081,6 @@ export function mountGlobe(
             }
           },
           onEmptyClick: () => {
-            if (rulerActive && lastPointerLatLon) {
-              rulerPoints = [...rulerPoints.slice(-5), lastPointerLatLon];
-              engine?.setRulerPoints?.(rulerPoints);
-              renderRulerBar();
-              return;
-            }
             if (activeHoverMarker && !hoverCardLocked) {
               scheduleHideHover(true);
             }
@@ -5761,15 +6097,30 @@ export function mountGlobe(
           onFrame: handleFrame,
         });
 
+        shellEl.classList.toggle("is-fallback", !!engine.isFallback);
+        engine?.setAutoOrbit(autoOrbit);
         const initialSymbol = params?.get("symbol");
         const initialNode = params?.get("node");
         const initialMode = params?.get("mode");
         const initialGround = params?.get("ground");
         const initialPreset = params?.get("preset");
         const initialSolar = params?.get("solar");
-        const initialLat = Number(params?.get("lat"));
-        const initialLon = Number(params?.get("lon"));
-        const initialDist = Number(params?.get("d"));
+        const enabledLayers = new Set((params?.get("layers") || "").split(","));
+        for (const key of Object.keys(layers)) if (enabledLayers.has(key)) layers[key] = true;
+        if (layers.weather) syncWeatherPoller();
+        if (layers.vessels) syncVesselPoller();
+        if (layers.satellites && !initialMode) syncSatPoller();
+        if (["24H", "7D"].includes(params?.get("window"))) {
+          timeWindow = params.get("window");
+          updateTimeButtons();
+        }
+        if (params?.get("tilt") === "0") {
+          terrainTilt = false;
+          engine?.setTerrainTilt?.(false);
+        }
+        const initialLat = params?.get("lat")?.trim() ? Number(params.get("lat")) : NaN;
+        const initialLon = params?.get("lon")?.trim() ? Number(params.get("lon")) : NaN;
+        const initialDist = params?.get("d")?.trim() ? Number(params.get("d")) : NaN;
         if (initialSolar === "1") {
           solarLighting = true;
           engine?.setLightingMode?.("solar");
@@ -5782,9 +6133,11 @@ export function mountGlobe(
           surfaceMode = initialGround;
           engine?.setSurfaceMode?.(surfaceMode);
         }
-        if (Number.isFinite(initialLat) && Number.isFinite(initialLon) && Math.abs(initialLat) <= 85 && Math.abs(initialLon) <= 180) {
-          engine?.flyTo?.(initialLat, initialLon, Number.isFinite(initialDist) && initialDist >= 1.02 ? initialDist : 2.1, { allowZoomOut: true });
-        }
+        const restoreView =
+          Number.isFinite(initialLat) &&
+          Number.isFinite(initialLon) &&
+          Math.abs(initialLat) <= 90 &&
+          Math.abs(initialLon) <= 180;
         if (initialMode === "weather") {
           layers.weather = true;
           activeDockTab = "weather";
@@ -5807,6 +6160,8 @@ export function mountGlobe(
           }
           syncSatPoller();
         }
+        const deck = params?.get("deck");
+        if (deck && Object.hasOwn(layers, deck) && layers[deck]) activeDockTab = deck;
         syncScene();
         ready?.();
 
@@ -5820,8 +6175,21 @@ export function mountGlobe(
         if (initialSymbol) {
           selectStock(initialSymbol);
         } else if (initialNode) {
-          focusMarkerById(initialNode);
+          focusMarkerById(initialNode, { preserveZoom: restoreView });
         }
+        if (restoreView) {
+          autoOrbit = false;
+          engine?.setAutoOrbit(false);
+          updateOrbitBtn();
+          engine?.setOrientation?.(Number(params.get("pitch")), Number(params.get("heading")));
+          engine?.flyTo?.(
+            initialLat,
+            initialLon,
+            Number.isFinite(initialDist) && initialDist >= 1.018 ? initialDist : 2.1,
+            { allowZoomOut: true },
+          );
+        }
+
       })
       .catch((err) => {
         if (destroyed) return;
@@ -5870,6 +6238,8 @@ export function mountGlobe(
       clearInterval(autoRefreshTimer);
       clearInterval(aviationPollTimer);
       clearInterval(vesselPollTimer);
+      clearTimeout(staleTimer);
+      voyageRequest?.abort();
       clearInterval(weatherPollTimer);
       clearTimeout(weatherFollowUpTimer);
       stopWeatherPlayback();
@@ -5878,9 +6248,13 @@ export function mountGlobe(
       clearTimeout(starlinkFollowUpTimer);
       stopSatPlayback();
       labelNodes.clear();
+      if (layoutObserver) layoutObserver.disconnect();
+      root.removeEventListener("change", onRangeChange);
+      root.removeEventListener("input", onRootInput);
       root.removeEventListener("click", onRootClick);
       root.removeEventListener("pointerover", onRootPointerOver);
       root.removeEventListener("pointerout", onRootPointerOut);
+      document.removeEventListener("visibilitychange", onResume);
       document.removeEventListener("pointerdown", onDocumentPointerDown, true);
       window.removeEventListener("keydown", onKeyDown, true);
       engine?.destroy();

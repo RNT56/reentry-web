@@ -157,18 +157,30 @@ export function createGlobeEventStore(db, userDb = db) {
       : Date.now() - 30 * 86_400_000;
     const end = Number.isFinite(untilMs) ? untilMs : Date.now();
     try {
-      const rows = db
-        .prepare(
-          `SELECT id, kind, int_type, severity, title, lat, lon, node_id, symbol, published_at, payload
-           FROM globe_events
-           WHERE published_at >= ? AND published_at <= ?
-           ORDER BY published_at DESC
-           LIMIT ?`,
-        )
-        .all(start, end, Math.min(500, Math.max(10, limit)));
-
+      // Apply the same coverage and classifier rules before both aggregation and pagination.
+      const windowFilter = `published_at >= ? AND published_at <= ? AND (
+        kind != 'conflict-event' OR CASE WHEN json_valid(payload)
+        THEN CAST(json_extract(payload, '$.classifierVersion') AS INTEGER) >= ? ELSE 0 END)`;
+      const params = [start, end, CONFLICT_CLASSIFIER_VERSION];
+      const rows = db.prepare(
+        `SELECT id, kind, int_type, severity, title, lat, lon, node_id, symbol, published_at, payload
+         FROM globe_events WHERE ${windowFilter}
+         ORDER BY published_at DESC, id LIMIT ?`,
+      ).all(...params, Math.min(500, Math.max(10, Math.trunc(limit))));
+      const counts = db.prepare(
+        `SELECT CAST(published_at / 86400000 AS INTEGER) AS day, COUNT(*) AS count,
+          SUM(CASE WHEN severity = 'critical' THEN 1 ELSE 0 END) AS critical
+         FROM globe_events WHERE ${windowFilter} GROUP BY day`,
+      ).all(...params);
+      const byDay = new Map(counts.map(row => [row.day, row]));
+      const buckets = [];
+      const lastDay = Math.floor(end / 86400000);
+      for (let day = Math.max(lastDay - 90, Math.floor(start / 86400000)); day <= lastDay; day++) {
+        const ts = (day + 0.5) * 86400000;
+        const { count = 0, critical = 0 } = byDay.get(day) || {};
+        buckets.push({ date: new Date(ts).toISOString().slice(0, 10), ts, count, critical });
+      }
       const events = [];
-      const dayBuckets = new Map();
       for (const r of rows) {
         let parsed = null;
         try {
@@ -195,27 +207,8 @@ export function createGlobeEventStore(db, userDb = db) {
           continue;
         }
         events.push(parsed);
-        const dayKey = new Date(r.published_at).toISOString().slice(0, 10);
-        const bucket = dayBuckets.get(dayKey) || {
-          date: dayKey,
-          ts: Date.parse(`${dayKey}T12:00:00Z`),
-          count: 0,
-          critical: 0,
-        };
-        bucket.count += 1;
-        if (r.severity === "critical") bucket.critical += 1;
-        dayBuckets.set(dayKey, bucket);
       }
-
-      const buckets = [...dayBuckets.values()].sort((a, b) => a.ts - b.ts);
-      const totalRow = db
-        .prepare("SELECT COUNT(*) AS n FROM globe_events")
-        .get();
-      return {
-        events,
-        buckets,
-        total: totalRow?.n || events.length,
-      };
+      return { events, buckets, total: counts.reduce((n, row) => n + row.count, 0) };
     } catch {
       return { events: [], buckets: [], total: 0 };
     }

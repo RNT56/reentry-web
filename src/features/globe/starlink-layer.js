@@ -140,7 +140,7 @@ function createStarlinkPointsMaterial() {
         float core = exp(-d * d * 42.0);
         float halo = exp(-d * d * 11.5) * (vHighlight > 0.35 ? 0.58 : 0.26);
         float reticle = vHighlight > 0.9
-          ? exp(-pow((d - 0.36) / 0.055, 2.0)) * 0.85
+          ? exp(-abs((d - 0.36) / 0.055) * abs((d - 0.36) / 0.055)) * 0.85
           : 0.0;
 
         vec3 litCol = mix(vColor * vec3(0.48, 0.58, 0.84), vColor, mix(0.42, 1.0, vSunLit));
@@ -332,7 +332,7 @@ function createGatewayPointsMaterial(overlayUniforms) {
         float shapeDist = vKind > 0.5
           ? max(abs(p.x), abs(p.y))
           : (abs(p.x) + abs(p.y));
-        float ring = exp(-pow((shapeDist - 0.30) / 0.055, 2.0));
+        float ring = exp(-abs((shapeDist - 0.30) / 0.055) * abs((shapeDist - 0.30) / 0.055));
         float core = exp(-d * d * 48.0);
         float halo = exp(-d * d * 12.0) * (vSelected > 0.5 ? 0.58 : 0.28);
 

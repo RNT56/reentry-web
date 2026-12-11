@@ -54,6 +54,7 @@ export function registerGlobeRoutes(app, globe) {
     const userId = await optionalUserId(req);
     return globe.history(userId, {
       days: Number(req.query?.days) || 30,
+      untilMs: Number(req.query?.untilMs) || undefined,
       intType: String(req.query?.int_type || req.query?.intType || "").slice(0, 24),
       nodeId: String(req.query?.node_id || req.query?.nodeId || "").slice(0, 64),
       symbol: String(req.query?.symbol || "").slice(0, 40),

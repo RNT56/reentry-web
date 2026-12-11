@@ -1956,7 +1956,9 @@ test("static catalog integrity, live macro calendar parsers, dynamic enrichments
   });
   assert.match(corridorModal, /ACTIVE ROUTE DISRUPTIONS/);
   assert.match(corridorModal, /LIVE IMF \+ REF/);
-  assert.match(corridorModal, /142 ships\/day/);
+  // Summing multiple checkpoints can count the same ship more than once.
+  assert.match(corridorModal, /142 transits\/day \(7d avg across checkpoints\)/);
+  assert.doesNotMatch(corridorModal, /142 ships\/day/);
 
   const catHover = renderHoverCardContent({
     id: liveCpi.id,

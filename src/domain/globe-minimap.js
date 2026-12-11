@@ -19,7 +19,14 @@ function stableHash(input) {
   return (h >>> 0).toString(36);
 }
 
+function wrapNear(lon, bounds) {
+  if (!bounds.wrap) return lon;
+  const center = (bounds.minLon + bounds.maxLon) / 2;
+  return center + ((lon - center + 540) % 360) - 180;
+}
+
 function projectPoint(lon, lat, bounds, width, height, pad = 14) {
+  lon=wrapNear(lon,bounds);
   const spanLon = Math.max(0.5, bounds.maxLon - bounds.minLon);
   const spanLat = Math.max(0.5, bounds.maxLat - bounds.minLat);
   const x = pad + ((lon - bounds.minLon) / spanLon) * (width - pad * 2);
@@ -33,7 +40,8 @@ function ringToPath(ring, bounds, width, height, pad) {
   let prevLon = null;
   let started = false;
   for (let i = 0; i < ring.length; i++) {
-    const [lon, lat] = ring[i];
+    const [rawLon, lat] = ring[i];
+    const lon=wrapNear(rawLon,bounds);
     if (prevLon !== null && Math.abs(lon - prevLon) > 180) {
       started = false;
     }
@@ -47,7 +55,8 @@ function ringToPath(ring, bounds, width, height, pad) {
 
 function intersectsBounds(ring, bounds) {
   for (let i = 0; i < ring.length; i++) {
-    const [lon, lat] = ring[i];
+    const [rawLon, lat] = ring[i];
+    const lon=wrapNear(rawLon,bounds);
     if (
       lon >= bounds.minLon - 15 &&
       lon <= bounds.maxLon + 15 &&
@@ -150,15 +159,15 @@ export function buildMapSpecFromGlobe({
     ...polygons.flatMap((p) => p.ring.map(([lon, lat]) => [lat, lon])),
   ];
 
-  let cLat = Number.isFinite(Number(centerLat)) ? Number(centerLat) : 26;
-  let cLon = Number.isFinite(Number(centerLon)) ? Number(centerLon) : 20;
-  let sLat = Number.isFinite(Number(spanLat)) ? Number(spanLat) : 34;
-  let sLon = Number.isFinite(Number(spanLon)) ? Number(spanLon) : 64;
+  let cLat = (centerLat != null && Number.isFinite(Number(centerLat))) ? Number(centerLat) : 26;
+  let cLon = (centerLon != null && Number.isFinite(Number(centerLon))) ? Number(centerLon) : 20;
+  let sLat = (spanLat != null && Number.isFinite(Number(spanLat))) ? Number(spanLat) : 34;
+  let sLon = (spanLon != null && Number.isFinite(Number(spanLon))) ? Number(spanLon) : 64;
 
   if (
     allCoords.length >= 1 &&
-    !Number.isFinite(Number(centerLat)) &&
-    !Number.isFinite(Number(centerLon))
+    !(centerLat != null && Number.isFinite(Number(centerLat))) &&
+    !(centerLon != null && Number.isFinite(Number(centerLon)))
   ) {
     const lats = allCoords.map((p) => p[0]);
     const lons = allCoords.map((p) => p[1]);
@@ -168,10 +177,10 @@ export function buildMapSpecFromGlobe({
     const maxLo = Math.max(...lons);
     cLat = (minLa + maxLa) / 2;
     cLon = (minLo + maxLo) / 2;
-    if (!Number.isFinite(Number(spanLat))) {
+    if (!(spanLat != null && Number.isFinite(Number(spanLat)))) {
       sLat = Math.min(125, Math.max(16, (maxLa - minLa) * 1.65 + 10));
     }
-    if (!Number.isFinite(Number(spanLon))) {
+    if (!(spanLon != null && Number.isFinite(Number(spanLon)))) {
       sLon = Math.min(280, Math.max(28, (maxLo - minLo) * 1.55 + 16));
     }
   }
@@ -202,6 +211,7 @@ export function renderMiniMapSVG({
   accent = "#ff7849",
   width = 320,
   height = 146,
+  wrap=false,
   showLabels = false,
   ariaLabel = "Regional vector map",
 }) {
@@ -260,7 +270,11 @@ export function renderMiniMapSVG({
     maxLat = Math.min(84, mid + neededLat / 2);
   }
 
-  const bounds = { minLon, maxLon, minLat, maxLat };
+  if(wrap){
+    const half=Math.max(spanLat/2,(maxLon-minLon)*cosLat/(2*targetRatio));
+    minLat=centerLat-half;maxLat=centerLat+half;
+  }
+  const bounds = { minLon, maxLon, minLat, maxLat,wrap };
   const landPaths = [];
   if (countriesGeo?.features) {
     for (const feat of countriesGeo.features) {
@@ -287,7 +301,8 @@ export function renderMiniMapSVG({
     let d = "";
     let prevLon = null;
     for (let i = 0; i < pts.length; i++) {
-      const [lat, lon] = pts[i];
+      const [lat, rawLon] = pts[i];
+      const lon=wrapNear(rawLon,bounds);
       const jump = prevLon !== null && Math.abs(lon - prevLon) > 160;
       prevLon = lon;
       const [x, y] = projectPoint(lon, lat, bounds, width, height, 6);
@@ -299,6 +314,7 @@ export function renderMiniMapSVG({
   const routesMarkup = allRoutes
     .map((r) => {
       const primaryD = routePath(r.waypoints);
+      if(r.estimated)return `<path d="${primaryD}" fill="none" stroke="#bccaff" stroke-width="1.8" stroke-dasharray="4 4" stroke-linecap="round"/>`;
       const rerouteD = routePath(r.rerouteWaypoints);
       return `${rerouteD ? `<path d="${rerouteD}" fill="none" stroke="rgba(245,248,255,0.88)" stroke-width="1.6" stroke-dasharray="4 3" stroke-linecap="round"/>` : ""}${primaryD ? `<path d="${primaryD}" fill="none" stroke="${esc(accent)}" stroke-width="3.8" opacity="0.22" stroke-linecap="round" stroke-linejoin="round"/><path d="${primaryD}" fill="none" stroke="${esc(accent)}" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>` : ""}`;
     })
@@ -341,6 +357,7 @@ export function renderMiniMapSVG({
     .map((m) => {
       const [x, y] = projectPoint(m.lon, m.lat, bounds, width, height, 6);
       const color = m.color || accent;
+      if (m.sample) return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.2" fill="${esc(color)}" stroke="#031012" stroke-width="1"/>`;
       const labelEl =
         showLabels && m.label
           ? `<text x="${(x + 7).toFixed(1)}" y="${(y + 3.5).toFixed(1)}" fill="#e9eef7" font-size="10.5" font-family="system-ui,-apple-system,sans-serif" font-weight="600" paint-order="stroke" stroke="#080a0f" stroke-width="3">${esc(m.label)}</text>`
@@ -370,7 +387,7 @@ export function renderMiniMapSVG({
     `${accent}|${centerLat.toFixed(2)}|${centerLon.toFixed(2)}|${width}x${height}|${markers.length}|${markers[0]?.label || ""}`,
   )}`;
 
-  return `<svg class="globe-minimap-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid slice" role="img" aria-label="${esc(ariaLabel)}">
+  return `<svg class="globe-minimap-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="xMidYMid ${wrap?"meet":"slice"}" role="img" aria-label="${esc(ariaLabel)}">
     <defs>
       <radialGradient id="${gradId}" cx="50%" cy="50%" r="60%">
         <stop offset="0%" stop-color="${esc(accent)}" stop-opacity="0.18"/>
