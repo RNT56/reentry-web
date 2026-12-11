@@ -766,13 +766,13 @@ export function mountGlobe(
         });
       }
     }
-    if (layers.fabs) {
+    if (layers.fabs && stockFocused) {
       for (const hub of overview?.fabMinerals || []) {
-        if (!matchesSelectedStock(hub)) continue;
+        if (!hub.flagship || !matchesSelectedStock(hub)) continue;
         list.push({
           id: hub.id,
           type: "infra-fab",
-          intType: "FABS",
+          intType: hub.category === "fab" ? "FABS" : hub.category === "battery" ? "MIN_BATTERY" : "MIN_REE_U",
           severity: "normal",
           name: hub.name,
           shortName: hub.shortName,
@@ -964,7 +964,8 @@ export function mountGlobe(
       Number(layers.cloud) +
       Number(layers.chokepoints) +
       Number(layers.vessels) +
-      Number(layers.refineries)
+      Number(layers.refineries) +
+      Number(layers.fabs)
     );
   }
 
@@ -1170,6 +1171,7 @@ export function mountGlobe(
         layers.cloud && !stockFocused ? (overview?.topIxps || []).slice(16) : [],
       energyFacilities,
       refineries: layers.refineries && !stockFocused ? overview?.refineries || [] : [],
+      fabMinerals: layers.fabs && !stockFocused ? overview?.fabMinerals || [] : [],
       vessels: layers.vessels && !stockFocused ? overview?.vessels || [] : [],
       pipelines: showPipes ? overview?.pipelines || [] : [],
       stormTracks: activeStorms,
@@ -1563,11 +1565,32 @@ export function mountGlobe(
       if (m) openMarker(m);
       return;
     }
-    if ((overview?.fabMinerals || []).some((t) => t.id === id)) {
+    const fabMatch = (overview?.fabMinerals || []).find((t) => t.id === id);
+    if (fabMatch) {
       layers.fabs = true;
+      timelineOpen = false;
+      updateTimeButtons();
       syncScene();
-      const m = markerById.get(id);
-      if (m) openMarker(m);
+      const intType =
+        fabMatch.category === "fab"
+          ? "FABS"
+          : fabMatch.category === "battery"
+            ? "MIN_BATTERY"
+            : fabMatch.category === "ree_uranium"
+              ? "MIN_REE_U"
+              : fabMatch.category === "copper"
+                ? "MIN_COPPER"
+                : "MIN_ORE";
+      openMarker({
+        id: fabMatch.id,
+        type: "infra-fab",
+        intType,
+        severity: fabMatch.category === "fab" && fabMatch.flagship ? "elevated" : "normal",
+        name: fabMatch.name,
+        lat: fabMatch.lat,
+        lon: fabMatch.lon,
+        data: fabMatch,
+      });
       return;
     }
     if (
@@ -2553,7 +2576,8 @@ export function mountGlobe(
             key === "cloud" ||
             key === "chokepoints" ||
             key === "vessels" ||
-            key === "refineries")
+            key === "refineries" ||
+            key === "fabs")
         ) {
           timelineOpen = false;
           updateTimeButtons();

@@ -2735,8 +2735,48 @@ export function createIntelFeeds({
     },
   });
 
-  // ── Live Wikidata Global Operating Oil Refineries Registry Supplement (24h TTL) ──
-  let lastGoodWdRefineries = cachedSnapshots.refineries?.data?.items || [];
+  // ── ISO-3 Country Lookup & Climate TRACE v6 Asset Parsers (Satellite-Verified 2025) ──
+  const ISO3_COUNTRY = {
+    USA: "United States", CHN: "China", IND: "India", RUS: "Russia", JPN: "Japan",
+    KOR: "South Korea", DEU: "Germany", GBR: "United Kingdom", FRA: "France", ITA: "Italy",
+    ESP: "Spain", NLD: "Netherlands", BEL: "Belgium", POL: "Poland", SWE: "Sweden",
+    NOR: "Norway", FIN: "Finland", AUT: "Austria", CHE: "Switzerland", CZE: "Czechia",
+    GRC: "Greece", PRT: "Portugal", ROU: "Romania", HUN: "Hungary", SVK: "Slovakia",
+    BGR: "Bulgaria", HRV: "Croatia", SRB: "Serbia", UKR: "Ukraine", BLR: "Belarus",
+    TUR: "Turkey", SAU: "Saudi Arabia", ARE: "United Arab Emirates", QAT: "Qatar",
+    KWT: "Kuwait", IRQ: "Iraq", IRN: "Iran", OMN: "Oman", BHR: "Bahrain", ISR: "Israel",
+    EGY: "Egypt", DZA: "Algeria", LBY: "Libya", MAR: "Morocco", TUN: "Tunisia",
+    NGA: "Nigeria", ZAF: "South Africa", AGO: "Angola", COD: "DR Congo", ZMB: "Zambia",
+    GIN: "Guinea", GHA: "Ghana", MOZ: "Mozambique", NAM: "Namibia", ZWE: "Zimbabwe",
+    MLI: "Mali", CIV: "Cote d'Ivoire", CMR: "Cameroon", KEN: "Kenya", TZA: "Tanzania",
+    AUS: "Australia", NZL: "New Zealand", IDN: "Indonesia", MYS: "Malaysia", SGP: "Singapore",
+    THA: "Thailand", VNM: "Vietnam", PHL: "Philippines", TWN: "Taiwan", PAK: "Pakistan",
+    BGD: "Bangladesh", KAZ: "Kazakhstan", UZB: "Uzbekistan", TKM: "Turkmenistan",
+    AZE: "Azerbaijan", MNG: "Mongolia", MMR: "Myanmar", LAO: "Laos", PNG: "Papua New Guinea",
+    CAN: "Canada", MEX: "Mexico", BRA: "Brazil", ARG: "Argentina", CHL: "Chile",
+    PER: "Peru", COL: "Colombia", VEN: "Venezuela", ECU: "Ecuador", BOL: "Bolivia",
+    TTO: "Trinidad & Tobago", DOM: "Dominican Republic", CUB: "Cuba", JAM: "Jamaica",
+    GUY: "Guyana", SUR: "Suriname", ISL: "Iceland", IRL: "Ireland", DNK: "Denmark",
+    LTU: "Lithuania", EST: "Estonia", LVA: "Latvia",
+  };
+  const isoCountry = (code) => ISO3_COUNTRY[String(code || "").toUpperCase()] || String(code || "Global");
+  const fmtBblDay = (n) => {
+    const v = Number(n);
+    if (!Number.isFinite(v) || v <= 0) return "";
+    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)}M bbl/d`;
+    if (v >= 1_000) return `${Math.round(v / 1_000)}k bbl/d`;
+    return `${Math.round(v)} bbl/d`;
+  };
+  const fmtTonnesYr = (n, unit = "t/yr") => {
+    const v = Number(n);
+    if (!Number.isFinite(v) || v <= 0) return "";
+    if (v >= 1_000_000) return `${(v / 1_000_000).toFixed(2)} Mt/yr`;
+    if (v >= 1_000) return `${Math.round(v / 1_000)} kt/yr`;
+    return `${Math.round(v)} ${unit}`;
+  };
+
+  // ── Live Global Operating Refineries, Crackers, Smelters & Chemicals (Climate TRACE v6 + Wikidata, 24h TTL) ──
+  let lastGoodRefineries = cachedSnapshots.refineries?.data?.items || [];
   const refineriesSlot = createFeedSlot({
     name: "refineries",
     initial: cachedSnapshots.refineries,
@@ -2756,55 +2796,469 @@ export function createIntelFeeds({
         OPTIONAL { ?item wdt:P137|wdt:P127 ?op . ?op rdfs:label ?opLabel . FILTER(LANG(?opLabel) = "en") }
         SERVICE wikibase:label { bd:serviceParam wikibase:language "en". }
       } GROUP BY ?item ?itemLabel ?coord ?countryLabel LIMIT 320`;
-      const data = await fetchBoundedJSON(
-        `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
-        1_200_000,
-        8500,
-      );
-      const bindings = Array.isArray(data?.results?.bindings) ? data.results.bindings : [];
-      const seen = new Set();
+
+      const [ctOilRes, ctCrackRes, ctAluRes, ctChemRes, wdRes] = await Promise.allSettled([
+        fetchBoundedJSON(
+          "https://api.climatetrace.org/v6/assets?subsectors=oil-and-gas-refining&limit=1000&year=2025",
+          5_000_000,
+          9000,
+        ),
+        fetchBoundedJSON(
+          "https://api.climatetrace.org/v6/assets?subsectors=petrochemical-steam-cracking&limit=1000&year=2025",
+          2_500_000,
+          8500,
+        ),
+        fetchBoundedJSON(
+          "https://api.climatetrace.org/v6/assets?subsectors=aluminum&limit=1000&year=2025",
+          2_800_000,
+          8500,
+        ),
+        fetchBoundedJSON(
+          "https://api.climatetrace.org/v6/assets?subsectors=chemicals&limit=1000&year=2025",
+          3_200_000,
+          8500,
+        ),
+        fetchBoundedJSON(
+          `https://query.wikidata.org/sparql?format=json&query=${encodeURIComponent(sparql)}`,
+          1_200_000,
+          8500,
+        ),
+      ]);
+
       const parsed = [];
-      for (const b of bindings) {
-        const uri = b?.item?.value || "";
-        const qid = uri.split("/").pop();
-        const name = cleanText(b?.itemLabel?.value || "", 80);
-        if (!qid || !name || /^Q\d+$/.test(name) || seen.has(qid)) continue;
-        const m = String(b?.coord?.value || "").match(/Point\(([-\d.]+)\s+([-\d.]+)\)/i);
-        if (!m) continue;
-        const lon = Number(m[1]);
-        const lat = Number(m[2]);
-        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
-        seen.add(qid);
-        const country = cleanText(b?.countryLabel?.value || "", 40);
-        const operator = cleanText(b?.operator?.value || "", 60);
-        parsed.push({
-          id: `wd-ref:${qid}`,
+      const seenId = new Set();
+
+      const pushCtAsset = (a, mode) => {
+        const coords = a?.Centroid?.Geometry;
+        if (!Array.isArray(coords) || coords.length < 2) return;
+        const lon = Number(coords[0]);
+        const lat = Number(coords[1]);
+        const name = cleanText(a?.Name || "", 84);
+        if (!name || !Number.isFinite(lat) || !Number.isFinite(lon)) return;
+        const id = `ct-${mode}:${a.Id}`;
+        if (seenId.has(id)) return;
+        seenId.add(id);
+
+        const country = isoCountry(a.Country);
+        const es = Array.isArray(a.EmissionsSummary) ? a.EmissionsSummary[0] : null;
+        const rawCap = Number(es?.Capacity);
+        const rawAct = Number(es?.Activity);
+        const rawCf = Number(es?.CapacityFactor);
+        const rawCo2 = Number(es?.EmissionsQuantity);
+        const rawEf = Number(es?.EmissionsFactor);
+        const owner = cleanText(
+          (Array.isArray(a.Owners) ? a.Owners.find((o) => o?.CompanyName)?.CompanyName : "") || "",
+          64,
+        );
+        const assetType = cleanText(a.AssetType || "", 44);
+        const co2eMtYr =
+          Number.isFinite(rawCo2) && rawCo2 > 1000
+            ? `${(rawCo2 / 1_000_000).toFixed(2)} Mt CO2e/yr`
+            : "";
+
+        if (mode === "oil") {
+          const capText = fmtBblDay(rawCap) || "Operating Crude Refinery";
+          const utilPct =
+            Number.isFinite(rawCf) && rawCf > 0
+              ? Math.min(100, Math.round((rawCf > 2 ? rawCf / 365 : rawCf) * 100))
+              : null;
+          const throughput =
+            Number.isFinite(rawAct) && rawAct > 1000
+              ? `${(rawAct / 1_000_000).toFixed(1)}M bbl/yr`
+              : "";
+          const isDeep = /deep/i.test(assetType);
+          const isMed = /medium/i.test(assetType);
+          parsed.push({
+            id,
+            name,
+            shortName: name.replace(/\s+(Oil\s+)?Refinery$/i, "").slice(0, 22),
+            category: "oil",
+            subCategory: assetType ? `${assetType} Crude Refinery` : "Operating Crude Refinery",
+            operator: owner || "Regional Refining Operator",
+            country,
+            region: country,
+            lat: Number(lat.toFixed(4)),
+            lon: Number(lon.toFixed(4)),
+            capacity: capText,
+            capacityNumeric: Number.isFinite(rawCap) && rawCap > 0 ? Math.round(rawCap / 1000) : 50,
+            annualThroughput: throughput,
+            utilizationPct: utilPct,
+            co2eMtYr,
+            emissionsIntensity:
+              Number.isFinite(rawEf) && rawEf > 0 ? `${rawEf.toFixed(3)} t CO2e/bbl` : "",
+            process: assetType
+              ? `${assetType} · Crude Distillation & Downstream Conversion`
+              : "Atmospheric & Vacuum Crude Distillation",
+            inputs: isDeep
+              ? ["Heavy / Medium Sour Crude Feedstock", "Hydrogen & Hydrocracking Catalysts"]
+              : ["Regional & Seaborne Crude Oil Feedstock"],
+            outputs: isDeep
+              ? ["ULSD Diesel", "Motor Gasoline", "Jet Fuel / ATF", "Petrochemical Naphtha & Petcoke"]
+              : isMed
+                ? ["Motor Gasoline", "Diesel / Gasoil", "Jet Fuel", "Fuel Oil"]
+                : ["Gasoline & Naphtha", "Diesel / Distillates", "Residual Fuel Oil"],
+            globalRole: `Satellite-tracked operating crude oil refinery in ${country}${capText ? ` (${capText})` : ""}${throughput ? ` · ${throughput} annual throughput` : ""}.`,
+            symbols: ["BZ=F", "XLE", "XOM", "CVX"],
+            flagship: false,
+            climateTrace: true,
+            source: "Climate TRACE v6 (Satellite-Verified)",
+          });
+        } else if (mode === "cracker") {
+          const capText = fmtTonnesYr(rawCap) ? `${fmtTonnesYr(rawCap)} ethylene` : "Steam Cracker";
+          const utilPct =
+            Number.isFinite(rawCf) && rawCf > 0
+              ? Math.min(100, Math.round((rawCf > 2 ? rawCf / 365 : rawCf) * 100))
+              : null;
+          const throughput = fmtTonnesYr(rawAct);
+          const isGasFeed = /gas|ethane|ngl/i.test(assetType);
+          parsed.push({
+            id,
+            name,
+            shortName: name.split(",")[0].slice(0, 22),
+            category: "petrochem",
+            subCategory: assetType ? `Steam Cracker · ${assetType}` : "Petrochemical Steam Cracker",
+            operator: owner || "Petrochemical Operator",
+            country,
+            region: country,
+            lat: Number(lat.toFixed(4)),
+            lon: Number(lon.toFixed(4)),
+            capacity: capText,
+            capacityNumeric: Number.isFinite(rawCap) && rawCap > 0 ? Math.round(rawCap / 10000) : 40,
+            annualThroughput: throughput,
+            utilizationPct: utilPct,
+            co2eMtYr,
+            process: assetType
+              ? `${assetType} Pyrolysis Steam Cracking`
+              : "Hydrocarbon Steam Cracking & Olefins Separation",
+            inputs: isGasFeed
+              ? ["Ethane & Natural Gas Liquids (NGLs)"]
+              : ["Refinery Naphtha, LPG & Ethane Feedstock"],
+            outputs: ["Ethylene", "Propylene", "Butadiene & BTX Aromatics", "Polyethylene / Plastics"],
+            globalRole: `Operating petrochemical olefins steam cracker in ${country}${capText ? ` (${capText})` : ""}.`,
+            symbols: ["DOW", "LYB", "BAS.DE", "XOM"],
+            flagship: false,
+            climateTrace: true,
+            source: "Climate TRACE v6 (Satellite-Verified)",
+          });
+        } else if (mode === "aluminum") {
+          const isAlumina = /refinery|alumina/i.test(assetType) || /alumina/i.test(name);
+          const capText = fmtTonnesYr(rawCap)
+            ? `${fmtTonnesYr(rawCap)} ${isAlumina ? "alumina" : "aluminum"}`
+            : isAlumina
+              ? "Alumina Refinery"
+              : "Aluminum Smelter";
+          const utilPct =
+            Number.isFinite(rawCf) && rawCf > 0
+              ? Math.min(100, Math.round((rawCf > 2 ? rawCf / 365 : rawCf) * 100))
+              : null;
+          const throughput = fmtTonnesYr(rawAct);
+          parsed.push({
+            id,
+            name,
+            shortName: name.replace(/\s+(Alumina\s+)?(Refinery|Smelter)$/i, "").slice(0, 22),
+            category: "metals",
+            subCategory: isAlumina ? "Bayer Alumina Refinery" : "Primary Aluminum Smelter",
+            operator: owner || "Global Metals Producer",
+            country,
+            region: country,
+            lat: Number(lat.toFixed(4)),
+            lon: Number(lon.toFixed(4)),
+            capacity: capText,
+            capacityNumeric: Number.isFinite(rawCap) && rawCap > 0 ? Math.round(rawCap / 10000) : 35,
+            annualThroughput: throughput,
+            utilizationPct: utilPct,
+            co2eMtYr,
+            process: isAlumina
+              ? "Bayer Digestion & Calcination Alumina Refining"
+              : "Hall-Héroult Electrolytic Aluminum Smelting",
+            inputs: isAlumina
+              ? ["Bauxite Ore", "Caustic Soda & Process Steam"]
+              : ["Smelter-Grade Alumina", "High-Load Electricity & Carbon Anodes"],
+            outputs: isAlumina
+              ? ["Smelter-Grade Alumina (Al2O3)", "Gallium Co-Product Potential"]
+              : ["Primary Aluminum Ingots", "Aerospace, EV & Grid Conductor Alloys"],
+            globalRole: `Satellite-tracked ${isAlumina ? "alumina refinery" : "primary aluminum smelter"} in ${country}${capText ? ` (${capText})` : ""}.`,
+            symbols: ["AA", "RIO", "CENX", "NHY.OL"],
+            flagship: false,
+            climateTrace: true,
+            source: "Climate TRACE v6 (Satellite-Verified)",
+          });
+        } else if (mode === "chemicals") {
+          const chemKind = cleanText(assetType || "chemical", 28);
+          const capText = fmtTonnesYr(rawCap) ? `${fmtTonnesYr(rawCap)} ${chemKind}` : `Industrial ${chemKind}`;
+          const utilPct =
+            Number.isFinite(rawCf) && rawCf > 0
+              ? Math.min(100, Math.round((rawCf > 2 ? rawCf / 365 : rawCf) * 100))
+              : null;
+          const throughput = fmtTonnesYr(rawAct);
+          const isAmmonia = /ammonia/i.test(chemKind) || /ammonia/i.test(name);
+          const isMethanol = /methanol/i.test(chemKind) || /methanol/i.test(name);
+          parsed.push({
+            id,
+            name: name.replace(/_/g, " "),
+            shortName: name.replace(/_/g, " ").slice(0, 22),
+            category: "petrochem",
+            subCategory: isAmmonia
+              ? "Ammonia & Fertilizer Complex"
+              : isMethanol
+                ? "Methanol & Syngas Chemical Plant"
+                : "Industrial Chemical Complex",
+            operator: owner || "Chemical Complex Operator",
+            country,
+            region: country,
+            lat: Number(lat.toFixed(4)),
+            lon: Number(lon.toFixed(4)),
+            capacity: capText,
+            capacityNumeric: Number.isFinite(rawCap) && rawCap > 0 ? Math.round(rawCap / 15000) : 30,
+            annualThroughput: throughput,
+            utilizationPct: utilPct,
+            co2eMtYr,
+            process: isAmmonia
+              ? "Haber-Bosch Catalytic Ammonia Synthesis"
+              : isMethanol
+                ? "Steam Reforming / Coal-to-Methanol Synthesis"
+                : `Industrial ${chemKind} Chemical Processing`,
+            inputs: isAmmonia
+              ? ["Natural Gas / Coal Syngas", "Atmospheric Nitrogen"]
+              : ["Natural Gas / Coal Syngas Feedstock"],
+            outputs: isAmmonia
+              ? ["Anhydrous Ammonia", "Urea & Nitrogen Fertilizers", "Marine Fuel Feed"]
+              : isMethanol
+                ? ["Industrial Methanol", "Methanol-to-Olefins (MTO) & Marine Fuel"]
+                : ["Base Industrial Chemicals & Intermediates"],
+            globalRole: `Major ${chemKind} production complex in ${country}${capText ? ` (${capText})` : ""}.`,
+            symbols: isAmmonia ? ["CF", "NTR", "YAR.OL"] : ["MEOH", "DOW", "BAS.DE"],
+            flagship: false,
+            climateTrace: true,
+            source: "Climate TRACE v6 (Satellite-Verified)",
+          });
+        }
+      };
+
+      if (ctOilRes.status === "fulfilled" && Array.isArray(ctOilRes.value?.assets)) {
+        for (const a of ctOilRes.value.assets) pushCtAsset(a, "oil");
+      }
+      if (ctCrackRes.status === "fulfilled" && Array.isArray(ctCrackRes.value?.assets)) {
+        for (const a of ctCrackRes.value.assets) pushCtAsset(a, "cracker");
+      }
+      if (ctAluRes.status === "fulfilled" && Array.isArray(ctAluRes.value?.assets)) {
+        for (const a of ctAluRes.value.assets) pushCtAsset(a, "aluminum");
+      }
+      if (ctChemRes.status === "fulfilled" && Array.isArray(ctChemRes.value?.assets)) {
+        for (const a of ctChemRes.value.assets) pushCtAsset(a, "chemicals");
+      }
+
+      if (wdRes.status === "fulfilled" && Array.isArray(wdRes.value?.results?.bindings)) {
+        for (const b of wdRes.value.results.bindings) {
+          const uri = b?.item?.value || "";
+          const qid = uri.split("/").pop();
+          const name = cleanText(b?.itemLabel?.value || "", 80);
+          const id = `wd-ref:${qid}`;
+          if (!qid || !name || /^Q\d+$/.test(name) || seenId.has(id)) continue;
+          const m = String(b?.coord?.value || "").match(/Point\(([-\d.]+)\s+([-\d.]+)\)/i);
+          if (!m) continue;
+          const lon = Number(m[1]);
+          const lat = Number(m[2]);
+          if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+          seenId.add(id);
+          const country = cleanText(b?.countryLabel?.value || "", 40);
+          const operator = cleanText(b?.operator?.value || "", 60);
+          parsed.push({
+            id,
+            name,
+            shortName: name.replace(/\s+Oil\s+Refinery$/i, "").slice(0, 22),
+            category: "oil",
+            subCategory: "Operating Crude Refinery (Wikidata Registry)",
+            operator: operator || "Regional Refining Operator",
+            country: country || "Global",
+            region: country || "Global",
+            lat: Number(lat.toFixed(4)),
+            lon: Number(lon.toFixed(4)),
+            capacity: "Regional Refinery",
+            capacityNumeric: 60,
+            process: "Atmospheric & Vacuum Crude Distillation / Downstream Fuels",
+            inputs: ["Regional & Seaborne Crude Oil Feedstock"],
+            outputs: ["Motor Gasoline", "Diesel / Gasoil", "Jet Fuel / Heating Oil & Bitumen"],
+            globalRole: `Registered operating crude oil refinery in ${country || "global refining network"} (Wikidata ${qid}).`,
+            symbols: ["BZ=F", "XLE"],
+            url: safeLink(`https://www.wikidata.org/wiki/${qid}`),
+            flagship: false,
+            climateTrace: false,
+            source: "Wikidata Global Registry",
+          });
+        }
+      }
+
+      if (parsed.length > 0) lastGoodRefineries = parsed;
+      return {
+        status: lastGoodRefineries.length > 0 ? "live" : "offline",
+        checkedAt: Date.now(),
+        items: lastGoodRefineries,
+      };
+    },
+  });
+
+  // ── Live Global Operating Critical Mineral Mines (Climate TRACE v6 Copper, Bauxite & Iron Ore, 24h TTL) ──
+  let lastGoodMines = cachedSnapshots.mining?.data?.items || [];
+  const miningSlot = createFeedSlot({
+    name: "mining",
+    initial: cachedSnapshots.mining,
+    onSave: saveSnap,
+    ttlMs: 24 * 60 * 60 * 1000,
+    fallback: {
+      status: enabled ? "offline" : "disabled",
+      checkedAt: 0,
+      items: [],
+    },
+    async load() {
+      const [cuRes, bxRes, feRes] = await Promise.allSettled([
+        fetchBoundedJSON(
+          "https://api.climatetrace.org/v6/assets?subsectors=copper-mining&limit=1000&year=2025",
+          5_500_000,
+          9000,
+        ),
+        fetchBoundedJSON(
+          "https://api.climatetrace.org/v6/assets?subsectors=bauxite-mining&limit=1000&year=2025",
+          2_500_000,
+          8500,
+        ),
+        fetchBoundedJSON(
+          "https://api.climatetrace.org/v6/assets?subsectors=iron-mining&limit=1000&year=2025",
+          5_000_000,
+          9000,
+        ),
+      ]);
+
+      const parsed = [];
+      const seen = new Set();
+
+      const parseMine = (a, mode) => {
+        const coords = a?.Centroid?.Geometry;
+        if (!Array.isArray(coords) || coords.length < 2) return null;
+        const lon = Number(coords[0]);
+        const lat = Number(coords[1]);
+        const name = cleanText(a?.Name || "", 80);
+        if (!name || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+        const id = `ct-${mode}:${a.Id}`;
+        if (seen.has(id)) return null;
+        seen.add(id);
+
+        const country = isoCountry(a.Country);
+        const es = Array.isArray(a.EmissionsSummary) ? a.EmissionsSummary[0] : null;
+        const rawAct = Number(es?.Activity);
+        const rawCo2 = Number(es?.EmissionsQuantity);
+        const owner = cleanText(
+          (Array.isArray(a.Owners) ? a.Owners.find((o) => o?.CompanyName)?.CompanyName : "") || "",
+          64,
+        );
+        const oreText = fmtTonnesYr(rawAct) ? `${fmtTonnesYr(rawAct)} ore` : "Operating Mine";
+        const co2eMtYr =
+          Number.isFinite(rawCo2) && rawCo2 > 1000
+            ? `${(rawCo2 / 1_000_000).toFixed(2)} Mt CO2e/yr`
+            : "";
+
+        if (mode === "copper") {
+          return {
+            id,
+            name,
+            shortName: name.replace(/\s+(Copper\s+)?(Mine|Complex|Operation)$/i, "").slice(0, 22),
+            category: "copper",
+            subType: "Operating Copper Mine (Climate TRACE)",
+            operator: owner || "Mining Operator",
+            country,
+            region: country,
+            lat: Number(lat.toFixed(4)),
+            lon: Number(lon.toFixed(4)),
+            nodeSpec: "Open-Pit / Underground Copper Extraction",
+            capacity: oreText,
+            activityNumeric: Number.isFinite(rawAct) ? rawAct : 0,
+            co2eMtYr,
+            inputs: ["Copper Porphyry / Sulfide Orebody", "Mining Power & Water"],
+            outputs: ["Copper Concentrate / SX-EW Cathodes (AI Grids, EVs & Electrification)"],
+            symbols: ["COPX", "FCX", "SCCO", "BHP"],
+            summary: `Satellite-tracked operating copper mine in ${country}${oreText ? ` (${oreText} annual extraction)` : ""}.`,
+            flagship: false,
+            climateTrace: true,
+            source: "Climate TRACE v6 (Satellite-Verified)",
+          };
+        }
+        if (mode === "bauxite") {
+          return {
+            id,
+            name,
+            shortName: name.replace(/\s+(Bauxite\s+)?Mine$/i, "").slice(0, 22),
+            category: "bauxite_iron",
+            subType: "Operating Bauxite Mine (Aluminum / Gallium Ore)",
+            operator: owner || "Bauxite Mining Operator",
+            country,
+            region: country,
+            lat: Number(lat.toFixed(4)),
+            lon: Number(lon.toFixed(4)),
+            nodeSpec: "Lateritic Bauxite Extraction",
+            capacity: oreText,
+            activityNumeric: Number.isFinite(rawAct) ? rawAct : 0,
+            co2eMtYr,
+            inputs: ["Surface Bauxite Laterite Deposit"],
+            outputs: ["Metallurgical Bauxite -> Alumina, Primary Aluminum & Gallium"],
+            symbols: ["AA", "RIO", "2600.HK"],
+            summary: `Satellite-tracked operating bauxite mine in ${country}${oreText ? ` (${oreText} annual output)` : ""}.`,
+            flagship: false,
+            climateTrace: true,
+            source: "Climate TRACE v6 (Satellite-Verified)",
+          };
+        }
+        return {
+          id,
           name,
-          shortName: name.replace(/\s+Oil\s+Refinery$/i, "").slice(0, 22),
-          category: "oil",
-          subCategory: "Operating Crude Refinery (Wikidata Registry)",
-          operator: operator || "Regional Refining Operator",
-          country: country || "Global",
-          region: country || "Global",
+          shortName: name.replace(/\s+(Iron\s+Ore\s+)?Mine$/i, "").slice(0, 22),
+          category: "bauxite_iron",
+          subType: "Major Iron Ore Mine (Climate TRACE)",
+          operator: owner || "Iron Ore Producer",
+          country,
+          region: country,
           lat: Number(lat.toFixed(4)),
           lon: Number(lon.toFixed(4)),
-          capacity: "Regional Refinery",
-          capacityNumeric: 80,
-          process: "Atmospheric & Vacuum Crude Distillation / Downstream Fuels",
-          inputs: ["Regional & Seaborne Crude Oil Feedstock"],
-          outputs: ["Motor Gasoline", "Diesel / Gasoil", "Jet Fuel / Heating Oil & Bitumen"],
-          globalRole: `Registered operating crude oil refinery in ${country || "global refining network"} (Wikidata ${qid}).`,
-          symbols: ["BZ=F", "XLE"],
-          url: safeLink(`https://www.wikidata.org/wiki/${qid}`),
+          nodeSpec: "Large-Scale Hematite / Magnetite Extraction",
+          capacity: oreText,
+          activityNumeric: Number.isFinite(rawAct) ? rawAct : 0,
+          co2eMtYr,
+          inputs: ["Iron Ore Deposit & Heavy-Haul Rail/Port"],
+          outputs: ["Seaborne & Domestic Iron Ore Fines / Pellets for Steelmaking"],
+          symbols: ["BHP", "RIO", "VALE"],
+          summary: `Major satellite-tracked iron ore mine in ${country}${oreText ? ` (${oreText} annual extraction)` : ""}.`,
           flagship: false,
-          source: "Wikidata Global Registry",
-        });
+          climateTrace: true,
+          source: "Climate TRACE v6 (Satellite-Verified)",
+        };
+      };
+
+      if (cuRes.status === "fulfilled" && Array.isArray(cuRes.value?.assets)) {
+        for (const a of cuRes.value.assets) {
+          const item = parseMine(a, "copper");
+          if (item) parsed.push(item);
+        }
       }
-      if (parsed.length > 0) lastGoodWdRefineries = parsed;
+      if (bxRes.status === "fulfilled" && Array.isArray(bxRes.value?.assets)) {
+        for (const a of bxRes.value.assets) {
+          const item = parseMine(a, "bauxite");
+          if (item) parsed.push(item);
+        }
+      }
+      if (feRes.status === "fulfilled" && Array.isArray(feRes.value?.assets)) {
+        const irons = [];
+        for (const a of feRes.value.assets) {
+          const item = parseMine(a, "iron");
+          if (item) irons.push(item);
+        }
+        irons.sort((a, b) => (b.activityNumeric || 0) - (a.activityNumeric || 0));
+        parsed.push(...irons.slice(0, 260));
+      }
+
+      if (parsed.length > 0) lastGoodMines = parsed;
       return {
-        status: lastGoodWdRefineries.length > 0 ? "live" : "offline",
+        status: lastGoodMines.length > 0 ? "live" : "offline",
         checkedAt: Date.now(),
-        items: lastGoodWdRefineries,
+        items: lastGoodMines,
       };
     },
   });
@@ -2894,6 +3348,7 @@ export function createIntelFeeds({
           chokepoints: "disabled",
           ais: "disabled",
           refineries: "disabled",
+          mining: "disabled",
         },
         wireCount: 0,
         seismicEvents: [],
@@ -2950,6 +3405,7 @@ export function createIntelFeeds({
           corridorsCovered: 0,
         },
         wikidataRefineries: [],
+        climateTraceMines: [],
         spaceWeather: { status: "disabled", kp: null, scale: "G0", series: [], alerts: [] },
         headlinesByNode: {},
         wireSourcesByNode: {},
@@ -2978,6 +3434,7 @@ export function createIntelFeeds({
       chokepoints,
       vesselsRes,
       wdRefineries,
+      miningRes,
     ] = await Promise.all([
       usgsSlot.read(opts),
       nasaSlot.read(opts),
@@ -2997,6 +3454,7 @@ export function createIntelFeeds({
       chokepointsSlot.read(opts),
       vesselsSlot.read(opts),
       refineriesSlot.read(opts),
+      miningSlot.read(opts),
     ]);
 
     const mergedHeadlinesByNode = { ...(osint.headlinesByNode || {}) };
@@ -3045,6 +3503,7 @@ export function createIntelFeeds({
         chokepoints: chokepoints.status,
         ais: vesselsRes.status,
         refineries: wdRefineries.status,
+        mining: miningRes.status,
       },
       wireCount:
         (osint.wireCount || 0) +
@@ -3110,6 +3569,7 @@ export function createIntelFeeds({
         corridorsCovered: 0,
       },
       wikidataRefineries: wdRefineries.items || [],
+      climateTraceMines: miningRes.items || [],
       spaceWeather: sw,
       headlinesByNode: mergedHeadlinesByNode,
       wireSourcesByNode: osint.wireSourcesByNode || {},

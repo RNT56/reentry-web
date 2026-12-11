@@ -388,6 +388,11 @@ test("globe API serves public global intel without account and isolates portfoli
     assert.ok(Array.isArray(vesselsPayload.vessels));
     assert.ok(vesselsPayload.vesselsMeta && typeof vesselsPayload.vesselsMeta === "object");
     assert.equal(overview.fabMinerals.length, FAB_MINERAL_HUBS.length);
+    assert.ok(overview.fabMinerals.length >= 65);
+    assert.ok(overview.fabMineralsMeta && overview.fabMineralsMeta.fabCount >= 35);
+    assert.ok(overview.fabMineralsMeta.batteryCount >= 14);
+    assert.ok(overview.fabMineralsMeta.reeUraniumCount >= 15);
+    assert.ok("mining" in overview.feeds);
     assert.equal(overview.cloudRegions.length, CLOUD_AI_REGIONS.length);
     assert.ok(overview.cloudRegions.length >= 42);
     assert.ok(

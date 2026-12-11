@@ -53,10 +53,20 @@ export function colorForIntType(intType, severity = "normal") {
       return 0xff7d2e;
     case "REF_GAS":
       return 0xffd66b;
+    case "REF_PETRO":
+      return 0x38e4ff;
     case "REF_REE":
       return 0xe066ff;
     case "REF_METALS":
       return 0x4de8b4;
+    case "MIN_BATTERY":
+      return 0x4de8b4;
+    case "MIN_REE_U":
+      return 0xff62c8;
+    case "MIN_COPPER":
+      return 0xff8f3a;
+    case "MIN_ORE":
+      return 0xffd66b;
     case "CATALYST":
       return 0xffe17d;
     case "GEOINT":
@@ -1500,15 +1510,17 @@ export function createGlobeEngine(
           ? 0xe066ff
           : r.category === "metals"
             ? 0x4de8b4
-            : r.category === "gas"
-              ? 0xffd66b
-              : 0xff7d2e;
+            : r.category === "petrochem"
+              ? 0x38e4ff
+              : r.category === "gas"
+                ? 0xffd66b
+                : 0xff7d2e;
       tmpCol.setHex(hex);
       colors[i * 3] = tmpCol.r;
       colors[i * 3 + 1] = tmpCol.g;
       colors[i * 3 + 2] = tmpCol.b;
 
-      sizes[i] = r.flagship ? (r.category === "ree" ? 10.2 : 9.4) : 6.4;
+      sizes[i] = r.flagship ? (r.category === "ree" ? 9.8 : 8.8) : 5.6;
       phases[i] = (i * 1.13) % (Math.PI * 2);
     }
 
@@ -1563,6 +1575,112 @@ export function createGlobeEngine(
           float alpha = clamp((core * 0.95 + ring * 0.65 + halo) * vPulse * uOpacity * smoothstep(0.06, 0.22, vFacing), 0.0, 0.96);
           if (alpha < 0.04) discard;
           vec3 col = mix(vColor, vec3(1.0), core * 0.42);
+          gl_FragColor = vec4(col, alpha);
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.NormalBlending,
+    });
+    return new THREE.Points(geometry, material);
+  }
+
+  function createFabMineralPointCloud(items = [], { opacity = 0.94, dpr = 1 } = {}) {
+    if (!items.length) return null;
+    const count = items.length;
+    const R = GLOBE_RADIUS + 0.0064;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const sizes = new Float32Array(count);
+    const phases = new Float32Array(count);
+    const shapes = new Float32Array(count); // 1 = square chip (fab), 0 = crystal diamond (mine)
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < count; i++) {
+      const f = items[i];
+      const pos = latLonToVec3(f.lat, f.lon, R);
+      positions[i * 3] = pos.x;
+      positions[i * 3 + 1] = pos.y;
+      positions[i * 3 + 2] = pos.z;
+
+      const isFab = f.category === "fab";
+      const hex = isFab
+        ? 0xb478ff
+        : f.category === "battery"
+          ? 0x4de8b4
+          : f.category === "ree_uranium"
+            ? 0xff62c8
+            : f.category === "copper"
+              ? 0xff8f3a
+              : 0xffd66b;
+      tmpCol.setHex(hex);
+      colors[i * 3] = tmpCol.r;
+      colors[i * 3 + 1] = tmpCol.g;
+      colors[i * 3 + 2] = tmpCol.b;
+
+      sizes[i] = isFab ? 9.6 : f.flagship ? 8.6 : 5.4;
+      phases[i] = (i * 1.37) % (Math.PI * 2);
+      shapes[i] = isFab ? 1.0 : 0.0;
+    }
+
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geometry.setAttribute("aColor", new THREE.BufferAttribute(colors, 3));
+    geometry.setAttribute("aSize", new THREE.BufferAttribute(sizes, 1));
+    geometry.setAttribute("aPhase", new THREE.BufferAttribute(phases, 1));
+    geometry.setAttribute("aShape", new THREE.BufferAttribute(shapes, 1));
+
+    const material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uOpacity: { value: opacity },
+        uPixelRatio: { value: dpr },
+      },
+      vertexShader: `
+        attribute vec3 aColor;
+        attribute float aSize;
+        attribute float aPhase;
+        attribute float aShape;
+        uniform float uTime;
+        uniform float uPixelRatio;
+        varying vec3 vColor;
+        varying float vFacing;
+        varying float vPulse;
+        varying float vShape;
+
+        void main() {
+          vec3 worldNormal = normalize((modelMatrix * vec4(position, 0.0)).xyz);
+          vec3 worldPos = (modelMatrix * vec4(position, 1.0)).xyz;
+          vec3 viewDir = normalize(cameraPosition - worldPos);
+          vFacing = dot(worldNormal, viewDir);
+          vColor = aColor;
+          vShape = aShape;
+          vPulse = 0.84 + 0.16 * sin(uTime * 2.4 + aPhase);
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = aSize * uPixelRatio * clamp(3.0 / max(1.1, -mv.z), 0.72, 2.2);
+          gl_Position = projectionMatrix * mv;
+        }
+      `,
+      fragmentShader: `
+        uniform float uOpacity;
+        varying vec3 vColor;
+        varying float vFacing;
+        varying float vPulse;
+        varying float vShape;
+
+        void main() {
+          if (vFacing < 0.06) discard;
+          vec2 p = gl_PointCoord - vec2(0.5);
+          // Silicon Die Square SDF for Fabs vs Faceted Crystal Diamond SDF for Critical Mines
+          float sq = max(abs(p.x), abs(p.y));
+          float dia = abs(p.x) + abs(p.y);
+          float d = mix(dia * 0.78, sq, vShape);
+          float core = smoothstep(0.25, 0.14, d);
+          float ring = smoothstep(0.38, 0.31, d) * smoothstep(0.23, 0.29, d);
+          float halo = exp(-dot(p, p) * 20.0) * 0.26;
+          float alpha = clamp((core * 0.96 + ring * 0.68 + halo) * vPulse * uOpacity * smoothstep(0.06, 0.22, vFacing), 0.0, 0.96);
+          if (alpha < 0.04) discard;
+          vec3 col = mix(vColor, vec3(1.0), core * 0.44);
           gl_FragColor = vec4(col, alpha);
         }
       `,
@@ -1775,6 +1893,7 @@ export function createGlobeEngine(
     ixpPoints = [],
     energyFacilities = [],
     refineries = [],
+    fabMinerals = [],
     vessels = [],
     pipelines = [],
     stormTracks = [],
@@ -2094,9 +2213,11 @@ export function createGlobeEngine(
             ? "REF_REE"
             : r.category === "metals"
               ? "REF_METALS"
-              : r.category === "gas"
-                ? "REF_GAS"
-                : "REF_OIL";
+              : r.category === "petrochem"
+                ? "REF_PETRO"
+                : r.category === "gas"
+                  ? "REF_GAS"
+                  : "REF_OIL";
         interactivePoints.push({
           id: r.id,
           type: "refinery",
@@ -2115,6 +2236,51 @@ export function createGlobeEngine(
         if (r.id === selectedId) {
           hoveredPosMap.set(r.id, pos);
           hoveredColorMap.set(r.id, colorForIntType(intType));
+        }
+      }
+    }
+
+    // 1b-viii. Exhaustive Global Semiconductor Fabs & Critical Mineral Mines (1,500+ sites — 100% hoverable & clickable!)
+    if (fabMinerals.length) {
+      const fabCloud = createFabMineralPointCloud(fabMinerals, {
+        opacity: dimCorridors ? 0.48 : 0.94,
+        dpr,
+      });
+      if (fabCloud) {
+        refineriesGroup.add(fabCloud);
+        animatedLines.push(fabCloud.material);
+      }
+      for (const f of fabMinerals) {
+        if (!f || !Number.isFinite(f.lat) || !Number.isFinite(f.lon)) continue;
+        const pos = latLonToVec3(f.lat, f.lon, GLOBE_RADIUS + 0.0064);
+        const intType =
+          f.category === "fab"
+            ? "FABS"
+            : f.category === "battery"
+              ? "MIN_BATTERY"
+              : f.category === "ree_uranium"
+                ? "MIN_REE_U"
+                : f.category === "copper"
+                  ? "MIN_COPPER"
+                  : "MIN_ORE";
+        interactivePoints.push({
+          id: f.id,
+          type: "infra-fab",
+          intType,
+          severity: f.category === "fab" && f.flagship ? "elevated" : "normal",
+          name: f.name,
+          shortName: f.shortName || f.name,
+          subtitle: `${f.operator || f.subType || "Semiconductor / Mineral Hub"} · ${f.country || f.region || "Global"}${f.capacity ? ` · ${f.capacity}` : ""}`,
+          lat: f.lat,
+          lon: f.lon,
+          data: f,
+          pos,
+          norm: pos.clone().normalize(),
+          priority: f.flagship ? 0 : 2,
+        });
+        if (f.id === selectedId) {
+          hoveredPosMap.set(f.id, pos);
+          hoveredColorMap.set(f.id, colorForIntType(intType));
         }
       }
     }

@@ -3754,6 +3754,38 @@ a.globe-evidence-item:hover {
   }
 }
 
+/* Fabs & Critical Minerals Flagship Telemetry Dock & Explorer Styling */
+.globe-dock-strip.is-fabs {
+  border-color: rgba(180, 120, 255, 0.3);
+}
+
+.globe-dock-badge.is-fabs {
+  background: rgba(180, 120, 255, 0.16);
+  border-color: rgba(180, 120, 255, 0.44);
+  color: #dbc2ff;
+}
+
+.globe-dock-explore-btn.is-fabs {
+  border-color: rgba(180, 120, 255, 0.36);
+  color: #dbc2ff;
+}
+
+.globe-dock-explore-btn.is-fabs:hover {
+  background: rgba(180, 120, 255, 0.18);
+  border-color: rgba(180, 120, 255, 0.62);
+}
+
+.globe-dir-layer-btn.is-fabs.is-active {
+  background: rgba(180, 120, 255, 0.18);
+  border-color: rgba(180, 120, 255, 0.52);
+  color: #e4d2ff;
+}
+
+.globe-pipe-legend .is-fab i {
+  background: #b478ff;
+  box-shadow: 0 0 6px rgba(180, 120, 255, 0.72);
+}
+
 /* Universal Stacked / Overlapping PoI Switcher inside Hover Cards */
 .globe-corrob-pill.is-stack {
   background: rgba(92, 225, 255, 0.14);

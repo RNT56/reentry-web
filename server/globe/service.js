@@ -802,22 +802,72 @@ export function createGlobeService({
       totalFlagshipTbps,
     };
 
-    // Merge 105 Authoritative Flagship Refineries (Oil, Gas/LNG, Rare Earths, Critical Metals)
-    // with live Wikidata operating crude refineries (deduplicated within 22 km so flagship specs win!)
-    const extraWdRefineries = (intel.wikidataRefineries || []).filter((wd) =>
-      !GLOBAL_REFINERIES.some(
-        (fl) => haversineKm({ lat: fl.lat, lon: fl.lon }, { lat: wd.lat, lon: wd.lon }) < 22,
-      ),
-    );
-    const refineries = [...GLOBAL_REFINERIES, ...extraWdRefineries];
+    // Merge 105 Authoritative Flagship Refineries with live Climate TRACE v6 (728 Oil, 243 Steam Crackers,
+    // 313 Alumina/Aluminum, 448 Chemicals) + Wikidata oil registry!
+    // Enrich flagship refineries with live satellite throughput/utilization/CO2e when co-located within 18 km.
+    const liveRefItems = intel.wikidataRefineries || [];
+    const ctOilList = liveRefItems.filter((r) => r.climateTrace && r.category === "oil");
+    const enrichedFlagships = GLOBAL_REFINERIES.map((fl) => {
+      if (fl.category !== "oil") return fl;
+      const match = ctOilList.find(
+        (ct) => haversineKm({ lat: fl.lat, lon: fl.lon }, { lat: ct.lat, lon: ct.lon }) < 18,
+      );
+      if (!match) return fl;
+      return {
+        ...fl,
+        annualThroughput: match.annualThroughput || "",
+        utilizationPct: match.utilizationPct ?? null,
+        co2eMtYr: match.co2eMtYr || "",
+        emissionsIntensity: match.emissionsIntensity || "",
+        climateTraceEnriched: true,
+      };
+    });
+
+    const acceptedRefs = [...enrichedFlagships];
+    for (const item of liveRefItems) {
+      const threshKm = item.climateTrace ? 10 : 16;
+      const dup = acceptedRefs.some(
+        (ex) =>
+          (ex.category === item.category || (!item.climateTrace && ex.category === "oil")) &&
+          haversineKm({ lat: ex.lat, lon: ex.lon }, { lat: item.lat, lon: item.lon }) < threshKm,
+      );
+      if (!dup) acceptedRefs.push(item);
+    }
+    const refineries = acceptedRefs;
     const refineriesMeta = {
       totalCount: refineries.length,
       flagshipCount: GLOBAL_REFINERIES.length,
       oilCount: refineries.filter((r) => r.category === "oil").length,
       gasCount: refineries.filter((r) => r.category === "gas").length,
+      petrochemCount: refineries.filter((r) => r.category === "petrochem").length,
       reeCount: refineries.filter((r) => r.category === "ree").length,
       metalsCount: refineries.filter((r) => r.category === "metals").length,
+      climateTraceCount: refineries.filter((r) => r.climateTrace || r.climateTraceEnriched).length,
       countriesCount: new Set(refineries.map((r) => r.country).filter(Boolean)).size,
+    };
+
+    // Merge Exhaustive Flagship Semiconductor Fabs & Critical Minerals with live Climate TRACE v6
+    // Copper (914), Bauxite (274) & Iron Ore (260) operating mines (deduplicated within 10 km).
+    const acceptedFabsMinerals = [...FAB_MINERAL_HUBS];
+    for (const mine of intel.climateTraceMines || []) {
+      const dup = acceptedFabsMinerals.some(
+        (ex) =>
+          ex.category === mine.category &&
+          haversineKm({ lat: ex.lat, lon: ex.lon }, { lat: mine.lat, lon: mine.lon }) < 10,
+      );
+      if (!dup) acceptedFabsMinerals.push(mine);
+    }
+    const fabMinerals = acceptedFabsMinerals;
+    const fabMineralsMeta = {
+      totalCount: fabMinerals.length,
+      flagshipCount: FAB_MINERAL_HUBS.length,
+      fabCount: fabMinerals.filter((f) => f.category === "fab").length,
+      batteryCount: fabMinerals.filter((f) => f.category === "battery").length,
+      reeUraniumCount: fabMinerals.filter((f) => f.category === "ree_uranium").length,
+      copperCount: fabMinerals.filter((f) => f.category === "copper").length,
+      bauxiteIronCount: fabMinerals.filter((f) => f.category === "bauxite_iron").length,
+      climateTraceCount: fabMinerals.filter((f) => f.climateTrace).length,
+      countriesCount: new Set(fabMinerals.map((f) => f.country).filter(Boolean)).size,
     };
 
     const macroCatalysts = buildUpcomingMacroCatalysts(Date.now());
@@ -886,7 +936,8 @@ export function createGlobeService({
         ...p,
         ...(PIPELINE_TECH_SPECS[p.id] || {}),
       })),
-      fabMinerals: FAB_MINERAL_HUBS,
+      fabMinerals,
+      fabMineralsMeta,
       refineries,
       refineriesMeta,
       cloudRegions,
@@ -949,6 +1000,8 @@ export function createGlobeService({
         powerGrids: intel.status.powerGrids,
         chokepoints: intel.status.chokepoints,
         ais: intel.status.ais,
+        refineries: intel.status.refineries,
+        mining: intel.status.mining,
         journal: journalPins.length > 0 ? "live" : "ready",
         capitol: capitolRecent.length > 0 ? "live" : "ready",
       },
@@ -1114,10 +1167,10 @@ export function createGlobeService({
         type: "node",
         id: t.id,
         title: t.name,
-        subtitle: t.subType,
+        subtitle: `${t.subType}${t.country ? ` · ${t.country}` : ""}`,
         intType: "FABS",
         status: "open",
-        hay: `${t.name} ${t.shortName} ${t.region} ${t.subType}`.toLowerCase(),
+        hay: `${t.name} ${t.shortName} ${t.operator || ""} ${t.country || ""} ${t.region} ${t.subType} ${t.nodeSpec || ""} ${(t.outputs || []).join(" ")} fab semiconductor mineral lithium cobalt uranium copper`.toLowerCase(),
       })),
       ...MARITIME_CHOKEPOINT_PROFILES.map((cp) => ({
         type: "node",
