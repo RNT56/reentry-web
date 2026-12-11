@@ -17,7 +17,7 @@ import {
 } from "./globe-conflicts-catalog.js";
 import { haversineKm, isValidRealCoord } from "./globe-geography.js";
 
-export const CONFLICT_CLASSIFIER_VERSION = 2;
+export const CONFLICT_CLASSIFIER_VERSION = 3;
 
 // ── Whole-Word Regex Compiler & Point-in-Polygon Geometry ─────────────────────
 
@@ -113,7 +113,7 @@ const US_GEORGIA_CONTEXT_RE =
 // Hard non-conflict exclusions: consumer/postal disputes, ordinary crime, courts, celebrity, sports,
 // entertainment, books, holidays, archaeology, weather, defense procurement, podcasts, roundups, and metaphors
 const HARD_NON_CONFLICT_RE =
-  /\b(celebrity|celebrities|box\s+office|netflix|oscars|grammy|emmy|football|soccer|basketball|baseball|hockey|tennis|golf|cricket|rugby|ufc|boxing|nba|nfl|mlb|nhl|fifa|premier\s+league|champions\s+league|chef|recipe|fashion|album|movie|film\s+review|stephen\s+king|books?\s+since|best\s+[\w\s]{0,20}books|ranked|podcast|ep\.\s*\d+|episode\s+\d+|thanksgiving|christmas|halloween|valentine|medieval|unearthed|archaeolog\w*|shoplift\w*|tesco|credit\s+card|burglar\w*|vandalism|noise\s+complaint\w*|late-night\s+bass|stole\s+a\s+\w+|gas\s+station|hit-and-run|hit\s+and\s+run|rape\w*|sexual\s+assault|voyeurism|upskirting|sex\s+offender|sex\s+scandal|domestic\s+assault|domestic\s+violence|probation\s+violation|wrongly\s+convicted|school\s+shooting|notice\s+of\s+claim|attorneys?\s+file|lawsuit|sued\s+for|class\s+action|supreme\s+court|judge-elect|magistrate|parole|execution\s+in\s+(?:texas|florida|alabama|oklahoma|ohio|georgia|missouri)|green\s+card|foreign\s+hiring|labor\s+department|royal\s+fail|royal\s+mail|without\s+post|mail\s+(?:delay|backlog)|postal\s+(?:delay|backlog|service|strike)|post\s+office|parcel\s+delay|letter\s+backlog|bins?\s+uncollected|pothole\w*|council\s+tax|two-way\s+traffic|highway\s+reopen\w*|traffic\s+allowed|climate\s+resilience|wildfires?\s+make\s+way|monsoon|missing\s+(?:mom|person|woman|man|child)|chatgpt|cancer\s+battle|battle\s+with\s+cancer|legal\s+battle|custody\s+battle|court\s+battle|drawn\s+battle|tug-of-war|tug\s+of\s+war|trade\s+war|tariff\s+war|price\s+war|culture\s+war|streaming\s+war|bidding\s+war|postal\s+strike|rail\s+strike|train\s+strike|tube\s+strike|teachers?\s+strike|nurses?\s+strike|doctors?\s+strike|workers?\s+strike|union\s+strike|hunger\s+strike|bus\s+strike|airline\s+strike|strike\s+action\s+by\s+workers|recruitment\s+ban|fossil\s+fuel\s+industry\s+banned|scammers?|opium\s+poppy|world\s+bank\s+cuts|gdp\s+outlook|growth\s+outlook|growth\s+forecast|credit\s+market|startup\s+announces|unveils?\s+mock-?up|mock-?up\s+of|selects?\s+[\w\s]{1,24}\s+for\s+[\w\s]{1,32}\s+(?:project|program|contract)|shipbuilding\s+problem|commercial\s+technology|jungle\s+school\s+trains|memorial\s+for|ban\s+treaty|unemployment\s+system\w*|drug\s+war|world\s+news\s+in\s+brief)\b/i;
+  /\b(celebrity|celebrities|box\s+office|netflix|oscars|grammy|emmy|football|soccer|basketball|baseball|hockey|tennis|golf|cricket|rugby|ufc|boxing|nba|nfl|mlb|nhl|fifa|premier\s+league|champions\s+league|chef|recipe|fashion|revenge\s+dress|coffee\s+roast\w*|commercial\s+coffee|fundraiser|rescued\s+dogs|anniversary|album|movie|film\s+review|stephen\s+king|books?\s+since|best\s+[\w\s]{0,20}books|ranked|podcast|ep\.\s*\d+|episode\s+\d+|thanksgiving|christmas|halloween|valentine|medieval|unearthed|archaeolog\w*|shoplift\w*|tesco|credit\s+card|phone\s+theft|burglar\w*|vandalism|bribery|liquor\s+law|noise\s+complaint\w*|late-night\s+bass|stole\s+a\s+\w+|gas\s+station|hit-and-run|hit\s+and\s+run|road\s+accidents?|rape\w*|sexual\s+assault|voyeurism|upskirting|sex\s+offender|sex\s+scandal|domestic\s+assault|domestic\s+violence|probation\s+violation|wrongly\s+convicted|school\s+shooting|murder\s+trial|murder\s+plot|guilty\s+verdict|remanded\s+over|life\s+sentence|jail\s+bookings|notice\s+of\s+claim|attorneys?\s+file|lawsuit|sued\s+for|class\s+action|supreme\s+court|judge-elect|magistrate|parole|execution\s+in\s+(?:texas|florida|alabama|oklahoma|ohio|georgia|missouri)|green\s+card|foreign\s+hiring|labor\s+department|royal\s+fail|royal\s+mail|without\s+post|mail\s+(?:delay|backlog)|postal\s+(?:delay|backlog|service|strike)|post\s+office|parcel\s+delay|letter\s+backlog|bins?\s+uncollected|pothole\w*|council\s+tax|two-way\s+traffic|highway\s+reopen\w*|traffic\s+allowed|climate\s+resilience|biodiversity|wildfires?\s+make\s+way|monsoon|snow\s+chances|severe\s+cold|missing\s+(?:mom|person|woman|man|child)|chatgpt|war\s+games?|wargam\w*|tabletop\s+exercise|cyber\s+hack\s+war\s+game|rulemaking|data\s+center\s+debate|cancer\s+battle|battle\s+with\s+cancer|legal\s+battle|custody\s+battle|court\s+battle|drawn\s+battle|tug-of-war|tug\s+of\s+war|trade\s+war|tariff\s+war|price\s+war|culture\s+war|streaming\s+war|bidding\s+war|postal\s+strike|rail\s+strike|train\s+strike|tube\s+strike|teachers?\s+strike|nurses?\s+strike|doctors?\s+strike|workers?\s+strike|union\s+strike|hunger\s+strike|bus\s+strike|airline\s+strike|strike\s+action\s+by\s+workers|recruitment\s+ban|fossil\s+fuel\s+industry\s+banned|scammers?|opium\s+poppy|world\s+bank\s+cuts|gdp\s+outlook|growth\s+outlook|growth\s+forecast|credit\s+market|startup\s+announces|unveils?\s+mock-?up|mock-?up\s+of|selects?\s+[\w\s]{1,24}\s+for\s+[\w\s]{1,32}\s+(?:project|program|contract)|shipbuilding\s+problem|commercial\s+technology|jungle\s+school\s+trains|memorial\s+for|ban\s+treaty|unemployment\s+system\w*|drug\s+war|world\s+news\s+in\s+brief|seeks\s+third\s+term)\b/i;
 
 // Domestic politics, parliamentary debates, elections, cabinet appointments, legislative bills & opinion/essays
 const POLITICAL_DEBATE_RE =
@@ -127,12 +127,12 @@ const CIVIL_UNREST_RE =
 const COMMENTARY_OR_TRADE_PUBLISHERS_RE =
   /\b(war\s+on\s+the\s+rocks|defense\s+one|breaking\s+defense)\b/i;
 
-// Non-news / tabloid / lifestyle / blog domains rejected outright for GDELT
+// Non-news / tabloid / lifestyle / retail / blog domains rejected outright for GDELT
 const BLOCKED_GDELT_DOMAIN_RE =
-  /(^|\.)(pagesix\.com|tmz\.com|collider\.com|kentonline\.co\.uk|worldfishcenter\.org|greanvillepost\.com|eadt\.co\.uk|westword\.com|wcbm\.com|cbs58\.com|cbs4local\.com|fox26houston\.com|ksat\.com|wlwt\.com|wsaz\.com|abc11\.com|933thedrive\.com|news-daily\.com|ladailypost\.com|kashmirlife\.net|aol\.co\.uk|buzzfeed\.com|dailymail\.co\.uk|thesun\.co\.uk|mirror\.co\.uk|express\.co\.uk|people\.com|eonline\.com|usmagazine\.com|variety\.com|hollywoodreporter\.com|screenrant\.com|cbr\.com|ign\.com|kotaku\.com|espn\.com|bleacherreport\.com|skysports\.com|goal\.com|forbes\.com|medium\.com|substack\.com|reddit\.com|youtube\.com|tiktok\.com|instagram\.com|facebook\.com|pinterest\.com|goodreads\.com|imdb\.com|fandom\.com|futurism\.com|just-food\.com)$/i;
+  /(^|\.)(pagesix\.com|tmz\.com|collider\.com|kentonline\.co\.uk|retailtimes\.co\.uk|prestigeonline\.com|cityam\.com|lawofficer\.com|hedgeco\.net|verticalmag\.com|ghettoradio\.co\.ke|wral\.com|kctv5\.com|wadk\.com|wjtn\.com|somersetcountygazette\.co\.uk|westerntelegraph\.co\.uk|london-now\.co\.uk|worldfishcenter\.org|greanvillepost\.com|eadt\.co\.uk|westword\.com|wcbm\.com|cbs58\.com|cbs4local\.com|fox26houston\.com|ksat\.com|wlwt\.com|wsaz\.com|abc11\.com|933thedrive\.com|news-daily\.com|ladailypost\.com|kashmirlife\.net|aol\.co\.uk|buzzfeed\.com|dailymail\.co\.uk|dailymail\.com|thesun\.co\.uk|mirror\.co\.uk|express\.co\.uk|people\.com|eonline\.com|usmagazine\.com|variety\.com|hollywoodreporter\.com|screenrant\.com|cbr\.com|ign\.com|kotaku\.com|espn\.com|bleacherreport\.com|skysports\.com|goal\.com|forbes\.com|medium\.com|substack\.com|reddit\.com|youtube\.com|tiktok\.com|instagram\.com|facebook\.com|pinterest\.com|goodreads\.com|imdb\.com|fandom\.com|futurism\.com|just-food\.com)$/i;
 
 const BLOCKED_GDELT_URL_PATH_RE =
-  /\/(celebrity-news|entertainment|lifestyle|sports|sport|movies|film|tv|music|books|gaming|recipes|food|travel|fashion|beauty|horoscope|obituaries|opinion|editorial|commentary|blog|blogs|podcasts|newsletter|newsletter-daily|local-story|local|crime|courts|weather|traffic|business|shopping|deals|reviews)\b/i;
+  /\/(celebrity-news|entertainment|lifestyle|sports|sport|movies|film|tv|tvshowbiz|music|books|gaming|recipes|food|dining|travel|fashion|style|beauty|horoscope|obituaries|opinion|editorial|commentary|blog|blogs|podcasts|newsletter|newsletter-daily|local-story|local|crime|courts|weather|traffic|business|shopping|deals|reviews)\b/i;
 
 // ── Positive Kinetic Armed-Conflict Signals (Title-Anchored!) ─────────────────
 
@@ -588,8 +588,9 @@ function collectActorTypes(cols, startIdx, actorCode) {
   return types;
 }
 
+// Strict active kinetic warfare terms required in GDELT URL slugs (NEVER bare "war", "army", "military", "troops", or "explosion"!)
 const GDELT_URL_KINETIC_RE =
-  /\b(airstrike|airstrikes|air\s+strike|missile|missiles|ballistic|drone|drones|shahed|shelling|artillery|bombardment|frontline|ceasefire|offensive|counteroffensive|incursion|air\s+defen[cs]e|rocket|rockets|warship|anti-ship|troops|soldiers|military|army|idf|hamas|hezbollah|houthi|houthis|rsf|junta|tatmadaw|m23|boko\s+haram|iswap|al-shabaab|insurgent|insurgents|militia|militants|rebels|combat|clashes|battlefield|siege|invasion|war|bombing|explosion|killed\s+in\s+strike|fighter\s+jet)\b/i;
+  /\b(airstrike|airstrikes|air\s+strike|air\s+strikes|missile\s+(?:attack|strike|strikes|barrage|hits?|fired|launch|launched)|ballistic\s+missile|cruise\s+missile|drone\s+(?:attack|attacks|strike|strikes|hits?|barrage)|shahed|kamikaze\s+drone|shelling|artillery|bombardment|frontline|ceasefire\s+(?:violat|collapse|broken|breach)|military\s+offensive|ground\s+offensive|counteroffensive|air\s+defen[cs]e|rocket\s+(?:attack|strike|barrage|fire)|warship\s+(?:attack|struck|hit|sunk)|anti-ship|idf\s+(?:strike|raid|offensive|airstrike)|hamas\s+(?:attack|strike|rocket|fighters?)|hezbollah\s+(?:attack|strike|rocket|drone|clashes?)|houthis?\s+(?:attack|missile|drone|strike|hit)|rsf\s+(?:attack|shelling|drone|strike|offensive|siege)|junta\s+airstrike|tatmadaw|m23\s+(?:rebels?|offensive|clashes?|attack)|boko\s+haram|iswap|al-shabaab|insurgent\s+(?:attack|ambush|raid|clash)|militia\s+(?:attack|clash|offensive)|armed\s+clashes?|heavy\s+fighting|gunbattle|firefight|battlefield|siege\s+of|suicide\s+bomb\w*|car\s+bomb|roadside\s+bomb|ied\s+(?:blast|attack)|killed\s+in\s+(?:strike|airstrike|shelling|bombing)|fighter\s+jet\s+(?:downed|shot\s+down|strikes?)|troops\s+(?:killed|clash|advance|occupy|capture|enter))\b/i;
 
 export function evaluateGdeltRow(cols = [], { cleanTextFn = (s) => String(s || "").trim(), safeLinkFn = (s) => s || null } = {}) {
   if (!Array.isArray(cols) || cols.length < 61) return null;
@@ -671,29 +672,23 @@ export function evaluateGdeltRow(cols = [], { cleanTextFn = (s) => String(s || "
   );
   const inActiveWarZone = theater && (theater.category === "war" || theater.category === "armed_conflict");
 
-  // 7. Positive kinetic verification in URL slug & corroboration thresholds:
-  //    GDELT NLP fires false positives constantly; require URL slug kinetic confirmation OR
-  //    multi-source military corroboration inside an active war zone!
-  const slugWords = slugText ? slugText.split(/\s+/).filter((w) => w.length >= 3) : [];
+  // 7. Positive kinetic verification in URL slug (MANDATORY — opaque hex/numeric URLs without kinetic slug text are rejected!)
   const hasKineticSlug = GDELT_URL_KINETIC_RE.test(slugText);
-
-  if (slugWords.length >= 3 && !hasKineticSlug) {
-    // Readable English URL slug has ZERO kinetic/warfare words (e.g. royal-fail-fury-as-delays...) -> REJECT!
+  if (!hasKineticSlug) {
     return null;
   }
 
   if (!inActiveWarZone) {
     // Outside curated active wars/insurgencies: demand strict military actor + multi-source + kinetic slug
     if (!hasMilitaryActor) return null;
-    if (!hasKineticSlug) return null;
     if (numSources < 2 && mentions < 5) return null;
     // Military posture alerts outside active theaters are dropped to prevent peacetime drill noise
     if (meta.kind === "military_posture" && (!theater || theater.category !== "flashpoint")) {
       return null;
     }
   } else {
-    // Inside curated active war/insurgency zone: still require either kinetic slug or corroborated military event
-    if (!hasKineticSlug && !(hasMilitaryActor && (numSources >= 2 || mentions >= 4))) {
+    // Inside curated active war/insurgency zone: require either military actor or multi-source corroboration
+    if (!hasMilitaryActor && numSources < 2 && mentions < 4) {
       return null;
     }
   }

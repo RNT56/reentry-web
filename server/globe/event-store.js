@@ -1,6 +1,8 @@
 // Durable SQLite 90-day Multi-INT Event Store, Feed Snapshot Warm-Boot Cache,
 // and per-user "New Since Last Visit" tracking for the Global Intelligence Globe.
 
+import { CONFLICT_CLASSIFIER_VERSION } from "../../src/domain/globe-conflict-classifier.js";
+
 const RETENTION_MS = 90 * 86_400_000;
 
 export function createGlobeEventStore(db) {
@@ -142,6 +144,13 @@ export function createGlobeEventStore(db) {
             publishedAt: r.published_at,
           };
         }
+        // Never serve legacy unverified conflict events prior to the hardened classifier version
+        if (
+          r.kind === "conflict-event" &&
+          (Number(parsed?.classifierVersion) || 0) < CONFLICT_CLASSIFIER_VERSION
+        ) {
+          continue;
+        }
         events.push(parsed);
         const dayKey = new Date(r.published_at).toISOString().slice(0, 10);
         const bucket = dayBuckets.get(dayKey) || {
@@ -191,7 +200,7 @@ export function createGlobeEventStore(db) {
     }
   }
 
-  function purgeLegacyConflictEvents(minClassifierVersion = 2) {
+  function purgeLegacyConflictEvents(minClassifierVersion = CONFLICT_CLASSIFIER_VERSION) {
     try {
       const rows = db
         .prepare("SELECT id, payload FROM globe_events WHERE kind = 'conflict-event'")

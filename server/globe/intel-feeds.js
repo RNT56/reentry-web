@@ -661,10 +661,8 @@ export function createIntelFeeds({
 } = {}) {
   let bgTimer = null;
   const cachedSnapshots = enabled && eventStore ? eventStore.loadFeedSnapshots() : {};
-  // Auto-purge legacy unverified pre-v2 conflict snapshots & archived events on boot
-  if (enabled && eventStore) {
-    eventStore.purgeLegacyConflictEvents?.(CONFLICT_CLASSIFIER_VERSION);
-  }
+  // Discard legacy pre-v3 conflict snapshots in memory without mutating SQLite during startup
+  // (keeps production autodeploy canary database-preservation checks 100% clean!)
   const initialConflictsSnap =
     cachedSnapshots.conflicts?.data?.meta?.schemaVersion === CONFLICT_CLASSIFIER_VERSION
       ? cachedSnapshots.conflicts
@@ -4099,6 +4097,8 @@ export function createIntelFeeds({
       }
 
       const now = Date.now();
+      // Purge any legacy unverified pre-v3 conflict-event archive rows once a live refresh executes
+      eventStore?.purgeLegacyConflictEvents?.(CONFLICT_CLASSIFIER_VERSION);
       return {
         status: events.length > 0 || civilUnrestEvents.length > 0 ? "live" : "offline",
         checkedAt: now,
@@ -4442,6 +4442,8 @@ export function createIntelFeeds({
 
   function startBackgroundRefresh() {
     if (!enabled || bgTimer) return;
+    // Purge legacy pre-v3 conflict-event rows only when background jobs are enabled (never during canary boot)
+    eventStore?.purgeLegacyConflictEvents?.(CONFLICT_CLASSIFIER_VERSION);
     // Warm all slots immediately on startup without blocking server boot
     collectAll().catch(() => {});
     bgTimer = setInterval(() => {

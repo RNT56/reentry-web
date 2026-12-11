@@ -1331,6 +1331,74 @@ test("conflict classifier strictly differentiates actual armed conflicts from ci
       lon: -87.63,
       url: "https://pagesix.com/2026/12/10/celebrity-news/co-star-cancer-battle-before-death-at-48/",
     }),
+    // Live Berlin coffee-roasting award falsely flagged as Germany combatant / Coercion
+    makeGdeltCols({
+      actor1: "EUROPEAN",
+      actor1Type: "MIL",
+      actor2: "BERLIN",
+      actor2Type: "MIL",
+      eventCode: "195",
+      baseCode: "195",
+      place: "Berlin, Berlin, Germany",
+      fips: "GM",
+      lat: 52.52,
+      lon: 13.4,
+      url: "https://retailtimes.co.uk/lavazza-named-europes-best-commercial-coffee-roaster-for-fourth-consecutive-year/",
+    }),
+    // UK bank cyber "war game" — bare "war" must never trigger kinetic combat!
+    makeGdeltCols({
+      actor1: "UNITED KINGDOM",
+      actor1Type: "MIL",
+      actor2: "BANKS",
+      actor2Type: "MIL",
+      eventCode: "190",
+      baseCode: "190",
+      place: "London, United Kingdom",
+      fips: "UK",
+      lat: 51.51,
+      lon: -0.13,
+      url: "https://www.cityam.com/healey-to-introduce-cyber-hack-war-game-for-uk-banks/",
+    }),
+    // Opaque numeric/hex GDELT URLs must never bypass positive kinetic URL verification!
+    makeGdeltCols({
+      actor1: "WEST BANK",
+      actor1Type: "MIL",
+      actor2: "ISRAEL",
+      actor2Type: "MIL",
+      eventCode: "190",
+      baseCode: "190",
+      place: "Hebron, West Bank",
+      fips: "WE",
+      lat: 31.53,
+      lon: 35.1,
+      url: "https://english.wafa.ps/Pages/Details/177744",
+    }),
+    makeGdeltCols({
+      actor1: "TENNESSEE",
+      actor1Type: "MIL",
+      actor2: "PRODUCER",
+      actor2Type: "MIL",
+      eventCode: "195",
+      baseCode: "195",
+      place: "Nashville, Tennessee, United States",
+      fips: "US",
+      lat: 36.16,
+      lon: -86.78,
+      url: "https://wadk.com/national-news/e9c11270fe42781f3a289a390a584d66",
+    }),
+    makeGdeltCols({
+      actor1: "TELUGU",
+      actor1Type: "MIL",
+      actor2: "ANDHRA PRADESH",
+      actor2Type: "MIL",
+      eventCode: "195",
+      baseCode: "195",
+      place: "Chennai, Tamil Nadu, India",
+      fips: "IN",
+      lat: 13.08,
+      lon: 80.27,
+      url: "https://www.thehindu.com/food/dining/madco-celebrates-second-anniversary-with-telugu-inspired-fundraiser-feast-for-rescued-dogs/article71799235.ece",
+    }),
     makeGdeltCols({ url: "" }), // unverifiable null URL
   ];
   for (const row of gdeltGarbage) {
@@ -1531,12 +1599,24 @@ test("intel feeds purge legacy pre-v2 conflict cache on boot, isolate civil unre
 
   const harness = createIntelFeeds({ enabled: true, fetcher: mockFetcher, eventStore });
   try {
-    // Legacy poisoned GDELT KentOnline row purged immediately on boot; non-conflict policy row preserved
+    // Startup MUST NOT mutate SQLite durable tables (preserves production autodeploy canary check!),
+    // while queryHistory() immediately filters legacy pre-v3 conflict events on read!
+    const rawCountBeforeRefresh = db.prepare("SELECT COUNT(*) AS n FROM globe_events").get().n;
+    assert.equal(rawCountBeforeRefresh, 2, "Startup must not mutate globe_events during canary preflight");
     const histAfterBoot = eventStore.queryHistory({ sinceMs: Date.now() - 86_400_000, limit: 50 });
     assert.ok(!histAfterBoot.events.some((e) => e.id === "gdelt:legacy-kent"));
     assert.ok(histAfterBoot.events.some((e) => e.id === "policy:keep-me"));
 
     const collected = await harness.collectAll({ force: true });
+    // After live refresh executes, legacy unverified conflict rows are purged from SQLite while policy rows stay
+    const legacyRowAfterRefresh = db
+      .prepare("SELECT id FROM globe_events WHERE id = ?")
+      .get("gdelt:legacy-kent");
+    assert.equal(legacyRowAfterRefresh, undefined);
+    const keptRowAfterRefresh = db
+      .prepare("SELECT id FROM globe_events WHERE id = ?")
+      .get("policy:keep-me");
+    assert.ok(keptRowAfterRefresh);
     assert.equal(collected.conflictMeta.schemaVersion, CONFLICT_CLASSIFIER_VERSION);
     assert.equal(collected.conflictMeta.gdeltCount, 1);
     assert.ok(!collected.conflictEvents.some((e) => /kentonline|royal|afd|papua/i.test(`${e.headline} ${e.url}`)));
