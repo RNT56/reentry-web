@@ -531,8 +531,19 @@ test("global conflicts catalog and terrain assets are complete and structurally 
     assert.ok(Number.isFinite(t.lat) && Number.isFinite(t.lon));
   }
   const ua = CONFLICT_THEATERS.find((t) => t.id === "ukraine-russia");
+  assert.ok(ua.involvedNations.length >= 40, "Ukraine-Russia should cover EU-27, NATO/G7, and Russia backers");
   assert.equal(ua.involvedNations.find((n) => n.iso === "616")?.role, "material_support");
   assert.equal(ua.involvedNations.find((n) => n.iso === "840")?.role, "material_support");
+  assert.equal(ua.involvedNations.find((n) => n.iso === "156")?.role, "material_support"); // China dual-use to Russia
+  assert.equal(ua.involvedNations.find((n) => n.iso === "156")?.side, "russia");
+  assert.equal(ua.involvedNations.find((n) => n.iso === "364")?.side, "russia"); // Iran UAVs/missiles
+  assert.equal(ua.involvedNations.find((n) => n.iso === "124")?.side, "ukraine"); // Canada
+  assert.equal(ua.involvedNations.find((n) => n.iso === "392")?.side, "ukraine"); // Japan
+  assert.equal(ua.involvedNations.find((n) => n.iso === "208")?.side, "ukraine"); // Denmark
+  assert.equal(ua.involvedNations.find((n) => n.iso === "578")?.side, "ukraine"); // Norway
+  assert.equal(ua.involvedNations.find((n) => n.iso === "036")?.side, "ukraine"); // Australia
+  assert.equal(ua.involvedNations.find((n) => n.iso === "348")?.side, "ukraine"); // Hungary EU Facility nuance
+  assert.equal(ua.involvedNations.find((n) => n.iso === "040")?.side, "ukraine"); // Austria neutral EU Facility
   const ht = CONFLICT_THEATERS.find((t) => t.id === "haiti-caribbean");
   assert.equal(ht.involvedNations.find((n) => n.iso === "222")?.role, "deployed"); // El Salvador
   assert.equal(ht.involvedNations.find((n) => n.iso === "320")?.role, "deployed"); // Guatemala

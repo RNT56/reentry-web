@@ -4359,6 +4359,59 @@ a.globe-evidence-item:hover {
   background: #4ae0ff;
 }
 
+.globe-nation-chip.is-material_support-ru {
+  background: rgba(255, 112, 67, 0.16);
+  border-color: rgba(255, 138, 101, 0.44);
+}
+.globe-nation-chip.is-material_support-ru i {
+  background: #ff7043;
+}
+
+.globe-nation-chip.is-more {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.14);
+  color: rgba(200, 214, 236, 0.8);
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+}
+
+.globe-nations-grouped {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.globe-nations-group-lbl {
+  font-family: "Geist Mono", monospace;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(220, 230, 248, 0.72);
+  margin-top: 2px;
+}
+.globe-nations-group-lbl.is-ru { color: #ff9c7a; }
+.globe-nations-group-lbl.is-ua { color: #7ee8ff; }
+.globe-nations-group-lbl.is-neutral { color: #cbb2ff; }
+
+.globe-nations-expand {
+  margin-top: 4px;
+}
+
+.globe-nations-expand summary {
+  cursor: pointer;
+  font-family: "Geist Mono", monospace;
+  font-size: 9.5px;
+  color: #82e6ff;
+  user-select: none;
+  padding: 3px 0;
+}
+
+.globe-nations-expand summary:hover {
+  color: #ffffff;
+}
+
 .globe-nation-chip.is-diplomatic {
   background: rgba(179, 140, 255, 0.12);
   border-color: rgba(179, 140, 255, 0.34);
@@ -4396,6 +4449,12 @@ a.globe-evidence-item:hover {
   background: rgba(10, 44, 62, 0.84);
   border: 1px solid rgba(92, 225, 255, 0.56);
   color: #c8f5ff;
+}
+
+.globe-pin-label.is-nat-material_support-ru {
+  background: rgba(74, 26, 12, 0.86);
+  border: 1px solid rgba(255, 138, 101, 0.64);
+  color: #ffd4c4;
 }
 
 .globe-pin-label.is-nat-diplomatic {

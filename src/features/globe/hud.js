@@ -1066,19 +1066,27 @@ export function renderHoverCardContent(marker) {
             <div class="globe-nations-chips">
               ${d.involvedNations
                 .slice(0, 8)
-                .map(
-                  (n) =>
-                    `<span class="globe-nation-chip is-${esc(n.role || "belligerent")}" title="${esc(n.detail || n.name)}"><i></i><strong>${esc(n.name)}</strong><em>${esc(
-                      n.role === "belligerent"
-                        ? "Combatant"
-                        : n.role === "deployed"
-                          ? "Deployed"
+                .map((n) => {
+                  const isRuAid = n.role === "material_support" && n.side === "russia";
+                  const cls = isRuAid ? "material_support-ru" : n.role || "belligerent";
+                  const tag =
+                    n.role === "belligerent"
+                      ? "Combatant"
+                      : n.role === "deployed"
+                        ? "Deployed"
+                        : isRuAid
+                          ? "RU · Dual-Use/Arms"
                           : n.role === "material_support"
                             ? "Aid · Non-Combat"
-                            : "Diplomatic",
-                    )}</em></span>`,
-                )
+                            : "Diplomatic";
+                  return `<span class="globe-nation-chip is-${esc(cls)}" title="${esc(n.detail || n.name)}"><i></i><strong>${esc(n.name)}</strong><em>${esc(tag)}</em></span>`;
+                })
                 .join("")}
+              ${
+                d.involvedNations.length > 8
+                  ? `<span class="globe-nation-chip is-more">+${d.involvedNations.length - 8} more (click for full list)</span>`
+                  : ""
+              }
             </div>
           </div>`
         : ""
@@ -1811,30 +1819,81 @@ export function renderDetailModal({
       ${
         selection.type === "conflict-theater"
           ? `<div class="globe-dossier-block">
-              <div class="globe-hud-section-title">SOVEREIGN NATIONS INVOLVED · ROLE & BASIS (ILLUMINATED ON GLOBE)</div>
-              ${
-                d.involvedNations?.length
-                  ? `<div class="globe-nations-detail-list">
-                      ${d.involvedNations
-                        .map(
-                          (n) =>
-                            `<div class="globe-nation-detail-row is-${esc(n.role || "belligerent")}">
-                              <span class="globe-nation-chip is-${esc(n.role || "belligerent")}"><i></i><strong>${esc(n.name)}</strong><em>${esc(
-                                n.role === "belligerent"
-                                  ? "Combatant"
-                                  : n.role === "deployed"
-                                    ? "Deployed"
-                                    : n.role === "material_support"
-                                      ? "Aid · Non-Combat"
-                                      : "Diplomatic",
-                              )}</em></span>
-                              ${n.detail ? `<span class="globe-nation-detail-txt">${esc(n.detail)}</span>` : ""}
-                            </div>`,
-                        )
-                        .join("")}
-                    </div>`
-                  : ""
-              }
+              <div class="globe-hud-section-title">SOVEREIGN NATIONS INVOLVED (${d.involvedNations?.length || 0}) · ROLE & BASIS</div>
+              ${(() => {
+                const list = d.involvedNations || [];
+                if (!list.length) return "";
+                const renderRow = (n) => {
+                  const isRuAid = n.role === "material_support" && n.side === "russia";
+                  const cls = isRuAid ? "material_support-ru" : n.role || "belligerent";
+                  const tag =
+                    n.role === "belligerent"
+                      ? "Combatant"
+                      : n.role === "deployed"
+                        ? "Deployed"
+                        : isRuAid
+                          ? "RU · Arms / Dual-Use"
+                          : n.role === "material_support"
+                            ? "Aid · Non-Combat"
+                            : "Diplomatic";
+                  return `<div class="globe-nation-detail-row is-${esc(cls)}">
+                    <span class="globe-nation-chip is-${esc(cls)}"><i></i><strong>${esc(n.name)}</strong><em>${esc(tag)}</em></span>
+                    ${n.detail ? `<span class="globe-nation-detail-txt">${esc(n.detail)}</span>` : ""}
+                  </div>`;
+                };
+                const hasSides = list.some((n) => n.side) && list.length > 14;
+                if (!hasSides) {
+                  return `<div class="globe-nations-detail-list">${list.map(renderRow).join("")}</div>`;
+                }
+                const combatants = list.filter((n) => n.role === "belligerent");
+                const russiaSide = list.filter((n) => n.role !== "belligerent" && n.side === "russia");
+                const ukraineSide = list.filter((n) => n.role !== "belligerent" && n.side === "ukraine");
+                const ukrainePrimary = ukraineSide.filter((n) => n.primary);
+                const ukraineRest = ukraineSide.filter((n) => !n.primary);
+                const neutralSide = list.filter((n) => n.role === "diplomatic" || n.side === "neutral");
+                return `<div class="globe-nations-grouped">
+                  ${
+                    combatants.length
+                      ? `<div class="globe-nations-group-lbl">Direct Combatants (${combatants.length})</div>
+                         <div class="globe-nations-detail-list">${combatants.map(renderRow).join("")}</div>`
+                      : ""
+                  }
+                  ${
+                    russiaSide.length
+                      ? `<div class="globe-nations-group-lbl is-ru">Supporting Russia · Deployed, Arms & Dual-Use (${russiaSide.length})</div>
+                         <div class="globe-nations-detail-list">${russiaSide.map(renderRow).join("")}</div>`
+                      : ""
+                  }
+                  ${
+                    ukraineSide.length
+                      ? `<div class="globe-nations-group-lbl is-ua">Supporting Ukraine · EU-27, NATO & Global Partners (${ukraineSide.length} · Non-Combat)</div>
+                         <div class="globe-nations-detail-list">${ukrainePrimary.map(renderRow).join("")}</div>
+                         ${
+                           ukraineRest.length
+                             ? `<div class="globe-nations-chips" style="margin-top:6px">
+                                  ${ukraineRest
+                                    .map(
+                                      (n) =>
+                                        `<span class="globe-nation-chip is-material_support" title="${esc(n.detail || n.name)}"><i></i><strong>${esc(n.name)}</strong></span>`,
+                                    )
+                                    .join("")}
+                                </div>
+                                <details class="globe-nations-expand">
+                                  <summary>Inspect all ${ukraineRest.length} EU-27 & partner nation breakdowns</summary>
+                                  <div class="globe-nations-detail-list" style="margin-top:6px">${ukraineRest.map(renderRow).join("")}</div>
+                                </details>`
+                             : ""
+                         }`
+                      : ""
+                  }
+                  ${
+                    neutralSide.length
+                      ? `<div class="globe-nations-group-lbl is-neutral">Diplomatic Mediators & Non-Aligned (${neutralSide.length})</div>
+                         <div class="globe-nations-detail-list">${neutralSide.map(renderRow).join("")}</div>`
+                      : ""
+                  }
+                </div>`;
+              })()}
               ${
                 d.sourceLinks?.length
                   ? `<div class="globe-actor-sources">
