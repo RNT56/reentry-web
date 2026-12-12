@@ -6,7 +6,10 @@ import { openStore } from "../server/store.js";
 import { migratePlatform } from "../server/platform/schema.js";
 import { registerAIRoutes } from "../server/ai/routes.js";
 import { createVault } from "../server/ai/vault.js";
-import { createModelDiscovery } from "../server/ai/model-discovery.js";
+import {
+  createModelDiscovery,
+  modelPrice,
+} from "../server/ai/model-discovery.js";
 import { createProviders } from "../server/ai/providers.js";
 import { reserve, settle } from "../server/ai/billing.js";
 
@@ -89,6 +92,12 @@ test("saving a key discovers private, priced text models and updates them on key
             models: {
               "gemini-4-neon": metadata("Gemini 4 Neon", "2026-11-18"),
               "gemini-4-carbon": metadata("Gemini 4 Carbon", "2026-11-10"),
+              "gemini-next-image": metadata(
+                "Future Image",
+                "2026-12-11",
+                ["image"],
+                { input: 1, output: 4, image_output: 42 },
+              ),
               "gemini-4-image": metadata("Gemini Image", "2026-12-01", [
                 "text",
                 "image",
@@ -134,6 +143,9 @@ test("saving a key discovers private, priced text models and updates them on key
           ? {
               models: [
                 geminiModel("gemini-4-neon"),
+                geminiModel("gemini-next-image"),
+                geminiModel("gemini-nano-banana-3"),
+                geminiModel("gemini-nano-banana-2.1", ["embedContent"]),
                 geminiModel("gemini-4-no-prices"),
               ],
             }
@@ -178,6 +190,78 @@ test("saving a key discovers private, priced text models and updates them on key
     assert.equal((await connect("owner", provider, name)).statusCode, 200);
   assert.equal(metadataCalls, 1);
   const info = (await call("owner", "/api/intelligence")).json();
+  {
+    assert.deepEqual(
+      info.imageModels.map((m) => [m.id, m.valid, m.imageOutput]),
+      [
+        ["gemini-next-image", true, 42],
+        ["gemini-nano-banana-3", true, 30],
+        ["gemini-4-image", false, undefined],
+      ],
+    );
+    const setImage = (model, user = "owner") =>
+      call(user, "/api/ai/media-preferences", "PUT", {
+        model,
+        runLimit: 500000,
+      });
+    assert.equal((await setImage("gemini-next-image")).statusCode, 200);
+    assert.equal(
+      (await setImage("gemini-next-image", "reader")).statusCode,
+      400,
+    );
+    for (const id of [
+      "gemini-4-image",
+      "gemini-nano-banana-2.1",
+      "gemini-4-neon",
+      "gemini-3.1-flash-image",
+    ])
+      assert.equal((await setImage(id)).statusCode, 400);
+    assert.equal(
+      (await call("owner", "/api/intelligence")).json().imagePreferences.model,
+      "gemini-next-image",
+    );
+    const pricing = modelPrice(db, "owner", "gemini", "gemini-next-image");
+    assert.equal(pricing.imageOutput, 42);
+    assert.throws(() =>
+      modelPrice(db, "owner", "gemini", "gemini-next-image", pricing.expires),
+    );
+    const generateImage = createProviders({
+      fetcher: async (url, options) => {
+        assert.match(url, /gemini-next-image:generateContent$/);
+        assert.deepEqual(
+          JSON.parse(options.body).generationConfig.responseModalities,
+          ["TEXT", "IMAGE"],
+        );
+        return Response.json({
+          usageMetadata: {
+            promptTokenCount: 2,
+            candidatesTokenCount: 10,
+            totalTokenCount: 12,
+            candidatesTokensDetails: [{ modality: "IMAGE", tokenCount: 10 }],
+          },
+          candidates: [
+            {
+              finishReason: "STOP",
+              content: {
+                parts: [
+                  { inlineData: { mimeType: "image/png", data: "YWJj" } },
+                ],
+              },
+            },
+          ],
+        });
+      },
+    });
+    const image = await generateImage({
+      provider: "gemini",
+      model: pricing.id,
+      pricing,
+      key: key("google"),
+      prompt: "Example",
+    });
+    assert.equal(image.usage.imageOutput, 10);
+    assert.equal(image.images[0].mime, "image/png");
+  }
   const idsFor = (provider) =>
     info.models
       .filter((model) => model.provider === provider)

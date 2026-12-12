@@ -70,6 +70,25 @@ export const imageModels = Object.freeze([
     maxOutput: 4096,
     source: google,
   },
+  // Gemini standard image rates reviewed 2026-12-12. Preserve the existing
+  // default for accounts without an explicit media preference.
+  ...[
+    ["gemini-nano-banana-3", "Nano Banana 3", 1.5, 7.5, 30, "2026-12"],
+    ["gemini-nano-banana-2.1", "Nano Banana 2.1", 1.5, 7.5, 30, "2026-10"],
+    ["gemini-3-pro-image", "Nano Banana Pro", 2, 12, 120],
+    ["gemini-2.5-flash-image", "Nano Banana", 0.3, 2.5, 30],
+  ].map(([id, label, input, output, imageOutput, release]) => ({
+    release,
+    id,
+    label,
+    input,
+    output,
+    imageOutput,
+    provider: "gemini",
+    cached: 0,
+    maxOutput: 4096,
+    source: google,
+  })),
 ]);
 export const defaultModels = Object.freeze({
   gemini: "gemini-4-hydrogen",

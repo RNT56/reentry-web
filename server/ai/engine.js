@@ -513,7 +513,7 @@ export function createEngine({
       }
       if (paused()) throw fail("AI is paused by the owner.", 503);
       const catalog = readModelCatalog(db, job.user_id, job.provider);
-      if (catalog && job.kind !== "studio-image")
+      if (catalog)
         await modelDiscovery?.refresh(job.user_id, job.provider);
       const p = preferences(db, job.user_id);
       const resolvedModel =

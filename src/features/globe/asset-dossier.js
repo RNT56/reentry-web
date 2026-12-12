@@ -1,3 +1,4 @@
+import { assetActions } from "../watchlists/asset-actions.js";
 import { assetRoute } from "../../app/router.js";
 import { esc } from "../../shared/format.js";
 import { externalURL } from "../../shared/external-url.js";
@@ -105,7 +106,8 @@ export function renderAssetDossier({ selection, overview, authenticated, animate
       <button type="button" class="globe-modal-close" data-close-modal aria-label="Close dossier">${icon("close")}</button>
       <div class="globe-hud-kicker">Asset dossier${profile?.exchange ? " · " + esc(profile.exchange) : ""}</div>
       <h2>${esc(symbol)} ${profile ? `<span>${esc(formatPrice(profile.quote))}</span>${delta}` : ""}</h2>
-      ${name && name !== symbol ? `<div class="globe-asset-name" title="${esc(name)}">${esc(name)}</div>` : ""}`;
+      ${name && name !== symbol ? `<div class="globe-asset-name" title="${esc(name)}">${esc(name)}</div>` : ""}
+      ${authenticated && !selection.invalid ? assetActions({symbol,name}) : ""}`;
   if (!profile) {
     return `${opening}</header><div class="globe-modal-body" role="status">
       <p class="globe-modal-copy">${esc(error || "Loading market data, news and exposure…")}</p>

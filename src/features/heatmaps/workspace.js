@@ -556,6 +556,16 @@ export function mountHeatmaps(
   resize.observe(board);
   load();
   return {
+    portfolioChanged() {
+      if (sheet.open) sheet.close();
+      if (snapshot) adopt(snapshot);
+    },
+    watchlistsChanged() {
+      if (map === "watchlist") {
+        controller.abort();
+        return load();
+      }
+    },
     destroy() {
       controller.abort();
       stop();

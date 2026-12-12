@@ -19,18 +19,19 @@ import { depotChoices } from "../../domain/depots.js";
 
 export function createPurchases(model, services) {
   const { save, render, refresh, current, showUpdatedPortfolio } = services;
-  function purchase(existing) {
-    let chosen = existing ? assetInfo(existing) : null,
+  function purchase(existing, listing) {
+    const selected = existing || listing;
+    let chosen = selected ? assetInfo(selected) : null,
       entryMode = "shares",
       seq = 0,
       timer;
     modal(
-      `<span class="eyebrow">YOUR PORTFOLIO</span><h2>${existing ? "Add purchase" : "Add an asset"}</h2><form id="purchase-form">${existing ? `<div class="selected-stock row">${monogram(existing)}<span>${esc(existing.name)} · ${esc(existing.symbol)}</span></div>` : `<div class="field asset-search-field"><label for="stock-search">Stock, ETF or crypto</label><input id="stock-search" type="search" enterkeyhint="search" autocapitalize="none" placeholder="Name, ticker or ISIN" autocomplete="off" spellcheck="false"><div class="asset-filters" id="asset-filters"><button type="button" class="selected" data-filter="all">All</button><button type="button" data-filter="EQUITY">Stocks</button><button type="button" data-filter="ETF">ETFs</button><button type="button" data-filter="CRYPTOCURRENCY">Crypto</button></div><div class="search-results" id="search-results"></div><div id="chosen"></div></div>`}<div class="entry-mode"><button type="button" data-entry="shares" class="on">Shares</button><button type="button" data-entry="amount">Invested €</button></div><div class="form-row"><div class="field"><label id="quantity-label" for="purchase-qty">Shares</label><input id="purchase-qty" name="qty" type="number" inputmode="decimal" step="any" min="0.00000001" placeholder="0" required></div><div class="field"><label for="purchase-price">Buy-in per share (€)</label><input id="purchase-price" name="price" type="number" inputmode="decimal" step="any" min="0.00000001" placeholder="0.00" required></div></div><div class="entry-preview" id="entry-preview"></div><div id="asset-tax"></div><details ${existing ? "open" : ""}><summary>Purchase details</summary><div class="field"><label>Purchase date</label><input name="date" type="date" value="${today()}" max="${today()}" required></div><div class="form-row broker-fee-row"><div><label>Depot</label><select name="broker" ${existing ? "disabled" : ""}>${depotChoices(
-        existing?.broker,
+      `<span class="eyebrow">YOUR PORTFOLIO</span><h2>${existing ? "Add purchase" : "Add an asset"}</h2><form id="purchase-form">${selected ? `<div class="selected-stock row">${monogram(selected)}<span>${esc(selected.name)} · ${esc(selected.symbol)}</span></div>` : `<div class="field asset-search-field"><label for="stock-search">Stock, ETF or crypto</label><input id="stock-search" type="search" enterkeyhint="search" autocapitalize="none" placeholder="Name, ticker or ISIN" autocomplete="off" spellcheck="false"><div class="asset-filters" id="asset-filters"><button type="button" class="selected" data-filter="all">All</button><button type="button" data-filter="EQUITY">Stocks</button><button type="button" data-filter="ETF">ETFs</button><button type="button" data-filter="CRYPTOCURRENCY">Crypto</button></div><div class="search-results" id="search-results"></div><div id="chosen"></div></div>`}<div class="entry-mode"><button type="button" data-entry="shares" class="on">Shares</button><button type="button" data-entry="amount">Invested €</button></div><div class="form-row"><div class="field"><label id="quantity-label" for="purchase-qty">Shares</label><input id="purchase-qty" name="qty" type="number" inputmode="decimal" step="any" min="0.00000001" placeholder="0" required></div><div class="field"><label for="purchase-price">Buy-in per share (€)</label><input id="purchase-price" name="price" type="number" inputmode="decimal" step="any" min="0.00000001" placeholder="0.00" required></div></div><div class="entry-preview" id="entry-preview"></div><div id="asset-tax"></div><details ${selected?.broker ? "open" : ""}><summary>Purchase details</summary><div class="field"><label>Purchase date</label><input name="date" type="date" value="${today()}" max="${today()}" required></div><div class="form-row broker-fee-row"><div><label>Depot</label><select name="broker" ${existing ? "disabled" : ""}>${depotChoices(
+        selected?.broker,
       )
         .map(
           (b) =>
-            `<option value="${esc(b.name)}" ${existing?.broker === b.name ? "selected" : ""}>${esc(b.label)}</option>`,
+            `<option value="${esc(b.name)}" ${selected?.broker === b.name ? "selected" : ""}>${esc(b.label)}</option>`,
         )
         .join(
           "",
@@ -68,11 +69,11 @@ export function createPurchases(model, services) {
       const t = chosen?.assetType || "EQUITY";
       $("#asset-tax").innerHTML =
         t !== "EQUITY"
-          ? `<div class="asset-tax-notice"><span class="pill">${assetTypeLabel(t)}</span><label>Effective tax rate (%)</label><input name="taxRate" type="number" inputmode="decimal" min="0" max="100" step="any" value="${existing?.taxRate ?? ""}" placeholder="Required" required></div>`
+          ? `<div class="asset-tax-notice"><span class="pill">${assetTypeLabel(t)}</span><label>Effective tax rate (%)</label><input name="taxRate" type="number" inputmode="decimal" min="0" max="100" step="any" value="${selected?.taxRate ?? ""}" placeholder="Required" required></div>`
           : "";
       associateLabels($("#modal"));
     }
-    if (!existing) {
+    if (!selected) {
       let results = featuredAssets,
         filter = "all";
       function paint() {
@@ -94,7 +95,7 @@ export function createPurchases(model, services) {
         if (!filtered.length && !query)
           $("#search-results").innerHTML =
             '<p class="small">Search for another asset.</p>';
-        document
+        dialogForm
           .querySelectorAll("[data-symbol]")
           .forEach(
             (b) =>
@@ -188,7 +189,10 @@ export function createPurchases(model, services) {
           }
         }, 250);
       };
-    } else taxField();
+    } else {
+      taxField();
+      $("#purchase-qty").focus();
+    }
     $("#purchase-form").insertAdjacentHTML(
       "beforeend",
       '<a class="logo-credit picker-credit" href="https://parqet.com/api" target="_blank" rel="noopener">Logos provided by Parqet</a>',
@@ -220,6 +224,7 @@ export function createPurchases(model, services) {
           model.state.holdings.find(
             (x) => x.symbol === chosen.symbol && x.broker === broker && !x.demo,
           );
+        const previousIsin = h?.isin;
         if (h) {
           h.lots.push(lot);
           if (isin) h.isin = isin;
@@ -236,12 +241,28 @@ export function createPurchases(model, services) {
           };
           model.state.holdings.push(h);
         }
+        try {
+          save();
+        } catch (error) {
+          h.isin = previousIsin;
+          h.lots.pop();
+          if (!h.lots.length) model.state.holdings.pop();
+          throw error;
+        }
         model.selected = h.id;
-        save();
         close();
-        showUpdatedPortfolio(model.selected);
+        if (!listing) showUpdatedPortfolio(model.selected);
+        else services.portfolioChanged?.();
         refresh();
-        toast("Purchase added.");
+        toast(
+          listing ? h.symbol + " added to portfolio." : "Purchase added.",
+          listing
+            ? {
+                actionLabel: "View portfolio",
+                onAction: () => showUpdatedPortfolio(h.id),
+              }
+            : {},
+        );
       } catch (err) {
         $("#form-error").textContent = err.message;
       }

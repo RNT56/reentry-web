@@ -1,6 +1,5 @@
 import {
   models,
-  priceFor,
   MAX_OUTPUT,
   MAX_INPUT,
   imageModels,
@@ -9,6 +8,7 @@ import {
 import { preferences, spending } from "./billing.js";
 import {
   accountModels,
+  accountImageModels,
   modelPrice,
   readModelCatalog,
 } from "./model-discovery.js";
@@ -51,13 +51,9 @@ export function registerAIRoutes(
       author: isAuthor(req.auth.username),
       authorName,
       activeModel,
-      imageModels: imageModels.map((m) => {
-        try {
-          return priceFor(m.id);
-        } catch {
-          return { ...m, expired: true };
-        }
-      }),
+      imageModels: accountImageModels(
+        catalogs.find((c) => c?.provider === "gemini"),
+      ),
       imagePreferences: db
         .prepare(
           "SELECT image_model AS model,run_limit AS runLimit FROM ai_media_preferences WHERE user_id=?",
@@ -157,7 +153,9 @@ export function registerAIRoutes(
     return { ok: true };
   });
   app.put("/api/ai/media-preferences", auth, async (req) => {
-    const model = imageModels.find((m) => m.id === req.body?.model);
+    const model = accountImageModels(
+      readModelCatalog(db, req.auth.user_id, "gemini"),
+    ).find((m) => m.valid && m.id === req.body?.model);
     if (!model) throw fail("Choose an image model.");
     const limit = integer(req.body.runLimit, 1000, 10000000);
     db.prepare(

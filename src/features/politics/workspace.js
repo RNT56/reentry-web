@@ -1,3 +1,4 @@
+import { assetActions } from "../watchlists/asset-actions.js";
 import { heatLink } from "../../shared/heat.js";
 import { scrollBehavior } from "../../shared/motion.js";
 import { workspaceURL, assetRoute } from "../../app/router.js";
@@ -5,7 +6,6 @@ import { mountAssetContextDock } from "../portfolio/context-dock.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { icon, monogram, bindLogos, toast } from "../../shared/ui.js";
-import { chooseWatchlists } from "../watchlists/controls.js";
 import { mountPriceChart } from "../charts/price-chart.js";
 import {
   avatar,
@@ -355,7 +355,7 @@ export function mountPolitics(
     }
     ${
       asset
-        ? `<section class="capitol-asset-focus"><header><div>${monogram(asset)}<h2>${esc(asset.symbol)}</h2><button class="icon-button" data-clear-ticker aria-label="Clear asset filter">${icon("close")}</button></div><span><button class="link" data-watch="${esc(asset.symbol)}">${icon("plus")} Watchlist</button><a class="link" href="#/globe?symbol=${encodeURIComponent(asset.symbol)}">${icon("globe")} Globe</a><button class="link" data-research="${esc(asset.symbol)}">Research ${icon("arrow")}</button></span></header><div data-capitol-chart class="price-history"></div><nav data-capitol-context></nav></section>`
+        ? `<section class="capitol-asset-focus"><header><div>${monogram(asset)}<h2>${esc(asset.symbol)}</h2><button class="icon-button" data-clear-ticker aria-label="Clear asset filter">${icon("close")}</button></div><span>${assetActions(asset)}<a class="link" href="#/globe?symbol=${encodeURIComponent(asset.symbol)}">${icon("globe")} Globe</a><button class="link" data-research="${esc(asset.symbol)}">Research ${icon("arrow")}</button></span></header><div data-capitol-chart class="price-history"></div><nav data-capitol-context></nav></section>`
         : s.tickers.length
           ? `<section class="disclosure-assets"><div class="capitol-section-title"><h2>Asset activity</h2>${heatLink("capitol", "Net buys heatmap", s.tickers.map(t => t.buys - t.sells), Math.max(1,...s.tickers.map(t => Math.abs(t.buys-t.sells))), false, capitolFilters(memory))}</div><div class="disclosure-asset-rail">${s.tickers
               .slice(0, 8)
@@ -682,17 +682,7 @@ export function mountPolitics(
       b.setAttribute("aria-expanded", String(!detail.hidden));
       b.innerHTML = icon(detail.hidden ? "plus" : "minus");
       investigation();
-    } else if (b.dataset.watch)
-      chooseWatchlists(
-        {
-          symbol: b.dataset.watch,
-          name:
-            rows.find((r) => r.ticker === b.dataset.watch)?.asset ||
-            b.dataset.watch,
-        },
-        { ownerId },
-      ).catch((e) => toast(e.message));
-    else if (b.dataset.research) {
+    } else if (b.dataset.research) {
       go(assetRoute("explore", b.dataset.research, { view: "chart" }));
     } else if (b.hasAttribute("data-earlier") && !more && firstOffset) {
       more = true;

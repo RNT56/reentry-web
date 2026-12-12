@@ -341,7 +341,7 @@ test("comparison table exposes one sort direction and escapes names and readings
 test("Assets uses spot gold throughout replay and drill-down while watchlists retain GLD", async () => {
   const { assets } = await import("../src/features/heatmaps/catalog.js");
   const history = {
-    "XAUUSD": { currency: "USD", points },
+    XAUUSD: { currency: "USD", points },
     GLD: { currency: "USD", points: [...points].reverse() },
   };
   const map = priceMap("assets", assets, history, 1);
@@ -351,7 +351,10 @@ test("Assets uses spot gold throughout replay and drill-down while watchlists re
   assert.equal(gold.values[0], relativeChange(158, 157));
   assert.ok(!map.rows.some((row) => row.id === "GLD"));
   for (const [, href] of gold.links)
-    assert.equal(new URLSearchParams(href.split("?")[1]).get("symbol"), "XAUUSD");
+    assert.equal(
+      new URLSearchParams(href.split("?")[1]).get("symbol"),
+      "XAUUSD",
+    );
   const fund = priceMap(
     "watchlist",
     [{ symbol: "GLD", name: "SPDR Gold Shares" }],
@@ -360,4 +363,26 @@ test("Assets uses spot gold throughout replay and drill-down while watchlists re
   ).rows[0];
   assert.equal(fund.id, "GLD");
   assert.equal(fund.values[0], relativeChange(100, 101));
+});
+
+test("heatmap actions preserve the underlying listing and omit non-asset rows", () => {
+  for (const [map, symbol, type] of [
+    ["assets", "BTC-USD", "CRYPTOCURRENCY"],
+    ["sectors", "XLK", "ETF"],
+    ["assets", "XAUUSD", "OTHER"],
+  ]) {
+    const data = priceMap(map, [{ symbol, name: "Sample" }], {}, 0);
+    const row = data.rows[0];
+    assert.equal(row.asset.assetType, type);
+    const html = inspector(row, data.metrics, 0);
+    assert.match(html, /data-save-asset="portfolio"/);
+    assert.match(html, /data-save-asset="watchlist"/);
+    assert.doesNotMatch(
+      inspector({ ...row, asset: null }, data.metrics, 0),
+      /data-save-asset/,
+    );
+  }
+  const personal = personalMap({ holdings: [holding] }, {}, false);
+  assert.equal(personal.rows[0].asset.symbol, "AAA");
+  assert.notEqual(personal.rows[0].asset.symbol, personal.rows[0].id);
 });

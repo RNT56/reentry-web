@@ -113,9 +113,13 @@ export function createProviders({ fetcher = fetch } = {}) {
     imageConfig,
     pricing,
   }) {
-    const imageModel = imageModels.find(
-      (m) => m.id === model && m.provider === provider,
-    );
+    const imageModel =
+      provider === "gemini" &&
+      pricing?.imageOutput &&
+      pricing.id === model &&
+      pricing.provider === provider
+        ? pricing
+        : imageModels.find((m) => m.id === model && m.provider === provider);
     const reviewed = models.find(
       (m) => m.id === model && m.provider === provider,
     );
@@ -144,7 +148,9 @@ export function createProviders({ fetcher = fetch } = {}) {
                 responseModalities: ["TEXT", "IMAGE"],
                 imageConfig: {
                   aspectRatio: imageConfig?.aspectRatio || "16:9",
-                  imageSize: "1K",
+                  ...(model !== "gemini-2.5-flash-image" && {
+                    imageSize: "1K",
+                  }),
                 },
               }
             : {

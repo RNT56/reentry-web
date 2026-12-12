@@ -1,3 +1,5 @@
+import { listingForAction } from "../features/watchlists/asset-actions.js";
+import { chooseWatchlists } from "../features/watchlists/controls.js";
 import { disclosureQuery } from "../features/politics/loading.js";
 import {
   readResearchOverview,
@@ -77,6 +79,7 @@ export function startWorkspace(boot) {
     render,
     refresh,
     current,
+    portfolioChanged: () => secondary?.portfolioChanged?.(),
     showUpdatedPortfolio: (selected) =>
       go(routeURL("portfolio", selected), { holdingsChanged: true }),
   });
@@ -756,6 +759,30 @@ export function startWorkspace(boot) {
       const live = () => edition === version;
       const shared = { model, navigate, go, writeContext, params, ready };
       const signal = routeRead.signal;
+      $("#workspace-content").addEventListener(
+        "click",
+        async (event) => {
+          const button = event.target.closest("[data-save-asset]");
+          if (!button) return;
+          event.stopPropagation();
+          const listing = listingForAction(button, model.state.holdings);
+          if (button.dataset.saveAsset === "portfolio") {
+            purchase(null, listing);
+            return;
+          }
+          try {
+            await chooseWatchlists(listing, {
+              ownerId: model.currentUser.id,
+              signal,
+              onChange: () =>
+                live() && (intelligence || secondary)?.watchlistsChanged?.(),
+            });
+          } catch (error) {
+            if (live()) toast(error.message);
+          }
+        },
+        { capture: true, signal },
+      );
       function duringImport(promise) {
         // A superseded route may never mount to consume the result.
         promise.catch(() => {});
@@ -774,7 +801,11 @@ export function startWorkspace(boot) {
           planning && !planner && import("../features/planner/controller.js"),
         ]);
         if (!live()) return;
-        if (riskStripMod && $("#portfolio-risk-strip") && !$("#portfolio-risk-strip").dataset.mounted) {
+        if (
+          riskStripMod &&
+          $("#portfolio-risk-strip") &&
+          !$("#portfolio-risk-strip").dataset.mounted
+        ) {
           $("#portfolio-risk-strip").dataset.mounted = "1";
           riskStripMod.mountPortfolioRiskStrip($("#portfolio-risk-strip"));
         }

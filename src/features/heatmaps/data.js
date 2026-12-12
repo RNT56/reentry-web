@@ -9,7 +9,7 @@ import {
   rangePosition,
   windows,
 } from "../../domain/heatmaps.js";
-import { stocks, sectors, assets } from "./catalog.js";
+import { stocks, sectors, assets, marketListing } from "./catalog.js";
 
 const count = (label, max) => ({ label, max: Math.max(1, max), type: "count" });
 const date = (time) =>
@@ -30,7 +30,7 @@ const assetLinks = (symbol, list) => [
 ];
 
 export function priceMap(map, listings, history, offset, list) {
-  const rows = listings.map(({ symbol, name, group, assetType }) => {
+  const rows = listings.map(({ symbol, name, group, assetType, isin }) => {
     const data = history[symbol.toUpperCase()];
     const sector = map === "stocks" && sectors.find((s) => s.name === group);
     const links = assetLinks(symbol, list);
@@ -62,6 +62,13 @@ export function priceMap(map, listings, history, offset, list) {
     const stale = last && !offset && Date.now() / 1000 - last.time > 7 * 86400;
     return {
       id: symbol,
+      asset: {
+        symbol,
+        name: spec?.name || name,
+        isin,
+        assetType:
+          assetType || spec?.assetType || marketListing(symbol)?.assetType,
+      },
       label: symbol,
       name: spec?.name || name,
       sublabel: spec
@@ -140,6 +147,7 @@ export function personalMap(state, quotes, buybacks) {
       const stale = !!time && Date.now() / 1000 - time > 7 * 86400;
       return {
         id: r.id,
+        asset: r,
         label: r.symbol,
         sublabel: buybacks ? r.date : r.broker,
         name: r.name,
@@ -264,6 +272,7 @@ export function globeMap(data) {
 export function capitolMap(data, filters) {
   const rows = data.summary.tickers.map((t) => ({
     id: t.symbol,
+    asset: { symbol: t.symbol, name: t.name },
     label: t.symbol,
     name: t.name,
     group: "Disclosures",
@@ -346,7 +355,7 @@ export async function loadMap(map, { model, params, signal, progress }) {
     );
   }
   const personal = ["portfolio", "buybacks"].includes(map);
-  let listings = { stocks, sectors, assets }[map],
+  let listings = { stocks, sectors, assets, marketListing }[map],
     lists,
     list;
   if (map === "watchlist") {

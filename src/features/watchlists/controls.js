@@ -1,9 +1,9 @@
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
-import { modal, close, icon, toast } from "../../shared/ui.js";
+import { modal, close, icon } from "../../shared/ui.js";
 
-export function watchlistBar(lists, selected, symbol) {
-  return `<div class="watchlist-bar"><label class="watchlist-switch"><span class="eyebrow">Watchlist</span><select data-watchlist-select aria-label="Research watchlist"><option value="all" ${!selected ? "selected" : ""}>All assets</option>${lists.map((l) => `<option value="${esc(l.id)}" ${l.id === selected ? "selected" : ""}>${esc(l.name)} · ${l.symbols.length}</option>`).join("")}</select></label><div class="watchlist-actions">${symbol ? `<button class="link" data-watchlist-assign title="Add ${esc(symbol)} to a watchlist">${icon("bookmark")}<span>Add to list</span></button>` : ""}<button class="link" data-watchlist-manage title="Manage watchlists" aria-label="Manage watchlists">${icon("sliders")}<span>Manage</span></button><button class="link" data-watchlist-create title="New watchlist" aria-label="New watchlist">${icon("plus")}<span>New list</span></button></div></div>`;
+export function watchlistBar(lists, selected) {
+  return `<div class="watchlist-bar"><label class="watchlist-switch"><span class="eyebrow">Watchlist</span><select data-watchlist-select aria-label="Research watchlist"><option value="all" ${!selected ? "selected" : ""}>All assets</option>${lists.map((l) => `<option value="${esc(l.id)}" ${l.id === selected ? "selected" : ""}>${esc(l.name)} · ${l.symbols.length}</option>`).join("")}</select></label><div class="watchlist-actions"><button class="link" data-watchlist-manage title="Manage watchlists" aria-label="Manage watchlists">${icon("sliders")}<span>Manage</span></button><button class="link" data-watchlist-create title="New watchlist" aria-label="New watchlist">${icon("plus")}<span>New list</span></button></div></div>`;
 }
 
 export async function editWatchlists({
@@ -77,76 +77,115 @@ export async function editWatchlists({
 
 export async function chooseWatchlists(
   asset,
-  { onChange = () => {}, ownerId } = {},
+  { onChange = () => {}, ownerId, signal } = {},
 ) {
-  const state = await request("/api/watchlists");
-  if (!state.lists.length)
-    return editWatchlists({
-      create: true,
+  const symbol = esc(asset.symbol);
+  modal(`<h2>${symbol} <span class="muted">/ Watchlists</span></h2>
+    <div class="watchlist-manager" aria-live="polite">Loading watchlists…</div>
+    <form id="quick-list" hidden><div class="field"><label for="quick-list-name">New watchlist</label><input id="quick-list-name" name="name" required maxlength="40" autocomplete="off" placeholder="List name"></div>
+    <div class="actions"><button class="primary">Create and add ${symbol}</button></div></form>
+    <p role="status" class="small" data-list-status></p>`);
+  const dialog = document.querySelector("#modal"),
+    manager = dialog.querySelector(".watchlist-manager"),
+    form = dialog.querySelector("form"),
+    status = dialog.querySelector("[data-list-status]");
+  const assign = (id) =>
+    request(
+      "/api/research/assets/" + encodeURIComponent(asset.symbol),
+      "PUT",
+      {
+        name: asset.name || asset.symbol,
+        automatic: false,
+        intervalHours: 24,
+        watchlistId: id,
+        assetType: asset.assetType,
+        isin: asset.isin,
+      },
+      { ownerId },
+    );
+  let lists;
+  try {
+    ({ lists } = await request("/api/watchlists", "GET", undefined, {
       ownerId,
-      onChange: async (id) => {
+      signal,
+    }));
+  } catch (error) {
+    manager.textContent = error.message;
+    return;
+  }
+  if (!manager.isConnected || !dialog.open || signal?.aborted) return;
+  function paint() {
+    manager.innerHTML = lists.map(row).join("");
+  }
+  function row(l) {
+    const included = l.symbols.includes(asset.symbol);
+    return `<button class="watchlist-row" data-list-id="${esc(l.id)}" aria-pressed="${included}"><span>${esc(l.name)}</span><small>${l.symbols.length}</small><span class="watchlist-check">${icon(included ? "check" : "plus")}</span></button>`;
+  }
+  paint();
+  form.hidden = false;
+  if (!lists.length) form.elements.name.focus();
+  async function toggle(list, button) {
+    const add = !list.symbols.includes(asset.symbol);
+    button.disabled = true;
+    status.textContent = "";
+    try {
+      if (add) await assign(list.id);
+      else
         await request(
-          "/api/research/assets/" + encodeURIComponent(asset.symbol),
-          "PUT",
-          {
-            name: asset.name || asset.symbol,
-            automatic: false,
-            intervalHours: 24,
-            watchlistId: id,
-          },
+          "/api/watchlists/" +
+            list.id +
+            "/assets/" +
+            encodeURIComponent(asset.symbol),
+          "DELETE",
+          undefined,
           { ownerId },
         );
-        await onChange();
-        toast(asset.symbol + " added to watchlist");
-      },
-    });
-  modal(
-    `<h2>${esc(asset.symbol)} <span class="muted">/ Watchlists</span></h2><p class="small">Select the lists that should contain ${esc(asset.symbol)}. A checked list includes this asset.</p><div class="watchlist-manager">${state.lists.map((l) => `<button class="watchlist-row" data-list-id="${esc(l.id)}" aria-pressed="${l.symbols.includes(asset.symbol)}"><span>${esc(l.name)}</span><small>${l.symbols.length}</small><span class="watchlist-check">${icon(l.symbols.includes(asset.symbol) ? "check" : "plus")}</span></button>`).join("")}</div>`,
-  );
-  const dialog = document.querySelector("#modal");
-  dialog.querySelectorAll("[data-list-id]").forEach(
-    (b) =>
-      (b.onclick = async () => {
-        b.disabled = true;
-        try {
-          const add = b.getAttribute("aria-pressed") !== "true";
-          if (add) {
-            // Preserve existing research automation when assigning an already watched asset.
-            const all = await request("/api/research/assets?list=all");
-            const existing = all.assets.find((a) => a.symbol === asset.symbol);
-            await request(
-              "/api/research/assets/" + encodeURIComponent(asset.symbol),
-              "PUT",
-              {
-                name: existing?.name || asset.name || asset.symbol,
-                automatic: !!existing?.automatic,
-                intervalHours: existing?.interval_hours || 24,
-                watchlistId: b.dataset.listId,
-              },
-              { ownerId },
-            );
-          } else
-            await request(
-              "/api/watchlists/" +
-                b.dataset.listId +
-                "/assets/" +
-                encodeURIComponent(asset.symbol),
-              "DELETE",
-              undefined,
-              { ownerId },
-            );
-          b.setAttribute("aria-pressed", String(add));
-          b.querySelector(".watchlist-check").innerHTML = icon(
-            add ? "check" : "plus",
-          );
-          const count = b.querySelector("small");
-          count.textContent = Number(count.textContent) + (add ? 1 : -1);
-          await onChange();
-        } catch (e) {
-          toast(e.message);
-        } finally {
-          b.disabled = false;
-        }
-      }),
-  );
+      if (add) list.symbols.push(asset.symbol);
+      else list.symbols = list.symbols.filter((s) => s !== asset.symbol);
+      button.setAttribute("aria-pressed", String(add));
+      button.querySelector(".watchlist-check").innerHTML = icon(
+        add ? "check" : "plus",
+      );
+      button.querySelector("small").textContent = list.symbols.length;
+      status.textContent =
+        asset.symbol + (add ? " added to " : " removed from ") + list.name;
+      await onChange();
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  }
+  manager.onclick = (e) => {
+    const button = e.target.closest("[data-list-id]");
+    if (button)
+      toggle(
+        lists.find((l) => l.id === button.dataset.listId),
+        button,
+      );
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const submit = form.querySelector("button");
+    if (submit.disabled) return;
+    submit.disabled = true;
+    const name = form.elements.name.value.trim();
+    try {
+      const { id } = await request(
+        "/api/watchlists",
+        "POST",
+        { name },
+        { ownerId },
+      );
+      const list = { id, name, symbols: [] };
+      lists.push(list);
+      form.reset();
+      manager.insertAdjacentHTML("beforeend", row(list));
+      await toggle(list, manager.lastElementChild);
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      submit.disabled = false;
+    }
+  };
 }

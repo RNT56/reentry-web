@@ -93,6 +93,24 @@ export const assets = basket({
   Crypto: { "BTC-USD": "Bitcoin", "ETH-USD": "Ether", "SOL-USD": "Solana" },
 });
 
+export function marketListing(symbol) {
+  const sector = sectors.find((s) => s.symbol === symbol);
+  if (sector) return { ...sector, assetType: "ETF" };
+  const asset = assets.find((s) => s.symbol === symbol);
+  if (asset)
+    return {
+      ...asset,
+      assetType:
+        asset.group === "Crypto"
+          ? "CRYPTOCURRENCY"
+          : asset.group === "Currency pairs" ||
+              commodities.some((c) => c.symbol === symbol)
+            ? "OTHER"
+            : "ETF",
+    };
+  return stocks.find((s) => s.symbol === symbol);
+}
+
 export const maps = {
   stocks: "Stocks",
   sectors: "Sectors",

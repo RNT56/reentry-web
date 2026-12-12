@@ -31,12 +31,14 @@ export function readModelCatalog(db, user, provider) {
   const row = db
     .prepare("SELECT * FROM ai_model_catalogs WHERE user_id=? AND provider=?")
     .get(user, provider);
-  return (
-    row && {
-      ...row,
-      models: row.models === null ? null : JSON.parse(row.models),
-    }
-  );
+  if (!row) return row;
+  // Older caches contain just the text array.
+  const stored = JSON.parse(row.models);
+  return {
+    ...row,
+    models: Array.isArray(stored) ? stored : (stored?.text ?? null),
+    images: stored?.images,
+  };
 }
 
 function rates(provider, cost) {
@@ -54,6 +56,53 @@ function rates(provider, cost) {
     ...(provider === "openai"
       ? { write30m: write, write12h: input * 2.5 }
       : {}),
+  };
+}
+
+function normalizeImage(raw, metadata) {
+  const id =
+    typeof raw.name === "string" &&
+    raw.name.match(/^models\/(gemini-[^/]+)$/)?.[1];
+  if (
+    !id ||
+    !modelID.test(id) ||
+    /-latest$/i.test(id) ||
+    !Array.isArray(raw.supportedGenerationMethods) ||
+    !raw.supportedGenerationMethods.includes("generateContent")
+  )
+    return null;
+  const known = metadata[id];
+  const reviewed = imageModels.find((m) => m.id === id);
+  if (known?.status === "deprecated" || /deep-research/i.test(id)) return null;
+  const output = known?.modalities?.output;
+  if (
+    !reviewed &&
+    !(Array.isArray(output)
+      ? output.includes("image")
+      : /(?:^|-)(?:image|nano-banana)(?:-|$)/i.test(id))
+  )
+    return null;
+  const price = rates("gemini", known?.cost);
+  // Text output rates cannot stand in for image-token rates.
+  const imageOutput = known?.cost?.image_output;
+  return {
+    id,
+    provider: "gemini",
+    label: String(
+      reviewed?.label || known?.name || raw.displayName || id,
+    ).slice(0, 160),
+    releasedAt:
+      Date.parse(known?.release_date || raw.createTime || reviewed?.release) ||
+      0,
+    maxOutput: Math.min(4096, raw.outputTokenLimit || 4096),
+    pricing:
+      price &&
+      Number.isFinite(imageOutput) &&
+      imageOutput > 0 &&
+      imageOutput <= 10000 &&
+      !known.cost.tiers
+        ? { ...price, imageOutput, tiers: [] }
+        : null,
   };
 }
 
@@ -246,6 +295,7 @@ export function createModelDiscovery({
     const stored = readModelCatalog(db, user, provider);
     if (
       stored &&
+      (provider !== "gemini" || stored.images || stored.error) &&
       now() - stored.attempted_at <
         (force || stored.error ? 30000 : refreshInterval)
     )
@@ -258,15 +308,33 @@ export function createModelDiscovery({
           list(provider, key),
           getMetadata(),
         ]);
-        const choices = new Map();
+        const choices = new Map(),
+          images = new Map();
         for (const raw of listed) {
+          const image =
+            provider === "gemini" && normalizeImage(raw, sources.gemini);
+          if (image) {
+            images.set(image.id, image);
+            continue;
+          }
           const model = normalizeModel(provider, raw, sources[provider], now());
           if (model) choices.set(model.id, model);
         }
-        found = [...choices.values()].sort(
+        const text = [...choices.values()].sort(
           (a, b) =>
             b.releasedAt - a.releasedAt || a.label.localeCompare(b.label),
         );
+        found =
+          provider === "gemini"
+            ? {
+                text,
+                images: [...images.values()].sort(
+                  (a, b) =>
+                    b.releasedAt - a.releasedAt ||
+                    b.id.localeCompare(a.id, "en", { numeric: true }),
+                ),
+              }
+            : text;
       } catch (issue) {
         error = issue.message;
       }
@@ -317,12 +385,13 @@ export function createModelDiscovery({
   return { refresh, refreshDueWatches };
 }
 
-function catalogPrice(catalog, provider, id, now) {
-  const model = catalog?.models?.find((m) => m.id === id);
-  const reviewed = reviewedModels.find(
+function catalogPrice(catalog, provider, id, now, image = false) {
+  const entries = image ? catalog?.images : catalog?.models;
+  const model = entries?.find((m) => m.id === id);
+  const reviewed = (image ? imageModels : reviewedModels).find(
     (m) => m.id === id && m.provider === provider,
   );
-  if (reviewed && (!catalog?.models || model)) {
+  if (reviewed && (!entries || model)) {
     try {
       return {
         ...priceFor(id, now),
@@ -356,9 +425,24 @@ function catalogPrice(catalog, provider, id, now) {
 }
 
 export function modelPrice(db, user, provider, id, now = Date.now()) {
-  if (imageModels.some((m) => m.provider === provider && m.id === id))
-    return priceFor(id, now);
-  return catalogPrice(readModelCatalog(db, user, provider), provider, id, now);
+  const catalog = readModelCatalog(db, user, provider);
+  const image =
+    provider === "gemini" &&
+    (catalog?.images || imageModels).some((m) => m.id === id);
+  return catalogPrice(catalog, provider, id, now, image);
+}
+
+export function accountImageModels(catalog) {
+  return (catalog?.images ?? imageModels).map(({ id, label }) => {
+    try {
+      return {
+        ...catalogPrice(catalog, "gemini", id, Date.now(), true),
+        valid: true,
+      };
+    } catch {
+      return { id, label, valid: false };
+    }
+  });
 }
 
 export function accountModels(

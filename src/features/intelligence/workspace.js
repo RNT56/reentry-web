@@ -1,12 +1,11 @@
+import { assetActions } from "../watchlists/asset-actions.js";
+import { marketListing } from "../heatmaps/catalog.js";
+import { featuredAssets } from "../../domain/assets.js";
 import { commodity } from "../../domain/commodities.js";
 import { readResearchAssets, readResearchOverview } from "./page-data.js";
 import { scrollBehavior } from "../../shared/motion.js";
 import { mountAssetContextDock } from "../portfolio/context-dock.js";
-import {
-  watchlistBar,
-  editWatchlists,
-  chooseWatchlists,
-} from "../watchlists/controls.js";
+import { watchlistBar, editWatchlists } from "../watchlists/controls.js";
 import { request } from "../../shared/http.js";
 import { mountChartFullscreen } from "../../shared/chart-fullscreen.js";
 import { esc } from "../../shared/format.js";
@@ -189,17 +188,18 @@ export function mountIntelligence(
         );
   }
   const watchlistSignature = () =>
-    JSON.stringify([watchlists, memory.watchlistId, !!memory.symbol]);
+    JSON.stringify([watchlists, memory.watchlistId]);
   const membershipScope = () =>
     memory.watchlistId
       ? "Remove an asset to remove its membership in this list."
       : "Hide an asset to stop its automatic briefs and source watch. Restore it with Undo, then choose its automation settings.";
-  const heatmapURL = () => workspaceURL("markets", {
-    view: "heatmap",
-    map: "watchlist",
-    list: memory.watchlistId || "all",
-    tile: memory.symbol,
-  });
+  const heatmapURL = () =>
+    workspaceURL("markets", {
+      view: "heatmap",
+      map: "watchlist",
+      list: memory.watchlistId || "all",
+      tile: memory.symbol,
+    });
   function patchAssetChips(focusSymbol = null) {
     const heatmap = root.querySelector("[data-watchlist-map]");
     if (heatmap) heatmap.href = heatmapURL();
@@ -209,15 +209,8 @@ export function mountIntelligence(
     if (bar) {
       const signature = watchlistSignature();
       if (renderedWatchlists !== signature) {
-        bar.outerHTML = watchlistBar(
-          watchlists,
-          memory.watchlistId,
-          memory.symbol,
-        );
+        bar.outerHTML = watchlistBar(watchlists, memory.watchlistId);
         bindWatchlistSelect();
-      } else {
-        const assign = bar.querySelector("[data-watchlist-assign]");
-        if (assign) assign.title = `Add ${memory.symbol} to a watchlist`;
       }
       renderedWatchlists = signature;
     }
@@ -680,9 +673,16 @@ export function mountIntelligence(
       const holding = model.state.holdings.find(
         (h) => h.symbol === memory.symbol,
       );
+      const listing =
+        holding ||
+        commodity(memory.symbol) ||
+        featuredAssets.find((a) => a.symbol === memory.symbol) ||
+        marketListing(memory.symbol);
       contextualAsset = {
         symbol: memory.symbol,
-        name: holding?.name || commodity(memory.symbol)?.name || memory.symbol,
+        name: listing?.name || memory.symbol,
+        assetType: listing?.assetType,
+        isin: listing?.isin,
         automatic: false,
         contextual: true,
       };
@@ -1114,9 +1114,9 @@ export function mountIntelligence(
       ["scenarios", "Scenarios"],
       ["strategies", "Strategies"],
     ];
-    const markup = `<header class="workspace-heading research-heading"><h1>Research</h1></header>
+    const markup = `<header class="workspace-heading research-heading"><h1>Research</h1>${assetActions(asset)}</header>
       <details class="research-picker" ${asset ? "" : "open"}><summary><span class="research-selected-asset"><span data-picker-mark aria-hidden="true">${asset ? monogram(asset) : ""}</span><span class="research-selected-name"><b data-picker-name>${pickerLabel}</b><small data-picker-symbol>${esc([asset?.symbol, asset?.exchange].filter(Boolean).join(" · "))}</small></span></span><span>Change asset ${icon("chevron")}</span></summary>
-      ${watchlistBar(watchlists, memory.watchlistId, memory.symbol)}<p class="research-membership-scope">${esc(membershipScope())}</p><div class="research-asset-bar"><div class="research-assets">${assetChips()}</div><span class="research-order-state"><span data-research-order-state role="status">${esc(orderStatus)}</span><button type="button" data-research-order-retry ${!orderUnsynced ? "hidden" : ""}>Retry</button></span><div class="research-search"><input id="research-search" type="search" autocomplete="off" placeholder="Find an asset" aria-label="Search assets to research"><div id="research-search-results" class="research-search-results" role="list"></div></div></div></details>
+      ${watchlistBar(watchlists, memory.watchlistId)}<p class="research-membership-scope">${esc(membershipScope())}</p><div class="research-asset-bar"><div class="research-assets">${assetChips()}</div><span class="research-order-state"><span data-research-order-state role="status">${esc(orderStatus)}</span><button type="button" data-research-order-retry ${!orderUnsynced ? "hidden" : ""}>Retry</button></span><div class="research-search"><input id="research-search" type="search" autocomplete="off" placeholder="Find an asset" aria-label="Search assets to research"><div id="research-search-results" class="research-search-results" role="list"></div></div></div></details>
       <nav class="intelligence-tabs section-nav" aria-label="Research views">${views.map(([id, label]) => `<button data-tab="${id}" aria-current="${selectedView === id ? "page" : "false"}">${label}</button>`).join("")}<a data-watchlist-map aria-label="Watchlist heatmap" href="${esc(heatmapURL())}">${icon("heatmap")} Heatmap</a></nav>
       <div id="intelligence-content">${memory.tab === "scenarios" ? scenarios() : memory.tab === "strategies" && asset ? '<div id="strategy-workspace"></div>' : research()}</div>
       <div class="intelligence-footer"><button class="link" data-export-research>Export my research ${icon("download")}</button></div>`;
@@ -1131,6 +1131,9 @@ export function mountIntelligence(
       )
         content.classList.add("evidence-enter");
       keepShell.replaceWith(content);
+      const heading = root.querySelector(".research-heading");
+      const nextHeading = template.content.querySelector(".research-heading");
+      if (!heading.isEqualNode(nextHeading)) heading.replaceWith(nextHeading);
       root
         .querySelectorAll(".intelligence-tabs [data-tab]")
         .forEach((button) => {
@@ -1577,16 +1580,6 @@ export function mountIntelligence(
       }).catch((e) => toast(e.message));
       return;
     }
-    if (b.hasAttribute("data-watchlist-assign")) {
-      if (active())
-        chooseWatchlists(active(), {
-          ownerId,
-          onChange: async () => {
-            await load();
-          },
-        }).catch((e) => toast(e.message));
-      return;
-    }
     if (b.dataset.tab) {
       if (b.dataset.tab === choice()) {
         b.focus({ preventScroll: true });
@@ -1967,6 +1960,14 @@ export function mountIntelligence(
   }, 5000);
   return {
     canLeave,
+    async watchlistsChanged() {
+      const currentAsset = active();
+      if (currentAsset) {
+        hiddenAssets.delete(currentAsset.symbol);
+        contextualAsset = { ...currentAsset, contextual: true };
+      }
+      await refreshAssetList();
+    },
     async flushPendingOrder() {
       await orderDrain;
       return !orderSaving && !pendingOrder && !orderUnsynced;

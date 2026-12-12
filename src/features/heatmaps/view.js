@@ -1,3 +1,4 @@
+import { assetActions } from "../watchlists/asset-actions.js";
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
 import { heatLevel, heatPercent } from "../../shared/heat.js";
@@ -42,7 +43,7 @@ export function inspector(row, metrics, index) {
   if (!row) return "";
   return `<span class="hm-kicker">${esc(row.group)}${row.held ? " · Held" : ""}</span><h2>${esc(row.label)}</h2>
     ${row.name !== row.label ? `<p>${esc(row.name)}</p>` : ""}
-    <div class="hm-measure">${esc(metrics[index].label)}</div><strong class="hm-reading" ${tint(metrics[index], row.values[index])}>${esc(format(row.values[index], metrics[index]))}</strong>
+    ${assetActions(row.asset)}<div class="hm-measure">${esc(metrics[index].label)}</div><strong class="hm-reading" ${tint(metrics[index], row.values[index])}>${esc(format(row.values[index], metrics[index]))}</strong>
     <p>${esc(row.detail)}</p>${spark(row.trace)}
     <div class="hm-facts">${metrics.map((m, i) => `<div><span>${esc(m.label)}</span><b ${tint(m, row.values[i])}>${esc(format(row.values[i], m))}</b></div>`).join("")}</div>
     <p>${esc(row.note)}</p><nav>${row.links.map(link).join("")}</nav>`;
