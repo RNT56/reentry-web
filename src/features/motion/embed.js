@@ -18,17 +18,12 @@ const local = (english, german) => (de ? german : english);
 const titles = {
   hill: "Signal Hill",
   port: "Illustrative terminal",
-  silicon: local("Inside a chip", "Im Inneren eines Chips"),
   district: "Sector skyline",
   mint: local("The same cash, more shares", "Mehr Aktien für das gleiche Geld"),
 };
 const copy = {
   hill: "An observatory above a forested ravine.",
   port: "For vessel positions, use the map.",
-  silicon: local(
-    "Open the package to see how the silicon die sits between the protective lid and the contacts that connect it to the board.",
-    "Öffnen Sie das Gehäuse. Der Siliziumchip sitzt zwischen dem schützenden Deckel und den Kontakten zur Platine.",
-  ),
   district:
     "Lit height shows absolute change. Pick a roof to inspect a sector. Empty sites have no visible reading.",
   mint: local(
@@ -38,11 +33,6 @@ const copy = {
 };
 const choices = {
   port: ["Day", "Blue hour"],
-  silicon: [
-    local("Cycle", "Automatisch"),
-    local("Open", "Geöffnet"),
-    local("Closed", "Geschlossen"),
-  ],
   mint: [local("Same", "Gleich"), "+5%", "+10%"],
 };
 function prefersStill() {
@@ -71,10 +61,14 @@ class MotionWorld extends HTMLElement {
     const busy =
       this.#kind === "hill" &&
       this.parentElement?.querySelector(".auth-card:focus-within");
-    this.#view?.play(!this.#paused && !busy);
+    const quiet =
+      this.#kind === "silicon" &&
+      document.documentElement.dataset.readingMotion === "reduce";
+    this.#view?.play(!this.#paused && !busy && !quiet);
   }
   #play() {
     this.#syncPlayback();
+    if (this.#kind === "silicon") return;
     const button = this.#query(".play");
     const text = this.#paused
       ? local("Play animation", "Animation abspielen")
@@ -109,23 +103,13 @@ class MotionWorld extends HTMLElement {
     return this.#motion.matches ? 1 : ease((clock - this.#lastChange) / 0.65);
   }
   #value(clock) {
-    let dest = this.#target;
-    if (this.#kind === "silicon")
-      dest =
-        dest === 0
-          ? ease(
-              0.517 +
-                0.575 * Math.cos(((this.#view?.time ?? 0) * Math.PI * 2) / 11),
-            )
-          : 2 - dest;
-    return this.#origin + (dest - this.#origin) * this.#progress(clock);
+    return this.#origin + (this.#target - this.#origin) * this.#progress(clock);
   }
   #stateAt(clock) {
     const k = this.#value(clock);
     if (this.#kind === "hill") return { dusk: k * 0.875 };
     if (this.#kind === "port") return { dusk: k };
     if (this.#kind === "mint") return { extra: 5 * k };
-    if (this.#kind === "silicon") return { spread: k };
     if (this.#kind === "district")
       return { ...this.#state, progress: this.#progress(clock) };
     return {};
@@ -154,6 +138,7 @@ class MotionWorld extends HTMLElement {
       this.#view?.destroy();
       this.#view = null;
       this.#query("figure").classList.remove("ready");
+      if (kind === "silicon") return;
       this.#query(".play").hidden = true;
       this.#query(".options").hidden = true;
       if (kind === "district") this.setAttribute("unavailable", "");
@@ -164,11 +149,6 @@ class MotionWorld extends HTMLElement {
           "Jede der zwanzig Platten im Stapel steht für fünf Aktien.",
         );
       }
-      if (kind === "silicon")
-        this.#query("p").textContent = local(
-          "The silicon die sits between the protective lid and the contacts that connect it to the board.",
-          "Der Siliziumchip sitzt zwischen dem schützenden Deckel und den Kontakten zur Platine.",
-        );
       this.#query(".stage").setAttribute(
         "aria-label",
         titles[kind] + ". " + this.#query("p").textContent,
@@ -191,6 +171,10 @@ class MotionWorld extends HTMLElement {
         onLost: fallback,
       });
       this.#view.show(factories[kind](), kind === "hill" ? 1.5 : 0);
+      if (kind === "silicon") {
+        this.#syncPlayback();
+        return;
+      }
       const canvas = this.#query("canvas");
       canvas.tabIndex = 0;
       canvas.setAttribute(
@@ -216,6 +200,38 @@ class MotionWorld extends HTMLElement {
     const { signal } = this.#abort;
     this.#paused ??= this.#motion.matches || prefersStill();
     const shadow = this.shadowRoot || this.attachShadow({ mode: "open" });
+    if (kind === "silicon") {
+      // A decorative part of the article link. Keep it out of the tab order.
+      shadow.innerHTML =
+        "<style>" +
+        style +
+        '</style><figure><div class="stage"><img src="/motion/silicon.webp" alt="" loading="lazy"><canvas></canvas></div></figure>';
+      window.addEventListener(
+        "reentry:reading-motion",
+        () => this.#syncPlayback(),
+        { signal },
+      );
+    } else {
+      this.#controls(kind, shadow, signal);
+    }
+
+    this.#motion.addEventListener(
+      "change",
+      () => {
+        this.#paused = this.#motion.matches || prefersStill();
+        this.#play();
+      },
+      { signal },
+    );
+    this.#observer = new IntersectionObserver((entries) => {
+      if (!signal.aborted && entries.some((e) => e.isIntersecting)) {
+        this.#observer.disconnect();
+        this.#start(signal);
+      }
+    });
+    this.#observer.observe(this);
+  }
+  #controls(kind, shadow, signal) {
     const options = (choices[kind] ?? [])
       .map(
         (text, i) =>
@@ -249,15 +265,6 @@ class MotionWorld extends HTMLElement {
       poster +
       '<canvas></canvas></div><button hidden class="play"></button></figure></section>';
     if (kind === "mint") this.#quote(this.#target * 5);
-    if (kind === "silicon" && this.hasAttribute("show-archive")) {
-      const link = document.createElement("a");
-      link.href = "/journal?category=semiconductors" + (de ? "&lang=de" : "");
-      link.textContent = local(
-        "Read about semiconductors",
-        "Artikel zu Halbleitern",
-      );
-      this.#query(".info").append(link);
-    }
     if (kind !== "district") {
       const expand = local("Enlarge", "Vergrößern");
       const label = expand + " · " + titles[kind];
@@ -318,12 +325,7 @@ class MotionWorld extends HTMLElement {
           return;
         }
         if (btn.hasAttribute("data-option")) {
-          const index = Number(btn.dataset.option);
-          if (this.#kind === "silicon" && index === 0) {
-            this.#paused = false;
-            this.#play();
-          }
-          this.#select(index);
+          this.#select(Number(btn.dataset.option));
         } else {
           this.#paused = !this.#paused;
           try {
@@ -334,14 +336,6 @@ class MotionWorld extends HTMLElement {
           }
           this.#play();
         }
-      },
-      { signal },
-    );
-    this.#motion.addEventListener(
-      "change",
-      () => {
-        this.#paused = this.#motion.matches || prefersStill();
-        this.#play();
       },
       { signal },
     );
@@ -365,13 +359,6 @@ class MotionWorld extends HTMLElement {
           { signal },
         );
     }
-    this.#observer = new IntersectionObserver((entries) => {
-      if (!signal.aborted && entries.some((e) => e.isIntersecting)) {
-        this.#observer.disconnect();
-        this.#start(signal);
-      }
-    });
-    this.#observer.observe(this);
   }
   disconnectedCallback() {
     // A refreshed Globe dossier can reattach the same scene in this task.

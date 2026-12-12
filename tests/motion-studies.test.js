@@ -9,6 +9,33 @@ import {
 import { motionEnabled } from "../src/shared/motion-study.js";
 import { basket } from "../docs/motion/sample.js";
 import { ease } from "../src/features/motion/easing.js";
+import { editionList } from "../src/features/journal/edition-list.js";
+
+test("only the first public semiconductor story carries the chip in either language", () => {
+  const story = (slug, category) => ({
+    slug,
+    title: slug,
+    categories: [category],
+  });
+  const list = [
+    story("currency", "macro"),
+    story("foundry", "semiconductors"),
+    story("optics", "semiconductors"),
+  ];
+  for (const language of ["en", "de"]) {
+    const html = editionList(list, "Reentry", { language });
+    assert.equal(html.match(/data-chip-story/g)?.length, 1);
+    assert.match(
+      html,
+      /href="\/journal\/foundry[^"]*">\s*<div class="journal-entry-copy" data-chip-story>/,
+    );
+  }
+  assert.doesNotMatch(editionList(list.slice(0, 1)), /data-chip-story/);
+  assert.doesNotMatch(
+    editionList(list, "Reentry", { workspace: true }),
+    /data-chip-story/,
+  );
+});
 
 test("motion layers respect Save-Data and explicit URL choices", () => {
   assert.equal(motionEnabled("", false), true);

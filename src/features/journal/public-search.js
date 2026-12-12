@@ -59,7 +59,7 @@ function parseArchive(html, doc, language) {
   };
 }
 
-export function installPublicArchiveSearch(doc = document) {
+export function installPublicArchiveSearch(doc = document, onResults) {
   if (!doc.querySelector(".journal-library")) return () => {};
   const win = doc.defaultView;
   const language = doc.documentElement.lang;
@@ -87,6 +87,7 @@ export function installPublicArchiveSearch(doc = document) {
     commit(filters) {
       win.history.replaceState(win.history.state, "", archiveURL(filters));
       acceptedPath = win.location.pathname + win.location.search;
+      onResults?.();
     },
   });
   function restoreHistory() {

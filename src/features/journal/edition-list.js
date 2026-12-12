@@ -173,6 +173,11 @@ export function editionList(
       </nav>`
       : "";
 
+  const chipIndex = workspace
+    ? -1
+    : entries.findIndex(({ article }) =>
+        article.categories?.includes("semiconductors"),
+      );
   const stops = entries
     .map(({ article: a, id, date, href }, i) => {
       const categories = (a.categories || [])
@@ -188,7 +193,7 @@ export function editionList(
       return `<li class="edition-stop" id="${esc(id)}" data-edition-stop>
       <div class="edition-story">
         <a class="journal-entry-row journal-public-card${lead && i === 0 ? " edition-lead" : ""}" href="${esc(href)}">
-          <div class="journal-entry-copy">
+          <div class="journal-entry-copy"${i === chipIndex ? " data-chip-story" : ""}>
             <div class="edition-dateline">
               ${date ? `<time datetime="${date.toISOString()}">${editionDate(date, language)}</time>` : ""}
               ${categories.length ? `<span>${esc(categories.join(" · "))}</span>` : ""}

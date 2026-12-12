@@ -8,7 +8,7 @@ These five original, interactive models share an orthographic Three.js renderer.
 | --- | --- |
 | [Sign in](https://reentry.xn--pav-dma.tech/) | Signed out, change Appearance from Light to Dark. Watch the tram light the ravine, then focus a sign-in field to stop the scene. |
 | [Rotterdam](https://reentry.xn--pav-dma.tech/#/globe?node=rotterdam) | Open the terminal below the port figures and choose Blue hour. The choreography illustrates container handling. Only the map and voyage panel report ship positions. |
-| [Journal](https://reentry.xn--pav-dma.tech/journal) | Let the chip cycle or open it below the cover. The figure links to semiconductor coverage and clears when a search replaces the timeline. |
+| [Journal](https://reentry.xn--pav-dma.tech/journal) | The first semiconductor story in the current results carries a small animated chip. The whole illustration belongs to the article link. It follows the Journal’s reading motion preference. |
 | [Buyback calculator](https://reentry.xn--pav-dma.tech/buyback-calculator) | Find the worked example. Switch from 100 shares to 110 and watch the maximum price fall. The press uses the public calculator model and fixed example independently of the visitor’s form inputs. |
 | [Sector heatmap](https://reentry.xn--pav-dma.tech/#/markets?view=heatmap&map=sectors) | Sign in and scroll past the tiles. Inspect a roof, change the period, sort or replay. Height encodes absolute change. Roof signs and the current heatmap palette indicate direction. Sites stay fixed and empty sites have no visible reading. Table mode hides the scene. |
 

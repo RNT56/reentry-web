@@ -131,13 +131,6 @@ output {
   margin-top: 16px;
   gap: 6px;
 }
-a {
-  display: inline-block;
-  margin-top: 15px;
-  color: var(--world-highlight);
-  font: 500 14px/1.5 var(--font-ui, system-ui);
-  text-underline-offset: 0.23em;
-}
 button {
   appearance: none;
   font: 500 14px/1.2 var(--font-ui, system-ui);
@@ -200,12 +193,18 @@ button[aria-pressed="true"] {
   margin: 0;
   width: 100%;
 }
-:host([scene="silicon"]) h2 {
-  font:
-    400 clamp(27px, 4cqw, 43px) / 1.06 Charter,
-    Georgia,
-    serif;
-  letter-spacing: -0.045em;
+:host([scene="silicon"]) .stage {
+  height: auto;
+  aspect-ratio: 1.14;
+}
+:host([scene="silicon"]) figure::after {
+  display: none;
+}
+:host([scene="silicon"]) canvas {
+  pointer-events: none;
+}
+:host([scene="silicon"]) figure::before {
+  background: radial-gradient(ellipse closest-side, #169c7940, transparent);
 }
 @container (min-width:595px) {
   :host(:not([scene="hill"])) section {
@@ -220,9 +219,6 @@ button[aria-pressed="true"] {
   }
   :host([scene="district"]) .stage {
     height: clamp(270px, 48cqw, 498px);
-  }
-  :host([scene="silicon"]) .stage {
-    height: clamp(258px, 31cqw, 362px);
   }
   p {
     font-size: clamp(14px, 1.66cqw, 16px);
