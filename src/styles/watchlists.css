@@ -152,38 +152,8 @@
   flex: 1;
   padding-inline: 8px;
 }
-#intelligence .research-heading {
-  flex-wrap: wrap;
-}
-#intelligence[data-research-view="chart"] .research-heading {
-  display: contents;
-}
-#intelligence[data-research-view="chart"] .research-heading h1 {
-  grid-area: 1 / 1;
-  align-self: center;
-}
-#intelligence[data-research-view="chart"] .asset-actions {
-  grid-column: 1 / -1;
-  justify-self: end;
-  margin-bottom: 6px;
-}
-@media (min-width: 1000px) {
-  #intelligence[data-research-view="chart"]:has(.asset-actions) {
-    grid-template-columns: auto minmax(0, 1fr) auto;
-  }
-  #intelligence[data-research-view="chart"] .asset-actions {
-    grid-area: 1 / 3;
-    align-self: center;
-    margin-bottom: 0;
-  }
-}
 @media (max-width: 600px) {
   .asset-actions > button {
     min-height: 44px;
-  }
-  .research-heading .asset-actions {
-    flex: 1;
-    justify-content: end;
-    flex-wrap: nowrap;
   }
 }

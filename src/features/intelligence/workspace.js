@@ -1,4 +1,4 @@
-import { assetActions } from "../watchlists/asset-actions.js";
+import { researchHeading, researchTabs } from "./research-header.js";
 import { marketListing } from "../heatmaps/catalog.js";
 import { featuredAssets } from "../../domain/assets.js";
 import { commodity } from "../../domain/commodities.js";
@@ -190,9 +190,52 @@ export function mountIntelligence(
   const watchlistSignature = () =>
     JSON.stringify([watchlists, memory.watchlistId]);
   const membershipScope = () =>
-    memory.watchlistId
-      ? "Remove an asset to remove its membership in this list."
-      : "Hide an asset to stop its automatic briefs and source watch. Restore it with Undo, then choose its automation settings.";
+    !assets.length
+      ? ""
+      : memory.watchlistId
+        ? "Removing an asset only affects this watchlist."
+        : "Hiding an asset stops its automatic briefs and source watch.";
+  function resetSearch() {
+    clearTimeout(searchTimer);
+    searchEpoch++;
+    root.querySelector("#research-search").value = "";
+    root.querySelector("#research-search-results").replaceChildren();
+  }
+  function setPickerOpen(open, returnFocus = false) {
+    const trigger = root.querySelector(".research-switcher");
+    if (!trigger) return;
+    const picker = root.querySelector(".research-picker");
+    if (!open && picker.hidden) return;
+    picker.hidden = !open;
+    trigger.setAttribute("aria-expanded", String(open));
+    if (open) {
+      const rail = picker.querySelector(".research-assets");
+      const selected = rail.querySelector(".is-selected");
+      if (selected)
+        rail.scrollLeft =
+          selected.offsetLeft - (rail.clientWidth - selected.offsetWidth) / 2;
+    } else {
+      resetSearch();
+      if (returnFocus) trigger.focus({ preventScroll: true });
+    }
+  }
+  function pickerMarkup() {
+    return `<section class="research-picker" id="research-picker" aria-label="Choose an asset" ${active() ? "hidden" : ""}>
+      <div class="research-picker-tools">
+        <div class="research-search">
+          ${icon("research")}
+          <input id="research-search" type="search" autocomplete="off" placeholder="Find an asset" aria-label="Search assets to research">
+          <div id="research-search-results" class="research-search-results" aria-live="polite"></div>
+        </div>
+        ${watchlistBar(watchlists, memory.watchlistId)}
+      </div>
+      <div class="research-asset-bar">
+        <div class="research-assets">${assetChips()}</div>
+        <span class="research-order-state"><span data-research-order-state role="status">${esc(orderStatus)}</span><button type="button" data-research-order-retry ${!orderUnsynced ? "hidden" : ""}>Retry</button></span>
+      </div>
+      <p class="research-membership-scope">${esc(membershipScope())}</p>
+    </section>`;
+  }
   const heatmapURL = () =>
     workspaceURL("markets", {
       view: "heatmap",
@@ -1105,22 +1148,12 @@ export function mountIntelligence(
     const selectedView = choice();
     root.dataset.researchView = selectedView;
     const asset = active();
-    const pickerLabel = asset
-      ? esc(asset.name || asset.symbol)
-      : "Choose an asset";
-    const views = [
-      ["research", "Evidence"],
-      ["chart", "Chart"],
-      ["scenarios", "Scenarios"],
-      ["strategies", "Strategies"],
-    ];
-    const markup = `<header class="workspace-heading research-heading"><h1>Research</h1>${assetActions(asset)}</header>
-      <details class="research-picker" ${asset ? "" : "open"}><summary><span class="research-selected-asset"><span data-picker-mark aria-hidden="true">${asset ? monogram(asset) : ""}</span><span class="research-selected-name"><b data-picker-name>${pickerLabel}</b><small data-picker-symbol>${esc([asset?.symbol, asset?.exchange].filter(Boolean).join(" · "))}</small></span></span><span>Change asset ${icon("chevron")}</span></summary>
-      ${watchlistBar(watchlists, memory.watchlistId)}<p class="research-membership-scope">${esc(membershipScope())}</p><div class="research-asset-bar"><div class="research-assets">${assetChips()}</div><span class="research-order-state"><span data-research-order-state role="status">${esc(orderStatus)}</span><button type="button" data-research-order-retry ${!orderUnsynced ? "hidden" : ""}>Retry</button></span><div class="research-search"><input id="research-search" type="search" autocomplete="off" placeholder="Find an asset" aria-label="Search assets to research"><div id="research-search-results" class="research-search-results" role="list"></div></div></div></details>
-      <nav class="intelligence-tabs section-nav" aria-label="Research views">${views.map(([id, label]) => `<button data-tab="${id}" aria-current="${selectedView === id ? "page" : "false"}">${label}</button>`).join("")}<a data-watchlist-map aria-label="Watchlist heatmap" href="${esc(heatmapURL())}">${icon("heatmap")} Heatmap</a></nav>
+    const keepShell = root.querySelector("#intelligence-content");
+    const picker = root.querySelector(".research-picker");
+    const markup = `${researchHeading(asset, picker?.hidden === false)}
+      ${keepShell ? "" : pickerMarkup() + researchTabs(selectedView, heatmapURL())}
       <div id="intelligence-content">${memory.tab === "scenarios" ? scenarios() : memory.tab === "strategies" && asset ? '<div id="strategy-workspace"></div>' : research()}</div>
       <div class="intelligence-footer"><button class="link" data-export-research>Export my research ${icon("download")}</button></div>`;
-    const keepShell = root.querySelector("#intelligence-content");
     if (keepShell) {
       const template = document.createElement("template");
       template.innerHTML = markup;
@@ -1143,25 +1176,20 @@ export function mountIntelligence(
           );
         });
       patchAssetChips();
-      root.querySelector("[data-picker-name]").textContent =
-        asset?.name || asset?.symbol || "Choose an asset";
-      root.querySelector("[data-picker-symbol]").textContent = [
-        asset?.symbol,
-        asset?.exchange,
-      ]
-        .filter(Boolean)
-        .join(" · ");
       if (root.dataset.renderedSymbol !== (memory.symbol || "")) {
-        root.querySelector("[data-picker-mark]").innerHTML = asset
-          ? monogram(asset)
-          : "";
-        root.querySelector(".research-picker").open = !asset;
+        resetSearch();
+        if (!asset) picker.hidden = false;
       }
-    } else root.innerHTML = markup;
-    if (keepShell && root.dataset.renderedSymbol !== (memory.symbol || "")) {
-      const search = root.querySelector("#research-search");
-      if (search) search.value = "";
-      root.querySelector("#research-search-results")?.replaceChildren();
+    } else {
+      root.innerHTML = markup;
+      root.querySelector(".research-picker").onkeydown = (event) => {
+        if (event.key !== "Escape" || event.defaultPrevented) return;
+        if (root.querySelector("#research-search").value) {
+          event.preventDefault();
+          resetSearch();
+          root.querySelector("#research-search").focus();
+        } else setPickerOpen(false, true);
+      };
     }
     if (contextAsset) {
       const dock = retainedContext || document.createElement("nav");
@@ -1402,7 +1430,8 @@ export function mountIntelligence(
                 .join("") || '<p class="small">No matching assets.</p>';
             bindLogos();
           } catch (e) {
-            if (list.isConnected) list.textContent = e.message;
+            if (epoch === searchEpoch && list.isConnected)
+              list.textContent = e.message;
           }
         }, 250);
       };
@@ -1580,12 +1609,20 @@ export function mountIntelligence(
       }).catch((e) => toast(e.message));
       return;
     }
+    if (b.matches(".research-switcher")) {
+      const open = b.getAttribute("aria-expanded") !== "true";
+      setPickerOpen(open);
+      if (open && (e.detail === 0 || matchMedia("(pointer: fine)").matches))
+        root.querySelector("#research-search").focus({ preventScroll: true });
+      return;
+    }
     if (b.dataset.tab) {
+      if (b.dataset.tab !== choice() && !canLeave()) return;
+      setPickerOpen(false);
       if (b.dataset.tab === choice()) {
         b.focus({ preventScroll: true });
         return;
       }
-      if (!canLeave()) return;
       navigationEpoch++;
       memory.tab = b.dataset.tab === "chart" ? "research" : b.dataset.tab;
       memory.view = b.dataset.tab === "chart" ? "chart" : "evidence";
@@ -1612,7 +1649,7 @@ export function mountIntelligence(
         ?.focus({ preventScroll: true });
     }
     if (b.hasAttribute("data-focus-search")) {
-      root.querySelector(".research-picker").open = true;
+      setPickerOpen(true);
       root.querySelector("#research-search").focus();
     }
     if (b.hasAttribute("data-research-order-retry")) {
@@ -1654,11 +1691,16 @@ export function mountIntelligence(
           memory.monitorJobId = null;
           memory.monitorChange = null;
           await load();
+          if (live() && operation === navigationEpoch)
+            setPickerOpen(false, true);
         }),
       );
     if (b.dataset.researchAsset)
       action(b, async () => {
-        if (b.dataset.researchAsset === chartSymbol && !assetLoads) return;
+        if (b.dataset.researchAsset === memory.symbol && !assetLoads) {
+          setPickerOpen(false, true);
+          return;
+        }
         const operation = ++navigationEpoch;
         const previousSymbol = chartSymbol || root.dataset.renderedSymbol;
         const previousData = {
@@ -1686,7 +1728,10 @@ export function mountIntelligence(
         sourceConnections = [];
         try {
           await loadAsset();
-          if (live() && operation === navigationEpoch) render();
+          if (live() && operation === navigationEpoch) {
+            render();
+            setPickerOpen(false, true);
+          }
         } catch (error) {
           if (live() && operation === navigationEpoch) {
             memory.symbol = previousSymbol;

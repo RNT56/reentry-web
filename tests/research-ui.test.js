@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  researchHeading,
+  researchTabs,
+} from "../src/features/intelligence/research-header.js";
+import {
   briefEvidence,
   citedSourceIds,
   reportedMetrics,
@@ -182,4 +186,38 @@ test("reported figures preserve exact amounts and filing periods and tolerate pa
   ]);
   assert.deepEqual(reportedMetrics({ ...source, content: '{"metrics":' }), []);
   assert.deepEqual(reportedMetrics({ ...source, kind: "note" }), []);
+});
+
+test("Research keeps one asset switcher and independent actions in both picker states", () => {
+  const asset = { symbol: "ABC", name: "Acme <Industries>", exchange: "XETRA" };
+  const closed = researchHeading(asset);
+  const open = researchHeading(asset, true);
+  assert.equal(
+    closed.replace('aria-expanded="false"', 'aria-expanded="true"'),
+    open,
+  );
+  assert.match(closed, /aria-controls="research-picker"/);
+  assert.match(closed, /Change asset, Acme &lt;Industries&gt; · ABC · XETRA/);
+  assert.match(closed, /data-save-asset="watchlist"/);
+  assert.match(closed, /data-save-asset="portfolio"/);
+  assert.doesNotMatch(
+    researchHeading(null),
+    /research-switcher|data-save-asset/,
+  );
+  assert.doesNotMatch(researchHeading({ symbol: "ABC" }), /ABC · ABC/);
+});
+
+test("Research tabs preserve their order and heatmap destination across views", () => {
+  const tabs = ["research", "chart", "scenarios", "strategies"];
+  for (const active of tabs) {
+    const nav = researchTabs(active, "#/markets?view=heatmap&tile=ABC");
+    assert.deepEqual(
+      [...nav.matchAll(/data-tab="([^"]+)"/g)].map((m) => m[1]),
+      tabs,
+    );
+    assert.equal(nav.match(/aria-current="page"/g).length, 1);
+    assert.ok(nav.includes(`data-tab="${active}" aria-current="page"`));
+    assert.match(nav, /aria-label="Watchlist heatmap"/);
+    assert.match(nav, /href="#\/markets\?view=heatmap&amp;tile=ABC"/);
+  }
 });
