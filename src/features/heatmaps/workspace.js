@@ -8,6 +8,7 @@ import {
 import { mountChartFullscreen } from "../../shared/chart-fullscreen.js";
 import { esc } from "../../shared/format.js";
 import { icon } from "../../shared/icons.js";
+import { motionStudy } from "../../shared/motion-study.js";
 import { maps } from "./catalog.js";
 import { loadMap } from "./data.js";
 import {
@@ -100,6 +101,26 @@ export function mountHeatmaps(
   const board = find(".hm-board"),
     sheet = find("dialog"),
     status = find("[data-message]");
+  const skyline = map === "sectors" && motionStudy("district");
+  if (skyline) {
+    skyline.hidden = true;
+    board.after(skyline);
+    skyline.addEventListener("inspect-sector", (event) => {
+      board.querySelector(`[data-cell="${CSS.escape(event.detail)}"]`)?.click();
+    });
+  }
+  function updateSkyline() {
+    if (!skyline) return;
+    skyline.hidden =
+      opts.table ||
+      !rows.some((row) => Number.isFinite(row.values[opts.index]));
+    skyline.snapshot = {
+      rows,
+      index: opts.index,
+      selected,
+      alt: root.classList.contains("hm-alt"),
+    };
+  }
   const full = mountChartFullscreen(root, {
     buttonHost: find(".hm-actions"),
     label: maps[map] + " heatmap",
@@ -139,6 +160,7 @@ export function mountHeatmaps(
       rows.find((r) => Number.isFinite(r.values[opts.index])) ||
       rows[0];
     selected = row?.id;
+    updateSkyline();
     for (const node of board.querySelectorAll("[data-cell]")) {
       const pressed = String(node.dataset.cell === pinned);
       if (node.getAttribute("aria-pressed") !== pressed)
@@ -336,6 +358,7 @@ export function mountHeatmaps(
   }
   function palette(on) {
     root.classList.toggle("hm-alt", on);
+    updateSkyline();
     for (const a of rail.querySelectorAll("a"))
       a.href = href(new URLSearchParams(a.hash.split("?")[1]).get("map"));
     find("[data-palette]").setAttribute("aria-pressed", String(on));

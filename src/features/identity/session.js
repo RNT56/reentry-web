@@ -9,6 +9,7 @@ import { esc } from "../../shared/format.js";
 import { request } from "../../shared/http.js";
 import { icon } from "../../shared/ui.js";
 import { homeTitle, journalEntrance } from "../../shared/public-home.js";
+import { motionStudy } from "../../shared/motion-study.js";
 const browserSupportsWebAuthn = () =>
   typeof globalThis.PublicKeyCredential === "function";
 const mark = brandMark();
@@ -60,6 +61,10 @@ export function showAuth(onAuthenticated, registration = true, mode = "login") {
       if (publicJournal) shell.append(publicJournal);
       else shell.insertAdjacentHTML("beforeend", journalEntrance());
     }
+  }
+  if (home) {
+    const world = motionStudy("hill");
+    if (world) app.querySelector(".auth-shell").append(world);
   }
   const $ = (s) => document.querySelector(s);
   const password = $("#password"),

@@ -1,4 +1,5 @@
 import { calculatorExample, calculatorEstimate } from "./model.js";
+import { motionStudy } from "../../shared/motion-study.js";
 import {
   calculatorCopy,
   calculatorResultView,
@@ -54,3 +55,6 @@ form.addEventListener("reset", (event) => {
 });
 form.noValidate = true;
 form.querySelector("[data-calculator-controls]").disabled = false;
+const example = motionStudy("mint");
+if (example)
+  document.querySelector(".calculator-methodology h3 + p")?.after(example);

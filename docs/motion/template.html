@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark light" />
+    <title>Reentry · Motion studies</title>
+    <!-- css -->
+  </head>
+  <body data-scene="port">
+    <div class="backdrop" aria-hidden="true"></div>
+    <div class="page">
+      <header>
+        <div class="identity">
+          <!-- brand -->reentry<span>Motion studies</span>
+        </div>
+        <div class="mode choices" role="group" aria-label="Presentation">
+          <button data-mode="study" aria-pressed="true">
+            <!-- icon layers -->Study
+          </button>
+          <button data-mode="page" aria-pressed="false">
+            <!-- icon table -->In context
+          </button>
+        </div>
+        <div class="utilities">
+          <button
+            id="notes"
+            aria-label="Placement guide"
+            aria-haspopup="dialog"
+          >
+            <!-- icon journal --><span>Placement guide</span>
+          </button>
+          <button
+            id="playback"
+            class="round"
+            aria-label="Pause motion"
+            title="Pause motion"
+          >
+            <!-- icon pause -->
+          </button>
+        </div>
+      </header>
+      <main>
+        <section id="cover" hidden></section>
+        <div id="copy"></div>
+        <section class="view" aria-label="Interactive sculpture">
+          <div id="stage">
+            <img id="fallback" alt="" hidden />
+            <canvas id="art" role="img"></canvas>
+            <div id="pin" hidden></div>
+          </div>
+          <div class="tools">
+            <span class="drag"><!-- icon swap -->Drag to rotate</span>
+            <button
+              id="out"
+              class="round"
+              aria-label="Zoom out"
+              title="Zoom out"
+            >
+              <!-- icon minus -->
+            </button>
+            <button id="in" class="round" aria-label="Zoom in" title="Zoom in">
+              <!-- icon plus -->
+            </button>
+            <button
+              id="reset"
+              class="round"
+              aria-label="Reset view"
+              title="Reset view"
+            >
+              <!-- icon refresh -->
+            </button>
+            <button
+              id="expand"
+              class="round"
+              aria-label="Expand artwork"
+              title="Expand artwork"
+            >
+              <svg
+                class="icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6" />
+              </svg>
+            </button>
+          </div>
+          <p id="unsupported" hidden>
+            Still preview · 3D rendering unavailable
+          </p>
+        </section>
+        <div id="actions"></div>
+      </main>
+      <nav id="reel" aria-label="Choose a motion study"></nav>
+    </div>
+    <dialog aria-labelledby="guide-title">
+      <div class="guide-head">
+        <span class="overline">Reentry &nbsp; / &nbsp; Design notes</span>
+        <button id="dismiss" class="round" aria-label="Close guide">
+          <!-- icon close -->
+        </button>
+      </div>
+      <article>
+        <h2 id="guide-title">Where motion helps</h2>
+        <p>
+          Start with the buyback example. Asking for more shares lowers the
+          price you can afford. Seeing the extra tiles rise as the ceiling falls
+          makes that relationship tangible.
+        </p>
+        <div id="guide"></div>
+        <h3>Smaller moments</h3>
+        <dl>
+          <dt>Research · Evidence</dt>
+          <dd>
+            Borrow the receiver from Signal Hill. Let it turn once when
+            collection begins and settle when the source count arrives. Keep
+            delayed and failed states in text.
+          </dd>
+          <dt>Portfolio · First holding</dt>
+          <dd>
+            Set a single share tile into the empty portfolio when the first
+            purchase saves. Leave the holdings list still after that.
+          </dd>
+          <dt>Capitol · Filing detail</dt>
+          <dd>
+            Unfold a dated paper slip between the trade and disclosure dates.
+            Keep the lag in days beside it and the ledger rows still.
+          </dd>
+          <dt>Studio · Media preview</dt>
+          <dd>
+            Offer a figure with a poster, caption and author-selected starting
+            view. Freeze its edition with the article, just like the other
+            reviewed media.
+          </dd>
+        </dl>
+        <h3>Where to leave space</h3>
+        <p>
+          Keep exact price charts, order records, cost decisions and long
+          reading passages still. Reserve each model’s space up front, show its
+          poster first, and run only one scene in view. Respect reduced motion
+          and remember Pause.
+        </p>
+        <p class="endnote">
+          Local concepts with sample content. Drag a model to turn it. Use the
+          arrow keys to rotate, 1–5 to change study, and Escape to leave the
+          enlarged view.
+        </p>
+      </article>
+    </dialog>
+    <!-- js -->
+  </body>
+</html>

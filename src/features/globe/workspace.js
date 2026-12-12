@@ -7,6 +7,7 @@ import {voyagePoints} from "./voyage-panel.js";
 // - 24H / 7D / ALL time filter + real subsea fiber-optic cable toggle + perpetual background refresh
 
 import { esc } from "../../shared/format.js";
+import { motionStudy } from "../../shared/motion-study.js";
 import {
   globeLoadingSkeleton,
   preloadWorldAtlas,
@@ -1845,6 +1846,9 @@ export function mountGlobe(
         Math.abs(slTel.groundCoverage.lon - selection.lon) < 0.05
           ? slTel.groundCoverage
           : null;
+      const portScene = selection.type === "node" && selection.data?.kind === "hub" && selection.data?.cargoMix?.containers > 0
+        ? (sameModal && existingModal.querySelector("reentry-world")) || motionStudy("port")
+        : null;
       modalSlot.innerHTML = renderDetailModal({
         selection,
         entityDetail: selection.type === "vessel" ? selection.data : entityDetail,
@@ -1865,6 +1869,10 @@ export function mountGlobe(
         isAuthor,
         animate: !sameModal,
       });
+      if (portScene) {
+        const anchor = modalSlot.querySelector(".globe-kpi-3") || modalSlot.querySelector(".globe-modal-sub");
+        anchor?.after(portScene);
+      }
       if (selection.profile && selection.type === "stock-origin") {
         restoreDossierPosition();
         if (activeTab) modalSlot.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
@@ -5765,6 +5773,7 @@ export function mountGlobe(
   }
 
   function onKeyDown(e) {
+    if (e.target?.shadowRoot?.querySelector("dialog[open]")) return;
     if (e.target?.dataset?.assetJump && ["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
       e.preventDefault();
       const tabs = [...modalSlot.querySelectorAll("[data-asset-jump]")];

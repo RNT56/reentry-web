@@ -88,6 +88,27 @@
   width: min(100%, 405px);
   line-height: 1.5;
 }
+.auth-shell > reentry-world {
+  width: min(100%, 405px);
+  margin-top: 20px;
+}
+@media (min-width: 930px) {
+  .auth-shell:has(> reentry-world) {
+    display: grid;
+    grid-template-columns: 405px minmax(0, 670px);
+    column-gap: clamp(24px, 5vw, 110px);
+    align-content: center;
+    padding: 55px 5vw;
+  }
+  .auth-shell:has(> reentry-world) > .auth-brand {
+    justify-self: center;
+  }
+  .auth-shell > reentry-world {
+    grid-area: 1 / 2 / span 3;
+    width: 100%;
+    margin: 0;
+  }
+}
 .home-journal h2 {
   margin: 0;
   font-size: 19px;

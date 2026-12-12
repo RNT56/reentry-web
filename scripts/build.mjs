@@ -18,6 +18,7 @@ const common = {
 };
 const js = {
   app: "src/app.js",
+  motion: "src/features/motion/embed.js",
   workspace: "src/app/workspace.js",
   journal: "src/features/journal/reader.js",
   "journal-cover": "src/features/journal/cover.js",
@@ -42,7 +43,7 @@ const routeCss = {
 for (const [name, src] of Object.entries(routeCss)) {
   css["route-" + name] = src;
 }
-const { app, workspace, ...publicPages } = js;
+const { app, workspace, motion, ...publicPages } = js;
 const views = Object.fromEntries(
   Object.entries(routeEntries).map(([name, entry]) => [
     "view-" + name,
@@ -52,7 +53,7 @@ const views = Object.fromEntries(
 const [scripts, publicScripts, styles, theme] = await Promise.all([
   build({
     ...common,
-    entryPoints: { app, workspace, ...views },
+    entryPoints: { app, workspace, motion, ...views },
     format: "esm",
     splitting: true,
     chunkNames: "chunks/[name]-[hash]",
