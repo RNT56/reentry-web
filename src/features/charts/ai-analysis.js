@@ -11,8 +11,13 @@ const formatPrice = (value) =>
   new Intl.NumberFormat("de-DE", {
     maximumFractionDigits: Math.abs(value) < 1 ? 6 : 2,
   }).format(value);
-// A displayed maximum rounds up to a cent; it must never understate approval.
-const maxUSD = (value) => usd(Math.ceil((value || 0) / 10000) * 10000);
+// Keep fractional cents visible when the hold is close to the cap.
+const budgetFormat = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 6,
+});
+const budgetUSD = (amount) => budgetFormat.format(amount / 1_000_000);
 const chartGlyph = `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 20V12M10 20V8M16 20V4" stroke="currentColor" stroke-width="1.3" opacity=".4"/><path d="m3 14 6-3 5 2 7-9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
 /** A separate, read-only AI layer. Personal chart state never enters a request. */
@@ -44,6 +49,8 @@ export function mountAIAnalysis(
     open = false,
     resultsOpen = !!initialJobId,
     busy = false,
+    estimating = false,
+    estimateGeneration = 0,
     quote = null,
     quoteTimer,
     pollTimer,
@@ -97,14 +104,6 @@ export function mountAIAnalysis(
   const req = (path, method, body) =>
     request(path, method, body, { signal: aborter.signal });
   const prefs = () => info?.configuration || {};
-  const totals = () => quote?.budget?.totals || prefs().spending || {};
-  const available = () =>
-    Math.max(
-      0,
-      (quote?.budget?.monthlyLimit ?? prefs().monthlyLimit ?? 0) -
-        (totals().spent || 0) -
-        (totals().held || 0),
-    );
   const result = () => (detail?.status === "completed" ? detail.result : null);
   const overlays = () => result()?.overlays || [];
   const branches = () => result()?.scenarios || [];
@@ -169,6 +168,8 @@ export function mountAIAnalysis(
     syncBodyVisibility();
   }
   function invalidateQuote() {
+    estimateGeneration++;
+    estimating = false;
     quote = null;
     runKey = null;
     clearTimeout(quoteTimer);
@@ -211,7 +212,7 @@ export function mountAIAnalysis(
     launch.title = open ? "Close AI composer" : r ? "New analysis" : "Analyze";
     launch.innerHTML = `${open ? "Close" : r ? "New analysis" : "Analyze"} ${icon(open ? "close" : "arrow")}`;
     root.querySelector("[data-aic-model]").textContent = info
-      ? `${providerLabel(p.provider)} · ${modelName()}`
+      ? `${providerLabel(quote?.provider ?? p.provider)} · ${modelLabel(quote?.model ?? p.model)}`
       : "";
     const resultsButton = root.querySelector("[data-aic-results]");
     resultsButton.hidden = !r;
@@ -236,6 +237,9 @@ export function mountAIAnalysis(
     const jobChoices = jobs.length
       ? `<div class="aic-history"><label><span>AI runs</span><select aria-label="AI chart run" data-aic-run ${busy ? "disabled" : ""}>${jobs.map((j) => `<option value="${esc(j.id)}" ${j.id === chosenId ? "selected" : ""}>${esc(when(j.createdAt || j.created_at))} · ${esc(j.status === "completed" ? j.modelLabel || modelLabel(j.model) || "Complete" : j.status)}</option>`).join("")}</select></label>${current && activeStatus(current.status) ? `<span class="aic-job-state" role="status"><i></i>${current.status === "queued" ? "Queued" : "Reading chart"}</span>${current.status === "queued" ? '<button class="link" data-aic-cancel>Cancel</button>' : ""}<button class="aic-refresh" data-aic-refresh aria-label="Refresh AI analysis status">${icon("refresh")}</button>` : ""}</div>`
       : "";
+    const approval = quote
+      ? `<div class="aic-quote"><span>${Number(quote.snapshot?.barCount) || "—"} bars · Max hold <b data-number>${budgetUSD(quote.maxCost)}</b> · ${budgetUSD(quote.budget.available)} available</span><button class="aic-primary" data-aic-confirm ${busy || active || (!submissionUnknown && Date.now() >= quote.expiresAt) ? "disabled" : ""}>${busy ? "Queuing…" : submissionUnknown ? "Retry request" : "Run analysis"} ${icon("arrow")}</button></div>`
+      : `<div class="aic-quote" role="status">${estimating || active ? `<span>${active ? "Analysis in progress" : "Estimating cost…"}</span>` : '<button class="link" data-aic-estimate>Refresh estimate</button>'}</div>`;
     const preview = open
       ? `<div class="aic-compose"><div class="aic-compose-controls"><div class="aic-periods" role="group" aria-label="AI analysis history">${Object.entries(
           rangeLabels,
@@ -246,7 +250,7 @@ export function mountAIAnalysis(
           )
           .join(
             "",
-          )}</div><button class="aic-currency" data-aic-currency aria-label="AI analysis currency ${currency}" ${busy || submissionUnknown ? "disabled" : ""}>${currency}</button><button class="aic-settings link" data-aic-settings>Models ${icon("arrow")}</button></div>${configured() ? `<div class="aic-run-budget"><div><span>Available</span><b data-number>${usd(available())}</b><small>/ ${usd(quote?.budget?.monthlyLimit ?? p.monthlyLimit)}</small></div><div><span>${quote ? "Max hold" : "Per run"}</span><b data-number>${maxUSD(quote?.reserved ?? quote?.maxCost ?? p.runLimit)}</b></div></div>${quote ? `<div class="aic-quote"><span>${Number(quote.bars ?? quote.chart?.bars ?? quote.snapshot?.barCount ?? 0) || "—"} bars · ${esc(currency)} · ${esc(modelName())}</span><button class="aic-primary" data-aic-confirm ${busy || (!submissionUnknown && quote.expiresAt && Date.now() >= quote.expiresAt) || quote.allowed === false ? "disabled" : ""}>${busy ? "Queuing…" : submissionUnknown ? "Retry request" : "Run analysis"} ${icon("arrow")}</button></div>` : `<button class="aic-primary aic-estimate" data-aic-estimate ${busy || !!active ? "disabled" : ""}>${busy ? "Preparing chart…" : active ? "Analysis in progress" : "Prepare analysis"} ${icon("arrow")}</button>`}` : `<button class="aic-connect" data-aic-settings>${esc(setupLabel())} ${icon("arrow")}</button>`}</div>`
+          )}</div><button class="aic-currency" data-aic-currency aria-label="AI analysis currency ${currency}" ${busy || submissionUnknown ? "disabled" : ""}>${currency}</button><button class="aic-settings link" data-aic-settings>AI settings ${icon("arrow")}</button></div>${configured() ? approval : `<button class="aic-connect" data-aic-settings>${esc(setupLabel())} ${icon("arrow")}</button>`}</div>`
       : "";
     let content = "";
     if (r) {
@@ -303,7 +307,7 @@ export function mountAIAnalysis(
     const markup =
       (open || resultsOpen || !!active ? jobChoices : "") +
       preview +
-      (r && !resultsOpen && !listError ? "" : content);
+      (!listError && (r ? !resultsOpen : open && !active) ? "" : content);
     // Status polling must preserve focused controls and open native selects.
     if (markup !== renderedBody) {
       body.innerHTML = markup;
@@ -410,24 +414,27 @@ export function mountAIAnalysis(
     }
   }
   async function estimate() {
-    if (busy || submissionUnknown || !configured()) return;
-    busy = true;
-    setNotice();
+    if (busy || submissionUnknown) return;
     invalidateQuote();
+    const epoch = estimateGeneration;
+    estimating = configured() && !jobs.some((j) => activeStatus(j.status));
+    setNotice();
     render();
+    if (!estimating) return;
     try {
       const value = await req("/api/chart-analysis/estimate", "POST", {
         symbol: asset.symbol,
         range,
         currency,
       });
-      if (!live()) return;
+      if (!live() || epoch !== estimateGeneration) return;
       quote = value;
       runKey = crypto.randomUUID();
       if (quote.expiresAt)
         quoteTimer = setTimeout(
           () => {
-            if (!live()) return;
+            if (!live() || epoch !== estimateGeneration) return;
+            if (busy) return;
             if (submissionUnknown) {
               setNotice(
                 "Request unconfirmed · retry uses the same request",
@@ -436,16 +443,16 @@ export function mountAIAnalysis(
               return;
             }
             invalidateQuote();
-            setNotice("Estimate expired · prepare again");
+            setNotice("Estimate expired. Refresh to continue.");
             render();
           },
           Math.max(0, quote.expiresAt - Date.now()),
         );
     } catch (e) {
-      if (live()) setNotice(e.message, true);
+      if (live() && epoch === estimateGeneration) setNotice(e.message, true);
     } finally {
-      if (live()) {
-        busy = false;
+      if (live() && epoch === estimateGeneration) {
+        estimating = false;
         render();
       }
     }
@@ -512,7 +519,7 @@ export function mountAIAnalysis(
           !recovered,
         );
       } else {
-        if (e.status !== 429) {
+        if (e.status !== 429 || Date.now() >= quote.expiresAt) {
           submissionUnknown = false;
           invalidateQuote();
         }
@@ -544,8 +551,14 @@ export function mountAIAnalysis(
       return;
     if (button.hasAttribute("data-aic-open")) {
       open = !open;
-      if (!open && !submissionUnknown) invalidateQuote();
-      render();
+      if (open && !submissionUnknown) estimate();
+      else {
+        if (!submissionUnknown) {
+          invalidateQuote();
+          setNotice();
+        }
+        render();
+      }
       if (open) revealDetails();
     } else if (button.hasAttribute("data-aic-results")) {
       resultsOpen = !resultsOpen;
@@ -556,12 +569,10 @@ export function mountAIAnalysis(
     else if (button.dataset.aicRange) {
       if (range === button.dataset.aicRange) return;
       range = button.dataset.aicRange;
-      invalidateQuote();
-      render();
+      estimate();
     } else if (button.hasAttribute("data-aic-currency")) {
       currency = currency === "EUR" ? "USD" : "EUR";
-      invalidateQuote();
-      render();
+      estimate();
     } else if (button.hasAttribute("data-aic-estimate")) estimate();
     else if (button.hasAttribute("data-aic-confirm")) run();
     else if (

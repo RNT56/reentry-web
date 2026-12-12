@@ -18,7 +18,14 @@ import {
 } from "./media-contract.js";
 import { storeImage } from "../journal/media-store.js";
 import { id, fail, transaction } from "../platform/util.js";
-import { preferences, spending, reserve, settle, release } from "./billing.js";
+import {
+  checkBudget,
+  preferences,
+  spending,
+  reserve,
+  settle,
+  release,
+} from "./billing.js";
 import { makePrompt, validateResult, PROMPT_VERSION } from "./contract.js";
 import {
   buildChartSnapshot,
@@ -106,11 +113,7 @@ export function createEngine({
         modelPrice(db, user, p.provider, model),
       ),
       totals = spending(db, user);
-    if (
-      maximum > p.run_limit ||
-      maximum + totals.spent + totals.held > p.monthly_limit
-    )
-      throw fail("Spending limit reached. No AI request was sent.", 409);
+    checkBudget(maximum, p, totals);
     if (approved !== undefined && maximum > approved)
       throw fail("Model pricing changed. Preview this analysis again.", 409);
     return {
@@ -310,11 +313,7 @@ export function createEngine({
       throw fail(error.message, 409);
     }
     const totals = spending(db, user);
-    if (
-      maximum > p.run_limit ||
-      maximum + totals.spent + totals.held > p.monthly_limit
-    )
-      throw fail("Spending limit reached. No AI request was sent.", 409);
+    checkBudget(maximum, p, totals);
     return maximum;
   }
   function prepareWriting(user, request) {

@@ -3,6 +3,7 @@ import { id, fail, transaction } from "../platform/util.js";
 import { reservationFor } from "./catalog.js";
 import { modelPrice, readModelCatalog } from "./model-discovery.js";
 import {
+  checkBudget,
   preferences,
   spending,
   reserve,
@@ -78,14 +79,7 @@ export function createTranslationJobs({
       (total, prompt) => total + reservationFor(prompt, pricing),
       0,
     );
-    if (
-      maximum > p.run_limit ||
-      maximum + totals.spent + totals.held > p.monthly_limit
-    )
-      throw fail(
-        "Spending limit reached. No translation request was sent.",
-        409,
-      );
+    checkBudget(maximum, p, totals, "translation");
     return { ...plan, requestInputs, maximum };
   }
   function previewTranslation(user, context) {

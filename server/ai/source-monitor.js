@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { id, fail, transaction } from "../platform/util.js";
 import { researchAsset } from "../intelligence/portfolio-sources.js";
-import { preferences, spending } from "./billing.js";
+import { checkBudget, preferences, spending } from "./billing.js";
 import { reservationFor, MAX_INPUT } from "./catalog.js";
 import { modelPrice } from "./model-discovery.js";
 import {
@@ -367,11 +367,7 @@ export function createSourceMonitor({
         modelPrice(db, user, p.provider, model, now()),
       ),
       totals = spending(db, user, now());
-    if (
-      maximum > p.run_limit ||
-      maximum + totals.spent + totals.held > p.monthly_limit
-    )
-      throw fail("Spending limit reached. No AI request was sent.", 409);
+    checkBudget(maximum, p, totals);
     if (approved !== undefined && maximum > approved)
       throw fail("Model pricing changed. Preview this analysis again.", 409);
     return {

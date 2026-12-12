@@ -143,6 +143,7 @@
 }
 .aic-compose-controls {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 14px;
 }
@@ -187,30 +188,9 @@
   width: 12px;
   height: 12px;
 }
-.aic-run-budget {
-  display: flex;
-  gap: 32px;
-  margin: 21px 0;
-}
-.aic-run-budget > div {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.aic-run-budget span {
-  font-size: var(--type-caption);
-  color: var(--ink-muted, #729390);
-}
-.aic-run-budget b {
-  font: 450 var(--type-detail) var(--font-numbers);
-  color: var(--ink, #b6d9d4);
-}
-.aic-run-budget small {
-  font: var(--type-caption) var(--font-numbers);
-  color: var(--ink-subtle, #617f7c);
-}
 .aic-primary {
   display: inline-flex;
+  flex-shrink: 0;
   justify-content: center;
   align-items: center;
   gap: 22px;
@@ -237,6 +217,8 @@
   opacity: 0.45;
 }
 .aic-quote {
+  margin-top: 14px;
+  min-height: 42px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -602,17 +584,6 @@
     flex: 1;
     max-width: 100%;
     width: 100%;
-  }
-  .aic-run-budget {
-    justify-content: space-between;
-    gap: 15px;
-  }
-  .aic-run-budget > div {
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-  .aic-run-budget small {
-    font-size: var(--type-caption);
   }
   .aic-quote {
     align-items: stretch;

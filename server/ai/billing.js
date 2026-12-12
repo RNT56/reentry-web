@@ -37,6 +37,30 @@ export function preferences(db, user) {
       : effectiveModel(stored.provider, stored.model),
   };
 }
+const dollars = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  maximumFractionDigits: 6,
+});
+const usd = (amount) => dollars.format(amount / 1_000_000);
+
+export function checkBudget(maximum, p, totals, action = "AI") {
+  const available = Math.max(0, p.monthly_limit - totals.spent - totals.held);
+  const overRun = maximum > p.run_limit;
+  const overMonth = maximum > available;
+  if (!overRun && !overMonth) return;
+  const limit =
+    overRun && overMonth
+      ? "per-run and monthly caps"
+      : overRun
+        ? "per-run cap"
+        : "monthly cap";
+  throw fail(
+    `Spending limit reached for the ${limit}. This run needs a hold of ${usd(maximum)}. Per-run cap ${usd(p.run_limit)}. Monthly budget remaining ${usd(available)} of ${usd(p.monthly_limit)} (${usd(totals.spent)} spent, ${usd(totals.held)} held). No ${action} request was sent.`,
+    409,
+  );
+}
+
 export function reserve(
   db,
   job,
@@ -57,11 +81,7 @@ export function reserve(
           )
         : reservationFor(prompt + additionalInput, pricing),
       totals = spending(db, job.user_id, now);
-    if (
-      reserved > p.run_limit ||
-      reserved + totals.spent + totals.held > p.monthly_limit
-    )
-      throw fail("Spending limit reached. No AI request was sent.", 409);
+    checkBudget(reserved, p, totals);
     db.prepare(
       "INSERT INTO ai_ledger(id,job_id,user_id,provider,model,state,reserved,pricing,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
     ).run(

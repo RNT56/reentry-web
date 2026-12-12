@@ -284,7 +284,13 @@ test("chart budget and settings changes stop dispatch without paid calls", async
   db.prepare("UPDATE ai_preferences SET run_limit=1000 WHERE user_id=?").run(
     a.id,
   );
-  assert.equal((await enqueue(q)).statusCode, 409);
+  const blocked = await enqueue(q);
+  assert.equal(blocked.statusCode, 409);
+  assert.match(
+    blocked.json().message,
+    /per-run cap.*hold of .*Per-run cap \$0\.001.*remaining \$5\.00/,
+  );
+  assert.ok(blocked.json().message.includes(String(q.maxCost / 1_000_000)));
   assert.equal(calls.length, 0);
   db.prepare("UPDATE ai_preferences SET run_limit=250000 WHERE user_id=?").run(
     a.id,
@@ -415,9 +421,11 @@ test("chart dispatch rechecks a reduced spending cap and stale snapshot before r
     a.id,
   );
   await app.intelligenceEngine.tick();
-  assert.equal(
-    (await call(a, "/api/chart-analysis/" + job.id)).json().status,
-    "failed",
+  const failed = (await call(a, "/api/chart-analysis/" + job.id)).json();
+  assert.equal(failed.status, "failed");
+  assert.match(
+    failed.error,
+    /monthly cap.*remaining \$0\.000001.*No AI request was sent/,
   );
   assert.equal(calls.length, 0);
   assert.equal(db.prepare("SELECT COUNT(*) n FROM ai_ledger").get().n, 0);

@@ -10,6 +10,8 @@ The prompt contains chart evidence only: no holdings, account data, user drawing
 
 ## Request and cost lifecycle
 
+Opening Analyze or changing the period or currency automatically requests a free preview. Only Run analysis submits a paid job. If the hold exceeds either cap, the error shows the affected cap, required hold, and remaining budget after charges and reservations.
+
 1. `POST /api/chart-analysis/estimate` accepts `{symbol, range, currency}` and returns an immutable account-bound five-minute preview with the exact model, snapshot summary, budget, and maximum cost. It makes no paid provider call and creates no ledger hold.
 2. `POST /api/chart-analysis` accepts `{quoteId, requestKey}`. A preview is consumed once. Repeating the same key and quote returns the original job; reusing either for a different request is rejected.
 3. The existing worker dispatches the pinned provider/model with the account's encrypted BYOC credential. It uses the quoted snapshot without refetching it. Disabled AI, removed keys, changed model settings, a snapshot older than fifteen minutes, scenario capacity, or reduced spending limits stop dispatch.
