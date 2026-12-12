@@ -13,6 +13,7 @@ import {
 } from "../src/features/portfolio/context-views.js";
 import {
   capitolFilters,
+  capitolLoading,
   sameCapitolFilters,
 } from "../src/features/politics/loading.js";
 
@@ -276,4 +277,13 @@ test("journal drawer languages scope requests and full-page destinations", async
   assert.match(rendered, /Bedingung bestätigt/);
   assert.match(rendered, /Geschäftsbericht/);
   assert.match(rendered, /Quellen/);
+});
+
+test("Capitol places the People rail above disclosures while loading unless a filer is selected", () => {
+  for (const filters of [{}, { ticker: "INTC" }]) {
+    assert.match(capitolLoading(filters), /politician-rail.*disclosure-ledger/s);
+  }
+  const profile = capitolLoading({ member: "filer" });
+  assert.match(profile, /politician-focus.*disclosure-ledger/s);
+  assert.doesNotMatch(profile, /politician-rail/);
 });

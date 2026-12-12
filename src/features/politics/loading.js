@@ -25,8 +25,8 @@ export function capitolLoading({ member = "", ticker = "", view = "" } = {}) {
       (ticker ? assets : "") +
       ledger
     : ticker
-      ? assets + ledger
-      : ledger + people + assets;
+      ? assets + people + ledger
+      : people + ledger + assets;
   return `<div class="capitol-loading-layout" role="status" aria-label="Loading disclosures"><div aria-hidden="true">${content}</div></div>`;
 }
 

@@ -397,21 +397,18 @@ export function mountPolitics(
         views.after(focus || ledger);
         if (focus) focus.after(ledger);
       }
-    } else if (!asset) {
-      result.prepend(ledger);
-    } else {
+    } else if (asset) {
       const focus = result.querySelector(".capitol-asset-focus");
       if (back) result.querySelector(".return-to-filing").after(focus);
       else result.prepend(focus);
-      focus.after(ledger);
     }
     const overviewSections = result.querySelectorAll(
-      ":scope > .politician-section, :scope > .disclosure-assets, :scope > .politician-finances, :scope > .disclosure-flow, :scope > .power-struggle, :scope > .capitol-globe-crossref",
+      ":scope > .disclosure-assets, :scope > .politician-finances, :scope > .disclosure-flow, :scope > .power-struggle, :scope > .capitol-globe-crossref",
     );
     if (overviewSections.length) {
       result.insertAdjacentHTML(
         "beforeend",
-        `<details class="capitol-overview" ${sameQuery ? (overviewOpen ? "open" : "") : investigating ? "" : "open"}><summary>Disclosure overview <span>People, reported activity and source context</span>${icon("chevron")}</summary><div></div></details>`,
+        `<details class="capitol-overview" ${sameQuery ? (overviewOpen ? "open" : "") : investigating ? "" : "open"}><summary>Disclosure overview <span>Reported activity and source context</span>${icon("chevron")}</summary><div></div></details>`,
       );
       const overview = result.querySelector(".capitol-overview > div");
       overviewSections.forEach((section) => overview.append(section));
