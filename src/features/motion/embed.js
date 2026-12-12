@@ -67,11 +67,14 @@ class MotionWorld extends HTMLElement {
   #origin = 0;
   #lastChange = -1;
   #query = (selector) => this.shadowRoot.querySelector(selector);
-  #play() {
+  #syncPlayback() {
     const busy =
       this.#kind === "hill" &&
       this.parentElement?.querySelector(".auth-card:focus-within");
     this.#view?.play(!this.#paused && !busy);
+  }
+  #play() {
+    this.#syncPlayback();
     const button = this.#query(".play");
     const text = this.#paused
       ? local("Play animation", "Animation abspielen")
@@ -355,7 +358,9 @@ class MotionWorld extends HTMLElement {
           type,
           () =>
             queueMicrotask(() => {
-              if (!signal.aborted) this.#play();
+              // Moving focus out of the form can fall between pointerdown
+              // and click on the pause icon. Keep that target in the DOM.
+              if (!signal.aborted) this.#syncPlayback();
             }),
           { signal },
         );
