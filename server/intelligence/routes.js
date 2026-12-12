@@ -31,6 +31,7 @@ import {
   setView,
   observePrice,
   scenarioCount,
+  scenarioIndex,
 } from "./scenarios.js";
 import { validateBranches } from "../ai/contract.js";
 export function registerIntelligenceRoutes(
@@ -287,17 +288,27 @@ export function registerIntelligenceRoutes(
     engine.cancel(req.auth.user_id, req.params.id);
     return { ok: true };
   });
-  app.get("/api/scenarios", auth, async (req) => ({
-    sets: db
+  app.get("/api/scenarios", auth, async (req) => {
+    const user = req.auth.user_id;
+    const { ids } = scenarioIndex(db, user);
+    const rows = db
       .prepare(
-        "SELECT * FROM scenario_sets WHERE user_id=? AND symbol <> '' ORDER BY created_at DESC LIMIT 60",
+        `
+      SELECT s.* FROM json_each(?) visible
+      JOIN scenario_sets s ON s.id=visible.value
+      WHERE s.user_id=? ORDER BY visible.key
+    `,
       )
-      .all(req.auth.user_id)
-      .map((s) => setView(db, s)),
-  }));
-  app.get("/api/scenarios/:id", auth, async (req) =>
-    setView(db, ownedSet(db, req.auth.user_id, req.params.id)),
-  );
+      .all(JSON.stringify(ids.slice(0, 60)), user);
+    return { sets: rows.map((row) => setView(db, row)) };
+  });
+  app.get("/api/scenarios/:id", auth, async (req) => {
+    const user = req.auth.user_id;
+    let id = req.params.id;
+    if (req.query.latest === "1")
+      id = scenarioIndex(db, user).replacements.get(id) || id;
+    return setView(db, ownedSet(db, user, id));
+  });
   app.post("/api/scenarios", auth, async (req) => {
     const b = req.body || {},
       user = req.auth.user_id;

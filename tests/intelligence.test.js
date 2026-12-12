@@ -662,6 +662,7 @@ test("publication is explicit, versioned, XSS-safe and independent of user forks
     ).status,
     404,
   );
+  const firstScenario = (await ca("/api/scenarios")).body.sets[0];
   const originalBody = pub.body;
   draft = (
     await ca(url, "PUT", {
@@ -688,9 +689,65 @@ test("publication is explicit, versioned, XSS-safe and independent of user forks
       .get(id).n,
     2,
   );
+  const publishedSets = (await ca("/api/scenarios")).body.sets;
+  assert.equal(publishedSets.length, 1);
+  assert.equal(publishedSets[0].provenance.revision, draft.revision);
+  assert.notEqual(publishedSets[0].id, firstScenario.id);
+  const oldLink = "/api/scenarios/" + firstScenario.id;
+  assert.equal((await ca(oldLink + "?latest=1")).body.id, publishedSets[0].id);
+  assert.equal((await ca(oldLink)).body.id, firstScenario.id);
+  assert.equal((await cb(oldLink + "?latest=1")).status, 404);
   await ca(url + "/publication", "DELETE");
   assert.equal((await anon(publicUrl)).status, 404);
   assert.equal((await cb("/api/scenarios")).body.sets.length, 1);
+});
+test("scenario lists group Journal editions before pagination while preserving other articles and unrelated trees", async (t) => {
+  const { db, b, cb } = await fixture(t);
+  const copy = (slug, revision, createdAt) =>
+    createSet(
+      db,
+      b.id,
+      "INTC",
+      "Shared title",
+      [branch],
+      {
+        kind: "public-fork",
+        slug,
+        revision,
+      },
+      createdAt,
+    );
+  const other = copy("another-article", 1, 100);
+  const independent = createSet(
+    db,
+    b.id,
+    "INTC",
+    "Shared title",
+    [branch],
+    null,
+    101,
+  );
+  const newest = copy("article", 80, 102);
+  for (let revision = 1; revision <= 65; revision++)
+    copy("article", revision, 103 + revision);
+  const listed = async () =>
+    (await cb("/api/scenarios")).body.sets.map((set) => set.id);
+  assert.deepEqual(await listed(), [newest, independent, other]);
+  const edit = async (id) =>
+    (
+      await cb("/api/scenarios/" + id + "/revise", "POST", {
+        title: "Updated view",
+        branches: [branch],
+      })
+    ).body.id;
+  const revised = await edit(await edit(newest));
+  assert.ok(revised);
+  assert.deepEqual(await listed(), [revised, independent, other]);
+  assert.equal(
+    (await cb("/api/scenarios/" + newest + "?latest=1")).body.id,
+    revised,
+  );
+  assert.equal((await cb("/api/scenarios/" + newest)).body.id, newest);
 });
 test("price evidence respects currencies, publication time and human-verified event gates", async (t) => {
   const { db, a, ca, cb, market } = await fixture(t);

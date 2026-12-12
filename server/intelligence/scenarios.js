@@ -13,6 +13,51 @@ export function scenarioCount(db, user) {
     .get(user).n;
 }
 
+// Rank the account's own Journal sets before limiting the workspace list.
+// A late copy of an older edition must not displace a newer publication.
+export function scenarioIndex(db, user) {
+  const rows = db
+    .prepare(
+      `
+    SELECT s.id, s.symbol, s.provenance, a.slug, r.revision
+    FROM scenario_sets s
+    LEFT JOIN article_revisions r ON r.set_id = s.id
+    LEFT JOIN articles a ON a.id = r.article_id
+    WHERE s.user_id = ?
+    ORDER BY s.created_at DESC, s.rowid DESC
+  `,
+    )
+    .all(user);
+  const latest = new Map();
+  for (const row of rows) {
+    // Older publication records can lack provenance. The frozen edition is authoritative.
+    if (!row.slug && row.provenance) {
+      let origin = JSON.parse(row.provenance);
+      while (origin?.kind === "private-revision") origin = origin.original;
+      if (
+        origin?.kind === "public-fork" ||
+        origin?.kind === "published-article"
+      ) {
+        row.slug = origin.slug;
+        row.revision = Number(origin.revision);
+      }
+    }
+    if (!row.slug || !Number.isInteger(row.revision)) continue;
+    const current = latest.get(row.slug);
+    // Within one edition the newest private edit wins, even on a timestamp tie.
+    if (!current || row.revision > current.revision) latest.set(row.slug, row);
+  }
+  const ids = [],
+    replacements = new Map();
+  for (const row of rows) {
+    if (!row.symbol) continue;
+    const current = latest.get(row.slug);
+    if (current && current.id !== row.id) replacements.set(row.id, current.id);
+    else ids.push(row.id);
+  }
+  return { ids, replacements };
+}
+
 export function createSet(
   db,
   user,

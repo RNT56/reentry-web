@@ -649,6 +649,8 @@ export function mountIntelligence(
       if (live()) syncReorderHandles();
     }
   }
+  const latestScenario = (id) =>
+    request("/api/scenarios/" + encodeURIComponent(id) + "?latest=1");
   async function load(initial) {
     const generation = ++loadGeneration,
       mutation = assetMutation;
@@ -680,11 +682,13 @@ export function mountIntelligence(
       memory.focusSetId &&
       !sets.some((set) => set.id === memory.focusSetId)
     ) {
-      const linkedSet = await request(
-        "/api/scenarios/" + encodeURIComponent(memory.focusSetId),
-      );
+      const linkedSet = await latestScenario(memory.focusSetId);
       if (!live() || generation !== loadGeneration) return;
-      if (linkedSet.symbol === memory.symbol) sets.push(linkedSet);
+      if (linkedSet.symbol === memory.symbol) {
+        if (linkedSet.id !== memory.focusSetId) memory.aiEventKey = null;
+        memory.focusSetId = linkedSet.id;
+        if (!sets.some((set) => set.id === linkedSet.id)) sets.push(linkedSet);
+      }
     }
     if (!active()) memory.symbol = assets[0]?.symbol || null;
     await loadAsset();
@@ -1284,8 +1288,13 @@ export function mountIntelligence(
                   memory.symbol !== monitoredSymbol
                 )
                   return;
-                sets = [selectedSet, ...sets.filter((s) => s.id !== setId)];
-                await verify(setId, eventKey, suggestion, evidenceSources);
+                await verify(
+                  setId,
+                  eventKey,
+                  suggestion,
+                  evidenceSources,
+                  selectedSet,
+                );
               } catch (e) {
                 if (live()) toast(e.message);
               }
@@ -1413,23 +1422,25 @@ export function mountIntelligence(
     const selectedSymbol = memory.symbol,
       operation = ++navigationEpoch;
     try {
-      const selectedSet = await request(
-        "/api/scenarios/" + encodeURIComponent(setId),
-      );
+      const selectedSet = await latestScenario(setId);
       if (
         !live() ||
         operation !== navigationEpoch ||
         memory.symbol !== selectedSymbol
       )
         return;
-      sets = [selectedSet, ...sets.filter((s) => s.id !== setId)];
-      memory.focusSetId = setId;
-      memory.aiEventKey = eventKey;
+      if (selectedSet.symbol !== selectedSymbol) return;
+      sets = [
+        selectedSet,
+        ...sets.filter((s) => s.id !== selectedSet.id && s.id !== setId),
+      ];
+      memory.focusSetId = selectedSet.id;
+      memory.aiEventKey = selectedSet.id === setId ? eventKey : null;
       memory.aiJobId = null;
       memory.tab = "scenarios";
       render();
       root
-        .querySelector(`[data-scenario-set="${CSS.escape(setId)}"]`)
+        .querySelector(`[data-scenario-set="${CSS.escape(selectedSet.id)}"]`)
         ?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
     } catch (e) {
       if (live()) toast(e.message);
@@ -1482,8 +1493,8 @@ export function mountIntelligence(
     eventKey,
     suggestion = null,
     evidenceSources = job?.sources || [],
+    set = sets.find((s) => s.id === setId),
   ) {
-    const set = sets.find((s) => s.id === setId);
     if (!set) throw Error("Scenario not found. Refresh the workspace.");
     const branch = set.branches.find(
         (b) =>
