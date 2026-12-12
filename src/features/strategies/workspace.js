@@ -1,3 +1,4 @@
+import { heatLevel } from "../../shared/heat.js";
 import { icon } from "../../shared/ui.js";
 import { loadingSurface } from "../../shared/motion.js";
 import { request } from "../../shared/http.js";
@@ -252,7 +253,7 @@ export function mountStrategies(
       d.strategies
         .map(
           (item, i) =>
-            `<button type="button" class="strategy-score ${selected === i ? "selected" : ""}" data-strategy="${i}" aria-pressed="${selected === i}" style="--strategy-color:${colors[i]}"><span class="strategy-score-name">${lineSample(i)}${esc(item.name)}</span><strong>${money(item.value)}</strong><small>${pct(item.return)} return</small><span class="strategy-selection">${selected === i ? `${icon("check")} Selected path` : "Inspect path"}</span></button>`,
+            `<button type="button" class="strategy-score ${selected === i ? "selected" : ""}" data-strategy="${i}" aria-pressed="${selected === i}" style="--strategy-color:${colors[i]}"><span class="strategy-score-name">${lineSample(i)}${esc(item.name)}</span><strong>${money(item.value)}</strong><small class="strategy-heat" data-heat="${heatLevel(item.return,0.25)}" title="Price return · colour saturates at ±25%">${pct(item.return)} return</small><span class="strategy-selection">${selected === i ? `${icon("check")} Selected path` : "Inspect path"}</span></button>`,
         )
         .join("");
     comparison.setData({

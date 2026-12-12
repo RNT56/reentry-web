@@ -33,7 +33,7 @@ import {
 } from "../features/journal/language.js";
 import { createWorkspaceModel } from "./model.js";
 import { themePicker } from "../shared/theme.js";
-import { workspaceView } from "./view.js";
+import { workspaceView, positionHeatLink } from "./view.js";
 import { emptyPortfolio } from "../domain/portfolio.js";
 import { qty, basis } from "../domain/portfolio.js";
 import { validatePortfolio as validate } from "../domain/portfolio-validation.js";
@@ -828,6 +828,9 @@ export function startWorkspace(boot) {
             ...shared,
             initialPage,
           });
+      } else if (model.page === "markets" && params.get("view") === "heatmap") {
+        const { mountHeatmaps } = await loadRoute("heatmaps");
+        if (live()) secondary = mountHeatmaps($("#heatmaps"), shared);
       } else if (model.page === "markets") {
         const fresh =
           model.macroSnapshot &&
@@ -1006,6 +1009,13 @@ export function startWorkspace(boot) {
   }
   // Quotes update retained readouts instead of replacing the active workspace and inputs.
   function refreshReadouts() {
+    const positionMap = $("[data-position-map]");
+    if (positionMap) {
+      const strip = positionMap.querySelector(".heat-strip");
+      const next = document.createElement("template");
+      next.innerHTML = positionHeatLink(model);
+      if (strip) strip.replaceWith(next.content.querySelector(".heat-strip"));
+    }
     if (model.page === "activity") {
       for (const sale of model.state.sales.filter(
         (s) => s.status === "waiting",

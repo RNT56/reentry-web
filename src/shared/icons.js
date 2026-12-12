@@ -2,6 +2,11 @@ import { esc } from "./format.js";
 
 // Fixed vector geometry: UI symbols never depend on a platform emoji font.
 export const iconPaths = {
+  play: '<path d="M6 4v16l13-8Z"/>',
+  pause: '<path d="M8 5v14m8-14v14"/>',
+  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M10 4v16"/>',
+  sort: '<path d="M8 20V4m-4 4 4-4 4 4M16 4v16m-4-4 4 4 4-4"/>',
+  heatmap: '<rect x="3" y="3" width="10" height="10" rx="1"/><rect x="16" y="3" width="5" height="10" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="12" y="16" width="9" height="5" rx="1"/>',
   portfolio:
     '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M3 12h18"/>',
   research: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/>',

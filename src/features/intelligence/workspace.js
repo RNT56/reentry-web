@@ -193,7 +193,15 @@ export function mountIntelligence(
     memory.watchlistId
       ? "Remove an asset to remove its membership in this list."
       : "Hide an asset to stop its automatic briefs and source watch. Restore it with Undo, then choose its automation settings.";
+  const heatmapURL = () => workspaceURL("markets", {
+    view: "heatmap",
+    map: "watchlist",
+    list: memory.watchlistId || "all",
+    tile: memory.symbol,
+  });
   function patchAssetChips(focusSymbol = null) {
+    const heatmap = root.querySelector("[data-watchlist-map]");
+    if (heatmap) heatmap.href = heatmapURL();
     const scopeNote = root.querySelector(".research-membership-scope");
     if (scopeNote) scopeNote.textContent = membershipScope();
     const bar = root.querySelector(".watchlist-bar");
@@ -1108,7 +1116,7 @@ export function mountIntelligence(
     const markup = `<header class="workspace-heading research-heading"><h1>Research</h1></header>
       <details class="research-picker" ${asset ? "" : "open"}><summary><span class="research-selected-asset"><span data-picker-mark aria-hidden="true">${asset ? monogram(asset) : ""}</span><span class="research-selected-name"><b data-picker-name>${pickerLabel}</b><small data-picker-symbol>${esc([asset?.symbol, asset?.exchange].filter(Boolean).join(" · "))}</small></span></span><span>Change asset ${icon("chevron")}</span></summary>
       ${watchlistBar(watchlists, memory.watchlistId, memory.symbol)}<p class="research-membership-scope">${esc(membershipScope())}</p><div class="research-asset-bar"><div class="research-assets">${assetChips()}</div><span class="research-order-state"><span data-research-order-state role="status">${esc(orderStatus)}</span><button type="button" data-research-order-retry ${!orderUnsynced ? "hidden" : ""}>Retry</button></span><div class="research-search"><input id="research-search" type="search" autocomplete="off" placeholder="Find an asset" aria-label="Search assets to research"><div id="research-search-results" class="research-search-results" role="list"></div></div></div></details>
-      <nav class="intelligence-tabs section-nav" aria-label="Research views">${views.map(([id, label]) => `<button data-tab="${id}" aria-current="${selectedView === id ? "page" : "false"}">${label}</button>`).join("")}</nav>
+      <nav class="intelligence-tabs section-nav" aria-label="Research views">${views.map(([id, label]) => `<button data-tab="${id}" aria-current="${selectedView === id ? "page" : "false"}">${label}</button>`).join("")}<a data-watchlist-map aria-label="Watchlist heatmap" href="${esc(heatmapURL())}">${icon("heatmap")} Heatmap</a></nav>
       <div id="intelligence-content">${memory.tab === "scenarios" ? scenarios() : memory.tab === "strategies" && asset ? '<div id="strategy-workspace"></div>' : research()}</div>
       <div class="intelligence-footer"><button class="link" data-export-research>Export my research ${icon("download")}</button></div>`;
     const keepShell = root.querySelector("#intelligence-content");

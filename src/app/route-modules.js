@@ -46,7 +46,9 @@ export function prepareDestination(hash, user) {
   const key =
     page === "settings" && routeParams(hash).get("section") === "ai"
       ? "ai"
-      : page;
+      : page === "markets" && routeParams(hash).get("view") === "heatmap"
+        ? "heatmaps"
+        : page;
   // Mounting the destination owns error reporting and retry.
   if (Object.hasOwn(routeEntries, key)) loadRoute(key).catch(() => {});
 }

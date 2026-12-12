@@ -4,6 +4,10 @@ A mobile-first portfolio and after-tax buyback planner. Enter purchases once, ch
 
 Username/password accounts, optional passkeys, independent portfolios, automatic saves, real asset search and logos, indicative EUR quotes, FIFO purchase lots, sale/buyback records, and JSON export/import. No broker login, email server, or paid API key is required for the default setup.
 
+## Heatmaps
+
+Open **Markets → Heatmaps** to compare stocks, sector ETFs, assets, holdings, watchlists, buybacks, macro indicators, Globe hubs, Capitol disclosures and Journal topics. Replay price changes, isolate a sector, filter to held listings or switch to a ranked table. Price, Research and strategy charts also offer a return heatmap for the visible bars. See the [interaction guide and data definitions](docs/HEATMAPS.md).
+
 ## Intelligence and public journal
 
 Reentry also provides private, source-backed AI research with user-owned Gemini/Claude keys, encrypted credential storage, opt-in scheduled briefs, sentiment, editable private scenarios, evidence tracking and an estimated API-cost ledger. RNT’s author studio maps article passages to scenarios and publishes immutable editions at `/journal`. Public content is separated from every user’s portfolio, keys, research and billing.

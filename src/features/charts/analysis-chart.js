@@ -1,3 +1,4 @@
+import { attachReturnHeatmap } from "./return-heatmap.js";
 import { mountChartHelp } from "./chart-help.js";
 import { chartWorkspaceSync } from "./chart-sync.js";
 import { chartStateVersion as versionOf } from "./chart-autosave.js";
@@ -193,6 +194,7 @@ export function mountAnalysisChart(
     <div class="ta-active-row" hidden><span data-ta-guide></span><div data-ta-selected></div></div>
     <div class="ta-caption"><div class="chart-layer-key" aria-label="Chart layers"><span><i></i>Observed price</span><span data-ta-manual-key hidden><i class="is-manual"></i>Your drawings</span><span data-ta-ai-key hidden><i class="is-ai"></i>AI levels</span></div><span data-ta-source>Market history</span><button type="button" data-ta-open-drawings data-ta-count>0 / ${MAX_CHART_DRAWINGS} drawings</button></div>
     <div class="ta-message" role="status"></div>`;
+  const returns = attachReturnHeatmap(root, selectPoint);
   const plot = root.querySelector(".ta-plot");
   const chartHelp = mountChartHelp(root, plot, {
     onOpen: () => {
@@ -571,6 +573,7 @@ export function mountAnalysisChart(
       width,
       plot.clientHeight,
     );
+    returns(data, geometry);
     plot.style.setProperty("--ta-fs-main-height", geometry.H + "px");
     plot.style.setProperty("--ta-fs-pane-height", geometry.paneHeight + "px");
     const result = renderAnalysisPlot(
@@ -709,6 +712,7 @@ export function mountAnalysisChart(
       plot.classList.remove("is-loading");
       if (remote) {
         data = null;
+        returns(null, null);
         geometry = null;
       } else if (retained) {
         data = retainedData;
@@ -741,6 +745,7 @@ export function mountAnalysisChart(
     pendingAnchor = null;
     tool = "inspect";
     data = null;
+    returns(null, null);
     root.querySelector(".ta-name").value = state.name;
     plot.innerHTML =
       '<div class="ta-loading" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>';
@@ -1321,6 +1326,7 @@ export function mountAnalysisChart(
         drag = null;
         tool = "inspect";
         data = null;
+        returns(null, null);
         geometry = null;
         root.querySelector(".ta-name").value = state.name;
         if (control?.isConnected) close();

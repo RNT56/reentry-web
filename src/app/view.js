@@ -1,3 +1,5 @@
+import { heatLink } from "../shared/heat.js";
+import { positionReadings } from "../domain/heatmaps.js";
 import {
   navigation,
   parseRoute,
@@ -24,6 +26,18 @@ export function settingsSection(hash) {
 function opening(page) {
   return `<p class="workspace-opening" role="status">Opening ${workspaceLabel(page)}…</p>`;
 }
+export function positionHeatLink(model) {
+  const sales = model.page === "activity";
+  const values = positionReadings(model.state, model.quotes, sales, 24).map(
+    (r) => r.change,
+  );
+  return heatLink(
+    sales ? "buybacks" : "portfolio",
+    sales ? "Buyback heatmap · target gap" : "Portfolio heatmap · unrealized gain",
+    values,
+    sales ? 10 : 25,
+  );
+}
 function content(model, services) {
   const { page, currentUser } = model;
   if (page === "portfolio" || page === "activity") {
@@ -31,12 +45,20 @@ function content(model, services) {
       (s) => s.status === "waiting",
     ).length;
     return `<header class="workspace-heading portfolio-heading"><h1>${page === "activity" ? "Buybacks" : "Portfolio"}</h1><nav class="section-nav" data-workspace-tabs="portfolio" aria-label="Portfolio views"><a href="#/portfolio" ${page === "portfolio" ? 'aria-current="page"' : ""}>Holdings</a><a href="#/activity" ${page === "activity" ? 'aria-current="page"' : ""}>Buybacks${count ? ` <span title="Open buybacks">${count} open</span>` : ""}</a></nav>${page === "portfolio" && model.state.holdings.length ? `<button class="secondary small-button" id="add">${icon("plus")} Add holding</button>` : ""}</header>
+      ${(page === "portfolio" ? model.state.holdings.length : count) ? `<div data-position-map>${positionHeatLink(model)}</div>` : ""}
       ${page === "portfolio" ? portfolioView(model, services) : services.activity(routeParams(location.hash).get("sale"))}`;
   }
   if (page === "explore")
     return `<section class="intelligence-page" id="intelligence">${opening(page)}</section>`;
-  if (page === "markets")
-    return `<section id="macro-workspace" class="macro-workspace">${opening(page)}</section>`;
+  if (page === "markets") {
+    const heatmaps = routeParams(location.hash).get("view") === "heatmap";
+    return `<header class="workspace-heading markets-heading"><h1>Markets</h1>
+      <nav class="section-nav" data-workspace-tabs="markets" aria-label="Market views">
+        <a href="#/markets" ${heatmaps ? "" : 'aria-current="page"'}>Indicators</a>
+        <a href="#/markets?view=heatmap" ${heatmaps ? 'aria-current="page"' : ""}>${icon("heatmap")} Heatmaps</a>
+      </nav></header>
+      ${heatmaps ? `<section class="hm" id="heatmaps">${opening(page)}</section>` : `<section id="macro-workspace" class="macro-workspace">${opening(page)}</section>`}`;
+  }
   if (page === "globe")
     return `<section id="globe-workspace" class="globe-workspace">${globeLoadingSkeleton("Loading 3D observatory…", 24)}</section>`;
   if (page === "politics")

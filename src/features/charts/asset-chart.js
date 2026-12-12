@@ -1,3 +1,4 @@
+import { attachReturnHeatmap } from "./return-heatmap.js";
 import { chartHelpMarkup, mountChartHelp } from "./chart-help.js";
 import { chartColor } from "../../shared/chart-ink.js";
 import {
@@ -87,6 +88,9 @@ export function mountAssetChart(
     <div class="asset-plot ta-plot" tabindex="0" role="slider" aria-label="${esc(label)} chart. Arrow keys inspect, Shift and arrows pan, plus and minus zoom, zero fits the view. Open Help for all chart controls." aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><div class="asset-chart-empty loading-surface">Loading…</div></div>
     <div class="asset-reference-legend"></div>
     <div class="asset-chart-caption"><span data-asset-source></span>${readout ? "" : "<span data-asset-date></span>"}</div>`;
+  const returns = ["price", "strategies"].includes(surface)
+    ? attachReturnHeatmap(root, select)
+    : null;
   const plot = root.querySelector(".asset-plot"),
     status = root.querySelector("[data-asset-sync]");
   const chartHelp = mountChartHelp(root, plot, {
@@ -254,6 +258,7 @@ export function mountAssetChart(
         extra: (g) => extra?.(g, data),
       });
     geometry = result.geometry;
+    returns?.(data, geometry);
     plot.innerHTML = result.html;
     plot.setAttribute("aria-busy", "false");
     const legend = root.querySelector(".asset-reference-legend");

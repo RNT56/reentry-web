@@ -1,3 +1,5 @@
+import { heatLink } from "../../shared/heat.js";
+import { rangePosition } from "../../domain/heatmaps.js";
 import { icon } from "../../shared/ui.js";
 import { loadingSurface, revealChart } from "../../shared/motion.js";
 import { request } from "../../shared/http.js";
@@ -227,7 +229,7 @@ export function mountMacro(
     const active = activeSeries(),
       points = active.points;
     if (!root.querySelector(".macro-stage-content")) {
-      root.innerHTML = `<header class="macro-heading"><h1>Markets</h1><button class="secondary" type="button" data-macro-refresh>${icon("refresh")} Refresh indicators</button></header><p class="macro-refresh-status" data-macro-status role="status"></p><div class="macro-analytics-slot" data-macro-analytics></div><nav class="macro-filters" aria-label="Market indicator categories">${["All", ...new Set(data.indicators.map((item) => item.group))].map((group) => `<button type="button" data-filter="${esc(group)}" aria-pressed="${filter === group}">${esc(group)}</button>`).join("")}</nav><div class="macro-board"><div class="macro-stage"><div class="macro-stage-tools"><label class="macro-series-picker"><span>Indicator</span><select aria-label="Market indicator"></select></label></div><div class="macro-stage-content"></div></div><section class="macro-indicator-list" aria-label="Indicators in selected category"><h2 data-category-heading></h2><div class="macro-tape"></div></section></div>`;
+      root.innerHTML = `<header class="macro-heading"><div data-macro-map></div><button class="secondary" type="button" data-macro-refresh>${icon("refresh")} Refresh indicators</button></header><p class="macro-refresh-status" data-macro-status role="status"></p><div class="macro-analytics-slot" data-macro-analytics></div><nav class="macro-filters" aria-label="Market indicator categories">${["All", ...new Set(data.indicators.map((item) => item.group))].map((group) => `<button type="button" data-filter="${esc(group)}" aria-pressed="${filter === group}">${esc(group)}</button>`).join("")}</nav><div class="macro-board"><div class="macro-stage"><div class="macro-stage-tools"><label class="macro-series-picker"><span>Indicator</span><select aria-label="Market indicator"></select></label></div><div class="macro-stage-content"></div></div><section class="macro-indicator-list" aria-label="Indicators in selected category"><h2 data-category-heading></h2><div class="macro-tape"></div></section></div>`;
       const stage = root.querySelector(".macro-stage");
       fullscreen = mountChartFullscreen(stage, {
         native: true,
@@ -241,6 +243,10 @@ export function mountMacro(
     }
     const analyticsSlot = root.querySelector("[data-macro-analytics]");
     if (analyticsSlot && shownData !== data) {
+      root.querySelector("[data-macro-map]").innerHTML = heatLink(
+        "macro", "Range heatmap",
+        data.indicators.map(i => rangePosition(i.points.slice(-52).map(p => p.value))), 100, true,
+      );
       const banks = (data.analytics?.centralBanks || []).filter(
         (b) => Number.isFinite(b.policyRate),
       );
@@ -442,7 +448,7 @@ export function mountMacro(
         root.querySelector("[data-macro-status]").textContent =
           `Unable to refresh. Previous dated observations remain visible. ${error.message}`;
       } else {
-        root.innerHTML = `<header class="macro-heading"><h1>Markets</h1></header><div class="macro-load-error"><p role="alert">${esc(error.message)}</p><button class="secondary" type="button" data-retry>Retry market data ${icon("refresh")}</button></div>`;
+        root.innerHTML = `<div class="macro-load-error"><p role="alert">${esc(error.message)}</p><button class="secondary" type="button" data-retry>Retry market data ${icon("refresh")}</button></div>`;
         root.querySelector("[data-retry]").onclick = () => load();
         ready();
       }

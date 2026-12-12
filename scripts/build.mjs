@@ -34,6 +34,7 @@ css.legal = "public/legal.css";
 const routeCss = {
   globe: "src/styles/globe.css",
   politics: "src/styles/route-politics.css",
+  heatmaps: "src/styles/heatmaps.css",
   markets: "src/styles/macro.css",
   owner: "src/styles/admin.css",
   studio: "src/styles/route-studio.css",

@@ -90,7 +90,7 @@
     padding-inline: 4px;
   }
   .app-header .nav a {
-    font-size: var(--type-caption);
+    font-size: clamp(10px, 2.85vw, var(--type-caption));
   }
 }
 @media (max-width: 375px) {

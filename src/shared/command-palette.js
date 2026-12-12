@@ -29,6 +29,7 @@ export function installCommandPalette({ getModel, onNavigate }) {
     const items = [
       { label: "Portfolio", sub: "Holdings, valuation & German tax cockpit", href: "#/portfolio", group: "Surfaces" },
       { label: "Research & Scenarios", sub: "Evidence, AI memos, strategies & scenario trees", href: "#/explore", group: "Surfaces" },
+      { label: "Heatmaps", sub: "Stocks, sectors, assets, portfolios, watchlists & replay", href: "#/markets?view=heatmap", group: "Markets" },
       { label: "Markets (Macro)", sub: "53 official series & 11-Central-Bank Policy Matrix", href: "#/markets", group: "Surfaces" },
       { label: "Global Intelligence (/globe)", sub: "3D Earth, live weather, satellites, AIS & stress tests", href: "#/globe", group: "Surfaces" },
       { label: "Capitol (Politics)", sub: "Congressional disclosures, returns & bipartisan clusters", href: "#/politics", group: "Surfaces" },

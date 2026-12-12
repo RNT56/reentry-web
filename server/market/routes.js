@@ -1,5 +1,9 @@
+import { heatmapBatch } from "./heatmaps.js";
 export function registerMarketRoutes(app, service) {
   const options = { preHandler: app.requireUser };
+  app.get("/api/heatmaps", options, async (req) =>
+    heatmapBatch(service, req.query.symbols),
+  );
   app.get("/api/search", options, async (req) => service.search(req.query.q));
   app.get("/api/quote", options, async (req) =>
     service.quote(req.query.symbol),
