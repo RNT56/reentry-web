@@ -184,6 +184,12 @@
   font-variant-numeric: tabular-nums;
   min-height: 55px;
 }
+.ta-price [data-ta-unit] {
+  font-size: 0.55em;
+  font-weight: 550;
+  letter-spacing: 0;
+  color: var(--ink-muted);
+}
 .ta-change {
   min-height: 17px;
   font-family: var(--font-numbers, monospace);
@@ -1183,4 +1189,10 @@
 .ta-cross-h {
   stroke-width: 0.75;
   vector-effect: non-scaling-stroke;
+}
+
+@media (max-width: 480px) {
+  .analysis-chart .ta-readout .ta-change {
+    grid-column: 1 / -1;
+  }
 }

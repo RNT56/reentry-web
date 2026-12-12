@@ -186,7 +186,7 @@ export function mountAnalysisChart(
   const fullscreenPanelId = "ta-workspace-" + crypto.randomUUID();
   root.classList.add("analysis-chart");
   root.innerHTML = `
-    <div class="ta-heading"><div class="ta-readout"><span class="ta-subject">${esc(asset.symbol)} · Observed price</span><div class="ta-price" data-number>—</div><div class="ta-change" data-number>—</div></div><div class="ta-heading-actions"><button type="button" class="ta-fullscreen-settings" data-ta-fullscreen-settings aria-label="AI analysis settings" aria-controls="${fullscreenPanelId}" aria-expanded="false">${icon("sliders")}<span>AI analysis</span></button></div></div>
+    <div class="ta-heading"><div class="ta-readout"><span class="ta-subject">${esc(asset.symbol)} · Observed price</span><div class="ta-price"><span data-ta-price data-number>—</span> <small data-ta-unit></small></div><div class="ta-change" data-number>—</div></div><div class="ta-heading-actions"><button type="button" class="ta-fullscreen-settings" data-ta-fullscreen-settings aria-label="AI analysis settings" aria-controls="${fullscreenPanelId}" aria-expanded="false">${icon("sliders")}<span>AI analysis</span></button></div></div>
     <div class="ta-workspaces"><div class="ta-analysis-identity"><input class="ta-name" value="${esc(state.name)}" maxlength="40" aria-label="Analysis name" title="Rename this saved analysis"><div class="ta-slots" role="group" aria-label="Your saved analyses">${[1, 2, 3].map((n) => `<button type="button" data-ta-slot="${n}" aria-label="Analysis slot ${n}" aria-pressed="${n === slot}"><span>0${n}</span><b>Analysis ${n}</b></button>`).join("")}</div></div><div class="ta-save">${chartSyncMarkup}<button class="icon-button" data-ta-manage aria-label="Manage saved analysis">${icon("sliders")}</button></div></div>
     ${chartControlsMarkup(state, drawerId)}
     <div class="ta-sync-notice" role="status" hidden><span data-ta-sync-message></span><button type="button" data-ta-sync-action>Review</button></div>
@@ -195,6 +195,8 @@ export function mountAnalysisChart(
     <div class="ta-active-row" hidden><span data-ta-guide></span><div data-ta-selected></div></div>
     <div class="ta-caption"><div class="chart-layer-key" aria-label="Chart layers"><span><i></i>Observed price</span><span data-ta-manual-key hidden><i class="is-manual"></i>Your drawings</span><span data-ta-ai-key hidden><i class="is-ai"></i>AI levels</span></div><span data-ta-source>Market history</span><button type="button" data-ta-open-drawings data-ta-count>0 / ${MAX_CHART_DRAWINGS} drawings</button></div>
     <div class="ta-message" role="status"></div>`;
+  const priceValue = root.querySelector("[data-ta-price]");
+  const priceUnit = root.querySelector("[data-ta-unit]");
   const spot=commodity(asset.symbol);
   if(spot){
     root.querySelector(".ta-subject").textContent=spot.name+" · per "+spot.unit;
@@ -620,7 +622,8 @@ export function mountAnalysisChart(
     const p = data.points[hoverIndex],
       first = data.points[geometry.visibleFrom].price,
       change = p.price - first;
-    setAnimatedText(root.querySelector(".ta-price"), chartNumber(p.price));
+    setAnimatedText(priceValue, chartNumber(p.price));
+    if (priceUnit.textContent !== data.currency) priceUnit.textContent = data.currency;
     setAnimatedText(
       root.querySelector(".ta-change"),
       `${change >= 0 ? "+" : ""}${chartNumber(change)} · ${change >= 0 ? "+" : ""}${((change / first) * 100).toFixed(2)}%`,
@@ -674,7 +677,8 @@ export function mountAnalysisChart(
     const generation = ++fetchGeneration;
     if (!data) {
       geometry = null;
-      setAnimatedText(root.querySelector(".ta-price"), "—", { animate: false });
+      setAnimatedText(priceValue, "—", { animate: false });
+      priceUnit.textContent = "";
       setAnimatedText(root.querySelector(".ta-change"), "—", {
         animate: false,
       });
