@@ -26,10 +26,17 @@ export function mountHeatmaps(
   const map = Object.hasOwn(maps, params.get("map"))
     ? params.get("map")
     : "stocks";
-  // Preserve old Assets bookmarks without redirecting actual GLD positions.
+  // Preserve old Assets bookmarks without redirecting fund holdings or futures.
   if (map === "assets") {
     params = new URLSearchParams(params);
-    if (params.get("tile") === "GLD") params.set("tile", "GC=F");
+    const oldTiles = new Map([
+      ["GLD", "XAUUSD"],
+      ["GC=F", "XAUUSD"],
+      ["SLV", "XAGUSD"],
+      ["USO", "WTI-SPOT"],
+    ]);
+    const replacement = oldTiles.get(params.get("tile"));
+    if (replacement) params.set("tile", replacement);
     if (params.get("group") === "Commodities · funds")
       params.set("group", "Commodities");
   }

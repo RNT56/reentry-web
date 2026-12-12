@@ -1,3 +1,4 @@
+import { commodity } from "../../domain/commodities.js";
 import { attachReturnHeatmap } from "./return-heatmap.js";
 import { chartHelpMarkup, mountChartHelp } from "./chart-help.js";
 import { chartColor } from "../../shared/chart-ink.js";
@@ -49,7 +50,8 @@ export function mountAssetChart(
   } = {},
 ) {
   if (!ownerId) throw Error("Chart account required.");
-  const rangeOptions = typeof ranges === "object" ? ranges : historyRanges;
+  const spot=commodity(symbol);
+  const rangeOptions = typeof ranges === "object" ? ranges : spot ? Object.fromEntries(Object.entries(historyRanges).filter(([id])=>!["1d","1wk"].includes(id))) : historyRanges;
   const sync = chartWorkspaceSync(ownerId, symbol, surface),
     hidden = new Set();
   let historyBrowser = null;
@@ -272,7 +274,7 @@ export function mountAssetChart(
     if (legend.innerHTML !== html) legend.innerHTML = html;
     root.querySelector("[data-asset-source]").textContent = [
       data.source,
-      data.currency,
+      spot ? data.currency+"/"+spot.unit : data.currency,
       data.conversionUnavailable ? "FX unavailable" : null,
     ]
       .filter(Boolean)

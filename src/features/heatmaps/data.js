@@ -1,3 +1,4 @@
+import { commodity } from "../../domain/commodities.js";
 import { request } from "../../shared/http.js";
 import { money } from "../../shared/format.js";
 import { workspaceURL } from "../../app/router.js";
@@ -17,6 +18,7 @@ const date = (time) =>
         day: "numeric",
         month: "short",
         year: "numeric",
+        timeZone: "UTC",
       })
     : "";
 const url = (page, values, label) => [label, workspaceURL(page, values)];
@@ -49,12 +51,22 @@ export function priceMap(map, listings, history, offset, list) {
         ),
       );
     const { last, points, changes } = priceReading(data, offset);
+    const spec = commodity(symbol);
+    const price = last
+      ? last.price.toLocaleString(undefined, { maximumSignificantDigits: 6 }) +
+        " " +
+        data.currency +
+        (spec ? "/" + spec.unit : "")
+      : "";
     const turnover = last?.volume * last?.price;
     const stale = last && !offset && Date.now() / 1000 - last.time > 7 * 86400;
     return {
       id: symbol,
       label: symbol,
-      name,
+      name: spec?.name || name,
+      sublabel: spec
+        ? [spec.name, price].filter(Boolean).join(" · ")
+        : undefined,
       group:
         group ||
         stocks.find((s) => s.symbol === symbol)?.group ||
@@ -73,7 +85,7 @@ export function priceMap(map, listings, history, offset, list) {
                 Number(turnover >= 10e9))
           : 1,
       detail: last
-        ? `${last.price.toLocaleString(undefined, { maximumSignificantDigits: 6 })} ${data.currency} · ${date(last.time)}${stale ? " · Stale" : ""}`
+        ? `${price} · ${date(last.time)}${stale ? " · Stale" : ""}`
         : data === undefined
           ? "Waiting for history"
           : "No daily observation",
@@ -113,7 +125,7 @@ export function priceMap(map, listings, history, offset, list) {
       (map === "stocks"
         ? " Activity uses four size tiers by estimated turnover (close × volume), split at $1B, $5B and $10B. Missing volume uses the smallest tier."
         : map === "assets"
-          ? " Gold uses GC=F futures in USD per troy ounce. Prices can differ from spot gold and may shift when the contract rolls. Silver, oil and agriculture use funds."
+          ? " Precious metals use USD per troy ounce, LME copper cash uses USD per metric tonne and EIA oil spot prices use USD per barrel. Published dates vary. DBA is an agriculture fund."
           : ""),
     empty: "No assets on this list.",
     action: url("explore", { list }, "Open Research"),

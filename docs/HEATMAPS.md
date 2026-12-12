@@ -19,7 +19,7 @@ The market route keeps the map, measure, group, size mode, held filter, palette,
 | --- | --- | --- |
 | Stocks | Native price change | 40 selected US listings across 11 sectors. Four activity tiers use estimated dollar turnover at the displayed bar. |
 | Sectors | Sector ETF price change | Equal tiles for 11 US sector proxies. Stock samples are independent of ETF constituents and weights. |
-| Assets | Native price change | Gold futures (`GC=F`, USD per troy ounce), equity and bond ETFs, other commodity funds, currency pairs and crypto. Gold futures can diverge from spot prices, including when contracts roll. |
+| Assets | Native price change | Seven physical commodity benchmarks, the DBA agriculture fund, equity and bond ETFs, currency pairs and crypto. |
 | Watchlists | Native price change | All Research assets or the selected list. Known listings use sample sectors, with a fallback to asset type or Other. |
 | Portfolio | Unrealized percentage gain or cost share | EUR cost including purchase fees. Positions in separate depots stay separate. Cost shares include unpriced holdings. |
 | Buybacks | Target gap or cash share | Cash from open sales. Gap is (ceiling − quote) ÷ quote. A positive gap means the quote is below the plan ceiling. The existing target calculation respects the recorded gain, fee and whole-share setting. |
@@ -29,6 +29,16 @@ The market route keeps the map, measure, group, size mode, held filter, palette,
 | Journal | Published editions per topic | Archive-wide coverage. Topics can overlap. Open a topic to read its editions. |
 
 Diverging colours represent negative and positive changes. Blue and amber are available as an alternative. Sequential scales show quantities, and Globe status uses explicit labels. The colour scale saturates at the legend endpoints while labels retain the measured magnitude. A dash and hatching indicate missing observations. A star flags stale series or current prices older than seven days. The table keeps numbers accessible when a label is too long to fit. Crowded or narrow views switch to readable tiles. Power users can expand the map to fullscreen. Reduced motion disables entrance and rearrangement effects.
+
+## Commodity observations
+
+| References | USD unit | Source |
+| --- | --- | --- |
+| Gold, silver, platinum, palladium (`XAUUSD`, `XAGUSD`, `XPTUSD`, `XPDUSD`) | Troy ounce | [GoldBroker](https://goldbroker.com/charts/gold-price/usd) daily spot closes and a fresh midpoint during open sessions |
+| Copper (`CU-CASH`) | Metric tonne | [Westmetall](https://www.westmetall.com/en/markdaten.php?action=table&field=LME_Cu_cash) LME cash settlement |
+| Brent and WTI (`BRENT-SPOT`, `WTI-SPOT`) | Barrel | US EIA daily [Europe Brent](https://www.eia.gov/dnav/pet/hist/RBRTED.htm) and [Cushing WTI](https://www.eia.gov/dnav/pet/hist/RWTCD.htm) spot prices |
+
+Check the observation date before comparing markets. Oil releases can lag by several days. Missing publication days are skipped. The charts offer 1M, 3M, 1Y and weekly 5Y histories. Research can convert the same observations to EUR. Historical requests never append the current midpoint. Globe lists these prices separately from futures. Legacy Assets bookmarks for GLD, GC=F, SLV and USO lead to the corresponding spot tile. Actual positions and watchlists keep their original instruments.
 
 ## Charts and compact views
 

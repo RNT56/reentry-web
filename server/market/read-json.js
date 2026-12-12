@@ -1,12 +1,12 @@
-/** Bound upstream JSON before parsing, including chunked responses. */
-export async function readMarketJSON(response, limit = 4 * 1024 * 1024) {
+/** Bound upstream data before parsing, including chunked responses. */
+export async function readMarketText(response, limit = 4 * 1024 * 1024) {
   const length = Number(response.headers?.get("content-length"));
   if (length > limit) {
     await response.body?.cancel();
     throw Error("Market response too large.");
   }
-  // Test/provider adapters may supply decoded JSON without a Fetch stream.
-  if (!response.body?.getReader) return response.json();
+
+  if (!response.body?.getReader) return response.text();
   const reader = response.body.getReader(),
     chunks = [];
   let size = 0;
@@ -18,9 +18,18 @@ export async function readMarketJSON(response, limit = 4 * 1024 * 1024) {
       if (size > limit) throw Error("Market response too large.");
       chunks.push(Buffer.from(value));
     }
-    return JSON.parse(Buffer.concat(chunks, size).toString("utf8"));
+    return Buffer.concat(chunks, size).toString("utf8");
   } finally {
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
+}
+
+export async function readMarketJSON(response, limit = 4 * 1024 * 1024) {
+  if (!response.body?.getReader) {
+    if (Number(response.headers?.get("content-length")) > limit)
+      throw Error("Market response too large.");
+    return response.json();
+  }
+  return JSON.parse(await readMarketText(response, limit));
 }

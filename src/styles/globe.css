@@ -8320,3 +8320,24 @@ a.globe-evidence-item:hover {
     display: none;
   }
 }
+
+.globe-spots {
+  margin-block: 8px;
+  color: #d3dded;
+  font-size: 12px;
+  pointer-events: auto;
+}
+.globe-spots summary { cursor: pointer; padding: 8px 0; }
+.globe-spots a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 0;
+  color: inherit;
+  text-decoration: none;
+  border-top: 1px solid #ffffff1a;
+}
+.globe-spots a:is(:hover, :focus-visible) { color: #b7f69a; }
+.globe-spots small { display: block; font-size: 11px; opacity: .8; }
+.globe-spots strong { font-variant-numeric: tabular-nums; text-align: right; }

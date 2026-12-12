@@ -1,3 +1,4 @@
+import { commodities } from "../../domain/commodities.js";
 import {voyagePanel,voyageChart} from "./voyage-panel.js";
 import {ageLabel,isFix,vesselQuery,FRESH_MS} from "../../domain/globe-voyage.js";
 // World-leading Multi-INT & Portfolio Constellation HUD renderers:
@@ -788,11 +789,10 @@ export function renderLeftHUD({
   const spreads = macroAnalytics.spreads || {};
   const bench = overview?.benchmarks || {};
   const sw = overview?.spaceWeather;
-  const brentVal = bench.brentFutures?.value ?? macro.brent?.value ?? null;
+  const brentFutures = Number.isFinite(bench.brentFutures?.value);
+  const brentVal = brentFutures ? bench.brentFutures.value : macro.brent?.value ?? null;
   const brentPoints =
-    (macro.brent?.points?.length >= 2 ? macro.brent.points : null) ||
-    bench.brentSeries ||
-    [];
+    (brentFutures ? bench.brentSeries : macro.brent?.points) || [];
   const vixVal = bench.vixLive?.value ?? macro.vix?.value ?? null;
   const us10yVal = macro.us10y?.value ?? bench.us10yLive?.value ?? null;
   const eu10yVal = macro.eu10y?.value ?? null;
@@ -800,7 +800,12 @@ export function renderLeftHUD({
   const ecbVal = macro.ecbRate?.value ?? null;
   const boeVal = macro.boeRate?.value ?? null;
   const bojVal = macro.bojRate?.value ?? null;
-  const goldVal = bench.gold?.value ?? null;
+  const spotRows=commodities.map(c=>{
+    const item=bench[c.key];
+    if(!Number.isFinite(item?.value)||item.symbol!==c.symbol||item.unit!=="USD")return "";
+    const date=Number.isFinite(item.time)&&item.time>0&&item.time<4102444800?new Date(item.time*1000).toISOString().slice(0,10):"";
+    return `<a href="#/markets?view=heatmap&amp;map=assets&amp;group=Commodities&amp;tile=${c.symbol}"><span>${esc(c.name)}<small>${date} · ${esc(c.source)}</small></span><strong>$${item.value.toLocaleString("en-US",{maximumFractionDigits:3})} / ${esc(c.unit)}</strong></a>`;
+  }).join("");
   const eurusdVal = bench.eurusd?.value ?? null;
   const cbLiveCount = macroAnalytics.summary?.banksLive || 0;
 
@@ -835,11 +840,11 @@ export function renderLeftHUD({
     </div>
     <div class="globe-hud-metric-row">
       <span class="globe-hud-big">${brentVal !== null ? `$${Number(brentVal).toFixed(2)}` : "Live"}</span>
-      <span class="globe-hud-unit">Brent / bbl</span>
+      <span class="globe-hud-unit">Brent ${brentFutures ? "futures" : "spot"} / bbl</span>
       ${
         Number.isFinite(bench.brentFutures?.changePct)
           ? `<span class="globe-hud-delta ${bench.brentFutures.changePct >= 0 ? "is-neg" : "is-pos"}">${bench.brentFutures.changePct >= 0 ? "+" : ""}${bench.brentFutures.changePct.toFixed(1)}%</span>`
-          : macro.brent?.change !== null && Number.isFinite(macro.brent?.change)
+          : !brentFutures && Number.isFinite(macro.brent?.change)
             ? `<span class="globe-hud-delta ${macro.brent.change >= 0 ? "is-neg" : "is-pos"}">${macro.brent.change >= 0 ? "+" : ""}${macro.brent.change.toFixed(2)}</span>`
             : ""
       }
@@ -848,7 +853,7 @@ export function renderLeftHUD({
       brentPoints.length >= 2
         ? `<div class="globe-spark-wrap">
             ${renderSparklineSVG(brentPoints, { accent: "#f5a352", height: 38, animate: true })}
-            <div class="globe-spark-axis"><span>${macro.brent?.points?.length >= 2 ? `${esc(shortProviderLabel(macro.brent.provider))} Brent Spot` : "Brent Futures · 3M"}</span><span>${esc(macro.brent?.date || "Live")}</span></div>
+            <div class="globe-spark-axis"><span>${!brentFutures ? `${esc(shortProviderLabel(macro.brent.provider))} Brent Spot` : "Brent Futures · 3M"}</span><span>${esc(brentFutures ? "Futures" : macro.brent?.date || "")}</span></div>
           </div>`
         : ""
     }
@@ -861,8 +866,8 @@ export function renderLeftHUD({
       ${eu10yVal !== null ? `<div><span>EU 10Y</span><strong>${Number(eu10yVal).toFixed(2)}%</strong></div>` : ""}
       ${eurusdVal !== null ? `<div><span>EUR/USD</span><strong>${Number(eurusdVal).toFixed(4)}</strong></div>` : ""}
       ${vixVal !== null ? `<div><span>VIX</span><strong>${Number(vixVal).toFixed(1)}</strong></div>` : ""}
-      ${goldVal !== null ? `<div><span>Gold</span><strong>$${Math.round(goldVal).toLocaleString("en-US")}</strong></div>` : ""}
     </div>
+    ${spotRows?`<details class="globe-spots"><summary>Commodity spot prices · USD</summary>${spotRows}</details>`:""}
     ${
       spreads.fedEcbBps != null || spreads.usEu10yBps != null || macro.euCpi?.value != null || sw?.kp != null
         ? `<div class="globe-spread-ribbon">
@@ -5017,7 +5022,7 @@ export function renderLayerTelemetryDock({
 
     const benchChips = [];
     if (Number.isFinite(bench.wtiFutures?.value))
-      benchChips.push(`WTI $${bench.wtiFutures.value.toFixed(1)}`);
+      benchChips.push(`WTI futures $${bench.wtiFutures.value.toFixed(1)}`);
     if (Number.isFinite(bench.henryHub?.value))
       benchChips.push(`HH $${bench.henryHub.value.toFixed(2)}`);
     if (Number.isFinite(bench.ttfGas?.value))

@@ -1,4 +1,5 @@
-// Provider identifiers are exact Yahoo Finance symbols. Logos resolve by ISIN where known.
+import { commodity } from "./commodities.js";
+// Commodity references have dedicated feeds. Logos resolve by ISIN where known.
 export const featuredAssets = [
   {
     symbol: "AAPL",
@@ -117,7 +118,7 @@ export function assetInfo(asset) {
 }
 export function logoURL(asset) {
   const a = assetInfo(asset);
-  if (a.demo) return null;
+  if (a.demo || commodity(a.symbol)) return null;
   if (a.isin && /^[A-Z]{2}[A-Z0-9]{9}\d$/.test(a.isin))
     return `https://assets.parqet.com/logos/isin/${a.isin}?format=png&size=128`;
   if (a.assetType === "CRYPTOCURRENCY")

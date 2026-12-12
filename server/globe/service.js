@@ -1,3 +1,4 @@
+import { commodities } from "../../src/domain/commodities.js";
 import { createRequestCache } from "../market/cache.js";
 import { portfolioRepository } from "../portfolio/repository.js";
 import { resolvedArticleGeography } from "../journal/geography.js";
@@ -87,12 +88,13 @@ const NON_CURRENCY_UNITS = new Set(["FX", "FX2", "%", "idx"]);
 const BENCHMARK_SYMBOLS = [
   // Energy & Commodities
   { symbol: "BZ=F", key: "brentFutures", label: "Brent Futures", unit: "USD" },
-  { symbol: "CL=F", key: "wtiFutures", label: "WTI Crude", unit: "USD" },
+  { symbol: "CL=F", key: "wtiFutures", label: "WTI futures", unit: "USD" },
   { symbol: "NG=F", key: "henryHub", label: "Henry Hub Gas", unit: "USD" },
   { symbol: "TTF=F", key: "ttfGas", label: "EU TTF Gas", unit: "EUR" },
   { symbol: "HO=F", key: "heatingOil", label: "Diesel / ULSD", unit: "USD" },
   { symbol: "CCJ", key: "uranium", label: "Uranium (CCJ)", unit: "USD" },
-  { symbol: "GC=F", key: "gold", label: "Gold", unit: "USD" },
+  { symbol: "GC=F", key: "goldFutures", label: "Gold futures", unit: "USD" },
+  ...commodities.map(c=>({symbol:c.symbol,key:c.key,label:c.name+" / "+c.unit,unit:"USD"})),
   // Volatility, Sovereign Yields & FX
   { symbol: "^VIX", key: "vixLive", label: "VIX Spot", unit: "idx" },
   { symbol: "^TNX", key: "us10yLive", label: "US 10Y Yield", unit: "%" },

@@ -1,3 +1,4 @@
+import { commodities } from "../../domain/commodities.js";
 // Fixed comparison baskets. No implied index membership or market-cap coverage.
 const basket = (groups) =>
   Object.entries(groups).flatMap(([group, entries]) =>
@@ -81,10 +82,8 @@ export const assets = basket({
     HYG: "High yield",
   },
   Commodities: {
-    "GC=F": "Gold futures",
-    SLV: "Silver",
-    USO: "Oil",
-    DBA: "Agriculture",
+    ...Object.fromEntries(commodities.map((c) => [c.symbol, c.name])),
+    DBA: "Agriculture fund",
   },
   "Currency pairs": {
     "EURUSD=X": "Euro / US dollar",

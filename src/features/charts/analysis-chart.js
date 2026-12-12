@@ -1,3 +1,4 @@
+import { commodity } from "../../domain/commodities.js";
 import { attachReturnHeatmap } from "./return-heatmap.js";
 import { mountChartHelp } from "./chart-help.js";
 import { chartWorkspaceSync } from "./chart-sync.js";
@@ -194,6 +195,11 @@ export function mountAnalysisChart(
     <div class="ta-active-row" hidden><span data-ta-guide></span><div data-ta-selected></div></div>
     <div class="ta-caption"><div class="chart-layer-key" aria-label="Chart layers"><span><i></i>Observed price</span><span data-ta-manual-key hidden><i class="is-manual"></i>Your drawings</span><span data-ta-ai-key hidden><i class="is-ai"></i>AI levels</span></div><span data-ta-source>Market history</span><button type="button" data-ta-open-drawings data-ta-count>0 / ${MAX_CHART_DRAWINGS} drawings</button></div>
     <div class="ta-message" role="status"></div>`;
+  const spot=commodity(asset.symbol);
+  if(spot){
+    root.querySelector(".ta-subject").textContent=spot.name+" · per "+spot.unit;
+    root.querySelectorAll('[data-ta-range="1d"],[data-ta-range="1wk"]').forEach(button=>button.remove());
+  }
   const returns = attachReturnHeatmap(root, selectPoint);
   const plot = root.querySelector(".ta-plot");
   const chartHelp = mountChartHelp(root, plot, {
@@ -595,7 +601,7 @@ export function mountAnalysisChart(
     root.querySelector("[data-ta-source]").textContent =
       data.source +
       " · " +
-      state.currency +
+      state.currency + (spot ? "/"+spot.unit : "") +
       " · " +
       (geometry.visibleTo - geometry.visibleFrom + 1 < data.points.length
         ? `${geometry.visibleTo - geometry.visibleFrom + 1} / ${data.points.length}`

@@ -1,3 +1,4 @@
+import { commodity } from "../../domain/commodities.js";
 import { readResearchAssets, readResearchOverview } from "./page-data.js";
 import { scrollBehavior } from "../../shared/motion.js";
 import { mountAssetContextDock } from "../portfolio/context-dock.js";
@@ -681,7 +682,7 @@ export function mountIntelligence(
       );
       contextualAsset = {
         symbol: memory.symbol,
-        name: holding?.name || memory.symbol,
+        name: holding?.name || commodity(memory.symbol)?.name || memory.symbol,
         automatic: false,
         contextual: true,
       };

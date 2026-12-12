@@ -1,3 +1,5 @@
+import { commodity, commodityMatches } from "../../src/domain/commodities.js";
+import { commodityProvider } from "./commodities.js";
 import { historyWindow } from "./history-window.js";
 import { convertHistory } from "./history-currency.js";
 import { yahooProvider } from "./yahoo.js";
@@ -12,6 +14,7 @@ function checkSymbol(symbol) {
 }
 export function createMarketService({
   provider = yahooProvider(),
+  spots = commodityProvider(),
   cache = createRequestCache(),
 } = {}) {
   const historyCache = createRequestCache({ limit: 64, maxPending: 12 }),
@@ -20,8 +23,24 @@ export function createMarketService({
       limit: 64,
       maxPending: 12,
     });
+  async function searchListings(query, includeBenchmarks) {
+    const matches = commodityMatches(query);
+    let results;
+    try {
+      results = await provider.search(query, { includeBenchmarks });
+    } catch (error) {
+      if (!matches.length) throw error;
+      results = [];
+    }
+    return [...matches, ...results.filter((r) => !commodity(r.symbol))].slice(
+      0,
+      20,
+    );
+  }
   const rawQuote = (symbol) =>
-    cache("raw:" + symbol, () => provider.quote(symbol));
+    cache("raw:" + symbol, () =>
+      (commodity(symbol) ? spots : provider).quote(symbol),
+    );
   return {
     rawQuote(symbol) {
       checkSymbol(symbol);
@@ -29,6 +48,8 @@ export function createMarketService({
     },
     returnHistory(symbol) {
       checkSymbol(symbol);
+      if (commodity(symbol))
+        throw invalid("Spot benchmarks have no security return history.");
       return provider.returnHistory(symbol);
     },
     search(query = "", { includeBenchmarks = false } = {}) {
@@ -37,9 +58,12 @@ export function createMarketService({
       query = query.trim();
       return query.length < 2
         ? { results: featuredAssets }
-        : cache((includeBenchmarks ? "globe-search:" : "search:") + query, async () => ({
-            results: await provider.search(query, { includeBenchmarks }),
-          }));
+        : cache(
+            (includeBenchmarks ? "globe-search:" : "search:") + query,
+            async () => ({
+              results: await searchListings(query, includeBenchmarks),
+            }),
+          );
     },
     history(symbol, range = "1mo", targetCurrency, before) {
       validateHistoryInput(symbol, range);
@@ -53,7 +77,9 @@ export function createMarketService({
         suffix = window ? ":" + window.from + ":" + window.to : "";
       const native = () =>
         cached("history:" + symbol + ":" + range + suffix, () =>
-          provider.history(symbol, range, false, window),
+          commodity(symbol)
+            ? spots.history(symbol, range, window)
+            : provider.history(symbol, range, false, window),
         );
       if (!targetCurrency) return native();
       return cached(
@@ -120,7 +146,10 @@ export function createMarketService({
           fxRate,
           fxTime,
           converted: currency !== "EUR",
-          source: provider.source || "Market provider",
+          source:
+            (commodity(symbol) && raw.source) ||
+            provider.source ||
+            "Market provider",
         };
       });
     },

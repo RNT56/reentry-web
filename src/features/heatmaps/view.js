@@ -273,7 +273,10 @@ export function drawBoard(host, data, rows, opts) {
         button.style.cssText = pos ? rect(pos) : "";
         const text = format(row.values[index], metric);
         const context = ranked
-          ? [data.showNames ? row.name : row.group, row.sublabel]
+          ? [
+              data.showNames ? row.sublabel || row.name : row.group,
+              row.sublabel,
+            ]
               .filter((v, i, items) => v && items.indexOf(v) === i)
               .join(" · ")
           : row.sublabel && row.sublabel !== g.name
