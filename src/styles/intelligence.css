@@ -439,8 +439,6 @@
 .source-row p {
   overflow-wrap: anywhere;
   white-space: pre-line;
-  max-height: 250px;
-  overflow: auto;
 }
 .source-meta {
   display: grid;

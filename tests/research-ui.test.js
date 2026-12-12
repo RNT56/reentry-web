@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sourcePanelMarkup } from "../src/features/intelligence/source-panel.js";
+import {
+  briefEvidence,
+  citedSourceIds,
+  reportedMetrics,
+  sourcePanelMarkup,
+} from "../src/features/intelligence/source-panel.js";
 import { scenarioCards, when } from "../src/features/intelligence/shared.js";
 
 const checked = Date.parse("2026-12-03T08:30:00Z");
@@ -82,4 +87,99 @@ test("scenario cards place dated qualifying evidence and deadline before the con
     markup.indexOf("scenario-evidence-summary") < markup.indexOf("node-range"),
   );
   assert.ok(markup.includes("Verify condition"));
+});
+
+test("the evidence preview orders by publication with retrieval fallback and includes the whole collection for filtering", () => {
+  const sources = Array.from({ length: 10 }, (_, i) => ({
+    id: String(i),
+    kind: "headline",
+    connector: "news",
+    title: "Headline " + i,
+    content: "Body " + i,
+    published_at: checked + i * 1000,
+    fetched_at: checked + 100000,
+  }));
+  sources.push({
+    id: "note",
+    kind: "note",
+    connector: "manual",
+    title: "Private",
+    content: "My notes",
+    fetchedAt: checked + 4500,
+  });
+  const markup = sourcePanelMarkup({ sources, cited: new Set(["1", "gone"]) });
+  assert.deepEqual(
+    [...markup.matchAll(/data-source-id="([^"]+)"/g)].map((m) => m[1]),
+    ["9", "8", "7", "6", "5", "note", "4", "3", "2", "1", "0"],
+  );
+  assert.match(markup, /data-source-filter="headline"[^>]*>Headline <span>10/);
+  assert.match(markup, /Cited in brief <span>1/);
+  assert.match(markup, /data-source-id="1"[^>]*data-cited[^>]*hidden/);
+  assert.match(markup, /Show all 11 sources/);
+  assert.equal(sources[0].id, "0");
+});
+
+test("saved briefs retain read-only source excerpts and distinguish cited inputs from the rest", () => {
+  const result = {
+    claims: [{ sourceIds: ["a", "b"] }],
+    sentiment: [{ sourceId: "b" }],
+    eventMatches: [{ sourceIds: ["c"] }],
+    limitations: ["Missing <figures>"],
+  };
+  assert.deepEqual([...citedSourceIds(result)], ["a", "b", "c"]);
+  const markup = briefEvidence({
+    result,
+    sources: [
+      {
+        id: "a",
+        title: "A",
+        content: "<aside>private</aside>",
+        connector: "manual",
+        truncated: true,
+        url: "javascript:alert(1)",
+      },
+      {
+        id: "other",
+        title: "Other",
+        content: "Not cited",
+        url: "https://example.com/report",
+      },
+    ],
+  });
+  assert.equal(markup.match(/class="source-cited"/g).length, 1);
+  assert.match(markup, /Missing &lt;figures&gt;/);
+  assert.match(markup, /&lt;aside&gt;private&lt;\/aside&gt;/);
+  assert.match(markup, /Excerpt only/);
+  assert.match(markup, /https:\/\/example.com\/report/);
+  assert.doesNotMatch(markup, /data-delete-source|javascript:/);
+});
+
+test("reported figures preserve exact amounts and filing periods and tolerate partial snapshots", () => {
+  const source = {
+    kind: "fundamentals",
+    content: JSON.stringify({
+      metrics: {
+        NetIncomeLoss: {
+          val: -1225000,
+          unit: "USD",
+          start: "2026-01-01",
+          end: "2026-03-31",
+          filed: "2026-05-01",
+          form: "10-Q",
+        },
+        Revenues: { val: 3, unit: "EUR" },
+        Assets: null,
+      },
+    }),
+  };
+  assert.deepEqual(reportedMetrics(source), [
+    {
+      name: "Net income",
+      amount: -1225000,
+      period: "2026-01-01 → 2026-03-31",
+      filing: "Filed 2026-05-01 · 10-Q",
+    },
+  ]);
+  assert.deepEqual(reportedMetrics({ ...source, content: '{"metrics":' }), []);
+  assert.deepEqual(reportedMetrics({ ...source, kind: "note" }), []);
 });

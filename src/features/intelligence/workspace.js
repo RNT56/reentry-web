@@ -26,6 +26,10 @@ import { editPrivateScenario } from "./scenario-editor.js";
 import { mountStrategies } from "../strategies/workspace.js";
 import { workspaceURL } from "../../app/router.js";
 import {
+  bindSourcePanel,
+  reportedMetrics,
+  briefEvidence,
+  citedSourceIds,
   sourcePanelMarkup,
   replaceSourcePanel,
   sourceCollectionBusy,
@@ -781,6 +785,7 @@ export function mountIntelligence(
       coverage,
       collection,
       connectors: info.connectors,
+      cited: citedSourceIds(job?.result),
       unavailable: sourceIssue,
       loading: evidenceSymbol !== memory.symbol,
     });
@@ -841,55 +846,53 @@ export function mountIntelligence(
       counts = { positive: 0, neutral: 0, negative: 0, mixed: 0 };
     r.sentiment.forEach((s) => counts[s.label]++);
     const total = r.sentiment.length;
-    return `<section class="panel brief-panel"><div class="section-line"><div><span class="eyebrow">${job.kind === "map-article" ? "ARTICLE MAPPING" : "AI RESEARCH"} / PRIVATE</span><h2>${job.kind === "map-article" ? "Mapping" : "Brief"}</h2></div><span class="small">${esc(job.model)}<br>${esc(when(job.createdAt))}</span></div><p class="brief-summary">${esc(r.summary)}</p>${
-      total
-        ? `<div class="sentiment-block"><div class="section-line"><span class="eyebrow">SOURCE SENTIMENT</span><span class="small">${total} sources</span></div><div class="sentiment-bar" role="img" aria-label="${Object.entries(
-            counts,
-          )
-            .map(([k, n]) => n + " " + k)
-            .join(", ")}">${Object.entries(counts)
-            .map(([k, n]) =>
-              n
-                ? `<span class="${k}" style="flex:${n}" title="${k}: ${n}"></span>`
-                : "",
+    return `<section class="panel brief-panel" tabindex="-1">
+      <div class="section-line"><h2>${job.kind === "map-article" ? "Article mapping" : "Private brief"}</h2><span class="small">${esc(job.model)} · ${esc(when(job.createdAt))}</span></div>
+      <p class="brief-summary">${esc(r.summary)}</p>
+      <details class="brief-analysis" ${memory.jobId === job.id ? "open" : ""}><summary class="disclosure-summary">Review claims & sources</summary>
+      ${
+        total
+          ? `<div class="sentiment-block"><div class="section-line"><span class="eyebrow">SOURCE SENTIMENT</span><span class="small">${total} sources</span></div><div class="sentiment-bar" role="img" aria-label="${Object.entries(
+              counts,
             )
-            .join("")}</div><div class="sentiment-key">${Object.entries(counts)
-            .map(
-              ([k, n]) => `<span class="${k}"><i></i>${k} <b>${n}</b></span>`,
+              .map(([k, n]) => n + " " + k)
+              .join(", ")}">${Object.entries(counts)
+              .map(([k, n]) =>
+                n
+                  ? `<span class="${k}" style="flex:${n}" title="${k}: ${n}"></span>`
+                  : "",
+              )
+              .join("")}</div><div class="sentiment-key">${Object.entries(
+              counts,
             )
-            .join(
-              "",
-            )}</div><details><summary>Inspect sentiment evidence</summary>${r.sentiment.map((s) => `<p class="small"><b>${esc(s.label)}</b> · ${esc(s.rationale)} ${sourceLinks([s.sourceId], job.sources)}</p>`).join("")}</details></div>`
-        : ""
-    }<div class="claim-grid">${r.claims.map((c) => `<article class="claim"><span class="eyebrow">${c.kind === "fact" ? "REPORTED" : "INFERENCE"}</span><p>${esc(c.text)}</p>${sourceLinks(c.sourceIds, job.sources)}</article>`).join("")}</div>${r.eventMatches?.length ? `<div class="event-suggestions"><span class="eyebrow">POSSIBLE CONDITION MATCHES / REVIEW REQUIRED</span>${r.eventMatches.map((m, i) => `<div><p>${esc(m.rationale)}</p>${sourceLinks(m.sourceIds, job.sources)} <button class="secondary small-button" data-match="${i}">Review event ${icon("arrow")}</button></div>`).join("")}</div>` : ""}${job.kind === "map-article" && info.author ? `<div class="inline-notice">${r.scenarios.length} branches mapped to article passages.<button class="primary small-button" data-apply-map>Review in studio ${icon("arrow")}</button></div>` : r.scenarios.length ? `<button class="secondary" data-tab="scenarios">View ${r.scenarios.length} scenario branches ${icon("arrow")}</button>` : ""}<details class="brief-limitations"><summary>Sources · ${job.sources.length}</summary>${job.coverage.map((c) => `<p class="small">${esc(c.label)} · ${esc(c.status)} · ${c.count} sources</p>`).join("")}</details></section>`;
+              .map(
+                ([k, n]) => `<span class="${k}"><i></i>${k} <b>${n}</b></span>`,
+              )
+              .join(
+                "",
+              )}</div><details><summary class="disclosure-summary">Inspect sentiment evidence</summary>${r.sentiment.map((s) => `<p class="small"><b>${esc(s.label)}</b> · ${esc(s.rationale)} ${sourceLinks([s.sourceId], job.sources)}</p>`).join("")}</details></div>`
+          : ""
+      }<div class="claim-grid">${r.claims.map((c) => `<article class="claim"><span class="eyebrow">${c.kind === "fact" ? "REPORTED" : "INFERENCE"}</span><p>${esc(c.text)}</p>${sourceLinks(c.sourceIds, job.sources)}</article>`).join("")}</div>${r.eventMatches?.length ? `<div class="event-suggestions"><span class="eyebrow">POSSIBLE CONDITION MATCHES / REVIEW REQUIRED</span>${r.eventMatches.map((m, i) => `<div><p>${esc(m.rationale)}</p>${sourceLinks(m.sourceIds, job.sources)} <button class="secondary small-button" data-match="${i}">Review event ${icon("arrow")}</button></div>`).join("")}</div>` : ""}${job.kind === "map-article" && info.author ? `<div class="inline-notice">${r.scenarios.length} branches mapped to article passages.<button class="primary small-button" data-apply-map>Review in studio ${icon("arrow")}</button></div>` : r.scenarios.length ? `<button class="secondary" data-tab="scenarios">View ${r.scenarios.length} scenario branches ${icon("arrow")}</button>` : ""}${briefEvidence(job)}</details></section>`;
   }
   function metricsPanel() {
     const source = sources.find((s) => s.kind === "fundamentals");
     if (!source) return "";
-    let metrics;
-    try {
-      metrics = JSON.parse(source.content).metrics;
-    } catch {
-      return "";
-    }
-    if (!metrics || !Object.keys(metrics).length) return "";
-    const names = {
-      Assets: "Total assets",
-      CashAndCashEquivalentsAtCarryingValue: "Cash & equivalents",
-      Revenues: "Revenue",
-      NetIncomeLoss: "Net income",
-    };
-    return `<section class="fundamentals-strip" aria-label="Reported financial metrics">${Object.entries(
-      metrics,
-    )
-      .filter(([key, m]) => names[key] && Number.isFinite(m.val))
+    const metrics = reportedMetrics(source);
+    if (!metrics.length) return "";
+    const format = new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+      notation: "compact",
+      maximumFractionDigits: 2,
+    });
+    return `<section class="fundamentals-strip" aria-label="Reported financial metrics">${metrics
       .map(
-        ([key, m]) =>
-          `<div><span class="eyebrow">${esc(names[key])}</span><strong>${esc(new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumFractionDigits: 2 }).format(m.val))}</strong><small>${m.start ? esc(m.start) + " → " : "As of "}${esc(m.end)}<br>Filed ${esc(m.filed)} · ${esc(m.form)}</small></div>`,
+        ({ name, amount, period, filing }) =>
+          `<div><span class="eyebrow">${esc(name)}</span><strong>${esc(format.format(amount))}</strong><small>${esc(period)}<br>${esc(filing)}</small></div>`,
       )
       .join(
         "",
-      )}<span class="small">SEC-reported periods · not normalized TTM</span></section>`;
+      )}<span class="small">SEC filings · Reporting periods may differ. Figures are shown as filed.</span></section>`;
   }
   function research() {
     if (!active()) return empty("Choose a listing to start researching", "");
@@ -916,7 +919,7 @@ export function mountIntelligence(
                 ? "Your monthly AI budget is fully spent or reserved."
                 : "";
     const monitor = '<section id="source-monitor"></section>';
-    return `${monitor}${sourcePanel()}${resultPanel()}<div data-research-metrics>${metricsPanel()}</div>
+    return `${monitor}${resultPanel()}<div data-research-metrics>${metricsPanel()}</div>${sourcePanel()}
       <details class="brief-settings" ${pending || a.automatic ? "open" : ""}><summary class="disclosure-summary">Brief & automatic analysis <span>${pending ? esc(pending.status) : a.automatic ? "Scheduled" : "On demand"}</span></summary>
       <div class="research-run-scope" aria-label="Brief scope and spending"><span>Scope <b>${esc(a.symbol)} · collected sources</b></span><span>Model <b>${esc(info.preferences.model)}</b></span><span>Maximum per run <b>${usd(info.preferences.runLimit)}</b></span><span>Available this month <b>${usd(Math.max(0, info.preferences.monthlyLimit - info.spending.spent - info.spending.held))}</b></span></div><section class="research-actions"><div class="research-controls"><label class="automation-control"><span>Auto brief</span><select id="research-schedule" aria-label="Automatic research frequency"><option value="0" ${!a.automatic ? "selected" : ""}>Off</option>${[
         [6, "Every 6 hours"],
@@ -929,7 +932,7 @@ export function mountIntelligence(
         )
         .join(
           "",
-        )}</select></label>${briefIssue && !pending ? `<button class="secondary" data-brief-settings>AI & spending settings ${icon("arrow")}</button>` : `<button class="primary" data-run ${pending ? "disabled" : ""}>${icon("sparkles")}${pending ? (pending.status === "running" ? "Researching…" : "Queued…") : "Run brief"}</button>`}</div></section>${briefIssue ? `<p class="research-brief-issue" role="status">${esc(briefIssue)}</p>` : ""}${a.automatic ? `<div class="automation-note small">${info.preferences.enabled ? "Next automatic brief: " + esc(when(a.next_run)) : "Automation paused · enable AI in settings"}</div>` : ""}${pending ? `<div class="job-progress" role="status"><i></i><span>${pending.status === "running" ? "Researching…" : "Queued"}</span>${pending.status === "queued" ? `<button class="link" data-cancel-job="${esc(pending.id)}">Cancel</button>` : ""}</div>` : ""}</details><details class="run-history"><summary>Research history · ${jobs.filter((j) => j.symbol === a.symbol).length}</summary>${jobs
+        )}</select></label>${briefIssue && !pending ? `<button class="secondary" data-brief-settings>AI & spending settings ${icon("arrow")}</button>` : `<button class="primary" data-run ${pending ? "disabled" : ""}>${icon("sparkles")}${pending ? (pending.status === "running" ? "Researching…" : "Queued…") : "Run brief"}</button>`}</div></section>${briefIssue ? `<p class="research-brief-issue" role="status">${esc(briefIssue)}</p>` : ""}${a.automatic ? `<div class="automation-note small">${info.preferences.enabled ? "Next automatic brief: " + esc(when(a.next_run)) : "Automation paused · enable AI in settings"}</div>` : ""}${pending ? `<div class="job-progress" role="status"><i></i><span>${pending.status === "running" ? "Researching…" : "Queued"}</span>${pending.status === "queued" ? `<button class="link" data-cancel-job="${esc(pending.id)}">Cancel</button>` : ""}</div>` : ""}</details><details class="run-history"><summary class="disclosure-summary">Research history · ${jobs.filter((j) => j.symbol === a.symbol).length}</summary>${jobs
         .filter((j) => j.symbol === a.symbol)
         .slice(0, 20)
         .map(
@@ -1072,6 +1075,10 @@ export function mountIntelligence(
       choice() === "chart" && chartSymbol === memory.symbol
         ? root.querySelector("#research-chart")
         : null;
+    const previousPanel =
+      root.dataset.renderedSymbol === memory.symbol
+        ? root.querySelector(".source-panel")
+        : null;
     const retainedMonitor =
       choice() === "research" && root.dataset.renderedSymbol === memory.symbol
         ? root.querySelector("#source-monitor")
@@ -1104,9 +1111,13 @@ export function mountIntelligence(
     if (keepShell) {
       const template = document.createElement("template");
       template.innerHTML = markup;
-      keepShell.replaceWith(
-        template.content.querySelector("#intelligence-content"),
-      );
+      const content = template.content.querySelector("#intelligence-content");
+      if (
+        selectedView === "research" &&
+        root.dataset.renderedTab !== selectedView
+      )
+        content.classList.add("evidence-enter");
+      keepShell.replaceWith(content);
       root
         .querySelectorAll(".intelligence-tabs [data-tab]")
         .forEach((button) => {
@@ -1242,6 +1253,7 @@ export function mountIntelligence(
       }
     }
     if (choice() === "research" && active()) {
+      bindSourcePanel(root.querySelector(".source-panel"), previousPanel);
       if (retainedMonitor)
         root.querySelector("#source-monitor").replaceWith(retainedMonitor);
       else {
@@ -1725,10 +1737,23 @@ export function mountIntelligence(
       });
     if (b.dataset.job)
       action(b, async () => {
-        memory.jobId = b.dataset.job;
+        const operation = ++navigationEpoch;
+        const detail = await request("/api/research/jobs/" + b.dataset.job);
+        if (
+          !live() ||
+          operation !== navigationEpoch ||
+          detail.symbol !== memory.symbol
+        )
+          return;
+        memory.jobId = detail.id;
         memory.view = "evidence";
-        job = await request("/api/research/jobs/" + b.dataset.job);
+        job = detail;
         render();
+        const result = root.querySelector(
+          ".brief-panel, #intelligence-content > .research-empty",
+        );
+        result?.focus({ preventScroll: true });
+        result?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
       });
     if (b.dataset.cancelJob)
       action(b, async () => {
