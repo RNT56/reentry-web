@@ -337,3 +337,27 @@ test("comparison table exposes one sort direction and escapes names and readings
     /aria-sort="descending"><button data-column="name"/,
   );
 });
+
+test("Assets uses gold futures throughout replay and drill-down while watchlists retain GLD", async () => {
+  const { assets } = await import("../src/features/heatmaps/catalog.js");
+  const history = {
+    "GC=F": { currency: "USD", points },
+    GLD: { currency: "USD", points: [...points].reverse() },
+  };
+  const map = priceMap("assets", assets, history, 1);
+  const gold = map.rows.find((row) => row.name === "Gold futures");
+  assert.equal(gold.id, "GC=F");
+  assert.equal(gold.group, "Commodities");
+  assert.equal(gold.values[0], relativeChange(158, 157));
+  assert.ok(!map.rows.some((row) => row.id === "GLD"));
+  for (const [, href] of gold.links)
+    assert.equal(new URLSearchParams(href.split("?")[1]).get("symbol"), "GC=F");
+  const fund = priceMap(
+    "watchlist",
+    [{ symbol: "GLD", name: "SPDR Gold Shares" }],
+    history,
+    0,
+  ).rows[0];
+  assert.equal(fund.id, "GLD");
+  assert.equal(fund.values[0], relativeChange(100, 101));
+});

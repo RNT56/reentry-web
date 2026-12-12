@@ -26,6 +26,13 @@ export function mountHeatmaps(
   const map = Object.hasOwn(maps, params.get("map"))
     ? params.get("map")
     : "stocks";
+  // Preserve old Assets bookmarks without redirecting actual GLD positions.
+  if (map === "assets") {
+    params = new URLSearchParams(params);
+    if (params.get("tile") === "GLD") params.set("tile", "GC=F");
+    if (params.get("group") === "Commodities · funds")
+      params.set("group", "Commodities");
+  }
   const opts = {
     order: Object.hasOwn(heatOrders, params.get("sort"))
       ? params.get("sort")

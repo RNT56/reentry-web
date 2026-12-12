@@ -80,8 +80,8 @@ export const assets = basket({
     LQD: "Corporate debt",
     HYG: "High yield",
   },
-  "Commodities · funds": {
-    GLD: "Gold",
+  Commodities: {
+    "GC=F": "Gold futures",
     SLV: "Silver",
     USO: "Oil",
     DBA: "Agriculture",

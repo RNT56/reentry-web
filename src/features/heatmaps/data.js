@@ -98,7 +98,7 @@ export function priceMap(map, listings, history, offset, list) {
   const coverage = {
     stocks: "US stock sample",
     sectors: "US sector ETF proxies",
-    assets: "Funds, FX and crypto",
+    assets: "Funds, commodities, FX and crypto",
     watchlist: "Research listings",
   };
   return {
@@ -112,7 +112,9 @@ export function priceMap(map, listings, history, offset, list) {
       "Native price change over 1, 5 or 21 daily bars. Each listing follows its own calendar. The newest bar may be partial. Replay steps back by observations. Lines show up to 22 bars." +
       (map === "stocks"
         ? " Activity uses four size tiers by estimated turnover (close × volume), split at $1B, $5B and $10B. Missing volume uses the smallest tier."
-        : ""),
+        : map === "assets"
+          ? " Gold uses GC=F futures in USD per troy ounce. Prices can differ from spot gold and may shift when the contract rolls. Silver, oil and agriculture use funds."
+          : ""),
     empty: "No assets on this list.",
     action: url("explore", { list }, "Open Research"),
   };

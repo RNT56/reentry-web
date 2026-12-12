@@ -19,7 +19,7 @@ The market route keeps the map, measure, group, size mode, held filter, palette,
 | --- | --- | --- |
 | Stocks | Native price change | 40 selected US listings across 11 sectors. Four activity tiers use estimated dollar turnover at the displayed bar. |
 | Sectors | Sector ETF price change | Equal tiles for 11 US sector proxies. Stock samples are independent of ETF constituents and weights. |
-| Assets | Native price change | Equity and bond ETFs, commodity funds, currency pairs and crypto. Fund returns can differ from their underlying markets. |
+| Assets | Native price change | Gold futures (`GC=F`, USD per troy ounce), equity and bond ETFs, other commodity funds, currency pairs and crypto. Gold futures can diverge from spot prices, including when contracts roll. |
 | Watchlists | Native price change | All Research assets or the selected list. Known listings use sample sectors, with a fallback to asset type or Other. |
 | Portfolio | Unrealized percentage gain or cost share | EUR cost including purchase fees. Positions in separate depots stay separate. Cost shares include unpriced holdings. |
 | Buybacks | Target gap or cash share | Cash from open sales. Gap is (ceiling − quote) ÷ quote. A positive gap means the quote is below the plan ceiling. The existing target calculation respects the recorded gain, fee and whole-share setting. |
