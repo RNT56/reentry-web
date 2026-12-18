@@ -71,8 +71,17 @@ try {
   );
   base = "http://" + docker("port", name, "4173/tcp");
   await ready();
-  docker("exec", name, "grib_get_data", "-F", "%.2f",
-    "/usr/share/eccodes/samples/regular_ll_sfc_grib2.tmpl");
+  const terrain = await fetch(base + "/data/terrain/dem-global.png", { method: "HEAD" });
+  assert.equal(terrain.status, 200);
+  assert.match(terrain.headers.get("content-type"), /^image\/png/);
+  docker(
+    "exec",
+    name,
+    "grib_get_data",
+    "-F",
+    "%.2f",
+    "/usr/share/eccodes/samples/regular_ll_sfc_grib2.tmpl",
+  );
   const a = client(),
     b = client();
   assert.equal(

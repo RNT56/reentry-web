@@ -48,15 +48,15 @@ WORKDIR /app
 COPY --from=assembly /runtime/ /
 COPY --from=assembly --chown=1000:1000 /data /data
 COPY --from=assembly /app/ ./
-COPY --from=build /app/dist ./dist
-COPY server ./server
-COPY src/app/router.js ./src/app/router.js
-COPY src/domain ./src/domain
-COPY src/features/journal/edition-list.js src/features/journal/archive-view.js src/features/journal/language.js ./src/features/journal/
-COPY src/features/calculator/model.js src/features/calculator/view.js ./src/features/calculator/
-COPY src/shared ./src/shared
-COPY scripts/backup.mjs scripts/restore.mjs scripts/prepare-journal-edition.mjs ./scripts/
-COPY content/journal ./content/journal
+COPY --from=build --chmod=u=rwX,go=rX /app/dist ./dist
+COPY --chmod=u=rwX,go=rX server ./server
+COPY --chmod=u=rwX,go=rX src/app/router.js ./src/app/router.js
+COPY --chmod=u=rwX,go=rX src/domain ./src/domain
+COPY --chmod=u=rwX,go=rX src/features/journal/edition-list.js src/features/journal/archive-view.js src/features/journal/language.js ./src/features/journal/
+COPY --chmod=u=rwX,go=rX src/features/calculator/model.js src/features/calculator/view.js ./src/features/calculator/
+COPY --chmod=u=rwX,go=rX src/shared ./src/shared
+COPY --chmod=u=rwX,go=rX scripts/backup.mjs scripts/restore.mjs scripts/prepare-journal-edition.mjs ./scripts/
+COPY --chmod=u=rwX,go=rX content/journal ./content/journal
 USER 1000:1000
 RUN ["node", "--input-type=module", "-e", "await import('./server/app.js'); await (await import('sharp')).default({create:{width:1,height:1,channels:3,background:'white'}}).png().toBuffer()"]
 RUN ["grib_get_data", "-V"]
