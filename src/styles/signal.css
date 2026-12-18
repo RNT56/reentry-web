@@ -40,9 +40,6 @@
   text-transform: uppercase;
   color: var(--muted);
 }
-.auth-card > h1 {
-  margin-bottom: 30px;
-}
 @media (max-width: 680px) {
   .header-right .account-username {
     display: inline-flex;

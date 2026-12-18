@@ -3,17 +3,9 @@
 .political-returns {
   --return-green: var(--chart-positive, #aed7b3);
   --return-loss: var(--chart-negative, #d69d88);
-  padding: clamp(20px, 3vw, 34px);
-  margin: 28px 0 42px;
-  border: 1px solid var(--border, #a4c6af25);
-  border-radius: 22px;
-  background:
-    radial-gradient(
-      ellipse at 90% 0,
-      var(--accent-soft, #34745214),
-      transparent 65%
-    ),
-    var(--panel, #101813);
+  padding: 22px 0;
+  margin: 18px 0 28px;
+  border-block: 1px solid var(--border);
   min-width: 0;
 }
 .return-heading {
@@ -49,9 +41,7 @@
 .return-assumptions {
   display: flex;
   gap: 3px;
-  padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--border, #b1d2b91c);
+  flex-wrap: wrap;
 }
 .return-assumptions button {
   min-height: 40px;
@@ -72,7 +62,7 @@
   cursor: default;
 }
 .return-body {
-  min-height: 505px;
+  min-width: 0;
 }
 .return-readout {
   display: flex;
@@ -375,7 +365,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 290px;
+  min-height: 128px;
   gap: 10px;
 }
 .return-empty h3 {
@@ -418,7 +408,7 @@
     grid-column: 1/-1;
   }
   .political-returns {
-    padding: 23px 18px 18px;
+    padding: 18px 0;
     border-radius: 17px;
   }
   .return-heading {
@@ -440,9 +430,7 @@
     flex: 1;
     min-height: 42px;
   }
-  .return-body {
-    min-height: 570px;
-  }
+
   .return-readout {
     flex-direction: column;
     align-items: start;

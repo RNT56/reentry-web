@@ -164,10 +164,10 @@
   height: 44px;
 }
 .disclosure-detail {
-  padding: 18px;
-  border: 1px solid var(--border, #a0b1a522);
-  border-radius: 12px;
-  background: var(--panel, #141c16);
+  padding: 18px 0;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  border-radius: 0;
 }
 .disclosure-detail dl {
   display: grid;
@@ -361,7 +361,7 @@
   .disclosure-detail {
     grid-column: 1 / -1;
     grid-row: 5;
-    padding: 16px;
+    padding: 16px 0;
   }
   .disclosure-detail dl {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -379,7 +379,7 @@
     flex-direction: column;
   }
   .political-returns {
-    padding: 18px;
+    padding: 18px 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -405,10 +405,11 @@
   font-variant-numeric: tabular-nums;
 }
 .capitol-workspace .capitol-controls {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  padding: 6px 12px;
-  border-radius: var(--radius-panel);
+  background: var(--canvas);
+  border: 0;
+  border-block: 1px solid var(--border);
+  padding: 6px 0;
+  border-radius: 0;
   gap: 8px 14px;
 }
 .capitol-workspace .capitol-filters {
@@ -481,7 +482,7 @@
     margin-block: 0;
   }
   .capitol-workspace .capitol-controls {
-    padding: 4px 8px;
+    padding: 4px 0;
     row-gap: 0;
   }
   .capitol-workspace .capitol-filters {

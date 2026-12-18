@@ -334,7 +334,11 @@
   }
 }
 .media-insertion-scope {
-  flex: 1 0 100%;
+  padding: 12px clamp(16px, 3vw, 24px) 0;
+  overflow-wrap: anywhere;
+  max-height: 16dvh;
+  overflow-y: auto;
+  flex: 0 0 auto;
   font-size: 12px;
   line-height: 1.6;
   color: var(--ink-muted, #a8b29f);

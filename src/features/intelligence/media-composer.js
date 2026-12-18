@@ -69,7 +69,7 @@ export function openMediaComposer({ getDraft, initial, onInsert, context }) {
     activeJob = null,
     pendingRequest = null;
   modal(
-    `<h2>${initial ? "Edit visual" : "Insert visual"}</h2><section class="media-composer"><div class="media-context"><strong data-media-current-type></strong><span data-media-edit-state role="status"></span>${context ? `<small class="media-insertion-scope">${context.text ? "Replace selected passage · “" + esc(context.text.slice(0, 140)) + (context.text.length > 140 ? "…”" : "”") : "Insert at the retained editor cursor"}</small>` : ""}</div><nav class="media-tabs" aria-label="Visual tools">${["create", "library", "find", "ai"].map((t) => `<button type="button" data-media-tab="${t}">${{ create: "Create", library: "Library", find: "Find images", ai: "AI studio" }[t]}</button>`).join("")}</nav><div class="media-workspace"><div class="media-controls"></div><div class="media-preview"><span class="eyebrow">LIVE ARTICLE PREVIEW</span><div data-media-preview></div><div data-media-proposals></div></div></div><footer><button type="button" class="media-mobile-preview secondary" data-media-action="toggle-preview" aria-pressed="false">Preview visual</button><span role="status" data-media-status></span><button type="button" class="primary" data-media-action="insert">${initial ? "Update visual" : "Insert visual"}</button></footer></section>`,
+    `<h2>${initial ? "Edit visual" : "Insert visual"}</h2><section class="media-composer">${context?.text ? `<small class="media-insertion-scope">Replace selection · “${esc(context.text.slice(0, 140))}${context.text.length > 140 ? "…" : ""}”</small>` : ""}<nav class="media-tabs" aria-label="Visual tools">${["create", "library", "find", "ai"].map((t) => `<button type="button" data-media-tab="${t}">${{ create: "Create", library: "Library", find: "Search", ai: "AI studio" }[t]}</button>`).join("")}</nav><div class="media-workspace"><div class="media-controls"></div><div class="media-preview"><div class="media-context"><span class="eyebrow"><span data-media-current-type></span> preview</span><span data-media-edit-state role="status"></span></div><div data-media-preview></div><div data-media-proposals></div></div></div><footer><button type="button" class="media-mobile-preview secondary" data-media-action="toggle-preview" aria-pressed="false">Preview visual</button><span role="status" data-media-status></span><button type="button" class="primary" data-media-action="insert">${initial ? "Update visual" : "Insert visual"}</button></footer></section>`,
   );
   const root = document.querySelector(".media-composer"),
     dialog = root.closest("dialog"),
@@ -172,18 +172,26 @@ export function openMediaComposer({ getDraft, initial, onInsert, context }) {
       .join("");
   }
   function preview() {
-    root.querySelector("[data-media-current-type]").textContent =
-      mediaTypes[block.type];
+    const heading = root.querySelector("[data-media-current-type]");
+    heading.textContent = mediaTypes[block.type];
     const state = root.querySelector("[data-media-edit-state]");
     try {
       const m = validateMedia(block);
       root.querySelector("[data-media-preview]").innerHTML = renderMedia(m);
       root.querySelector('[data-media-action="insert"]').disabled = false;
-      state.textContent = "Ready to insert into private draft";
+      state.textContent = initial ? "Ready to update" : "Ready to insert";
     } catch (e) {
-      state.textContent = "Complete the visual before inserting";
+      state.textContent = "";
+      const instructions = {
+        library:
+          "Choose an image from your library or upload a file to preview it here.",
+        find: "Search Wikimedia Commons and import an image to preview it here.",
+        ai: "Review your request and cost before generating a visual.",
+      };
+      if (tab !== "create")
+        heading.textContent = tab === "ai" ? "Visual" : "Image";
       root.querySelector("[data-media-preview]").innerHTML =
-        `<div class="media-placeholder">${esc(e.message)}</div>`;
+        `<div class="media-placeholder">${esc(instructions[tab] || e.message)}</div>`;
       root.querySelector('[data-media-action="insert"]').disabled = true;
     }
   }
@@ -478,6 +486,7 @@ export function openMediaComposer({ getDraft, initial, onInsert, context }) {
       const active = root.classList.toggle("is-previewing");
       b.setAttribute("aria-pressed", String(active));
       b.textContent = active ? "Edit visual" : "Preview visual";
+      root.querySelector(".media-workspace").scrollTop = 0;
       return;
     }
     if (d.mediaTab) {
@@ -489,6 +498,8 @@ export function openMediaComposer({ getDraft, initial, onInsert, context }) {
       read();
       tab = d.mediaTab;
       render();
+      controls.scrollTop = 0;
+      root.querySelector(".media-workspace").scrollTop = 0;
       if (tab === "library")
         run(async () => {
           images = (await request("/api/journal/media/library")).images;

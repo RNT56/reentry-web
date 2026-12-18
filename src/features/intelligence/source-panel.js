@@ -131,7 +131,7 @@ export function sourcePanelMarkup({
   const state = busy
     ? sources.length
       ? "Refreshing"
-      : "Collecting"
+      : "Collecting evidence…"
     : collection?.status === "retrying"
       ? "Collection retry scheduled"
       : collection?.status === "partial"
@@ -189,9 +189,9 @@ export function sourcePanelMarkup({
         .map(row)
         .join("")}</div>
       <button class="link source-more" data-source-more ${sources.length <= pageSize ? "hidden" : ""}>Show all ${sources.length} sources</button>`
-        : unavailable
+        : unavailable || busy
           ? ""
-          : `<div class="source-empty" ${busy ? 'aria-busy="true"' : ""}>${busy ? '<span role="status">Collecting evidence…</span><i></i><i></i>' : "<span>No collected evidence. Collect sources or add your own source text.</span>"}</div>`
+          : '<p class="source-empty">Collect sources or add your own source text.</p>'
     }
   </section>`;
 }

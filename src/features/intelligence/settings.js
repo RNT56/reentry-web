@@ -6,7 +6,10 @@ import { icon, modal, close, toast } from "../../shared/ui.js";
 import { usd, when, empty, loading, download, action } from "./shared.js";
 import { mountMcpGuide } from "../settings/mcp-guide.js";
 
-export function mountAISettings(host, { ready = () => {}, initialPage } = {}) {
+export function mountAISettings(
+  host,
+  { ready = () => {}, initialPage, showClients = false } = {},
+) {
   host.innerHTML =
     '<div class="ai-settings"></div><details class="account-clients"><summary>Connect an MCP client</summary><section class="panel mcp-guide" aria-labelledby="mcp-title"></section></details>';
   mountMcpGuide(host.querySelector(".mcp-guide"));
@@ -264,8 +267,7 @@ export function mountAISettings(host, { ready = () => {}, initialPage } = {}) {
     const b = e.target.closest("button");
     if (!b) return;
     if (b.hasAttribute("data-ai-retry")) load();
-    if (b.hasAttribute("data-model-refresh"))
-      action(b, () => load("refresh"));
+    if (b.hasAttribute("data-model-refresh")) action(b, () => load("refresh"));
     if (b.dataset.connect) {
       const provider = b.dataset.connect,
         details = aiProviders[provider];
@@ -345,7 +347,13 @@ export function mountAISettings(host, { ready = () => {}, initialPage } = {}) {
       };
     }
   };
-  load("load", undefined, initialPage);
+  load("load", undefined, initialPage).then(() => {
+    if (!alive || !showClients) return;
+    const guide = host.querySelector(".account-clients");
+    guide.open = true;
+    guide.querySelector("summary").focus({ preventScroll: true });
+    guide.scrollIntoView({ block: "center" });
+  });
   return {
     destroy() {
       alive = false;

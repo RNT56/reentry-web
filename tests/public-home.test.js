@@ -161,6 +161,10 @@ test("page assets follow the session and public HTML revalidates without sharing
   const headers = { cookie: "reentry_dev=" + token };
   const member = await app.inject({ url: "/", headers });
   assert.doesNotMatch(member.body, /id="auth-form"/);
+  assert.match(
+    member.body,
+    /class="workspace-start".*role="status">Opening workspace…/s,
+  );
   assert.match(member.body, /rel="stylesheet" href="\/assets\/style.css"/);
   assert.equal(
     member.body.match(/rel="modulepreload" href="\/chunks\/shared-test.js"/g)

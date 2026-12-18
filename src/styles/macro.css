@@ -532,11 +532,7 @@
 
 /* 10X Global Central Bank Policy Matrix Deck */
 .macro-cb-deck {
-  margin: 0 0 14px;
-  padding: 10px 14px;
-  border-radius: 12px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.1));
-  background: var(--surface, rgba(255, 255, 255, 0.02));
+  border-top: 1px solid var(--border);
 }
 .macro-cb-deck > summary {
   cursor: pointer;
@@ -550,10 +546,8 @@
   margin-top: 10px;
 }
 .macro-cb-card {
-  padding: 9px 11px;
-  border-radius: 10px;
-  border: 1px solid var(--line, rgba(255, 255, 255, 0.08));
-  background: var(--canvas, transparent);
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
 }
 .macro-cb-head {
   display: flex;
@@ -584,22 +578,19 @@
   margin-bottom: 0.9rem;
 }
 .macro-catalyst-rail {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  padding-top: 0.65rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr));
+  column-gap: 22px;
 }
 .macro-catalyst-chip {
-  display: inline-flex;
+  display: flex;
   flex-direction: column;
-  gap: 0.15rem;
-  padding: 0.45rem 0.7rem;
-  border-radius: 8px;
-  border: 1px solid var(--border, rgba(148, 163, 184, 0.22));
-  background: var(--surface-2, rgba(255, 255, 255, 0.03));
+  gap: 4px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
   text-decoration: none;
   color: inherit;
-  font-size: 0.82rem;
+  font-size: 14px;
 }
 .macro-catalyst-chip strong {
   font-weight: 600;
@@ -609,7 +600,7 @@
   opacity: 0.78;
 }
 .macro-catalyst-chip:hover {
-  border-color: var(--accent, #ff7849);
+  color: var(--accent-ink);
 }
 
 .macro-workspace .macro-heading {
@@ -652,16 +643,10 @@
 .macro-workspace .macro-stage.chart-fullscreen .macro-analytics-slot {
   display: none;
 }
-.macro-workspace .macro-analytics-slot .macro-cb-deck {
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
-  margin-block: 8px;
-}
 .macro-workspace .macro-cb-deck summary {
   min-height: 44px;
   line-height: 1.55;
-  padding: 10px 12px;
+  padding: 12px 0;
   font: 530 13px/1.6 var(--font-ui);
   color: var(--ink);
 }
@@ -729,10 +714,10 @@
   padding-top: 0;
 }
 .macro-workspace .macro-stage:not(.chart-fullscreen) {
-  padding: 16px;
-  border-radius: var(--radius-panel);
-  background: var(--panel);
-  border: 1px solid var(--border);
+  padding: 16px 0;
+  border-radius: 0;
+  background: var(--canvas);
+  border: 0;
 }
 .macro-workspace .macro-stage:not(.chart-fullscreen):has(details[open]) {
   position: static;
@@ -778,7 +763,7 @@
 }
 @media (max-width: 680px) {
   .macro-workspace .macro-stage:not(.chart-fullscreen) {
-    padding: 12px;
+    padding: 12px 0;
     gap: 10px;
   }
   .macro-workspace .macro-heading {

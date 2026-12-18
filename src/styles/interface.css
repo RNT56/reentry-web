@@ -34,6 +34,22 @@
   outline: 2px solid var(--accent-ink, #b9f68b);
   outline-offset: -3px;
 }
+.workspace-start {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  min-height: calc(100svh - 56px);
+  color: var(--ink-muted);
+  font-size: var(--type-body-sm);
+}
+.workspace-start .reentry-mark {
+  width: 44px;
+  height: 44px;
+}
+.workspace-start p {
+  margin: 0;
+}
 .workspace-opening {
   min-height: min(45vh, 360px);
   margin: 0;
@@ -42,23 +58,14 @@
   font-size: var(--type-body-sm);
 }
 .workspace-load-error {
-  padding: clamp(18px, 3vw, 36px);
+  padding-block: clamp(18px, 3vw, 36px);
   margin-block: 20px;
-  border: 1px solid var(--border, #3e4c42);
-  border-radius: 12px;
-  background: var(--panel, #171c18);
+  border-block: 1px solid var(--border);
 }
 .workspace-load-error p {
   margin: 8px 0 16px;
   color: var(--ink-muted, #afbeb3);
   overflow-wrap: anywhere;
-}
-.foot #sync-status:disabled {
-  opacity: 1;
-  cursor: default;
-}
-.foot .logo-credit {
-  font-size: var(--type-caption);
 }
 
 @media (min-width: 851px) {
@@ -199,8 +206,47 @@
 #sync-status:empty {
   display: none;
 }
-.shell .foot {
-  justify-content: flex-end;
+/* Keep attribution and legal destinations in the same reachable row, above
+   the mobile navigation. Guest views use the original document footer. */
+body:has(.shell:not([data-view="globe"]) .foot) > .app-legal {
+  display: none;
+}
+.shell:not([data-view="globe"]) .workspace-main > .foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  min-height: 0;
+  margin-top: 28px;
+  padding: 12px 0;
+  font: 400 var(--type-caption)/1.4 var(--font-ui);
+  border-top: 1px solid var(--border);
+}
+.foot .legal-links {
+  gap: 0 18px;
+}
+.foot .legal-links a,
+.foot .logo-credit,
+.app-legal .legal-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control-height);
+  color: var(--ink-muted);
+  font: inherit;
+  text-decoration: none;
+}
+.foot a:hover,
+.app-legal .legal-links a:hover {
+  color: var(--accent-ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+@media (max-width: 530px) {
+  .shell:not([data-view="globe"]) .workspace-main > .foot {
+    justify-content: center;
+    column-gap: 18px;
+  }
 }
 .shell :is(.primary, .secondary),
 #modal :is(.primary, .secondary) {
@@ -281,7 +327,15 @@
   }
 }
 @media (max-width: 1100px) {
-  .shell .command-trigger :is(span, kbd),
+  .shell .command-trigger span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    white-space: nowrap;
+    clip-path: inset(50%);
+  }
+  .shell .command-trigger kbd,
   .shell .header-right .account-username span {
     display: none;
   }
@@ -345,5 +399,12 @@
   }
   .shell .theme-picker select[data-theme-picker] {
     padding-inline: 3px;
+  }
+}
+
+@media (max-width: 530px) {
+  .shell .foot .logo-credit {
+    justify-content: center;
+    text-align: center;
   }
 }

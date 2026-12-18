@@ -1,12 +1,4 @@
 /* Preserve the document while Safari moves its visual viewport and keyboard. */
-.auth-shell {
-  min-height: 100svh;
-  justify-content: safe center;
-  padding-top: max(32px, calc(env(safe-area-inset-top, 0px) + 20px));
-  padding-right: max(20px, calc(env(safe-area-inset-right, 0px) + 12px));
-  padding-bottom: max(32px, calc(env(safe-area-inset-bottom, 0px) + 20px));
-  padding-left: max(20px, calc(env(safe-area-inset-left, 0px) + 12px));
-}
 .auth-shell > * {
   flex-shrink: 0;
 }
@@ -131,17 +123,12 @@
   }
 }
 @media (pointer: coarse) {
-  .auth-links .link,
-  .auth-footer a,
   .account-actions > .link,
   .settings-card > .link,
   .journal-footer a {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
-  }
-  .auth-links {
-    margin-top: 16px;
   }
   .journal-reading-rail a {
     min-height: 44px;
@@ -150,19 +137,6 @@
     min-height: 44px;
   }
 }
-@media (max-height: 580px) and (pointer: coarse) {
-  .auth-shell {
-    padding-block: max(20px, env(safe-area-inset-top, 0px))
-      max(20px, env(safe-area-inset-bottom, 0px));
-  }
-  .auth-brand {
-    margin-bottom: 20px;
-  }
-  .auth-footer {
-    margin-top: 16px;
-  }
-}
-
 /* Text entry stays readable without Safari zooming a compact chart workspace. */
 @media (any-pointer: coarse) {
   input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):not(

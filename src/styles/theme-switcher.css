@@ -41,15 +41,6 @@
   outline: 2px solid var(--accent-ink, #b8db9c);
   outline-offset: 3px;
 }
-.auth-shell:has(> .theme-picker) {
-  position: relative;
-  padding-top: calc(80px + env(safe-area-inset-top, 0px));
-}
-.auth-shell > .theme-picker {
-  position: absolute;
-  top: calc(16px + env(safe-area-inset-top, 0px));
-  right: max(18px, env(safe-area-inset-right, 0px));
-}
 @media (max-width: 850px) {
   .app-header .header-right {
     gap: 8px;

@@ -1158,6 +1158,8 @@
   max-height: none;
   box-shadow: none;
   border: none;
+  border-radius: 0;
+  background: transparent;
   padding: 8px 0;
 }
 .asset-chart:not(.chart-fullscreen) .asset-chart-heading {

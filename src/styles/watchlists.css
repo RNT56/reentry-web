@@ -148,12 +148,19 @@
 .globe-asset .asset-actions {
   margin-block: 10px;
 }
+.hm-inspect .asset-actions {
+  display: flex;
+}
 .hm-inspect .asset-actions > button {
-  flex: 1;
+  min-height: var(--control-height);
+  min-width: max-content;
+  white-space: nowrap;
+  flex: 1 0 auto;
   padding-inline: 8px;
 }
 @media (max-width: 600px) {
-  .asset-actions > button {
+  .asset-actions > button,
+  .hm-inspect .asset-actions > button {
     min-height: 44px;
   }
 }

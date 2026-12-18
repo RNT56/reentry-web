@@ -1218,20 +1218,6 @@
   }
 }
 /* Compact profile navigation remains reachable below the app header. */
-.capitol-back {
-  flex: 0 0 auto;
-  gap: 7px;
-  min-height: 44px;
-  color: var(--ink, #b6dbbf);
-  font-size: var(--type-detail);
-}
-.capitol-back[hidden] {
-  display: none;
-}
-.capitol-back svg {
-  width: 16px;
-  height: 16px;
-}
 .politician-finances {
   margin: 24px 0 36px;
   padding: 24px 0 0;

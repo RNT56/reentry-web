@@ -1,72 +1,67 @@
-import {
-  authScreen,
-  authIntent,
-  authFooter,
-} from "../../shared/auth-screen.js";
-import { themePicker } from "../../shared/theme.js";
-import { brandMark } from "../../shared/brand.js";
+import { authScreen, authForm, authIntent } from "../../shared/auth-screen.js";
 import { esc } from "../../shared/format.js";
 import { request } from "../../shared/http.js";
 import { icon } from "../../shared/ui.js";
-import { homeTitle, journalEntrance } from "../../shared/public-home.js";
+import { homeTitle } from "../../shared/public-home.js";
 import { motionStudy } from "../../shared/motion-study.js";
 const browserSupportsWebAuthn = () =>
   typeof globalThis.PublicKeyCredential === "function";
-const mark = brandMark();
 let publicJournal;
-export function showAuth(onAuthenticated, registration = true, mode = "login") {
+export function showAuth(onAuthenticated, registration = true) {
   const app = document.querySelector("#app");
   publicJournal ||= app.querySelector("[data-public-journal]");
-  document.title =
-    (mode === "recover"
-      ? "Recover account"
-      : mode === "register"
-        ? "Create account"
-        : "Sign in") + " · Reentry";
   const hash = location.hash;
-  const home = !hash && mode === "login";
-  if (home) document.title = homeTitle;
-  const hydrate = mode === "login" && app.querySelector("[data-initial-login]");
+  const passkeys = browserSupportsWebAuthn();
+  const hydrate = app.querySelector("[data-initial-login]");
   if (hydrate) {
     hydrate.removeAttribute("data-initial-login");
-    if (!home) {
-      publicJournal?.remove();
-      const intent = authIntent(hash);
-      if (intent)
-        hydrate
-          .querySelector("h1")
-          .insertAdjacentHTML("afterend", `<p class="sub">${intent}</p>`);
-      hydrate.insertAdjacentHTML("beforeend", authFooter);
+    if (registration !== !!hydrate.querySelector("#to-register")) {
+      hydrate.querySelector(".auth-card").innerHTML = authForm({
+        hash,
+        registration,
+        passkeys,
+      });
+    } else {
+      hydrate.querySelector(".auth-intent").innerHTML = authIntent(hash);
+      hydrate.querySelector(".auth-submit").disabled = false;
+      hydrate.querySelector("#passkey-login").hidden = !passkeys;
     }
-    const registerLink = hydrate.querySelector("#to-register");
-    if (!registration) registerLink?.remove();
-    else if (!registerLink)
-      hydrate
-        .querySelector(".auth-links")
-        .insertAdjacentHTML(
-          "afterbegin",
-          '<button class="link" id="to-register">Create an account</button>',
-        );
-    app.querySelector(".auth-submit").disabled = false;
-    app.querySelector("#passkey-login").disabled = !browserSupportsWebAuthn();
   } else {
-    app.innerHTML = authScreen({
-      hash,
-      mode,
-      registration,
-      passkeys: browserSupportsWebAuthn(),
-    });
-    if (home) {
-      const shell = app.querySelector(".auth-shell");
-      if (publicJournal) shell.append(publicJournal);
-      else shell.insertAdjacentHTML("beforeend", journalEntrance());
+    app.innerHTML = authScreen({ hash, registration, passkeys });
+    if (publicJournal)
+      app.querySelector("[data-public-journal]").replaceWith(publicJournal);
+  }
+  const content = app.querySelector(".auth-content");
+  const card = content.querySelector(".auth-card");
+  const world = motionStudy("hill");
+  if (world) content.append(world);
+  function openMode(mode, first = false) {
+    document.title =
+      mode === "login" && !hash
+        ? homeTitle
+        : (mode === "register"
+            ? "Create account"
+            : mode === "recover"
+              ? "Recover account"
+              : "Sign in") + " · Reentry";
+    if (!first) {
+      const username = card.querySelector("#username").value;
+      card.innerHTML = authForm({ mode, hash, registration, passkeys });
+      card.querySelector("#username").value = username;
+      card.querySelector("#username").focus();
     }
+    bindAuthForm(card, mode, onAuthenticated, openMode);
   }
-  if (home) {
-    const world = motionStudy("hill");
-    if (world) app.querySelector(".auth-shell").append(world);
+  openMode("login", true);
+}
+
+function bindAuthForm(card, mode, onAuthenticated, openMode) {
+  const $ = (s) => card.querySelector(s);
+  function setBusy(busy) {
+    card.setAttribute("aria-busy", String(busy));
+    for (const button of card.querySelectorAll("button"))
+      button.disabled = busy;
   }
-  const $ = (s) => document.querySelector(s);
   const password = $("#password"),
     toggle = $("#show-password");
   for (const selector of ["#username", "#recovery-key"]) {
@@ -104,11 +99,13 @@ export function showAuth(onAuthenticated, registration = true, mode = "login") {
   };
   for (const m of ["login", "register", "recover"])
     if ($("#to-" + m))
-      $("#to-" + m).onclick = () => showAuth(onAuthenticated, registration, m);
+      $("#to-" + m).onclick = () => {
+        if (m !== mode) openMode(m);
+      };
   $("#auth-form").onsubmit = async (e) => {
     e.preventDefault();
-    const button = e.target.querySelector("[type=submit]");
-    button.disabled = true;
+    if (card.getAttribute("aria-busy") === "true") return;
+    setBusy(true);
     $("#auth-error").textContent = "";
     try {
       const data = await request(
@@ -117,17 +114,18 @@ export function showAuth(onAuthenticated, registration = true, mode = "login") {
         Object.fromEntries(new FormData(e.target)),
       );
       if (data.recoveryKey)
-        showRecovery(data.recoveryKey, () => onAuthenticated(data.user, true));
+        showRecovery(card, data.recoveryKey, () =>
+          onAuthenticated(data.user, true),
+        );
       else await onAuthenticated(data.user, false);
     } catch (err) {
       $("#auth-error").textContent = err.message;
-      button.disabled = false;
+      setBusy(false);
     }
   };
   if ($("#passkey-login"))
     $("#passkey-login").onclick = async () => {
-      const b = $("#passkey-login");
-      b.disabled = true;
+      setBusy(true);
       $("#auth-error").textContent = "";
       try {
         const [optionsJSON, { startAuthentication }] = await Promise.all([
@@ -141,7 +139,7 @@ export function showAuth(onAuthenticated, registration = true, mode = "login") {
         await onAuthenticated(data.user, false);
       } catch (e) {
         $("#auth-error").textContent = passkeyMessage(e);
-        b.disabled = false;
+        setBusy(false);
       }
     };
 }
@@ -150,9 +148,12 @@ function passkeyMessage(e) {
     ? "Passkey cancelled. Try again or use your password."
     : e.message || "Passkey unavailable on this device.";
 }
-function showRecovery(key, done) {
-  document.querySelector("#app").innerHTML =
-    `<main class="auth-shell">${themePicker()}<div class="auth-brand">${mark}reentry</div><section class="auth-card recovery-card"><span class="eyebrow">KEEP THIS SAFE</span><h1>Your way back in.</h1><p class="sub">Recovery key · shown once</p><code class="recovery-key">${esc(key)}</code><button class="secondary" id="download-key">${icon("download")} Download recovery key</button><label class="check-row"><input type="checkbox" id="key-saved"> I’ve saved my recovery key</label><button class="primary auth-submit" id="continue-key" disabled>Continue ${icon("arrow")}</button></section></main>`;
+function showRecovery(card, key, done) {
+  document.title = "Save recovery key · Reentry";
+  card.removeAttribute("aria-busy");
+  card.classList.add("recovery-card");
+  card.innerHTML = `<h1 id="auth-title" tabindex="-1">Save your recovery key</h1><p class="sub">This key appears only once. Store it privately to recover access to your account.</p><code class="recovery-key">${esc(key)}</code><button class="secondary" id="download-key">${icon("download")} Download recovery key</button><label class="check-row"><input type="checkbox" id="key-saved"> I’ve saved my recovery key</label><button class="primary auth-submit" id="continue-key" disabled>Continue ${icon("arrowRight")}</button>`;
+  card.querySelector("h1").focus();
   document.querySelector("#download-key").onclick = () =>
     download(
       "reentry-recovery-key.txt",

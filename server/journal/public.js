@@ -103,7 +103,7 @@ function readerToolbar(t, title, backTo, preview) {
       <details class="journal-reading-options" data-reading-options>
         <summary>${icon("sliders")} <span>${t("Reading settings")}</span></summary>
         <div class="journal-reading-options-panel">
-          <button type="button" data-reading-focus aria-pressed="false" aria-label="${t("Enable focused reading")}">${t("Focus")}</button>
+          <button type="button" data-reading-focus aria-pressed="false" title="${t("Enable focused reading")}">${t("Focus")}</button>
           <button type="button" data-reading-motion aria-pressed="false" title="${t("Reduce reading animations")}">${t("Reduce motion")}</button>
         </div>
       </details>

@@ -1,3 +1,4 @@
+import { legalLinks } from "../shared/legal-links.js";
 import { heatLink } from "../shared/heat.js";
 import { positionReadings } from "../domain/heatmaps.js";
 import {
@@ -126,7 +127,7 @@ export function workspaceView(model, services) {
       <a class="brand" href="#/portfolio" aria-label="Reentry home">${logo()}<span>reentry</span></a>
       <nav class="nav" aria-label="Main navigation">${links}</nav>
       <div class="header-right">
-        <button class="command-trigger" type="button" data-open-commands aria-label="Search workspaces and holdings" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog">${icon("research")}<span>Search</span><kbd>${/Mac|iPhone|iPad/.test(globalThis.navigator?.platform) ? "⌘ K" : "Ctrl K"}</kbd></button>
+        <button class="command-trigger" type="button" data-open-commands aria-description="Search workspaces and holdings" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog">${icon("research")}<span>Search</span><kbd aria-hidden="true">${/Mac|iPhone|iPad/.test(globalThis.navigator?.platform) ? "⌘ K" : "Ctrl K"}</kbd></button>
         ${themePicker()}
         <a class="account-username" href="#/settings" aria-label="Account settings" title="Account settings for ${esc(model.currentUser.username)}"${account}>${icon("sliders")}<span>Account</span></a>
       </div>
@@ -135,6 +136,7 @@ export function workspaceView(model, services) {
     <main id="workspace-content" tabindex="-1" class="workspace-main">
       ${content(model, services)}
       <footer class="foot">
+        ${legalLinks()}
         <a class="logo-credit" href="https://parqet.com/api" target="_blank" rel="noopener">Logos provided by Parqet</a>
       </footer>
     </main>

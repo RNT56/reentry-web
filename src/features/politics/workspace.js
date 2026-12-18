@@ -110,7 +110,7 @@ export function mountPolitics(
     return active;
   }
   investigation();
-  root.innerHTML = `<header class="capitol-hero">${architecture()}<div class="capitol-title"><h1>Capitol<span aria-hidden="true">.</span></h1><div class="capitol-freshness" data-feed-status role="status">Fetching disclosures</div></div><div class="capitol-stats" data-capitol-stats><div><span>Disclosures</span><b>—</b></div><div><span>Filers</span><b>—</b></div><div><span>Median filing lag</span><b>—</b></div></div></header><div class="capitol-sync-row" data-sync-status role="status"></div><div class="capitol-controls"><button class="capitol-back link" data-clear-person hidden aria-label="Back to people">${icon("arrowLeft")}<span>People</span></button><div class="capitol-search">${icon("sliders")}<input type="search" aria-label="Search politicians and assets" placeholder="Person, ticker or asset" value="${esc(memory.q)}" autocomplete="off"></div><button class="link capitol-people-button" data-people>People ${icon("chevron")}</button><div class="capitol-filters"><details class="filing-options"><summary>Filters ${icon("chevron")}</summary><div class="filing-fields"><select data-filter="scope" aria-label="Disclosure scope"><option value="all">All disclosures</option><option value="portfolio">My holdings</option></select><select data-filter="chamber" aria-label="Branch or chamber">${[
+  root.innerHTML = `<header class="capitol-hero">${architecture()}<div class="capitol-title"><h1>Capitol<span aria-hidden="true">.</span></h1><div class="capitol-freshness" data-feed-status role="status">Fetching disclosures</div></div><div class="capitol-stats" data-capitol-stats><div><span>Disclosures</span><b>—</b></div><div><span>Filers</span><b>—</b></div><div><span>Median filing lag</span><b>—</b></div></div></header><div class="capitol-sync-row" data-sync-status role="status"></div><div class="capitol-controls"><div class="capitol-search">${icon("sliders")}<input type="search" aria-label="Search politicians and assets" placeholder="Person or asset" value="${esc(memory.q)}" autocomplete="off"></div><button class="link capitol-people-button" data-people>People ${icon("chevron")}</button><div class="capitol-filters"><details class="filing-options"><summary>Filters ${icon("chevron")}</summary><div class="filing-fields"><select data-filter="scope" aria-label="Disclosure scope"><option value="all">All disclosures</option><option value="portfolio">My holdings</option></select><select data-filter="chamber" aria-label="Branch or chamber">${[
     ["all", "All chambers"],
     ["house", "House"],
     ["senate", "Senate"],
@@ -208,7 +208,7 @@ export function mountPolitics(
     const pending =
       data?.version && meta.version && meta.version !== data.version;
     root.querySelector("[data-sync-status]").innerHTML =
-      `<button class="link capitol-refresh ${checking || meta.refreshing ? "is-checking" : ""}" data-refresh aria-label="Check for new disclosures" ${checking ? "disabled" : ""} title="Automatic checks every 12 hours">${icon("refresh")}<span>${checking || meta.refreshing ? "Checking source" : checked}</span></button>${pending ? '<button class="link capitol-new-filings" data-apply-update>New filings · Show latest ' + icon("arrow") + "</button>" : `<span class="capitol-sync-cadence">Every 12h${meta.historyStatus === "importing" ? " · importing history" : meta.historyStatus === "unavailable" ? " · history unavailable" : meta.historyStatus === "cached" ? " · history cached" : ""}</span>`}`;
+      `<button class="link capitol-refresh ${checking || meta.refreshing ? "is-checking" : ""}" data-refresh aria-description="Check for new disclosures" ${checking ? "disabled" : ""} title="Automatic checks every 12 hours">${icon("refresh")}<span>${checking || meta.refreshing ? "Checking source" : checked}</span></button>${pending ? '<button class="link capitol-new-filings" data-apply-update>New filings · Show latest ' + icon("arrow") + "</button>" : `<span class="capitol-sync-cadence">Every 12h${meta.historyStatus === "importing" ? " · importing history" : meta.historyStatus === "unavailable" ? " · history unavailable" : meta.historyStatus === "cached" ? " · history cached" : ""}</span>`}`;
     const fetched = root.querySelector("[data-last-checked]");
     if (fetched)
       fetched.textContent = meta.checkedAt
@@ -295,7 +295,6 @@ export function mountPolitics(
     filterSummary();
     result.classList.toggle("is-first-reveal", !renderedOnce);
     renderedOnce = true;
-    root.querySelector(".capitol-back").hidden = !memory.member;
     const retainedChart =
       chartTicker === memory.ticker
         ? result.querySelector("[data-capitol-chart]")

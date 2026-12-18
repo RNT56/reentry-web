@@ -156,14 +156,7 @@ export function editionList(
         <h2>${t("Edition index")}</h2>
         <div class="edition-index-links">${entries
           .map(({ article, id, href, date }) => {
-            const label = [
-              date && editionDate(date, language),
-              article.symbol,
-              article.title,
-            ]
-              .filter(Boolean)
-              .join(" · ");
-            return `<a href="${esc(workspace ? href : "#" + id)}" data-edition-jump aria-label="${esc(label)}" title="${esc(article.title)}">
+            return `<a href="${esc(workspace ? href : "#" + id)}" data-edition-jump ${date ? `aria-description="${esc(editionDate(date, language))}"` : ""} title="${esc(article.title)}">
             <span class="edition-index-tick" aria-hidden="true"></span>
             <span class="edition-index-meta"><span>${date ? shortDate.format(date) : t("Edition")}</span><b>${esc(article.symbol || t("Economy & policy"))}</b></span>
             <span class="edition-index-title">${esc(article.title)}</span>

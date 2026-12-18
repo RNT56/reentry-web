@@ -143,14 +143,39 @@
 .studio-workbench.assistant-hidden .writing-assistant {
   display: none;
 }
-.studio-workbench .studio-editor {
-  padding: 22px;
-  background: linear-gradient(
-    160deg,
-    var(--inset, #19211c),
-    var(--inset, #121813) 65%
-  );
-  border-color: var(--border, #d1e8c41a);
+#author-studio .studio-workbench .studio-editor {
+  padding: 0;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  min-width: 0;
+}
+#author-studio .draft-index .studio-item {
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  padding: 14px 8px;
+}
+#author-studio .draft-index .studio-item.selected {
+  border-bottom: 2px solid var(--accent-ink);
+  color: var(--ink);
+}
+#author-studio .draft-index .studio-item:hover {
+  background: var(--hover-surface);
+}
+#article-form .journal-topic-editor {
+  min-width: 0;
+  padding: 12px 0;
+  border: 0;
+  margin-inline: 0;
+}
+#article-form .journal-topic-editor legend {
+  padding: 0;
+  font: 550 14px var(--font-ui);
+}
+#article-form .journal-topic-editor label {
+  min-height: var(--control-height);
 }
 .studio-workbench .studio-editor .article-heading-fields {
   grid-template-columns: minmax(0, 1fr);
@@ -171,9 +196,8 @@
   padding: 9px 12px;
 }
 .writing-surface {
-  border: 1px solid var(--border, #cce0bd21);
-  border-radius: 12px;
-  background: var(--inset, #101610);
+  border-block: 1px solid var(--border);
+  background: transparent;
   overflow: clip;
 }
 .writing-topline {
@@ -182,7 +206,7 @@
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 14px;
+  padding: 8px 0;
   border-bottom: 1px solid var(--border, #cce0bd16);
 }
 .writing-topline > span {
@@ -198,10 +222,8 @@
 }
 .writing-mode {
   display: inline-flex;
-  padding: 3px;
-  border: 1px solid var(--border, #c5dfb51c);
-  border-radius: 7px;
-  gap: 3px;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .writing-mode button {
   font-size: var(--type-caption);
@@ -887,7 +909,9 @@
   letter-spacing: -0.02em;
 }
 
-.studio-language {
+#article-form .studio-language {
+  flex-wrap: nowrap;
+  flex-shrink: 0;
   margin-left: auto;
 }
 .studio-language-note {
@@ -898,11 +922,9 @@
 }
 
 .article-translation {
-  padding: 16px;
-  margin-block: 0 20px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--inset);
+  padding: 14px 0;
+  margin-block: 0 16px;
+  border-top: 1px solid var(--border);
   font-size: var(--type-detail);
 }
 .translation-heading,

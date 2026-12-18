@@ -9,7 +9,7 @@ function switcher(asset, expanded) {
     .join(" · ");
   const label = esc([name, detail].filter(Boolean).join(" · "));
   return `<button type="button" class="research-switcher" aria-expanded="${expanded}" aria-controls="research-picker"
-      aria-label="Change asset, ${label}" title="${label}">
+      aria-description="Change asset" title="Change asset, ${label}">
     ${monogram(asset)}
     <span class="research-selected-name"><b>${esc(name)}</b>${detail ? `<small>${esc(detail)}</small>` : ""}</span>
     ${icon("chevron")}

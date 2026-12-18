@@ -94,6 +94,20 @@ test("the position opens with price history and the sale planner opens with its 
   assert.match(plan, /id="sellprice".*id="price-history"/s);
 });
 
+test("the fixed demo quote keeps the planner available without empty history tools", () => {
+  const m = model();
+  const h = m.state.holdings[0];
+  h.demo = true;
+  const services = { current: () => h, quoteInput: () => 50 };
+  const page = portfolioView(m, services);
+  assert.match(page, /fixed price/);
+  assert.match(page, /Plan sale/);
+  assert.doesNotMatch(page, /id="price-history"|id="asset-context"/);
+  const plan = portfolioView(m, { ...services, planning: true });
+  assert.match(plan, /id="sellprice"/);
+  assert.doesNotMatch(plan, /id="price-history"/);
+});
+
 test("sale actuals, open buyback and completed share change form a consistent recorded journey", () => {
   const m = model();
   m.state = recordSale(m.state, {

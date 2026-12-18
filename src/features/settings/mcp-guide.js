@@ -85,7 +85,7 @@ export function mountMcpGuide(root) {
       ${entries.map(([id], index) => `<div id="mcp-panel-${id}" role="tabpanel" aria-labelledby="mcp-tab-${id}" ${index ? "hidden" : ""}></div>`).join("")}
       <div class="mcp-example">
         <span>Try in a new chat</span>
-        <button type="button" data-copy="prompt" aria-label="Copy example prompt" aria-describedby="mcp-prompt"><q id="mcp-prompt"></q>${icon("copy")}</button>
+        <button type="button" data-copy="prompt" aria-labelledby="copy-prompt-label mcp-prompt"><span class="sr-only" id="copy-prompt-label">Copy example prompt</span><q id="mcp-prompt"></q>${icon("copy")}</button>
       </div>
     </div>`;
   const access = root.querySelector("select");

@@ -21,7 +21,16 @@ test("public legal routes serve each complete notice in both languages and read 
     address: "Test Street 1\nTest City",
     email: "editor@example.test",
   };
-  assert.equal((await get("/impressum")).statusCode, 503);
+  const missing = await get("/impressum");
+  assert.equal(missing.statusCode, 503);
+  assert.equal(missing.headers["x-robots-tag"], "noindex");
+  assert.match(missing.headers["content-type"], /text\/html/);
+  assert.match(missing.body, /<html lang="de">/);
+  assert.match(missing.body, /name="viewport"/);
+  assert.match(missing.body, /href="\/legal.css"/);
+  assert.match(missing.body, /href="\/impressum\?lang=en"/);
+  assert.match(missing.body, /href="\/datenschutz"/);
+  assert.doesNotMatch(missing.body, /<script/);
   await writeFile(file, JSON.stringify({ ...doc, address: null }));
   const partial = await get("/datenschutz?lang=en");
   assert.equal(partial.statusCode, 503);

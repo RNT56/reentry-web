@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { readPageAssets, validatePublicHTML } from "./public/page-assets.js";
 import { authScreen } from "../src/shared/auth-screen.js";
+import { brandMark } from "../src/shared/brand.js";
 import { esc } from "../src/shared/format.js";
 import { pageMetadata } from "./journal/discovery.js";
 import { registerCalculatorRoutes } from "./public/calculator.js";
@@ -204,7 +205,7 @@ export async function createApp(options = {}) {
       )
       .replace("<!-- initial screen -->", () =>
         user
-          ? '<main class="auth-shell"><p role="status">Opening workspace…</p></main>'
+          ? `<main class="workspace-start">${brandMark()}<p role="status">Opening workspace…</p></main>`
           : authScreen({
               registration: session.registration,
               pending: true,

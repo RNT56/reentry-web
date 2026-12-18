@@ -286,22 +286,30 @@ export function drawBoard(host, data, rows, opts) {
               ? row.name
               : "";
         const subtitle = context && context !== g.name ? context : "";
+        // Lead with the displayed value so speech commands match the tile.
+        const label = row.label + (row.stale ? "*" : "");
         button.setAttribute(
           "aria-label",
+          [label, text, subtitle].filter(Boolean).join(" "),
+        );
+        button.setAttribute(
+          "aria-description",
           [
-            row.label,
+            metric.label,
+            text === "—" && "unavailable",
             row.held && "held",
-            row.name,
+            row.name !== row.label && row.name,
             row.group,
             row.sublabel,
-            metric.label + " " + (text === "—" ? "unavailable" : text),
             row.stale && "stale",
           ]
-            .filter((v, i, items) => v && items.indexOf(v) === i)
+            .filter(
+              (v, i, items) => v && v !== subtitle && items.indexOf(v) === i,
+            )
             .join(", "),
         );
         button.innerHTML = `${row.held ? '<i aria-hidden="true"></i>' : ""}
-          <b>${esc(row.label)}${row.stale ? "*" : ""}</b><span>${esc(text)}</span>
+          <b>${esc(label)}</b><span>${esc(text)}</span>
           ${row.trace?.length ? spark(row.trace) : ""}
           ${subtitle ? `<small>${esc(subtitle)}</small>` : ""}`;
         field.append(button);

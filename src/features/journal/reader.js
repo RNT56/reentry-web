@@ -308,7 +308,7 @@ document
     const button = event.currentTarget;
     button.setAttribute("aria-pressed", String(focused));
     button.setAttribute(
-      "aria-label",
+      "title",
       focused ? t("Exit focused reading") : t("Enable focused reading"),
     );
     button.textContent = focused ? t("Exit focus") : t("Focus");

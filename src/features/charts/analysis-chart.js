@@ -221,6 +221,7 @@ export function mountAnalysisChart(
     },
   });
   document.addEventListener("keydown", onChartKeydown, true);
+  document.addEventListener("pointerdown", onOutsideTools, true);
   const fullscreenPanel = document.createElement("section");
   fullscreenPanel.className = "ta-fullscreen-panel";
   fullscreenPanel.id = fullscreenPanelId;
@@ -1179,6 +1180,23 @@ export function mountAnalysisChart(
       draw();
     }
   };
+  function closeTools() {
+    toolsOpen = false;
+    chartHelp.close();
+    root.querySelectorAll(".ta-tool-drawer details[open]").forEach((detail) => {
+      detail.open = false;
+    });
+    updateChrome();
+  }
+  function onOutsideTools(event) {
+    if (
+      toolsOpen &&
+      !event.target.closest?.("dialog[open], .select-menu") &&
+      !root.querySelector(".ta-tool-drawer").contains(event.target) &&
+      !root.querySelector("[data-ta-tools-toggle]").contains(event.target)
+    )
+      closeTools();
+  }
   function onChartKeydown(e) {
     if (
       e.key !== "Escape" ||
@@ -1198,13 +1216,7 @@ export function mountAnalysisChart(
     if (toolsOpen) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      toolsOpen = false;
-      root
-        .querySelectorAll(".ta-tool-drawer details[open]")
-        .forEach((detail) => {
-          detail.open = false;
-        });
-      updateChrome();
+      closeTools();
       root
         .querySelector("[data-ta-tools-toggle]")
         .focus({ preventScroll: true });
@@ -1695,6 +1707,7 @@ export function mountAnalysisChart(
     destroy() {
       chartHelp.destroy();
       document.removeEventListener("keydown", onChartKeydown, true);
+      document.removeEventListener("pointerdown", onOutsideTools, true);
       historyBrowser?.destroy();
       fullscreen?.destroy();
       gestures.finish();

@@ -381,11 +381,15 @@
     font-size: 12px;
   }
 }
-@media (max-width: 400px) {
+@media (max-width: 500px) {
   .asset-context-dock a {
-    flex: 1 0 calc(50% - 8px);
-    justify-content: flex-start;
-    padding-inline: 8px;
+    flex: 1 0 auto;
+    flex-direction: column-reverse;
+    padding-inline: 1px;
+    font-size: clamp(11px, 3vw, 12px);
+  }
+  .asset-context-dock .context-dock-label {
+    padding-inline: 0;
   }
 }
 .buyback-refresh {
@@ -471,20 +475,18 @@
   display: grid;
   grid-template-columns: minmax(282px, 30%) minmax(0, 1fr);
   gap: 0;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-panel);
+  border-block: 1px solid var(--border);
   margin-top: 0;
 }
 .workspace .planner {
   border: 0;
-  border-radius: 0 var(--radius-panel) var(--radius-panel) 0;
+  border-radius: 0;
   box-shadow: none;
   border-left: 1px solid var(--border);
   background: transparent;
 }
 .workspace .holdings-panel {
-  padding: 0 10px 12px;
+  padding: 0 16px 12px 0;
   min-width: 0;
 }
 .holdings-panel .section-top {
@@ -654,7 +656,8 @@
   padding: 6px 20px;
   flex-wrap: nowrap;
   min-height: 0;
-  background: var(--panel);
+  border-radius: 0;
+  background: var(--canvas);
 }
 .planner .panel-head > .row {
   min-width: 0;
@@ -789,10 +792,10 @@
 @media (max-width: 850px) {
   .shell .workspace {
     display: block;
+    margin-inline: -12px;
   }
   .workspace .planner {
     border: 0;
-    border-radius: var(--radius-panel);
   }
   .workspace .holdings-panel {
     display: grid;
@@ -1049,4 +1052,14 @@
   .holdings-panel .holdings-toggle .icon {
     width: 18px;
   }
+}
+
+.planner .demo-price-note {
+  margin: 0;
+  padding-block: 18px;
+  border-block: 1px solid var(--border);
+  color: var(--ink-muted);
+  font-size: var(--type-body-sm);
+  line-height: 1.65;
+  text-wrap: pretty;
 }

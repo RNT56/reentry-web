@@ -1,3 +1,4 @@
+import { brandMark } from "../../src/shared/brand.js";
 import { readFile } from "node:fs/promises";
 import { esc } from "../../src/shared/format.js";
 import { privacySections } from "./privacy.js";
@@ -34,8 +35,6 @@ export function renderLegalPage(
   stylesheet = "/legal.css",
 ) {
   const de = language === "de";
-  const link = (slug, lang) => slug + (lang === "en" ? "?lang=en" : "");
-  const title = titles[language][paths.indexOf(path)];
   const imprint = path === "/impressum";
   const address = (name, street) =>
     `<address>${lines(name)}<br>${lines(street)}</address>`;
@@ -70,10 +69,21 @@ export function renderLegalPage(
       )
       .join("");
   }
+  const notice = incomplete
+    ? `<p><strong>${de ? "Vorläufige Angaben" : "Interim notice"}</strong></p>`
+    : "";
+  return legalDocument(path, language, notice + contact + sections, stylesheet);
+}
+
+function legalDocument(path, language, content, stylesheet = "/legal.css") {
+  const de = language === "de";
+  const link = (slug, lang) => slug + (lang === "en" ? "?lang=en" : "");
+  const title = titles[language][paths.indexOf(path)];
+  const imprint = path === "/impressum";
   const other = imprint ? 1 : 0;
-  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Reentry</title><link rel="alternate" hreflang="de" href="${path}"><link rel="alternate" hreflang="en" href="${path}?lang=en"><link rel="stylesheet" href="${stylesheet}"></head><body>
-<header><a href="/journal${de ? "?lang=de" : "?lang=en"}">Reentry Journal</a><nav aria-label="${de ? "Sprache" : "Language"}"><a lang="de" hreflang="de" ${de ? 'aria-current="page" ' : ""}href="${path}">Deutsch</a> · <a lang="en" hreflang="en" ${de ? "" : 'aria-current="page" '}href="${path}?lang=en">English</a></nav></header>
-<main><h1>${title}</h1>${incomplete ? `<p><strong>${de ? "Vorläufige Angaben" : "Interim notice"}</strong></p>` : ""}${contact}${sections}</main><footer><a href="${link(paths[other], language)}">${titles[language][other]}</a> · <a href="/mcp">Reentry MCP</a></footer></body></html>`;
+  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title} · Reentry</title><link rel="alternate" hreflang="de" href="${path}"><link rel="alternate" hreflang="en" href="${path}?lang=en"><link rel="stylesheet" href="${esc(stylesheet)}"></head><body>
+<header><a href="/journal${de ? "?lang=de" : "?lang=en"}" class="legal-brand" aria-label="Reentry Journal">${brandMark()}reentry</a><nav aria-label="${de ? "Sprache" : "Language"}"><a lang="de" hreflang="de" ${de ? 'aria-current="page" ' : ""}href="${path}">Deutsch</a> · <a lang="en" hreflang="en" ${de ? "" : 'aria-current="page" '}href="${path}?lang=en">English</a></nav></header>
+<main><h1>${title}</h1>${content}</main><footer><a href="${link(paths[other], language)}">${titles[language][other]}</a> · <a href="/#/settings?section=ai&amp;view=clients">${de ? "MCP einrichten" : "MCP setup"}</a></footer></body></html>`;
 }
 
 export function registerLegalRoutes(app, configPath) {
@@ -106,7 +116,12 @@ export function registerLegalRoutes(app, configPath) {
           .code(503)
           .header("X-Robots-Tag", "noindex")
           .send(
-            `<!doctype html><html lang="${language}"><meta charset="utf-8"><title>Reentry</title><p>${message}</p></html>`,
+            legalDocument(
+              path,
+              language,
+              `<p>${message}</p>`,
+              app.pageAssets?.url("legal.css"),
+            ),
           );
       }
       const incomplete =

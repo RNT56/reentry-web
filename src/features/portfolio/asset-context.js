@@ -21,7 +21,7 @@ const date = (value) =>
     : "";
 const number = (value) => Number(value || 0).toLocaleString();
 const item = (href, title, meta) =>
-  `<a aria-haspopup="dialog" class="asset-context-entry" aria-label="Preview ${esc(title)}" href="${esc(href)}"><span>${esc(title)}</span><small>${esc(meta)}</small></a>`;
+  `<a aria-haspopup="dialog" class="asset-context-entry" href="${esc(href)}"><span>${esc(title)}</span><small>${esc(meta)}</small></a>`;
 
 export function mountAssetContext(root, { symbol, name = symbol }) {
   const aborter = new AbortController();
@@ -41,16 +41,16 @@ export function mountAssetContext(root, { symbol, name = symbol }) {
   };
   root.classList.add("asset-context");
   root.setAttribute("aria-label", symbol + " context");
-  root.innerHTML = `<div class="asset-context-heading"><h2>Related previews</h2><span>${esc(symbol)}</span></div><div class="asset-context-grid">${[
+  root.innerHTML = `<div class="asset-context-heading"><h2>Related information</h2><span>${esc(symbol)}</span></div><div class="asset-context-grid">${[
     ["journal", "Journal", "RNT · Public"],
     ["research", "Research", "Private"],
     ["scenarios", "Scenarios", "Private"],
     ["capitol", "Capitol", "Filed · 90 days"],
-    ["exposure", "Exposure", "Globe · Multi-INT"],
+    ["exposure", "Exposure", "Globe"],
   ]
     .map(
       ([key, label, scope]) =>
-        `<section class="asset-context-card" data-context="${key}"><a aria-haspopup="dialog" class="asset-context-link" aria-label="Preview ${label} for ${esc(symbol)}" href="${esc(hrefs[key])}"><h3>${label}</h3><span data-context-count aria-label="Loading">—</span>${icon("eye")}</a><span class="asset-context-scope">${scope}</span><div class="asset-context-preview" aria-busy="true"><span class="asset-context-skeleton" aria-label="Loading ${label}"></span></div></section>`,
+        `<section class="asset-context-card" data-context="${key}"><a aria-haspopup="dialog" class="asset-context-link" aria-description="Preview for ${esc(symbol)}" href="${esc(hrefs[key])}"><h3>${label}</h3><span data-context-count aria-label="Loading">—</span>${icon("eye")}</a><span class="asset-context-scope">${scope}</span><div class="asset-context-preview" aria-busy="true"><span class="asset-context-skeleton" aria-label="Loading ${label}"></span></div></section>`,
     )
     .join("")}</div>`;
   function paint(key, data, error, markup) {
@@ -65,7 +65,7 @@ export function mountAssetContext(root, { symbol, name = symbol }) {
     preview.innerHTML = error
       ? `<button class="asset-context-retry" data-context-retry="${key === "capitol" ? "capitol" : "context"}">Unavailable · Retry ${icon("refresh")}</button>`
       : markup ||
-        `<a aria-haspopup="dialog" class="asset-context-empty" href="${esc(hrefs[key])}">${key === "journal" ? "No published articles" : key === "research" ? "Open research" : key === "scenarios" ? "Open scenario trees" : key === "exposure" ? "Inspect Globe map" : "No filings in 90 days"}${icon("eye")}</a>`;
+        `<a aria-haspopup="dialog" class="asset-context-empty" href="${esc(hrefs[key])}">${key === "journal" ? "No published articles" : key === "research" ? "Open research" : key === "scenarios" ? "Open scenario trees" : key === "exposure" ? "Inspect Globe map" : "No filings in 90 days"}</a>`;
   }
   function paintContext() {
     for (const key of ["journal", "research", "scenarios", "exposure"]) {

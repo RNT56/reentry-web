@@ -108,7 +108,7 @@ dialog.asset-drawer #asset-drawer-title {
 }
 .asset-drawer-tabs {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   flex: 0 0 auto;
   padding: 0 20px;
   border-bottom: 1px solid var(--border, #a1c7af1c);
@@ -705,11 +705,12 @@ dialog.asset-drawer .drawer-filing > summary {
     gap: 0;
   }
   .asset-drawer-tabs {
-    padding-inline: 14px;
+    padding-inline: 6px;
   }
   .asset-drawer-tabs button {
+    padding-inline: 1px;
     min-height: 48px;
-    font-size: var(--type-detail);
+    font-size: clamp(11px, 3.3vw, 13px);
   }
   .asset-drawer-body {
     padding: 22px max(20px, env(safe-area-inset-right, 0px))
@@ -784,6 +785,7 @@ dialog.asset-drawer .drawer-filing > summary {
   display: none;
 }
 .drawer-journal-language button {
+  min-height: var(--control-height);
   padding: 6px 10px;
   font-size: var(--type-detail);
   color: var(--ink-muted);

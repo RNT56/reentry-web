@@ -531,9 +531,7 @@
 }
 .research-picker {
   margin-block: 4px 8px;
-  padding: 16px;
-  background: var(--panel, #151b18);
-  border-radius: 15px;
+  padding-block: 12px;
 }
 .research-picker-tools {
   display: grid;
@@ -629,9 +627,6 @@
   }
   .research-switcher > .icon {
     margin-left: auto;
-  }
-  .research-picker {
-    padding: 12px;
   }
   .research-picker-tools {
     --field-height: 48px;

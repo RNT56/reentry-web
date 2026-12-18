@@ -39,10 +39,14 @@ function positionDetails(holding, quotes) {
       <div><dt>Last price</dt><dd data-position-price>${reading.priced ? money(reading.price) : "—"}</dd></div>
     </dl>
     <div class="position-quote-status">
-      <p class="position-quote-note"><span data-position-source>${esc(reading.source)}</span> · <span data-position-detail>${esc(reading.detail)}</span></p>
+      ${holding.demo ? "" : `<p class="position-quote-note"><span data-position-source>${esc(reading.source)}</span> · <span data-position-detail>${esc(reading.detail)}</span></p>`}
       <div class="position-quote-actions">
-        <button class="link" data-refresh-quotes>Refresh quotes ${icon("refresh")}</button>
-        <a class="link" href="${esc(workspaceURL("globe", { symbol: holding.symbol }))}">Global map ${icon("globe")}</a>
+        ${
+          holding.demo
+            ? ""
+            : `<button class="link" data-refresh-quotes>Refresh quotes ${icon("refresh")}</button>
+        <a class="link" href="${esc(workspaceURL("globe", { symbol: holding.symbol }))}">Global map ${icon("globe")}</a>`
+        }
         <a class="link" data-manual-price href="${esc(workspaceURL("portfolio", { asset: holding.id, view: "plan", price: "manual" }))}">Enter sale price ${icon("arrowRight")}</a>
       </div>
     </div>
@@ -184,8 +188,9 @@ export function portfolioView(
       </div>
     </section>`;
   const summary = portfolioSummary(model);
-  const history =
-    '<section id="price-history" class="price-history" aria-label="Selected asset price history"></section>';
+  const history = h.demo
+    ? `<p class="demo-price-note">${planning ? "Demo holding. Change the quantity or sale price to compare your buyback options." : "This example uses a fixed price. Choose Plan sale to see how fees and taxes affect your buyback price."}</p>`
+    : '<section id="price-history" class="price-history" aria-label="Selected asset price history"></section>';
   return `<h1 class="sr-only">Portfolio</h1>
     <section class="overview" aria-label="Portfolio valuation">
       <div data-portfolio-metrics>${portfolioMetrics(summary)}</div>
@@ -208,6 +213,6 @@ export function portfolioView(
     ${history}
     ${planning ? "" : positionDetails(h, model.quotes)}
     ${insights(model, summary, map)}
-    ${planning ? "" : '<section id="asset-context"></section>'}
+    ${planning || h.demo ? "" : '<section id="asset-context"></section>'}
   </section></div>`;
 }

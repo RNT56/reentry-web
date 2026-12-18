@@ -1,7 +1,7 @@
 import { initialRoute, routeParams, workspaceURL } from "./app/router.js";
 import { loadRoute, prepareDestination } from "./app/route-modules.js";
 import { showAuth } from "./features/identity/session.js";
-import { esc } from "./shared/format.js";
+import { retryScreen } from "./shared/auth-screen.js";
 import {
   globeLoadingSkeleton,
   preloadWorldAtlas,
@@ -131,7 +131,7 @@ async function enterPublicGlobe(session = lastSession) {
     });
   } catch (error) {
     if (token !== publicGlobeToken || activeUser) return;
-    app.innerHTML = `<main class="auth-shell">${themePicker()}<section class="auth-card"><h1>Connection paused.</h1><p class="sub">${esc(error.message)}</p><button class="primary" id="retry-start">Retry</button></section></main>`;
+    app.innerHTML = retryScreen(error.message);
     app.querySelector("#retry-start").onclick = () => enterPublicGlobe(session);
   }
 }
@@ -140,7 +140,7 @@ window.addEventListener("hashchange", () => {
   if (activeUser || !lastSession) return;
   if (isPublicGlobeHash(location.hash)) {
     if (!publicGlobe) enterPublicGlobe(lastSession);
-  } else if (publicGlobe) {
+  } else if (publicGlobe || app.querySelector("#auth-form")) {
     openGuestAuth(lastSession);
   }
 });
@@ -159,7 +159,7 @@ async function boot(session) {
     }
   } catch (error) {
     if (fromDocument && [401, 409].includes(error.status)) return boot();
-    app.innerHTML = `<main class="auth-shell">${themePicker()}<section class="auth-card"><h1>Connection paused.</h1><p class="sub">${esc(error.message)}</p><button class="primary" id="retry-start">Retry</button></section></main>`;
+    app.innerHTML = retryScreen(error.message);
     app.querySelector("#retry-start").onclick = () => boot();
   }
 }

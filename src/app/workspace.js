@@ -46,7 +46,7 @@ import {
   preferredJournalLanguage,
 } from "../features/journal/language.js";
 import { createWorkspaceModel } from "./model.js";
-import { themePicker } from "../shared/theme.js";
+import { retryScreen } from "../shared/auth-screen.js";
 import { workspaceView, positionHeatLink } from "./view.js";
 import { emptyPortfolio } from "../domain/portfolio.js";
 import { qty, basis } from "../domain/portfolio.js";
@@ -116,6 +116,7 @@ export function startWorkspace(boot) {
   );
   let priceChart = null,
     assetContext = null,
+    riskStrip = null,
     buybackChart = null,
     holdingReorder = null,
     intelligence = null,
@@ -515,10 +516,10 @@ export function startWorkspace(boot) {
       holdingReorder = null;
       priceChart?.destroy();
       priceChart = null;
-      $("#app").innerHTML =
-        '<main class="auth-shell">' +
-        themePicker() +
-        '<section class="auth-card"><h1>This view paused.</h1><p class="sub">Your portfolio has not been replaced. Retry the view, return to your portfolio, or export your current data.</p><div class="actions"><button class="primary" id="retry-view">Retry</button><button class="secondary" id="home-view">Portfolio</button><button class="secondary" id="export-view">Export data</button></div></section></main>';
+      $("#app").innerHTML = retryScreen(
+        "Your portfolio is unchanged. Try again, open your portfolio or export your current data.",
+        true,
+      );
       $("#retry-view").onclick = render;
       $("#home-view").onclick = () => {
         navigate("portfolio");
@@ -527,6 +528,8 @@ export function startWorkspace(boot) {
     }
   }
   function renderWorkspace(assetSwitch = false) {
+    riskStrip?.destroy();
+    riskStrip = null;
     assetContext?.destroy();
     assetContext = null;
     destroyPlannerFullscreen();
@@ -830,7 +833,7 @@ export function startWorkspace(boot) {
       if (model.page === "portfolio" && h) {
         const planning = !!$("#sellqty");
         const [price, context, riskStripMod, plan] = await Promise.all([
-          import("../features/charts/price-chart.js"),
+          !h.demo && import("../features/charts/price-chart.js"),
           $("#asset-context") &&
             import("../features/portfolio/asset-context.js"),
           $("#portfolio-risk-strip") &&
@@ -844,18 +847,21 @@ export function startWorkspace(boot) {
           !$("#portfolio-risk-strip").dataset.mounted
         ) {
           $("#portfolio-risk-strip").dataset.mounted = "1";
-          riskStripMod.mountPortfolioRiskStrip($("#portfolio-risk-strip"));
+          riskStrip = riskStripMod.mountPortfolioRiskStrip(
+            $("#portfolio-risk-strip"),
+          );
         }
         if (context)
           assetContext = context.mountAssetContext($("#asset-context"), h);
-        priceChart = price.mountPriceChart(
-          $("#price-history"),
-          h,
-          {},
-          {
-            ownerId: model.currentUser.id || model.currentUser.username,
-          },
-        );
+        if (price)
+          priceChart = price.mountPriceChart(
+            $("#price-history"),
+            h,
+            {},
+            {
+              ownerId: model.currentUser.id || model.currentUser.username,
+            },
+          );
         if (plan)
           planner = plan.createPlanner(model, {
             current,
@@ -1005,6 +1011,7 @@ export function startWorkspace(boot) {
           if (live())
             secondary = mountAISettings($("#ai-settings"), {
               ready,
+              showClients: routeParams(location.hash).get("view") === "clients",
               initialPage,
             });
         } else ready();

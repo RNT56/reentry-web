@@ -1,4 +1,5 @@
 import { calculatorExample, calculatorEstimate } from "./model.js";
+import { installTheme } from "../../shared/theme.js";
 import { motionStudy } from "../../shared/motion-study.js";
 import {
   calculatorCopy,
@@ -6,6 +7,7 @@ import {
   calculatorErrorView,
 } from "./view.js";
 
+installTheme();
 const form = document.querySelector("#public-calculator");
 const result = document.querySelector("#calculator-result");
 const errorMessage = document.querySelector("#calculator-error");

@@ -405,13 +405,36 @@
   font-size: 13px;
   line-height: 1.6;
 }
-.strategy-workspace .strategy-score {
-  border: 1px solid var(--border, #ffffff14);
-  border-radius: 10px;
+.strategy-workspace .strategy-scoreboard {
+  gap: 0 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
-.strategy-workspace .strategy-score.selected {
-  border: 2px solid currentColor;
-  padding: 17px 11px;
+.strategy-workspace .strategy-scoreboard .strategy-score {
+  position: relative;
+  border-radius: 0;
+  border: 0;
+  border-block-end: 2px solid var(--border);
+  padding: 12px 2px;
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  align-items: start;
+  gap: 6px;
+}
+.strategy-workspace .strategy-scoreboard .selected {
+  border-color: var(--strategy-color);
+  background: transparent;
+}
+.strategy-workspace .strategy-scoreboard .strategy-score:hover {
+  background: var(--hover-surface);
+}
+.strategy-scoreboard .strategy-score strong {
+  margin: 0;
+  font: 560 clamp(15px, 1.8vw, 22px)/1.2 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 .strategy-workspace
   .strategy-comparison-chart
@@ -419,26 +442,24 @@
   .strategy-score-name {
   display: flex;
   align-items: center;
-  gap: 7px;
-  min-height: 36px;
+  gap: 6px;
+  padding-right: 15px;
   font-size: 13px;
-  line-height: 1.4;
+  line-height: 1.45;
+  text-align: left;
 }
 .strategy-line-sample {
-  flex: 0 0 28px;
-  width: 28px;
+  color: var(--strategy-color);
+  flex: 0 0 21px;
+  width: 21px;
   height: 12px;
 }
-.strategy-workspace
-  .strategy-comparison-chart
-  .strategy-score
-  .strategy-selection {
+.strategy-selection {
   display: flex;
-  align-items: center;
-  gap: 5px;
-  min-height: 20px;
-  margin-top: 12px;
-  font-size: 12px;
+  position: absolute;
+  right: 0;
+  top: 14px;
+  color: var(--accent-ink);
 }
 .strategy-selection .icon {
   width: 14px;
@@ -446,6 +467,15 @@
 }
 .strategy-workspace .strategy-score small {
   font-size: 12px;
+  margin: 0;
+}
+@media (max-width: 730px) {
+  .strategy-workspace .strategy-scoreboard {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .strategy-scoreboard .strategy-score strong {
+    font-size: 17px;
+  }
 }
 .strategy-selected-path {
   display: flex;
@@ -498,9 +528,6 @@
   .strategy-workspace .strategy-parameters > summary::after {
     margin-left: auto;
   }
-  .strategy-workspace .strategy-score.selected {
-    padding: 16px 9px;
-  }
   .strategy-request-state {
     align-items: start;
     flex-direction: column;
@@ -509,15 +536,11 @@
     .strategy-comparison-chart
     .strategy-score
     .strategy-score-name {
-    align-items: start;
-    flex-wrap: wrap;
-    gap: 4px;
-    min-height: 52px;
+    font-size: 12px;
   }
   .strategy-workspace .strategy-line-sample {
-    flex-basis: 100%;
-    width: 28px;
-    max-width: 28px;
+    width: 16px;
+    flex-basis: 16px;
   }
 }
 .strategy-workspace [hidden] {

@@ -132,6 +132,10 @@ test("public calculator pages serve bilingual metadata and a useful stateless ex
   assert.match(english.body, /€139\.98/);
   assert.match(english.body, /€999\.80/);
   assert.match(english.body, /Worked example/);
+  assert.match(english.body, /data-theme-picker[^>]+aria-label="Appearance"/);
+  assert.match(english.body, /href="\/datenschutz\?lang=en"/);
+  assert.match(german.body, /data-theme-picker[^>]+aria-label="Darstellung"/);
+  assert.match(german.body, /href="\/impressum"/);
   assert.match(english.body, /<fieldset disabled/);
   assert.match(
     english.body,
