@@ -1,4 +1,4 @@
-import { createRequestCache } from "../market/cache.js";
+import { observationEnd } from "../../src/domain/macro-period.js";
 import {
   fetchFredEdgeSeries,
   loadBisBatch,
@@ -42,7 +42,8 @@ const INDICATOR_SPECS = [
   ["ECBMRR", "ECB refinancing rate", "Rates", "Euro area", "%", "level", 180, null, "ECB Data Portal", "https://data.ecb.europa.eu/data/datasets/FM/FM.B.U2.EUR.4F.KR.MRR_FR.LEV"],
   ["ECBMLFR", "ECB marginal lending", "Rates", "Euro area", "%", "level", 180, null, "ECB Data Portal", "https://data.ecb.europa.eu/data/datasets/FM/FM.B.U2.EUR.4F.KR.MLFR.LEV"],
   ["ECBESTR", "ECB €STR overnight", "Rates", "Euro area", "%", "level", 10, null, "ECB Data Portal", "https://data.ecb.europa.eu/data/datasets/EST/EST.B.EU000A2X2A25.WT"],
-  ["EURIBOR3M", "Euribor · 3M", "Rates", "Euro area", "%", "level", 45, null, "ECB Data Portal", "https://data.ecb.europa.eu/data/datasets/FM/FM.M.U2.EUR.RT.MM.EURIBOR3MD_.HSTA"],
+  // Allow the following month and a few days for its replacement release.
+  ["EURIBOR3M", "Euribor · 3M", "Rates", "Euro area", "%", "level", 35, null, "ECB Data Portal", "https://data.ecb.europa.eu/data/datasets/FM/FM.M.U2.EUR.RT.MM.EURIBOR3MD_.HSTA"],
   ["BOERATE", "BoE bank rate", "Rates", "UK", "%", "level", 15, null, "Bank of England", "https://www.bankofengland.co.uk/boeapps/database/Bank-Rate.asp"],
   ["BOJRATE", "BoJ policy rate", "Rates", "Japan", "%", "level", 35, null, "BIS", "https://data.bis.org/topics/CBPOL/data?filter=REF_AREA%3DJP"],
   ["PBOCRATE", "PBoC policy rate", "Rates", "China", "%", "level", 35, null, "BIS", "https://data.bis.org/topics/CBPOL/data?filter=REF_AREA%3DCN"],
@@ -172,7 +173,7 @@ function finalizeIndicator(definition, rawEntry, fetchedAt) {
   const previous = points.at(-2);
   const ageDays = Math.max(
     0,
-    Math.floor((fetchedAt - Date.parse(latest.date)) / 86_400_000),
+    Math.floor((fetchedAt - observationEnd(definition.id, latest.date)) / 86_400_000),
   );
   return {
     ...definition,
@@ -195,10 +196,10 @@ export function createMacroService({
   ttl = 300000,
   mode = "multi",
 } = {}) {
-  const cache = createRequestCache({ ttl, limit: 2, maxPending: 2, now });
   const lastGood = new Map();
   let lastSnapshot = null;
-  let forceInFlight = null;
+  let inFlight = null;
+  let cachedAt = 0;
 
   if (db) {
     try {
@@ -478,24 +479,25 @@ export function createMacroService({
       providerHealth,
       analytics: buildMacroAnalytics(byId),
     };
-    lastSnapshot = result;
     return result;
   }
 
+  // A manual refresh must replace the same snapshot used by subsequent
+  // navigation and Globe reads. Share concurrent refreshes across both.
   async function snapshot({ force = false } = {}) {
-    if (force) {
-      if (!forceInFlight) {
-        forceInFlight = (mode === "fred" ? collectFredOnly() : collectMultiSource()).finally(
-          () => {
-            forceInFlight = null;
-          },
-        );
-      }
-      return forceInFlight;
+    if (!force && lastSnapshot && now() - cachedAt < ttl) return lastSnapshot;
+    if (!inFlight) {
+      inFlight = (mode === "fred" ? collectFredOnly() : collectMultiSource())
+        .then((result) => {
+          lastSnapshot = result;
+          cachedAt = now();
+          return result;
+        })
+        .finally(() => {
+          inFlight = null;
+        });
     }
-    return cache("snapshot", async () =>
-      mode === "fred" ? collectFredOnly() : collectMultiSource(),
-    );
+    return inFlight;
   }
 
   return {

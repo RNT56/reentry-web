@@ -1,3 +1,4 @@
+import { observationDate, observationLabel } from "../../domain/macro-period.js";
 import { heatLink } from "../../shared/heat.js";
 import { rangePosition } from "../../domain/heatmaps.js";
 import { icon } from "../../shared/ui.js";
@@ -136,7 +137,7 @@ export function mountMacro(
       ? number(point.value)
       : "—";
     root.querySelector("[data-observation-date]").textContent = point
-      ? point.date
+      ? observationLabel(active.id, point.date)
       : "No observation available";
     root.querySelector("[data-observation-mode]").textContent = observed
       ? "Historical observation"
@@ -148,23 +149,25 @@ export function mountMacro(
         active.unit.includes("%") || active.unit === "pp"
           ? "percentage points"
           : active.unit;
-      compare.innerHTML = `<div><dt>Previous · <time>${esc(previous.date)}</time></dt><dd>${number(previous.value)} <small>${esc(active.unit)}</small></dd></div><div><dt>Change from previous</dt><dd>${difference > 0 ? "+" : ""}${number(difference)} <small>${esc(unit)}</small></dd></div>`;
+      compare.innerHTML = `<div><dt>Previous · <time>${esc(observationLabel(active.id, previous.date))}</time></dt><dd>${number(previous.value)} <small>${esc(active.unit)}</small></dd></div><div><dt>Change from previous</dt><dd>${difference > 0 ? "+" : ""}${number(difference)} <small>${esc(unit)}</small></dd></div>`;
     } else
       compare.innerHTML =
         "<div><dt>Previous observation</dt><dd>Unavailable</dd></div>";
     const latest = root.querySelector("[data-latest-observation]");
+    if (!latest) return;
     latest.hidden = !observed;
     latest.onclick = () => {
       observed = null;
       updateReading();
       remember();
+      slider.focus({ preventScroll: true });
     };
     const slider = root.querySelector("[data-observation]");
     if (slider) {
       slider.value = index;
       slider.setAttribute(
         "aria-valuetext",
-        `${point.date}, ${number(point.value)} ${active.unit}`,
+        `${observationLabel(active.id, point.date)}, ${number(point.value)} ${active.unit}`,
       );
       slider.oninput = () => {
         observed = points[Number(slider.value)].date;
@@ -191,7 +194,7 @@ export function mountMacro(
   const resize = new ResizeObserver(() => resizePlot());
   function resizePlot() {
     if (!alive || !root.isConnected) return;
-    const svg = root.querySelector(".macro-chart svg"),
+    const svg = root.querySelector(".macro-chart > svg"),
       active = data && activeSeries();
     if (!svg || !active) {
       plot = null;
@@ -202,6 +205,7 @@ export function mountMacro(
     if (plot?.svg === svg && plot.width === width && plot.height === height)
       return;
     const ink = macroChartInk(active.points, { id: inkId, width, height });
+    svg.parentElement.style.setProperty("--macro-plot-height", `${height}px`);
     svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
     svg.innerHTML = `<defs>${ink.defs}</defs><path d="M0 ${height - 16}H${width} M0 ${height / 2}H${width} M0 16H${width}" class="macro-grid"/>${ink.markup}<g class="macro-observation-guide" aria-hidden="true" visibility="hidden"><line y1="16" y2="${height - 16}"/><circle class="macro-observation-halo" r="7"/><circle class="macro-observation-dot" r="3.5"/></g>`;
     plot = {
@@ -217,6 +221,7 @@ export function mountMacro(
     positionGuide(point, index);
   }
   function chooseSeries(id) {
+    if (!fullscreen?.isActive()) root.querySelector(".macro-stage").scrollTop = 0;
     selected = id;
     observed = null;
     categorySelections.set(activeSeries().group, id);
@@ -318,7 +323,7 @@ export function mountMacro(
       root.querySelector(".macro-tape").innerHTML = indicators
         .map(
           (item) =>
-            `<button type="button" class="macro-row" data-series="${esc(item.id)}" aria-pressed="${selected === item.id}"><span class="macro-identity"><small>${esc(item.region)}${item.provider ? ` · ${esc(item.provider)}` : ""}</small><b>${esc(item.label)}</b></span><svg viewBox="0 0 800 250" aria-hidden="true">${macroChartInk(item.points, { spark: true }).markup}</svg><span class="macro-reading"><strong>${item.latest ? number(item.latest.value) : "—"}</strong><small>${esc(item.unit)}</small></span><span class="macro-observed">${item.latest ? "Observed " + esc(item.latest.date) : "No observations"}${item.status === "stale" ? " · Stale" : item.status === "unavailable" ? " · Unavailable" : ""}</span></button>`,
+            `<button type="button" class="macro-row" data-series="${esc(item.id)}" aria-pressed="${selected === item.id}"><span class="macro-identity"><small>${esc(item.region)}${item.provider ? ` · ${esc(item.provider)}` : ""}</small><b>${esc(item.label)}</b></span><svg viewBox="0 0 800 250" aria-hidden="true">${macroChartInk(item.points, { spark: true }).markup}</svg><span class="macro-reading"><strong>${item.latest ? number(item.latest.value) : "—"}</strong><small>${esc(item.unit)}</small></span><span class="macro-observed">${item.latest ? esc(observationLabel(item.id, item.latest.date, "Observed " + item.latest.date)) : "No observations"}${item.status === "stale" ? " · Stale" : item.status === "unavailable" ? " · Unavailable" : ""}</span></button>`,
         )
         .join("");
       shownFilter = filter;
@@ -334,7 +339,7 @@ export function mountMacro(
       const low = values.length ? Math.min(...values) : 0,
         high = values.length ? Math.max(...values) : 0;
       root.querySelector(".macro-stage-content").innerHTML =
-        `<div class="macro-focus"><span class="eyebrow">${esc(active.region)} / ${esc(active.group)}</span><h2>${esc(active.label)}</h2><span class="macro-observation-mode" data-observation-mode></span><div class="macro-large"><span data-number>—</span><small>${esc(active.unit)}</small></div><p class="macro-observation-date" data-observation-date></p><dl class="macro-comparison" data-prior></dl>${active.status === "stale" || !points.length ? `<div class="macro-series-issue"><p>${points.length ? "Stale series. The last available dated observations are shown." : "This indicator has no available observations."}</p><button class="secondary" type="button" data-series-retry>Retry indicator data ${icon("refresh")}</button></div>` : ""}</div><div class="macro-chart">${points.length ? `<div class="macro-y-axis" aria-hidden="true"><span>${number(high)}</span><span>${number((low + high) / 2)}</span><span>${number(low)}</span></div><svg viewBox="0 0 800 250" role="img" aria-label="${esc(active.label)} historical observations in ${esc(active.unit)}"></svg><div class="macro-axis"><span>${esc(points[0].date)}</span><span>${esc(points.at(-1).date)}</span></div><label class="macro-inspection-label">Inspect an observation<input class="observation-slider" type="range" min="0" max="${points.length - 1}" aria-label="Inspect historical observation" data-observation></label>` : '<div class="macro-unavailable">History unavailable</div>'}<button type="button" class="link" data-latest-observation hidden>Return to latest observation ${icon("arrowRight")}</button></div><details class="macro-source-details"><summary>Source & retrieval details ${icon("chevron")}</summary><dl><div><dt>Provider</dt><dd>${esc(active.provider || data.provider || "FRED")}</dd></div><div><dt>Series</dt><dd><a href="${esc(active.source)}" target="_blank" rel="noopener noreferrer">${esc(active.id)} · Original source ${icon("arrow")}</a></dd></div><div><dt>Retrieved</dt><dd>${new Date(active.fetchedAt || data.fetchedAt).toLocaleString()}</dd></div>${active.checkedAt ? `<div><dt>Last source check</dt><dd>${new Date(active.checkedAt).toLocaleString()}</dd></div>` : ""}<div><dt>Unit</dt><dd>${esc(active.unit)}</dd></div></dl></details>`;
+        `<div class="macro-focus"><span class="eyebrow">${esc(active.region)} / ${esc(active.group)}</span><h2>${esc(active.label)}</h2><span class="macro-observation-mode" data-observation-mode></span><div class="macro-large"><span data-number>—</span><small>${esc(active.unit)}</small></div><p class="macro-observation-date" data-observation-date></p><dl class="macro-comparison" data-prior></dl>${active.status === "stale" || !points.length ? `<div class="macro-series-issue"><p>${points.length ? "Stale series. The last available dated observations are shown." : "This indicator has no available observations."}</p><button class="secondary" type="button" data-series-retry>Retry indicator data ${icon("refresh")}</button></div>` : ""}</div><div class="macro-chart">${points.length ? `<div class="macro-y-axis" aria-hidden="true"><span>${number(high)}</span><span>${number((low + high) / 2)}</span><span>${number(low)}</span></div><svg viewBox="0 0 800 250" role="img" aria-label="${esc(active.label)} historical observations in ${esc(active.unit)}"></svg><div class="macro-axis"><span>${esc(observationDate(active.id, points[0].date))}</span><span>${esc(observationDate(active.id, points.at(-1).date))}</span></div><div class="macro-inspection-label"><label for="macro-history">Inspect history</label><button type="button" class="link" data-latest-observation aria-label="Return to latest observation" hidden>Latest ${icon("arrowRight")}</button></div><input id="macro-history" class="observation-slider" type="range" min="0" max="${points.length - 1}" aria-label="Inspect historical observation" data-observation>` : '<div class="macro-unavailable">History unavailable</div>'}</div><details class="macro-source-details"><summary>Source & retrieval details ${icon("chevron")}</summary><dl><div><dt>Provider</dt><dd>${esc(active.provider || data.provider || "FRED")}</dd></div><div><dt>Series</dt><dd><a href="${esc(active.source)}" target="_blank" rel="noopener noreferrer">${esc(active.id)} · Original source ${icon("arrow")}</a></dd></div><div><dt>Retrieved</dt><dd>${new Date(active.fetchedAt || data.fetchedAt).toLocaleString()}</dd></div>${active.checkedAt ? `<div><dt>Last source check</dt><dd>${new Date(active.checkedAt).toLocaleString()}</dd></div>` : ""}<div><dt>Unit</dt><dd>${esc(active.unit)}</dd></div></dl></details>`;
       root
         .querySelector("[data-series-retry]")
         ?.addEventListener("click", () => load());
@@ -382,7 +387,7 @@ export function mountMacro(
           ?.focus({ preventScroll: true });
         if (
           !fullscreen?.isActive() &&
-          window.matchMedia("(max-width: 1099px)").matches
+          !window.matchMedia("(min-width: 1100px) and (min-height: 700px)").matches
         )
           root.querySelector(".macro-stage").scrollIntoView({
             behavior: window.matchMedia("(prefers-reduced-motion: reduce)")

@@ -386,3 +386,15 @@ test("heatmap actions preserve the underlying listing and omit non-asset rows", 
   assert.equal(personal.rows[0].asset.symbol, "AAA");
   assert.notEqual(personal.rows[0].asset.symbol, personal.rows[0].id);
 });
+
+test("Euribor tiles show a monthly period and retain the outage warning", () => {
+  const item = {
+    id: "EURIBOR3M",
+    unit: "%",
+    status: "stale",
+    points: [{ date: "2026-11-01", value: 2.79 }],
+  };
+  const tile = macroMap({ indicators: [item] }).rows[0];
+  assert.match(tile.detail, /Nov 2026 average · Stale$/);
+  assert.ok(tile.stale);
+});

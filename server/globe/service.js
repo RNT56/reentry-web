@@ -355,6 +355,11 @@ export function createGlobeService({
 
   async function readMacroWarm({ force = false } = {}) {
     if (!macro?.snapshot) return null;
+    const latest = macro.peek?.();
+    if (latest?.fetchedAt > (lastMacroSnapshot?.fetchedAt ?? 0)) {
+      lastMacroSnapshot = mergeMacroSnapshots(lastMacroSnapshot, latest);
+      lastMacroAt = latest.fetchedAt;
+    }
     const stale = Date.now() - lastMacroAt > 10 * 60 * 1000;
     if (lastMacroSnapshot && !force) {
       if (stale) refreshMacroInBackground().catch(() => {});

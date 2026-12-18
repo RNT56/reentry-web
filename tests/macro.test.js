@@ -11,6 +11,7 @@ import {
   parseBisSdmxCsv,
   parseEcbSdmxCsv,
 } from "../server/macro/providers.js";
+import { observationEnd, observationLabel } from "../src/domain/macro-period.js";
 import { buildMacroAnalytics } from "../server/macro/analytics.js";
 
 test("macro CSV parsing preserves missing observations and computes exact prior-year periods", () => {
@@ -288,4 +289,55 @@ test("multi-source macro pipeline resolves primary ECB/Eurostat/BIS/US/UK/JP sou
   const derived = buildMacroAnalytics(byId);
   assert.equal(derived.centralBankMatrix.find((b) => b.id === "ecb").cycle, "Hiking");
   assert.equal(derived.centralBankMatrix.find((b) => b.id === "ecb").lastMoveBps, 25);
+});
+
+test("three-month Euribor uses the latest monthly average and remains stale on failure", async () => {
+  let time = Date.parse("2026-12-18T12:00Z");
+  let period = "2026-11";
+  let calls = 0;
+  const service = createMacroService({
+    now: () => time,
+    fetcher: async (url) => {
+      if (!String(url).includes("/FM/M.U2.EUR.RT.MM.EURIBOR3MD_.HSTA?"))
+        throw Error("offline");
+      calls++;
+      if (!period) throw Error("offline");
+      return new Response(
+        `KEY,TIME_PERIOD,OBS_VALUE\nFM.M.U2.EUR.RT.MM.EURIBOR3MD_.HSTA,${period},2.79\n`,
+      );
+    },
+  });
+  const read = async (force = false) =>
+    (await service.snapshot({ force })).indicators.find((i) => i.id === "EURIBOR3M");
+  const current = await read();
+  assert.equal(current.status, "available");
+  assert.equal(current.ageDays, 18);
+  assert.deepEqual(current.latest, { date: "2026-11-01", value: 2.79 });
+  assert.equal(observationLabel(current.id, current.latest.date), "Nov 2026 average");
+
+  time = Date.parse("2027-01-15");
+  assert.equal((await read()).status, "stale");
+  period = "2026-12";
+  const [updated, same] = await Promise.all([read(true), read(true)]);
+  assert.equal(calls, 3);
+  assert.equal(updated, same);
+  assert.equal(updated.status, "available");
+  assert.equal(updated.latest.date, "2026-12-01");
+  assert.equal(await read(), updated);
+  assert.equal(service.peek().fetchedAt, time);
+
+  period = null;
+  time += 1000;
+  const offline = await read(true);
+  assert.equal(offline.status, "stale");
+  assert.deepEqual(offline.latest, updated.latest);
+  assert.equal(offline.fetchedAt, updated.fetchedAt);
+  assert.equal(await read(), offline);
+});
+
+test("period coverage handles leap years and leaves dated series unchanged", () => {
+  assert.equal(observationEnd("EURIBOR3M", "2024-02-01"), Date.parse("2024-02-29"));
+  assert.equal(observationEnd("EURIBOR3M", "2026-12-01"), Date.parse("2026-12-31"));
+  assert.equal(observationEnd("DGS10", "2026-12-01"), Date.parse("2026-12-01"));
+  assert.equal(observationLabel("DGS10", "2026-12-01"), "2026-12-01");
 });

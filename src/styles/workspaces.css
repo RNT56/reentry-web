@@ -457,7 +457,7 @@ details.owner-section > summary {
   color: var(--quiet-ink);
   font-size: var(--type-detail);
 }
-.macro-stage:not(.chart-fullscreen) .macro-chart svg {
+.macro-stage:not(.chart-fullscreen) .macro-chart > svg {
   height: clamp(180px, 18vw, 260px);
 }
 .macro-observation-guide {
@@ -514,9 +514,6 @@ details.owner-section > summary {
   border: 2px solid var(--accent-ink, #afc99f);
   border-radius: 50%;
   background: var(--panel-raised, #253226);
-}
-.macro-chart:has(.observation-slider) .macro-y-axis {
-  bottom: 66px;
 }
 .capitol-hero {
   display: grid;

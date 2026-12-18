@@ -1,3 +1,4 @@
+import { observationLabel } from "../../domain/macro-period.js";
 import { commodities } from "../../domain/commodities.js";
 import {voyagePanel,voyageChart} from "./voyage-panel.js";
 import {ageLabel,isFix,vesselQuery,FRESH_MS} from "../../domain/globe-voyage.js";
@@ -3301,7 +3302,7 @@ export function renderDetailModal({
                   .map((mm) => {
                     const delta = formatMacroDelta(mm);
                     const prov = shortProviderLabel(mm.provider);
-                    const obsDate = formatObsDate(mm.date);
+                    const obsDate = observationLabel(mm.id, mm.date, formatObsDate(mm.date));
                     const spark =
                       Array.isArray(mm.points) && mm.points.length >= 4
                         ? renderSparklineSVG(mm.points.slice(-16), {
@@ -5636,7 +5637,7 @@ function buildDirectoryRows({
                 <span class="globe-dir-sub-tag">${esc(shortProviderLabel(ind.provider))}</span>
                 <span class="globe-dir-sub-tag">${esc(ind.group || "Macro")}</span>
               </div>
-              <div class="globe-dir-row-sub">Series ${esc(ind.id)} · Observed ${esc(formatObsDate(ind.date) || "—")} · ${esc(ind.provider || "ECB Data Portal")}</div>
+              <div class="globe-dir-row-sub">Series ${esc(ind.id)} · ${esc(observationLabel(ind.id, ind.date, "Observed " + (formatObsDate(ind.date) || "—")))} · ${esc(ind.provider || "ECB Data Portal")}</div>
             </div>
             <div class="globe-dir-row-metrics">
               <div class="globe-dir-metric-top">
@@ -5675,7 +5676,7 @@ function buildDirectoryRows({
                 <span class="globe-dir-sub-tag">${esc(ind.region || "Global")}</span>
                 <span class="globe-dir-sub-tag">${esc(shortProviderLabel(ind.provider))}</span>
               </div>
-              <div class="globe-dir-row-sub">${esc(ind.group || "Macro")} · ${esc(ind.id)} · Observed ${esc(formatObsDate(ind.date) || "—")}${ind.stale ? " · Stale" : ""}</div>
+              <div class="globe-dir-row-sub">${esc(ind.group || "Macro")} · ${esc(ind.id)} · ${esc(observationLabel(ind.id, ind.date, "Observed " + (formatObsDate(ind.date) || "—")))}${ind.stale ? " · Stale" : ""}</div>
             </div>
             <div class="globe-dir-row-metrics">
               <div class="globe-dir-metric-top">

@@ -1,3 +1,4 @@
+import { observationLabel } from "../../domain/macro-period.js";
 import { commodity } from "../../domain/commodities.js";
 import { request } from "../../shared/http.js";
 import { money } from "../../shared/format.js";
@@ -217,7 +218,7 @@ export function macroMap(data) {
           " " +
           i.unit +
           " · " +
-          last.date +
+          observationLabel(i.id, last.date) +
           (stale ? " · Stale" : "")
         : "Unavailable",
       note: [i.id, i.provider, trace.length + " observations"]
