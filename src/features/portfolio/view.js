@@ -63,7 +63,7 @@ export function portfolioMetrics(s) {
       <div class="balance" data-number data-portfolio-value>${s.priced ? money(s.value) : "—"}</div>
     </div>
     <div class="overview-secondary">
-      <div><span class="eyebrow">Today${s.dailyCount && s.dailyCount < s.total ? ` (${s.dailyCount}/${s.total})` : ""}</span>
+      <div><span class="eyebrow">Vs. prior close${s.dailyCount && s.dailyCount < s.total ? ` (${s.dailyCount}/${s.total})` : ""}</span>
         <strong class="${tone(s.daily)}" data-portfolio-today>${s.daily !== null ? signed(s.daily) : "—"}</strong>
         <span class="small">${s.change !== null ? (s.change >= 0 ? "+" : "") + s.change.toFixed(2) + "%" : "No comparison"}</span>
       </div>
@@ -107,6 +107,7 @@ function insights(model, summary, map) {
   return `<div class="portfolio-insights">
     <details class="valuation-coverage" id="valuation">
       <summary>Valuation coverage &amp; tax <span data-coverage-count>${summary.priced} of ${summary.total} priced</span>${icon("chevron")}</summary>
+      <p>Each holding compares its latest price with the previous close on its own exchange. Trading dates can differ. Both prices use the same exchange rate.</p>
       <div data-tax-summary>${taxSummary(summary)}</div>
       <ul data-valuation-coverage>${valuationCoverage(model)}</ul>
       <button class="secondary" data-refresh-quotes>Refresh quotes ${icon("refresh")}</button>

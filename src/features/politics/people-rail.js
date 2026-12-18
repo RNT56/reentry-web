@@ -1,4 +1,4 @@
-import { counted, esc } from "../../shared/format.js";
+import { counted, esc, number } from "../../shared/format.js";
 import { icon } from "../../shared/ui.js";
 import { scrollBehavior } from "../../shared/motion.js";
 import { avatar, chamber, showPeople } from "./people.js";
@@ -13,7 +13,7 @@ export function personButton(person) {
   const breakdown = [
     counted(buys, "buy"),
     counted(sells, "sale"),
-    count > buys + sells && count - buys - sells + " other",
+    count > buys + sells && number(count - buys - sells) + " other",
   ]
     .filter(Boolean)
     .join(" · ");
@@ -30,7 +30,7 @@ export function personButton(person) {
 
 export function railHeader(total) {
   return `<div class="capitol-section-title">
-    <h2 id="capitol-people-heading">People <span>${total.toLocaleString()}</span></h2>
+    <h2 id="capitol-people-heading">People <span>${number(total)}</span></h2>
     <div class="people-tools">
       <button class="link" data-people aria-haspopup="dialog">All people ${icon("arrow")}</button>
       <div class="people-paging" hidden>

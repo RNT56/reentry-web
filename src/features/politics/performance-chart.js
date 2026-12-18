@@ -7,7 +7,7 @@ import {
   politicalChartSymbol,
 } from "../../domain/political-performance.js";
 import { setAnimatedText } from "../../shared/motion.js";
-import { esc } from "../../shared/format.js";
+import { esc, number } from "../../shared/format.js";
 const money = (n) =>
   Number.isFinite(n)
     ? new Intl.NumberFormat("en-US", {
@@ -87,7 +87,7 @@ export function mountPoliticalPerformance(
       `USD · ${assumptions[assumption]}`;
     root.querySelector("[data-performance-coverage]").textContent =
       pricedCoverage
-        ? `${pricedCoverage.modeled.toLocaleString()} / ${pricedCoverage.total.toLocaleString()} disclosures priced`
+        ? `${number(pricedCoverage.modeled)} / ${number(pricedCoverage.total)} disclosures priced`
         : "";
     const gaps = windowData.series.filter(
       (series) => !series.available || series.partial,

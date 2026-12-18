@@ -21,8 +21,12 @@ const genericClientErrors = new Set([
 ]);
 const unavailable = "The server is unavailable. Please try again.";
 
-function errorMessage(status, data) {
+function errorMessage(status, data, retryAfter) {
   if (status >= 500) return unavailable;
+  if (status === 429 && retryAfter > 0 && retryAfter <= 86400) {
+    const time = new Date(Date.now() + retryAfter * 1000).toLocaleTimeString();
+    return `Too many requests. Try again after ${time}.`;
+  }
   const error = typeof data?.error === "string" ? data.error.trim() : "";
   const message = typeof data?.message === "string" ? data.message.trim() : "";
   if (
@@ -72,8 +76,15 @@ export async function request(
     throw Error(unavailable);
   }
   if (!res.ok)
-    throw Object.assign(Error(errorMessage(res.status, data)), {
-      status: res.status,
-    });
+    throw Object.assign(
+      Error(
+        errorMessage(
+          res.status,
+          data,
+          Number(res.headers?.get?.("retry-after")),
+        ),
+      ),
+      { status: res.status },
+    );
   return data;
 }

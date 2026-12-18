@@ -95,7 +95,7 @@ test("incomplete valuations separate daily coverage, cost basis and priced amoun
   assert.equal(summary.dailyCount, 4);
   assert.equal(summary.gain, null);
   assert.match(portfolioMetrics(summary), /Priced subtotal/);
-  assert.match(portfolioMetrics(summary), /Today \(4\/6\)/);
+  assert.match(portfolioMetrics(summary), /Vs\. prior close \(4\/6\)/);
   assert.match(taxSummary(summary), /Priced positions only/);
 });
 
@@ -172,4 +172,44 @@ test("daily movement uses the same FX rate and unit for price and close", async 
   delete quote.previousCloseEUR;
   assert.equal(portfolioSummary(model).daily, null);
   assert.equal(quote.originalPrice, 1100);
+});
+
+test("a throttled quote batch retains last prices without fanning out into more requests", async () => {
+  const symbols = Array.from({ length: 45 }, (_, i) => "S" + i);
+  for (const status of [401, 403, 429]) {
+    const quotes = { S0: { price: 42, time: 123 } };
+    let calls = 0;
+    await refreshQuotes(
+      symbols,
+      async () => {
+        calls++;
+        throw Object.assign(Error("Paused"), { status });
+      },
+      () => true,
+      (entries) => applyQuotes(quotes, entries),
+    );
+    assert.equal(calls, 1);
+    assert.deepEqual(quotes.S0, { price: 42, time: 123, error: "Paused" });
+    assert.equal(quotes.S44.error, "Paused");
+  }
+});
+
+test("a rate limit during individual quote fallback stops the queue but keeps successes", async () => {
+  const quotes = {};
+  let calls = 0;
+  await refreshQuotes(
+    Array.from({ length: 45 }, (_, i) => "S" + i),
+    async (url) => {
+      if (url.startsWith("/api/quotes?")) throw Error("Batch unavailable");
+      calls++;
+      if (url.endsWith("=S0"))
+        throw Object.assign(Error("Paused"), { status: 429 });
+      return { price: 15 };
+    },
+    () => true,
+    (entries) => applyQuotes(quotes, entries),
+  );
+  assert.equal(calls, 4);
+  assert.equal(quotes.S1.price, 15);
+  assert.equal(quotes.S44.error, "Paused");
 });

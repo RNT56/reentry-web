@@ -1,7 +1,7 @@
 import { filingDate as day } from "./disclosures.js";
 import { mountPoliticalPerformance } from "./performance-chart.js";
 import { request } from "../../shared/http.js";
-import { counted, esc } from "../../shared/format.js";
+import { counted, esc, number as count } from "../../shared/format.js";
 import { icon } from "../../shared/ui.js";
 const money = (n, signed = false) =>
   new Intl.NumberFormat("en-US", {
@@ -17,7 +17,6 @@ const exact = (n) =>
     currency: "USD",
     maximumFractionDigits: 0,
   }).format(n);
-const count = (n) => Number(n).toLocaleString();
 const percent = (n) =>
   new Intl.NumberFormat("en-US", {
     maximumFractionDigits: 1,

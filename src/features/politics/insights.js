@@ -1,7 +1,7 @@
-import { esc } from "../../shared/format.js";
+import { esc, number } from "../../shared/format.js";
 import { icon } from "../../shared/ui.js";
 import { avatar } from "./people.js";
-const count = (n) => Number(n || 0).toLocaleString();
+const count = (n) => number(n || 0);
 const money = (n) =>
   "$" +
   new Intl.NumberFormat("en-US", {

@@ -1,9 +1,9 @@
 import { assetActions } from "../watchlists/asset-actions.js";
-import { esc } from "../../shared/format.js";
+import { esc, number } from "../../shared/format.js";
 import { icon, monogram } from "../../shared/ui.js";
 import { avatar, chamber } from "./people.js";
 
-const count = (n) => Number(n || 0).toLocaleString();
+const count = (n) => number(n || 0);
 export const filingDate = (v) =>
   v
     ? new Date(v + "T12:00:00Z").toLocaleDateString("en-GB", {

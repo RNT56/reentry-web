@@ -1,5 +1,5 @@
 import { request } from "../../shared/http.js";
-import { esc } from "../../shared/format.js";
+import { esc, number } from "../../shared/format.js";
 import { modal, close, icon } from "../../shared/ui.js";
 
 const portraits = {
@@ -99,7 +99,7 @@ export async function choosePolitician({ onSelect, isAlive = () => true }) {
         list,
         matches,
         (p) =>
-          `<button class="politician-directory-row" data-person-id="${esc(p.id)}">${avatar(p)}<span><strong>${esc(p.name)}</strong><small>${esc(chamber(p.chamber))}${p.state ? " · " + esc(p.state) : ""}${p.party ? " · " + esc(p.party) : ""}</small></span><span class="politician-directory-activity"><b>${(p.count || 0).toLocaleString()}</b><small>in feed</small></span>${icon("arrow")}</button>`,
+          `<button class="politician-directory-row" data-person-id="${esc(p.id)}">${avatar(p)}<span><strong>${esc(p.name)}</strong><small>${esc(chamber(p.chamber))}${p.state ? " · " + esc(p.state) : ""}${p.party ? " · " + esc(p.party) : ""}</small></span><span class="politician-directory-activity"><b>${number(p.count || 0)}</b><small>in feed</small></span>${icon("arrow")}</button>`,
       );
     else {
       list.onscroll = null;

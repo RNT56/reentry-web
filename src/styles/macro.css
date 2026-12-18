@@ -463,6 +463,9 @@
 .macro-workspace .macro-row[aria-pressed="true"] {
   box-shadow: inset 3px 0 0 var(--accent-ink, #b9f68b);
 }
+.macro-workspace .macro-row[aria-pressed="true"] .macro-identity b {
+  color: var(--accent-ink);
+}
 .macro-workspace .macro-identity small,
 .macro-workspace .macro-reading small,
 .macro-workspace .macro-observed,

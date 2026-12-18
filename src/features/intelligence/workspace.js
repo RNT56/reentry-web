@@ -1920,9 +1920,9 @@ export function mountIntelligence(
         ),
       );
     if (b.hasAttribute("data-retry-intelligence"))
-      load().catch((e) => toast(e.message));
+      action(b, () => load().catch(showLoadError));
   };
-  load(initialPage).catch((e) => {
+  function showLoadError(e) {
     if (live()) {
       root.innerHTML = empty(
         "Research is temporarily unavailable.",
@@ -1931,7 +1931,8 @@ export function mountIntelligence(
       );
       ready();
     }
-  });
+  }
+  load(initialPage).catch(showLoadError);
   sourcePoll = setInterval(async () => {
     if (
       !live() ||

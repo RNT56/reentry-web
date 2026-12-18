@@ -317,7 +317,7 @@ export function mountMacro(
       root.querySelector(".macro-tape").innerHTML = indicators
         .map(
           (item) =>
-            `<button type="button" class="macro-row" data-series="${esc(item.id)}" aria-pressed="${selected === item.id}"><span class="macro-identity"><small>${esc(item.region)}${item.provider ? ` · ${esc(item.provider)}` : ""}${selected === item.id ? " · Selected" : ""}</small><b>${esc(item.label)}</b></span><svg viewBox="0 0 800 250" aria-hidden="true">${macroChartInk(item.points, { spark: true }).markup}</svg><span class="macro-reading"><strong>${item.latest ? number(item.latest.value) : "—"}</strong><small>${esc(item.unit)}</small></span><span class="macro-observed">${item.latest ? "Observed " + esc(item.latest.date) : "No observations"}${item.status === "stale" ? " · Stale" : item.status === "unavailable" ? " · Unavailable" : ""}</span></button>`,
+            `<button type="button" class="macro-row" data-series="${esc(item.id)}" aria-pressed="${selected === item.id}"><span class="macro-identity"><small>${esc(item.region)}${item.provider ? ` · ${esc(item.provider)}` : ""}</small><b>${esc(item.label)}</b></span><svg viewBox="0 0 800 250" aria-hidden="true">${macroChartInk(item.points, { spark: true }).markup}</svg><span class="macro-reading"><strong>${item.latest ? number(item.latest.value) : "—"}</strong><small>${esc(item.unit)}</small></span><span class="macro-observed">${item.latest ? "Observed " + esc(item.latest.date) : "No observations"}${item.status === "stale" ? " · Stale" : item.status === "unavailable" ? " · Unavailable" : ""}</span></button>`,
         )
         .join("");
       shownFilter = filter;

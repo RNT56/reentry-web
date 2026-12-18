@@ -112,3 +112,28 @@ test("autosave requests bind the intended account independently of the current c
   assert.equal(sent.headers["X-Reentry-Owner"], "alice");
   assert.equal(sent.credentials, "same-origin");
 });
+
+test("throttling shows a stable retry time and preserves unrelated application limits", async (t) => {
+  const now = Date.UTC(2026, 11, 18, 15);
+  t.mock.method(Date, "now", () => now);
+  const retry = new Date(now + 14000).toLocaleTimeString();
+  const responses = [
+    Response.json(
+      {
+        error: "Too Many Requests",
+        message: "Rate limit exceeded, retry in 14 seconds",
+      },
+      { status: 429, headers: { "Retry-After": "14" } },
+    ),
+    Response.json({ error: "Two jobs are already queued." }, { status: 429 }),
+  ];
+  t.mock.method(globalThis, "fetch", async () => responses.shift());
+  await assert.rejects(request("/api/research/assets"), {
+    status: 429,
+    message: `Too many requests. Try again after ${retry}.`,
+  });
+  await assert.rejects(request("/api/research/jobs"), {
+    status: 429,
+    message: "Two jobs are already queued.",
+  });
+});

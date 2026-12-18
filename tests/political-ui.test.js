@@ -180,6 +180,8 @@ test("People profiles show filtered disclosure counts, legible identities and a 
   assert.match(personButton({ ...filer, count: 1, buys: 1 }), />1 disclosure</);
   assert.match(personButton(other), />0 disclosures</);
   assert.doesNotMatch(personButton(other), /data-tooltip|undefined/);
+  assert.match(railHeader(1234), /People <span>1,234<\/span>/);
+  assert.match(personButton({ ...filer, count: 1234 }), />1,234 disclosures</);
   assert.match(railHeader(2), /People <span>2<\/span>/);
   assert.match(railHeader(2), /Previous people.*Next people/s);
 });
