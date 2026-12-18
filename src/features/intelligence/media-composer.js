@@ -1,3 +1,4 @@
+import { evidenceText } from "./evidence.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { modal, close, icon } from "../../shared/ui.js";
@@ -131,7 +132,7 @@ export function openMediaComposer({ getDraft, initial, onInsert, context }) {
     return sources
       .map(
         (s, i) =>
-          `<details><summary>${esc(s.title)}</summary><p>${esc(s.content)}</p>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open source ${icon("arrow")}</a><button type="button" data-cite="${i}">Cite</button>` : ""}</details>`,
+          `<details><summary>${esc(s.title)}</summary>${evidenceText(s.content)}${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">Open source ${icon("arrow")}</a><button type="button" data-cite="${i}">Cite</button>` : ""}</details>`,
       )
       .join("");
   }

@@ -1,3 +1,4 @@
+import { evidenceText } from "./evidence.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { toast } from "../../shared/ui.js";
@@ -28,7 +29,15 @@ export function writingContextMarkup(context) {
     : "";
   const g = context.globe;
   const globeBlock = g
-    ? `<details class="writing-context-group"><summary>Globe intelligence <span>${(g.events?.length || 0) + (g.nodes?.length || 0) + (g.conflicts?.length || 0)} signals</span></summary><p class="writing-ai-note">${esc(g.epistemic || "Reentry Globe multi-INT telemetry")}</p>${(g.nodes || []).length ? `<p class="writing-ai-note"><strong>Nodes:</strong> ${esc(g.nodes.map((n) => `${n.name} (${n.status})`).join(", "))}</p>` : ""}${(g.conflicts || []).length ? `<p class="writing-ai-note"><strong>Conflicts:</strong> ${esc(g.conflicts.map((c) => `${c.name} (${c.status})`).join(", "))}</p>` : ""}${(g.events || []).slice(0, 6).map((ev) => `<article><strong>${esc(ev.title)}</strong><small>${esc(ev.intType || "OSINT")}${ev.date ? ` · ${esc(ev.date)}` : ""}</small>${safe(ev.url) ? `<a href="${esc(safe(ev.url))}" target="_blank" rel="noopener noreferrer">Open source</a>` : ""}</article>`).join("")}</details>`
+    ? `<details class="writing-context-group"><summary>Globe intelligence <span>${(g.events?.length || 0) + (g.nodes?.length || 0) + (g.conflicts?.length || 0)} signals</span></summary><p class="writing-ai-note">${esc(g.epistemic || "Reentry Globe multi-INT telemetry")}</p>${(g.nodes || []).length ? `<p class="writing-ai-note"><strong>Nodes:</strong> ${esc(g.nodes.map((n) => `${n.name} (${n.status})`).join(", "))}</p>` : ""}${(g.conflicts || []).length ? `<p class="writing-ai-note"><strong>Conflicts:</strong> ${esc(g.conflicts.map((c) => `${c.name} (${c.status})`).join(", "))}</p>` : ""}${(
+        g.events || []
+      )
+        .slice(0, 6)
+        .map(
+          (ev) =>
+            `<article><strong>${esc(ev.title)}</strong><small>${esc(ev.intType || "OSINT")}${ev.date ? ` · ${esc(ev.date)}` : ""}</small>${safe(ev.url) ? `<a href="${esc(safe(ev.url))}" target="_blank" rel="noopener noreferrer">Open source</a>` : ""}</article>`,
+        )
+        .join("")}</details>`
     : "";
   return `${scope}${globeBlock}<p class="writing-ai-note">Snapshot · ${esc(context.asOf)}</p>${context.assets
     .map(
@@ -38,7 +47,7 @@ export function writingContextMarkup(context) {
         )
           .map(
             ([key, group]) =>
-              `<details class="writing-context-group"><summary>${esc(group.label)} <span>${group.included} / ${group.available}</span></summary>${group.items.length ? group.items.map((item) => `<article><strong>${esc(item.title)}</strong><small>${esc(item.epistemic)} · ${date(item.updatedAt)}${item.publishedAt ? ` · Published ${date(item.publishedAt)}` : ""}</small>${safe(item.url) ? `<a href="${esc(safe(item.url))}" target="_blank" rel="noopener noreferrer">Open source</a>` : ""}<pre>${esc(item.content)}</pre>${item.truncated ? '<span class="writing-context-limit" tabindex="0" data-tooltip="Excerpt shortened for this request.">Excerpt</span>' : ""}</article>`).join("") : `<p class="writing-ai-note">No ${esc(key)} included for this listing.</p>`}${group.omitted ? `<p class="writing-context-limit">${group.omitted} omitted</p>` : ""}</details>`,
+              `<details class="writing-context-group"><summary>${esc(group.label)} <span>${group.included} / ${group.available}</span></summary>${group.items.length ? group.items.map((item) => `<article><strong>${esc(item.title)}</strong><small>${esc(item.epistemic)} · ${date(item.updatedAt)}${item.publishedAt ? ` · Published ${date(item.publishedAt)}` : ""}</small>${safe(item.url) ? `<a href="${esc(safe(item.url))}" target="_blank" rel="noopener noreferrer">Open source</a>` : ""}${evidenceText(item.content)}${item.truncated ? '<span class="writing-context-limit" tabindex="0" data-tooltip="Excerpt shortened for this request.">Excerpt</span>' : ""}</article>`).join("") : `<p class="writing-ai-note">No ${esc(key)} included for this listing.</p>`}${group.omitted ? `<p class="writing-context-limit">${group.omitted} omitted</p>` : ""}</details>`,
           )
           .join("")}</section>`,
     )
@@ -77,7 +86,8 @@ export function createWritingContextPanel(root, { getDraft, articleId }) {
         (context.globe.nodes?.length || 0) +
         (context.globe.conflicts?.length || 0)
       : 0;
-    const totalCount = totals.reduce((n, g) => n + g.included, 0) + globeSignals;
+    const totalCount =
+      totals.reduce((n, g) => n + g.included, 0) + globeSignals;
     count.textContent = `${totalCount} records${assets ? " · " + assets : globeSignals ? " · Globe" : ""}`;
     records.innerHTML = writingContextMarkup(context);
   }
@@ -135,6 +145,10 @@ export function createWritingContextPanel(root, { getDraft, articleId }) {
   function showRequest(value, title) {
     full.hidden = false;
     full.open = true;
+    requestAnimationFrame(() => {
+      if (alive && full.isConnected && !full.hidden)
+        full.scrollIntoView({ block: "start" });
+    });
     root.querySelector("[data-request-heading]").textContent = title;
     root.querySelector("#writing-request-text").value =
       value.prompt || "The full prompt was not saved for this older request.";

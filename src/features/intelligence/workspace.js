@@ -1,8 +1,13 @@
+import { scenarioTimeline } from "./scenario-timeline.js";
 import { researchHeading, researchTabs } from "./research-header.js";
 import { marketListing } from "../heatmaps/catalog.js";
 import { featuredAssets } from "../../domain/assets.js";
 import { commodity } from "../../domain/commodities.js";
-import { readEvidence, readResearchAssets, readResearchOverview } from "./page-data.js";
+import {
+  readEvidence,
+  readResearchAssets,
+  readResearchOverview,
+} from "./page-data.js";
 import { scrollBehavior } from "../../shared/motion.js";
 import { mountAssetContextDock } from "../portfolio/context-dock.js";
 import { watchlistBar, editWatchlists } from "../watchlists/controls.js";
@@ -42,7 +47,6 @@ import {
   download,
   action,
   sourceLinks,
-  scenarioCards,
 } from "./shared.js";
 const researchOrderPool = new Map();
 const researchOrderErrors = new Set();
@@ -73,13 +77,20 @@ export function mountIntelligence(
     contextSymbol = null;
   const memory =
     model.intelligence ||
-    (model.intelligence = { tab: "research", symbol: null, jobId: null });
+    (model.intelligence = {
+      tab: "research",
+      view: "chart",
+      symbol: null,
+      jobId: null,
+    });
   let alive = true,
     info,
     assets = [],
     watchlists = [],
     jobs = [],
     sets = [],
+    scenarioIssue = false,
+    scenarioCursor = null,
     sources = [],
     evidenceSymbol = null,
     sourceIssue = false,
@@ -137,8 +148,7 @@ export function mountIntelligence(
     return {
       symbol: memory.symbol,
       tab: memory.tab === "research" ? null : memory.tab,
-      view:
-        memory.tab === "research" && memory.view === "chart" ? "chart" : null,
+      view: memory.tab === "research" ? memory.view : null,
       list: memory.watchlistId,
       ...(memory.tab === "strategies" ? memory.comparison : {}),
       scenario: memory.tab === "scenarios" ? memory.focusSetId : null,
@@ -512,6 +522,9 @@ export function mountIntelligence(
     memory.symbol = symbol;
     memory.entrySymbol = null;
     evidenceSymbol = null;
+    sets = [];
+    scenarioIssue = false;
+    scenarioCursor = null;
     sourceIssue = false;
     contextualAsset = null;
     memory.jobId =
@@ -695,6 +708,17 @@ export function mountIntelligence(
       if (live()) syncReorderHandles();
     }
   }
+  async function readSets(after) {
+    const symbol = memory.symbol;
+    const response = await request(
+      "/api/scenarios?" +
+        new URLSearchParams({ symbol, ...(after ? { after } : {}) }),
+    );
+    if (!live() || symbol !== memory.symbol) return { sets };
+    scenarioCursor = response.next;
+    scenarioIssue = false;
+    return response;
+  }
   const latestScenario = (id) =>
     request("/api/scenarios/" + encodeURIComponent(id) + "?latest=1");
   async function load(initial) {
@@ -708,7 +732,7 @@ export function mountIntelligence(
     jobs = data[2].jobs.filter((j) =>
       ["research", "map-article"].includes(j.kind),
     );
-    sets = data[3].sets;
+
     if (
       memory.entrySymbol &&
       memory.entrySymbol === memory.symbol &&
@@ -790,7 +814,7 @@ export function mountIntelligence(
         );
       const read = (url) =>
         request(url, "GET", undefined, { signal: controller.signal });
-      const [[data, monitored], detail] = await Promise.all([
+      const [[data, monitored, scenarios], detail] = await Promise.all([
         prefetched?.symbol === selected
           ? prefetched.result
           : readEvidence(selected, controller.signal),
@@ -804,6 +828,15 @@ export function mountIntelligence(
         generation !== sourceGeneration
       )
         return;
+      if (scenarios) {
+        const linked = sets.find(
+          (s) => s.id === memory.focusSetId && s.symbol === selected,
+        );
+        sets = scenarios.sets;
+        scenarioCursor = scenarios.next;
+        if (linked && !sets.some((s) => s.id === linked.id)) sets.push(linked);
+      }
+      scenarioIssue = !scenarios;
       if (data) applySources(data);
       else {
         if (evidenceSymbol !== selected) {
@@ -973,6 +1006,8 @@ export function mountIntelligence(
                 ? "Your monthly AI budget is fully spent or reserved."
                 : "";
     const monitor = '<section id="source-monitor"></section>';
+    const history = jobs.filter((j) => j.symbol === a.symbol);
+
     return `${sourcePanel()}${resultPanel()}<div data-research-metrics>${metricsPanel()}</div>
       <details class="research-monitor" ${memory.monitorJobId || pending || root.querySelector(".research-monitor")?.open ? "open" : ""}><summary class="disclosure-summary">Source monitoring &amp; analysis</summary>${monitor}</details>
       <details class="brief-settings" ${pending || a.automatic ? "open" : ""}><summary class="disclosure-summary">Brief & automatic analysis <span>${pending ? esc(pending.status) : a.automatic ? "Scheduled" : "On demand"}</span></summary>
@@ -987,45 +1022,37 @@ export function mountIntelligence(
         )
         .join(
           "",
-        )}</select></label>${briefIssue && !pending ? `<button class="secondary" data-brief-settings>AI & spending settings ${icon("arrow")}</button>` : `<button class="primary" data-run ${pending ? "disabled" : ""}>${icon("sparkles")}${pending ? (pending.status === "running" ? "Researching…" : "Queued…") : "Run brief"}</button>`}</div></section>${briefIssue ? `<p class="research-brief-issue" role="status">${esc(briefIssue)}</p>` : ""}${a.automatic ? `<div class="automation-note small">${info.preferences.enabled ? "Next automatic brief: " + esc(when(a.next_run)) : "Automation paused · enable AI in settings"}</div>` : ""}${pending ? `<div class="job-progress" role="status"><i></i><span>${pending.status === "running" ? "Researching…" : "Queued"}</span>${pending.status === "queued" ? `<button class="link" data-cancel-job="${esc(pending.id)}">Cancel</button>` : ""}</div>` : ""}</details><details class="run-history"><summary class="disclosure-summary">Research history · ${jobs.filter((j) => j.symbol === a.symbol).length}</summary>${jobs
-        .filter((j) => j.symbol === a.symbol)
-        .slice(0, 20)
-        .map(
-          (j) =>
-            `<button class="run-row" data-job="${esc(j.id)}"><span>${esc(j.kind)}<small>${esc(when(j.created_at))}</small></span><span>${esc(j.status)} ${icon("arrow")}</span></button>`,
-        )
-        .join("")}</details>`;
+        )}</select></label>${briefIssue && !pending ? `<button class="secondary" data-brief-settings>AI & spending settings ${icon("arrow")}</button>` : `<button class="primary" data-run ${pending ? "disabled" : ""}>${icon("sparkles")}${pending ? (pending.status === "running" ? "Researching…" : "Queued…") : "Run brief"}</button>`}</div></section>${briefIssue ? `<p class="research-brief-issue" role="status">${esc(briefIssue)}</p>` : ""}${a.automatic ? `<div class="automation-note small">${info.preferences.enabled ? "Next automatic brief: " + esc(when(a.next_run)) : "Automation paused · enable AI in settings"}</div>` : ""}${pending ? `<div class="job-progress" role="status"><i></i><span>${pending.status === "running" ? "Researching…" : "Queued"}</span>${pending.status === "queued" ? `<button class="link" data-cancel-job="${esc(pending.id)}">Cancel</button>` : ""}</div>` : ""}</details>${
+        history.length
+          ? `<details class="run-history"><summary class="disclosure-summary">Research history · ${history.length}</summary>${history
+              .slice(0, 20)
+              .map(
+                (j) =>
+                  `<button class="run-row" data-job="${esc(j.id)}"><span>${esc(j.kind)}<small>${esc(when(j.created_at))}</small></span><span>${esc(j.status)} ${icon("arrow")}</span></button>`,
+              )
+              .join("")}</details>`
+          : ""
+      }`;
+  }
+  function updateScenario(data) {
+    if (!live() || data.symbol !== memory.symbol) return;
+    sets = sets.map((item) => (item.id === data.id ? data : item));
+    render();
   }
   function scenarios() {
-    const visible = sets
-      .filter((s) => !memory.symbol || s.symbol === memory.symbol)
-      .sort(
-        (a, b) =>
-          Number(b.id === memory.focusSetId) -
-          Number(a.id === memory.focusSetId),
-      );
-    return visible.length
-      ? `<div class="section-line"><div><h2>Private scenarios</h2></div>${memory.monitorJobId ? '<button class="secondary small-button" data-return-evidence>Return to evidence</button>' : ""}</div>${visible
-          .map(
-            (s) =>
-              `<section class="panel live-scenario ${s.id === memory.focusSetId ? "is-focused" : ""}" data-scenario-set="${esc(s.id)}"><div class="scenario-set-meta"><span class="privacy-chip">${s.provenance?.kind === "published-article" ? "RNT · published edition " + s.provenance.revision : s.provenance?.kind === "public-fork" ? "Private copy of RNT · edition " + s.provenance.revision : s.provenance?.kind === "private-revision" ? "Private · your revision" : s.provenance?.kind === "ai-chart" ? "AI chart · daily closes" : s.provenance?.kind === "ai-research" ? "Private · AI proposal" : "Private · your scenario"}</span><div class="scenario-set-tools">${s.provenance?.kind !== "published-article" ? `<button class="link" data-revise-set="${esc(s.id)}">Revise privately ${icon("arrow")}</button>` : ""}<button class="link" data-check-set="${esc(s.id)}">Refresh price ${icon("refresh")}</button></div></div>${scenarioCards(s, true, { selectedKey: s.id === memory.focusSetId ? memory.aiEventKey : null })}<div class="scenario-foot"><span>Created ${esc(when(s.createdAt))}</span><span>${s.counts.prices} price samples · ${s.counts.events} verified events</span></div>${
-                s.observations.some((o) => o.kind === "event" && o.verified)
-                  ? `<details><summary>Verified events</summary>${s.observations
-                      .filter((o) => o.kind === "event" && o.verified)
-                      .map(
-                        (o) =>
-                          `<p class="small">${esc(o.source)} · ${esc(when(o.occurredAt))} <button class="link" data-retract="${esc(o.id)}" data-set="${esc(s.id)}">Retract verification</button></p>`,
-                      )
-                      .join("")}</details>`
-                  : ""
-              }</section>`,
-          )
-          .join("")}`
-      : empty(
-          "No scenarios",
-          "",
-          `<a class="secondary" href="#/journal">Explore the journal ${icon("arrow")}</a>`,
-        );
+    return scenarioTimeline(sets, memory, {
+      loading: active() && evidenceSymbol !== memory.symbol,
+      failed: scenarioIssue,
+      next: scenarioCursor,
+      expanded: new Map(
+        [...root.querySelectorAll(".timeline-entry")].map((panel) => [
+          panel.dataset.scenarioSet,
+          panel
+            .querySelector("[data-toggle-thesis]")
+            ?.getAttribute("aria-expanded") === "true",
+        ]),
+      ),
+    });
   }
   function mountScenarioFullscreens() {
     for (const panel of root.querySelectorAll(".live-scenario")) {
@@ -1079,6 +1106,12 @@ export function mountIntelligence(
     if (!live()) return;
     reorder?.destroy();
     reorder = null;
+    const openBranches = [
+      ...root.querySelectorAll(".timeline-details[open]"),
+    ].map((node) => [
+      node.closest("[data-scenario-set]").dataset.scenarioSet,
+      node.closest("[data-scenario-key]").dataset.scenarioKey,
+    ]);
     const retainedScenario =
       memory.tab === "scenarios"
         ? scenarioFullscreens.find(
@@ -1086,6 +1119,7 @@ export function mountIntelligence(
               entry.fullscreen.isActive() &&
               sets.some(
                 (set) =>
+                  set.branches?.length &&
                   set.id === entry.panel.dataset.scenarioSet &&
                   (!memory.symbol || set.symbol === memory.symbol),
               ),
@@ -1108,7 +1142,7 @@ export function mountIntelligence(
             ),
           })),
           eventsOpen: !!retainedScenario.panel.querySelector(
-            ".scenario-fs-layout > details[open]",
+            ".timeline-contents > details[open]",
           ),
         }
       : null;
@@ -1263,7 +1297,7 @@ export function mountIntelligence(
               operation = ++navigationEpoch;
             try {
               const [response, selectedSet] = await Promise.all([
-                request("/api/scenarios"),
+                readSets(),
                 request("/api/scenarios/" + encodeURIComponent(setId)),
               ]);
               if (
@@ -1373,6 +1407,12 @@ export function mountIntelligence(
         retainedScenario.panel.replaceChildren(...replacement.childNodes);
         replacement.replaceWith(retainedScenario.panel);
       }
+      for (const [id, key] of openBranches) {
+        const node = root.querySelector(
+          `[data-scenario-set="${CSS.escape(id)}"] [data-scenario-key="${CSS.escape(key)}"] .timeline-details`,
+        );
+        if (node) node.open = true;
+      }
       attachSourceSignals();
       mountScenarioFullscreens();
       if (retainedScenario && scenarioViewport) {
@@ -1386,7 +1426,7 @@ export function mountIntelligence(
             details.open = saved.open[index] || false;
           });
         }
-        const events = panel.querySelector(".scenario-fs-layout > details");
+        const events = panel.querySelector(".timeline-contents > details");
         if (events) events.open = scenarioViewport.eventsOpen;
         canvas.scrollTop = scenarioViewport.top;
         canvas.scrollLeft = scenarioViewport.left;
@@ -1556,18 +1596,21 @@ export function mountIntelligence(
       action(
         f.querySelector('button[type="submit"],button:not([type])'),
         async () => {
-          await request("/api/scenarios/" + setId + "/events", "POST", {
-            eventKey,
-            title: f.elements.namedItem("title").value,
-            url: f.elements.namedItem("url").value,
-            occurredAt: new Date(
-              f.elements.namedItem("occurred").value,
-            ).getTime(),
-            verified: f.elements.namedItem("verified").checked,
-          });
+          const updated = await request(
+            "/api/scenarios/" + setId + "/events",
+            "POST",
+            {
+              eventKey,
+              title: f.elements.namedItem("title").value,
+              url: f.elements.namedItem("url").value,
+              occurredAt: new Date(
+                f.elements.namedItem("occurred").value,
+              ).getTime(),
+              verified: f.elements.namedItem("verified").checked,
+            },
+          );
           close();
-          sets = (await request("/api/scenarios")).sets;
-          render();
+          updateScenario(updated);
           toast(
             eventKey.endsWith("-invalidated")
               ? "Invalidation recorded."
@@ -1596,6 +1639,39 @@ export function mountIntelligence(
   root.onclick = (e) => {
     const b = e.target.closest("button");
     if (!b || b.disabled) return;
+    if (b.hasAttribute("data-toggle-thesis")) {
+      b.setAttribute(
+        "aria-expanded",
+        String(b.getAttribute("aria-expanded") !== "true"),
+      );
+      return;
+    }
+    if (b.dataset.olderScenarios) {
+      const current = navigationEpoch;
+      action(b, async () => {
+        const response = await readSets(b.dataset.olderScenarios);
+        if (!live() || current !== navigationEpoch || !b.isConnected) return;
+        const earlier = response.sets.filter(
+          (s) => !sets.some((entry) => entry.id === s.id),
+        );
+        sets = sets.concat(earlier);
+        render();
+        if (earlier[0])
+          root
+            .querySelector(
+              `[data-scenario-set="${CSS.escape(earlier[0].id)}"] [data-toggle-thesis]`,
+            )
+            ?.focus();
+      });
+      return;
+    }
+    if (b.hasAttribute("data-retry-timeline")) {
+      action(b, async () => {
+        await loadAsset();
+        if (live()) render();
+      });
+      return;
+    }
     if (
       b.hasAttribute("data-watchlist-create") ||
       b.hasAttribute("data-watchlist-manage")
@@ -1853,9 +1929,12 @@ export function mountIntelligence(
       editPrivateScenario(
         sets.find((s) => s.id === b.dataset.reviseSet),
         async (id) => {
-          sets = (await request("/api/scenarios")).sets;
+          sets = (await readSets()).sets;
           memory.focusSetId = id;
           render();
+          root
+            .querySelector(`[data-scenario-set="${CSS.escape(id)}"]`)
+            ?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
           toast("Private revision saved.");
         },
       );
@@ -1883,13 +1962,12 @@ export function mountIntelligence(
     }
     if (b.dataset.checkSet)
       action(b, async () => {
-        await request(
+        const updated = await request(
           "/api/scenarios/" + b.dataset.checkSet + "/check",
           "POST",
           {},
         );
-        sets = (await request("/api/scenarios")).sets;
-        render();
+        updateScenario(updated);
       });
     if (b.dataset.verify)
       verify(b.dataset.verify, b.dataset.key).catch((e) => toast(e.message));
@@ -1903,8 +1981,9 @@ export function mountIntelligence(
           "/api/scenarios/" + b.dataset.set + "/events/" + b.dataset.retract,
           "DELETE",
         );
-        sets = (await request("/api/scenarios")).sets;
-        render();
+        updateScenario(
+          await request("/api/scenarios/" + encodeURIComponent(b.dataset.set)),
+        );
       });
     if (b.hasAttribute("data-apply-map") && model.currentUser.author && job) {
       model.pendingMap = job;
@@ -1983,10 +2062,7 @@ export function mountIntelligence(
           navigationEpoch === operation &&
           memory.symbol === selectedSymbol
         ) {
-          const [nextInfo, nextSets] = await Promise.all([
-            request("/api/intelligence"),
-            request("/api/scenarios"),
-          ]);
+          const nextInfo = await request("/api/intelligence");
           if (
             !live() ||
             navigationEpoch !== operation ||
@@ -1995,7 +2071,6 @@ export function mountIntelligence(
           )
             return;
           info = nextInfo;
-          sets = nextSets.sets;
           render();
         }
       }

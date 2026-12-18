@@ -177,9 +177,6 @@
 .chart-heat[hidden] {
   display: none;
 }
-.intelligence-tabs [data-watchlist-map] {
-  margin-left: auto;
-}
 .intelligence-tabs [data-watchlist-map] .icon {
   width: 16px;
   height: 16px;

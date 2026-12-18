@@ -75,6 +75,50 @@ export function createViewportState({ now = Date.now } = {}) {
   };
 }
 
+// Scroll only in response to a focus, caret or keyboard size change. A user
+// scrolling back to read while typing must remain in control of the document.
+export function keyboardScroll(rect, visible, header = 0) {
+  const top = Math.max(visible.top, header) + 12;
+  const bottom = visible.top + visible.height - 18;
+  if (!rect || rect.height <= 0 || rect.height > bottom - top) return 0;
+  if (rect.bottom > bottom) return Math.ceil(rect.bottom - bottom);
+  if (rect.top < top) return Math.floor(rect.top - top);
+  return 0;
+}
+
+function keepEditingVisible(focused, doc, win, visible) {
+  if (
+    !focused?.getBoundingClientRect ||
+    focused.closest("dialog,[popover],.chart-fullscreen,[aria-modal=true]")
+  )
+    return;
+  let rect = focused.getBoundingClientRect();
+  if (focused.isContentEditable) {
+    const selection = doc.getSelection();
+    if (
+      !selection?.isCollapsed ||
+      !selection.rangeCount ||
+      !focused.contains(selection.anchorNode)
+    )
+      return;
+    rect = selection.getRangeAt(0).getBoundingClientRect();
+  }
+  const header =
+    doc.querySelector(".app-header")?.getBoundingClientRect().bottom || 0;
+  const tools =
+    focused
+      .closest(".studio-workbench")
+      ?.querySelector(".studio-modes")
+      ?.getBoundingClientRect().bottom || 0;
+  const toolbar =
+    focused
+      .closest(".writing-surface")
+      ?.querySelector(".writing-toolbar")
+      ?.getBoundingClientRect().bottom || 0;
+  const delta = keyboardScroll(rect, visible, Math.max(header, tools, toolbar));
+  if (delta) win.scrollBy({ top: delta, behavior: "instant" });
+}
+
 /** Publish the visible viewport for auth, overlays and the authenticated shell. */
 export function mountViewport(root) {
   const doc = root.ownerDocument || document,
@@ -97,6 +141,7 @@ export function mountViewport(root) {
     if (html.style.getPropertyValue(name) !== next)
       html.style.setProperty(name, next);
   }
+  let reveal = false;
   function update() {
     frame = 0;
     if (!alive) return;
@@ -122,6 +167,14 @@ export function mountViewport(root) {
     set("--visual-viewport-left", visible.left);
     set("--keyboard-inset-height", visible.inset);
     html.classList.toggle("keyboard-open", visible.keyboard);
+    if (
+      reveal &&
+      visible.keyboard &&
+      editing &&
+      Math.abs((viewport?.scale || 1) - 1) <= 0.02
+    )
+      keepEditingVisible(focused, doc, win, visible);
+    reveal = false;
     for (const rail of root.querySelectorAll(
       ".section-nav,.macro-filters,.intelligence-tabs,.journal-categories",
     )) {
@@ -182,6 +235,11 @@ export function mountViewport(root) {
   function schedule() {
     if (alive && !frame) frame = win.requestAnimationFrame(update);
   }
+  function revealEditor(event) {
+    if (event?.isComposing) return;
+    reveal = true;
+    schedule();
+  }
   const observer = new win.MutationObserver(schedule);
   observer.observe(root, {
     childList: true,
@@ -190,12 +248,14 @@ export function mountViewport(root) {
     attributeFilter: ["aria-current", "aria-selected", "aria-pressed"],
   });
   win.addEventListener("scroll", schedule, { passive: true });
-  win.addEventListener("resize", schedule, { passive: true });
+  win.addEventListener("resize", revealEditor, { passive: true });
   win.addEventListener("pageshow", schedule);
-  viewport?.addEventListener("resize", schedule, { passive: true });
+  viewport?.addEventListener("resize", revealEditor, { passive: true });
   viewport?.addEventListener("scroll", schedule, { passive: true });
-  doc.addEventListener("focusin", schedule);
+  doc.addEventListener("focusin", revealEditor);
   doc.addEventListener("focusout", schedule);
+  doc.addEventListener("input", revealEditor);
+  doc.addEventListener("visibilitychange", schedule);
   schedule();
   return {
     refresh: schedule,
@@ -204,12 +264,14 @@ export function mountViewport(root) {
       observer.disconnect();
       win.cancelAnimationFrame(frame);
       win.removeEventListener("scroll", schedule);
-      win.removeEventListener("resize", schedule);
+      win.removeEventListener("resize", revealEditor);
       win.removeEventListener("pageshow", schedule);
-      viewport?.removeEventListener("resize", schedule);
+      viewport?.removeEventListener("resize", revealEditor);
       viewport?.removeEventListener("scroll", schedule);
-      doc.removeEventListener("focusin", schedule);
+      doc.removeEventListener("focusin", revealEditor);
       doc.removeEventListener("focusout", schedule);
+      doc.removeEventListener("input", revealEditor);
+      doc.removeEventListener("visibilitychange", schedule);
       html.classList.toggle("keyboard-open", previousKeyboard);
       for (const [name, value, priority] of previousStyles) {
         if (value) html.style.setProperty(name, value, priority);

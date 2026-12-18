@@ -12,8 +12,8 @@ const button = (command, text, label) =>
   `<button type="button" data-write-command="${command}" aria-label="${label}" title="${label}">${text}</button>`;
 export function writingEditorMarkup(body) {
   return `<section class="writing-surface" aria-label="Article editor" data-motion-static>
-    <div class="writing-topline"><div class="writing-mode" role="group" aria-label="Editor view"><button type="button" data-write-mode="rich" aria-pressed="true">Write</button><button type="button" data-write-mode="source" aria-pressed="false">Markdown</button></div><span data-writing-stats></span><button type="button" data-writing-find>Find & replace</button></div>
     <div class="writing-toolbar" role="toolbar" aria-label="Text formatting">
+      <div class="writing-mode" role="group" aria-label="Editor view"><button type="button" data-write-mode="rich" aria-pressed="true">Write</button><button type="button" data-write-mode="source" aria-pressed="false">Markdown</button></div><button type="button" data-writing-find title="Find & replace" aria-label="Find & replace">${icon("research")}</button>
       <label class="sr-only" for="writing-block">Text style</label><select id="writing-block" aria-label="Text style"><option value="paragraph">Paragraph</option><option value="2">Heading 2</option><option value="3">Heading 3</option><option value="4">Heading 4</option></select>
       <span class="writing-tool-group">${button("bold", "<b>B</b>", "Bold (⌘/Ctrl+B)")}${button("italic", "<i>I</i>", "Italic (⌘/Ctrl+I)")}${button("strike", "<s>S</s>", "Strikethrough")}</span>
       <span class="writing-tool-group">${button("bulletList", "• List", "Bullet list")}${button("orderedList", "1. List", "1. List (numbered)")}${button("blockquote", "❝", "Block quote")}${button("link", "Link", "Add or edit link")}</span>
@@ -24,7 +24,7 @@ export function writingEditorMarkup(body) {
     <div class="writing-find" hidden><label>Find<input name="writing-find" maxlength="500" placeholder="Find in article"></label><label>Replace with<input name="writing-replace" maxlength="1000" placeholder="Replacement"></label><button type="button" data-writing-find-next>Find next</button><button type="button" data-writing-replace-one>Replace</button><button type="button" data-writing-find-close aria-label="Close find and replace">${icon("close")}</button></div>
     <div class="writing-canvas" data-writing-canvas></div>
     <label class="sr-only" for="article-body">Article Markdown</label><textarea class="article-textarea writing-source" id="article-body" name="article-body" maxlength="40000" spellcheck="true" hidden>${esc(body)}</textarea>
-    <div class="writing-footer"><span data-writing-selection></span><span data-writing-limit></span></div>
+    <div class="writing-footer"><span data-writing-stats></span><span data-writing-selection></span><span data-writing-limit></span></div>
   </section>`;
 }
 
@@ -150,6 +150,7 @@ export function createWritingEditor(
   function changed() {
     clearTimeout(statTimer);
     statTimer = setTimeout(stats, 160);
+    selection = capture();
     onChange(markdown);
     refreshTools();
   }
@@ -254,7 +255,9 @@ export function createWritingEditor(
         "The article changed since this suggestion. Review it again or copy the text.",
       );
     const selectedNode =
-      mode === "rich" && context ? editor.state.doc.nodeAt(context.from) : null;
+      mode === "rich" && destination === "selection" && context?.mode === mode
+        ? editor.state.doc.nodeAt(context.from)
+        : null;
     const replacedLength =
       destination === "selection" && context?.mode === mode
         ? selectedNode?.type.name === "articleMedia" &&
@@ -475,7 +478,7 @@ export function createWritingEditor(
       selection = capture();
       refreshTools();
     },
-    selection: () => ({ ...(selection || capture()), body: markdown }),
+    selection: () => capture(),
     apply,
     replaceQuote(quote, replacement, expected) {
       if (expected !== markdown)

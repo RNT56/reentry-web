@@ -290,7 +290,13 @@ export function registerIntelligenceRoutes(
   });
   app.get("/api/scenarios", auth, async (req) => {
     const user = req.auth.user_id;
-    const { ids } = scenarioIndex(db, user);
+    const asset = req.query.symbol ? symbol(req.query.symbol) : null;
+    const { ids } = scenarioIndex(db, user, asset);
+    const start =
+      asset && req.query.after ? ids.indexOf(req.query.after) + 1 : 0;
+    if (asset && req.query.after && !start)
+      throw fail("Scenario history changed. Reload this asset.", 409);
+    const page = ids.slice(start, start + (asset ? 20 : 60));
     const rows = db
       .prepare(
         `
@@ -299,8 +305,13 @@ export function registerIntelligenceRoutes(
       WHERE s.user_id=? ORDER BY visible.key
     `,
       )
-      .all(JSON.stringify(ids.slice(0, 60)), user);
-    return { sets: rows.map((row) => setView(db, row)) };
+      .all(JSON.stringify(page), user);
+    return {
+      sets: rows.map((row) => setView(db, row)),
+      ...(asset
+        ? { next: start + page.length < ids.length ? page.at(-1) : null }
+        : {}),
+    };
   });
   app.get("/api/scenarios/:id", auth, async (req) => {
     const user = req.auth.user_id;
@@ -309,6 +320,12 @@ export function registerIntelligenceRoutes(
       id = scenarioIndex(db, user).replacements.get(id) || id;
     return setView(db, ownedSet(db, user, id));
   });
+  function privateBranches(input) {
+    const branches = validateBranches(input);
+    if (!branches.length)
+      throw fail("Add a condition before saving a scenario.");
+    return branches;
+  }
   app.post("/api/scenarios", auth, async (req) => {
     const b = req.body || {},
       user = req.auth.user_id;
@@ -319,7 +336,7 @@ export function registerIntelligenceRoutes(
         user,
         symbol(b.symbol),
         text(b.title, 200),
-        validateBranches(b.branches),
+        privateBranches(b.branches),
       ),
     };
   });
@@ -340,7 +357,7 @@ export function registerIntelligenceRoutes(
         req.auth.user_id,
         previous.symbol,
         text(b.title, 200),
-        validateBranches(b.branches),
+        privateBranches(b.branches),
         {
           kind: "private-revision",
           parentId: previous.id,

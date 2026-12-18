@@ -15,11 +15,11 @@ export function scenarioCount(db, user) {
 
 // Rank the account's own Journal sets before limiting the workspace list.
 // A late copy of an older edition must not displace a newer publication.
-export function scenarioIndex(db, user) {
+export function scenarioIndex(db, user, asset = null) {
   const rows = db
     .prepare(
       `
-    SELECT s.id, s.symbol, s.provenance, a.slug, r.revision
+    SELECT s.id, s.symbol, s.provenance, a.slug, r.revision, json_array_length(s.branches) AS size
     FROM scenario_sets s
     LEFT JOIN article_revisions r ON r.set_id = s.id
     LEFT JOIN articles a ON a.id = r.article_id
@@ -50,10 +50,10 @@ export function scenarioIndex(db, user) {
   const ids = [],
     replacements = new Map();
   for (const row of rows) {
-    if (!row.symbol) continue;
+    if (!row.symbol || (asset && row.symbol !== asset)) continue;
     const current = latest.get(row.slug);
     if (current && current.id !== row.id) replacements.set(row.id, current.id);
-    else ids.push(row.id);
+    else if (row.size) ids.push(row.id);
   }
   return { ids, replacements };
 }

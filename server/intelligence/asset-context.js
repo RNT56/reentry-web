@@ -89,7 +89,7 @@ export function assetContextList(
       },
     },
     scenarios: {
-      from: "FROM scenario_sets WHERE user_id=? AND symbol=? AND id NOT IN (SELECT set_id FROM article_revisions)",
+      from: "FROM scenario_sets WHERE user_id=? AND symbol=? AND json_array_length(branches)>0 AND id NOT IN (SELECT set_id FROM article_revisions)",
       fields: "id,title,branches,updated_at",
       order: "updated_at DESC,id",
       params: [owner, asset],

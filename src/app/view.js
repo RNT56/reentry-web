@@ -79,7 +79,7 @@ function content(model, services) {
     return `<section id="journal-workspace">${opening(page)}</section>`;
   if (page === "studio" || page === "owner") {
     const title = page === "studio" ? "Studio" : "Owner";
-    return `<header class="workspace-heading"><h1>${title}</h1><a class="link" href="#/settings">Account</a></header>${currentUser.author ? `<section id="${page === "studio" ? "author-studio" : "owner-workspace"}">${opening(page)}</section>` : '<p class="sub">This workspace requires author access.</p>'}`;
+    return `<header class="workspace-heading"><h1>${title}</h1>${page === "studio" && currentUser.author ? `<button type="button" class="link" data-studio-library aria-controls="article-index" aria-expanded="false" disabled>Articles <span></span>${icon("chevron")}</button>` : ""}<a class="link" href="#/settings">Account</a></header>${currentUser.author ? `<section id="${page === "studio" ? "author-studio" : "owner-workspace"}">${opening(page)}</section>` : '<p class="sub">This workspace requires author access.</p>'}`;
   }
   const section = settingsSection(location.hash);
   const from = history.state?.settingsFrom;

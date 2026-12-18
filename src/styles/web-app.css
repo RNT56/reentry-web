@@ -1,0 +1,288 @@
+/* Shared between the installed shell and Safari tabs. */
+.connection-status {
+  position: fixed;
+  z-index: 90;
+  pointer-events: none;
+  top: calc(var(--app-header-height, 56px) + 10px);
+  inset-inline: 0;
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100vw - 48px);
+  padding: 8px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 20px;
+  background: var(--panel-raised);
+  color: var(--warning-ink);
+  font-size: 14px;
+  box-shadow: 0 4px 18px var(--shadow-color);
+}
+.connection-status[hidden] {
+  display: none;
+}
+html.installed {
+  overscroll-behavior-y: none;
+}
+html.installed body {
+  background: var(--canvas);
+}
+html.installed .shell .app-header {
+  background: var(--canvas);
+}
+@media (any-pointer: coarse), (display-mode: standalone) {
+  html {
+    scrollbar-gutter: auto;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  :is(
+    button,
+    .nav a,
+    .section-nav a,
+    .section-nav button,
+    [role="button"],
+    summary
+  ) {
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+  }
+  :is(.app-header, .section-nav, .studio-modes, .writing-toolbar)
+    :is(a, button, summary) {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  .shell :is(.section-nav, .app-header, .studio-modes) :is(a, button):active,
+  :is(.secondary, .link, .primary, .icon-button):active:not(:disabled) {
+    opacity: 0.72;
+  }
+  .shell .app-header .header-right > :is(a, button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .shell .section-nav > :is(a, button),
+  .shell .app-header .nav a,
+  .shell .research-heading .asset-actions > button,
+  .shell .scenario-set-tools button,
+  .shell .research-picker button,
+  .shell .source-panel :is(button, summary),
+  .shell .settings-card summary,
+  .shell .workspace-tools a,
+  .shell .journal-categories :is(a, button),
+  .shell .macro-filters button,
+  #author-studio :is(button, summary, select),
+  .app-legal a {
+    min-height: 44px;
+  }
+  .shell .scenario-set-tools > .chart-fs-button {
+    min-width: 44px;
+  }
+  .shell .app-header .nav a {
+    touch-action: manipulation;
+  }
+  .shell
+    :is(
+      .holdings-list,
+      .section-nav,
+      .macro-filters,
+      .journal-categories,
+      .writing-toolbar,
+      .evidence-table
+    ) {
+    touch-action: pan-x pan-y pinch-zoom;
+    overscroll-behavior-inline: contain;
+    scroll-padding-inline: 12px;
+    scrollbar-width: none;
+  }
+  #app
+    :is(
+      input:not(
+        [type="checkbox"],
+        [type="radio"],
+        [type="range"],
+        [type="hidden"]
+      ),
+      textarea,
+      select
+    ):not([name="article-title"]),
+  #modal
+    :is(
+      input:not(
+        [type="checkbox"],
+        [type="radio"],
+        [type="range"],
+        [type="hidden"]
+      ),
+      textarea,
+      select
+    ),
+  .cmdk-dialog input.cmdk-input {
+    font-size: max(16px, var(--field-font-size, 16px));
+  }
+  .shell label:has(> select) {
+    min-width: 0;
+  }
+  .shell select {
+    max-width: 100%;
+    text-overflow: ellipsis;
+  }
+  .keyboard-open .shell .workspace-main:after {
+    content: "";
+    display: block;
+    height: var(--keyboard-inset-height, 0);
+    pointer-events: none;
+  }
+  .keyboard-open .shell .workspace-main {
+    min-height: calc(100dvh - var(--app-header-height));
+  }
+  .keyboard-open #toast {
+    bottom: calc(var(--keyboard-inset-height, 0px) + 10px);
+  }
+  .shell .workspace-main :is([contenteditable="true"], input, textarea) {
+    scroll-margin-block: calc(var(--app-header-height) + 58px) 112px;
+  }
+  .app-legal {
+    padding-bottom: max(20px, env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (min-width: 851px) {
+  /* Pointer type can change when a trackpad or keyboard is connected. */
+  html.installed,
+  html:has(.shell) {
+    --app-header-height: calc(60px + env(safe-area-inset-top, 0px));
+  }
+  .shell .app-header {
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+}
+@media (min-width: 851px) and (any-pointer: coarse),
+  (min-width: 851px) and (display-mode: standalone) {
+  .shell .app-header,
+  .shell .workspace-main {
+    padding-inline: max(24px, env(safe-area-inset-left, 0px))
+      max(24px, env(safe-area-inset-right, 0px));
+  }
+  .shell .workspace-main {
+    padding-bottom: calc(30px + env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (min-width: 851px) and (max-width: 1000px) {
+  .shell .app-header {
+    column-gap: 12px;
+  }
+  .shell .app-header .nav {
+    gap: clamp(7px, 1.15vw, 12px);
+  }
+  .shell .app-header .nav a {
+    font-size: 13px;
+  }
+  .shell .app-header .header-right {
+    gap: 3px;
+  }
+}
+@media (min-width: 851px) and (max-width: 975px) and (max-height: 520px) {
+  .shell .app-header .brand span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .shell .app-header .brand {
+    min-width: 32px;
+  }
+}
+@media (max-width: 850px) {
+  html {
+    scroll-padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px));
+  }
+  .keyboard-open {
+    scroll-padding-bottom: 18px;
+  }
+  .keyboard-open .shell .app-header .nav {
+    display: none;
+  }
+  .shell .app-header .nav {
+    padding: 4px;
+    bottom: calc(7px + env(safe-area-inset-bottom, 0px));
+    border-radius: 19px;
+  }
+  .shell .app-header .nav a {
+    min-height: 48px;
+    gap: 4px;
+    font-size: clamp(10px, 2.85vw, 12px);
+    white-space: nowrap;
+    letter-spacing: -0.01em;
+  }
+  .shell .app-header .nav .icon {
+    width: 19px;
+    height: 19px;
+  }
+  .shell .app-header .nav-selection {
+    border-radius: 14px;
+  }
+  .shell .app-header .nav a.active {
+    color: var(--accent-ink);
+  }
+  .shell .app-header .nav a:not(.active) {
+    color: var(--ink-muted);
+  }
+  .shell .app-header .nav a:active {
+    background: var(--accent-soft);
+  }
+  .shell .app-header .nav a .icon {
+    flex-shrink: 0;
+  }
+  .shell .app-header .nav a:focus-visible {
+    outline-offset: -2px;
+  }
+  .shell :is(.workspace-main, .app-header) {
+    padding-inline: max(18px, env(safe-area-inset-left, 0px))
+      max(18px, env(safe-area-inset-right, 0px));
+  }
+  .shell .app-header .nav {
+    left: max(10px, env(safe-area-inset-left, 0px));
+    right: max(10px, env(safe-area-inset-right, 0px));
+  }
+  .shell .section-nav {
+    scroll-padding-inline: 8px;
+  }
+}
+@media (max-width: 370px) {
+  .shell :is(.workspace-main, .app-header) {
+    padding-inline: max(12px, env(safe-area-inset-left, 0px))
+      max(12px, env(safe-area-inset-right, 0px));
+  }
+  .shell .app-header .nav {
+    left: 6px;
+    right: 6px;
+    padding: 3px;
+  }
+  .shell .app-header .nav a {
+    font-size: 10px;
+    letter-spacing: -0.03em;
+  }
+  .shell .app-header .header-right > :is(button, a) {
+    min-width: 40px;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) and (max-width: 850px) {
+  .shell .app-header .nav {
+    max-width: 540px;
+  }
+  .shell .app-header .nav a {
+    min-height: 44px;
+    flex-direction: row;
+    font-size: 11px;
+  }
+  .shell .app-header .nav .icon {
+    width: 16px;
+    height: 16px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shell .app-header .nav a {
+    transition:
+      background-color 0.15s ease-out,
+      color 0.15s ease-out,
+      opacity 0.12s;
+  }
+}

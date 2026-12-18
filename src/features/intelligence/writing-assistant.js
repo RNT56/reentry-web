@@ -2,7 +2,7 @@ import { inferJournalDraftGeography } from "../../domain/journal-draft-geography
 import { validateJournalGeography } from "../../domain/journal-geography.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
-import { formatArticle } from "../../domain/article-format.js";
+import { writingReview } from "./writing-review.js";
 import { icon, toast } from "../../shared/ui.js";
 import { action, usd, when } from "./shared.js";
 
@@ -19,7 +19,15 @@ const style = WRITING_STYLE;
 
 export function createWritingAssistant(
   root,
-  { getDraft, getWriter, onTitle, canEdit = () => true, validate = () => true },
+  {
+    getDraft,
+    getWriter,
+    onTitle,
+    onResult,
+    switchMode,
+    canEdit = () => true,
+    validate = () => true,
+  },
 ) {
   let alive = true,
     job = null,
@@ -27,27 +35,33 @@ export function createWritingAssistant(
     pollTimer,
     loading = false,
     generation = 0,
-    applied = false;
+    ready = false,
+    appliedBody = null;
   const articleId = getDraft().id;
   const presetState = createWritingPresetState();
   let currentTask = "article";
-  root.innerHTML = `<header class="writing-ai-head"><span class="eyebrow">WRITING PARTNER</span><h3>Develop the idea.</h3></header>
+  root.innerHTML = `<div class="writing-brief">
     <div class="writing-ai-model" data-writing-model>Loading your AI settings…</div>
-    <label for="writing-task">I want to work on</label><select id="writing-task">${Object.entries(
-      tasks,
-    )
-      .map(([key, label]) => `<option value="${key}">${label}</option>`)
-      .join("")}</select>
-    <div class="writing-prompt-label"><label for="writing-prompt">Your prompt</label><button type="button" class="link" data-reset-writing-prompt>Reset preset</button></div><textarea id="writing-prompt" rows="10" maxlength="6000">${esc(writingPresets.article.prompt)}</textarea><label for="writing-format">Return as</label><select id="writing-format"><option value="text">Text suggestion</option><option value="review">Corrections & advice</option></select>
+    <div class="writing-inputs">
+      <label>Task<select id="writing-task">${Object.entries(tasks)
+        .map(([key, label]) => `<option value="${key}">${label}</option>`)
+        .join("")}</select></label>
+      <label>Response<select id="writing-format"><option value="text">Text suggestion</option><option value="review">Corrections & advice</option></select></label>
+      <label>Target words<input id="writing-length" type="number" inputmode="numeric" min="50" max="2600" value="1600" step="50"></label>
+    </div>
     <div class="writing-ai-selection" data-assistant-selection>Whole article</div>
-    <details class="writing-voice"><summary>Voice & length</summary><label for="writing-voice">Writing direction</label><textarea id="writing-voice" rows="6" maxlength="2000">${esc(style)}</textarea><label for="writing-length">Target words</label><input id="writing-length" type="number" min="50" max="2600" value="1600" step="50"></details>
-    <div data-writing-context></div>
-    <button type="button" class="secondary writing-request-preview" data-review-writing-request>Review full request</button>
-    <button type="button" class="primary writing-generate" data-writing-generate>${icon("sparkles")} Generate suggestion</button>
-
+    <div class="writing-prompt-label"><label for="writing-prompt">Instructions</label><button type="button" class="link" data-reset-writing-prompt>Reset preset</button></div>
+    <textarea id="writing-prompt" rows="5" maxlength="6000">${esc(writingPresets.article.prompt)}</textarea>
+    <div class="writing-submit">
+      <button type="button" class="primary writing-generate" data-writing-generate disabled>${icon("sparkles")} Generate suggestion</button>
+      <button type="button" class="link writing-request-preview" data-review-writing-request>Review full request</button>
+    </div>
     <div class="writing-ai-status" role="status" aria-live="polite" data-writing-job-status></div>
-    <div data-writing-result></div>
-    <details class="writing-history"><summary>Recent writing tasks</summary><div data-writing-history>Loading…</div></details>`;
+    <details class="writing-voice"><summary class="disclosure-summary">Voice & style</summary><label class="sr-only" for="writing-voice">Writing direction</label><textarea id="writing-voice" rows="5" maxlength="2000">${esc(style)}</textarea></details>
+    <div data-writing-context></div>
+    <details class="writing-history"><summary class="disclosure-summary">Recent writing tasks</summary><div data-writing-history>Loading…</div></details>
+  </div>
+  <div data-writing-result></div>`;
   const status = root.querySelector("[data-writing-job-status]");
   const resultRoot = root.querySelector("[data-writing-result]");
   const contextPanel = createWritingContextPanel(
@@ -140,7 +154,7 @@ export function createWritingAssistant(
       if (!live()) return;
       const p = info.preferences,
         model = info.activeModel;
-      const ready =
+      ready =
         info.workerEnabled &&
         info.vaultAvailable &&
         info.pricesValid &&
@@ -149,13 +163,14 @@ export function createWritingAssistant(
         info.credentials.some((c) => c.provider === p.provider);
       root.querySelector("[data-writing-model]").innerHTML =
         `<span>${icon("sparkles")} ${esc(model?.label || p.model)}</span><small>${ready ? `Per-run cap ${usd(p.runLimit)}` : "Enable your connected model in AI settings"}</small><button type="button" class="link" data-ai-settings>AI settings ${icon("arrow")}</button>`;
-      root.querySelector("[data-writing-generate]").disabled = !ready;
+      root.querySelector("[data-writing-generate]").disabled =
+        !ready || loading || ["queued", "running"].includes(job?.status);
     } catch (error) {
       if (live())
         root.querySelector("[data-writing-model]").textContent = error.message;
     }
   }
-  function showJob() {
+  function showJob(reveal = false) {
     if (!live() || !job) return;
     const pending = ["queued", "running"].includes(job.status);
     status.innerHTML = pending
@@ -165,19 +180,26 @@ export function createWritingAssistant(
         : job.status === "cancelled"
           ? "Writing task cancelled."
           : "Suggestion ready for review.";
-    root.querySelector("[data-writing-generate]").disabled = pending || loading;
+    root.querySelector("[data-writing-generate]").disabled =
+      !ready || pending || loading;
     if (!job.result) {
       resultRoot.innerHTML = "";
+      onResult(false);
       return;
     }
-    const r = job.result;
     const draft = getDraft();
     const stale =
       getWriter().getBody() !== job.article.body ||
       draft.symbol !== job.article.symbol ||
       (draft.language || "en") !== (job.article.language || "en") ||
       geographyChanged(draft);
-    resultRoot.innerHTML = `<section class="writing-proposal"><div class="writing-result-heading"><span class="eyebrow">${esc(tasks[job.writing.task])}</span><span>${esc(job.model)}</span></div><p class="writing-result-summary">${esc(r.summary)}</p>${applied ? '<p class="writing-review-clear">Applied · Undo to revert</p>' : stale ? '<p class="writing-stale">The article has changed since this request. Copy the suggestion or run a new check against the current text.</p>' : ""}${r.content ? `<div class="writing-proposal-text">${formatArticle(r.content).html}</div><div class="writing-apply-actions"><button type="button" class="secondary" data-writing-apply="append" ${stale || applied ? "disabled" : ""}>Append to article</button>${context ? `<button type="button" class="secondary" data-writing-apply="selection" ${stale || applied ? "disabled" : ""}>${context.text ? "Replace selection" : "Insert at cursor"}</button>` : ""}<button type="button" class="secondary" data-writing-apply="replace" ${stale || applied ? "disabled" : ""}>Replace article</button><button type="button" class="link" data-writing-copy>Copy suggestion</button></div>${r.title ? `<div class="writing-suggested-title"><span>Suggested title</span><b>${esc(r.title)}</b><button type="button" class="link" data-writing-title ${stale || applied ? "disabled" : ""}>Use title</button></div>` : ""}` : ""}<button type="button" class="link" data-inspect-writing-job="${esc(job.id)}">Inspect the context and prompt used</button>${r.issues.length ? `<div class="writing-review-issues">${r.issues.map((issue, i) => `<article class="writing-review-issue"><span class="eyebrow">${esc(issue.category)}</span>${issue.quote ? `<blockquote>${esc(issue.quote)}</blockquote>` : ""}<p>${esc(issue.explanation)}</p>${issue.replacement ? `<div class="writing-correction">${esc(issue.replacement)}</div><button type="button" class="link" data-writing-correct="${i}" ${stale ? "disabled" : ""}>Apply correction ${icon("arrow")}</button>` : ""}</article>`).join("")}</div>` : !r.content ? '<p class="writing-review-clear">No issues identified in this check.</p>' : ""}</section>`;
+    resultRoot.innerHTML = writingReview(job, {
+      context,
+      stale,
+      applied: appliedBody !== null && appliedBody === getWriter().getBody(),
+      task: tasks[job.writing.task],
+    });
+    onResult(true, reveal);
   }
   async function history() {
     const data = await request(`/api/journal/${articleId}/assist`);
@@ -197,21 +219,25 @@ export function createWritingAssistant(
       if (pending) await loadJob(pending.id);
     }
   }
-  async function loadJob(id) {
+  async function loadJob(id, requestedContext = null) {
     const version = ++generation;
     clearTimeout(pollTimer);
     try {
       const value = await request(`/api/journal/${articleId}/assist/${id}`);
       if (!live() || version !== generation) return;
+      if (job?.id !== value.id) {
+        context = requestedContext;
+        appliedBody = null;
+      }
       job = value;
-      showJob();
+      showJob(true);
       if (["queued", "running"].includes(job.status))
         pollTimer = setTimeout(() => loadJob(id), 2200);
       else history().catch(() => {});
     } catch (error) {
       if (!live() || version !== generation) return;
       status.textContent = error.message + " Reopen the task below to retry.";
-      root.querySelector("[data-writing-generate]").disabled = false;
+      root.querySelector("[data-writing-generate]").disabled = !ready;
     }
   }
   root.querySelector("#writing-task").onchange = (event) => {
@@ -286,9 +312,7 @@ export function createWritingAssistant(
             requestKey: crypto.randomUUID(),
           });
           if (!live()) return;
-          context = requestedContext;
-          applied = false;
-          await loadJob(r.id);
+          await loadJob(r.id, requestedContext);
           await history();
         } catch (error) {
           if (live()) status.textContent = error.message;
@@ -300,16 +324,20 @@ export function createWritingAssistant(
           if (live())
             setTimeout(() => {
               if (live())
-                b.disabled = ["queued", "running"].includes(job?.status);
+                b.disabled =
+                  !ready || ["queued", "running"].includes(job?.status);
             }, 0);
         }
       });
+    if (b.hasAttribute("data-return-writing")) switchMode("write");
     if (b.dataset.inspectWritingJob) {
+      switchMode("ask");
       contextPanel.inspect(job);
     }
     if (b.dataset.writingJob) {
-      context = null;
-      applied = false;
+      if (["queued", "running"].includes(job?.status))
+        return toast("Wait for this task to finish.");
+      status.textContent = "Opening writing task…";
       loadJob(b.dataset.writingJob);
     }
     if (b.hasAttribute("data-writing-cancel"))
@@ -319,6 +347,12 @@ export function createWritingAssistant(
       });
     if (b.dataset.writingApply)
       action(b, async () => {
+        if (job.article.body !== getWriter().getBody()) {
+          showJob();
+          return toast(
+            "The manuscript changed. Review the current draft first.",
+          );
+        }
         getWriter().apply(
           job.result.content,
           b.dataset.writingApply,
@@ -326,7 +360,8 @@ export function createWritingAssistant(
             ? { ...context, body: job.article.body }
             : { body: job.article.body },
         );
-        applied = true;
+        appliedBody = getWriter().getBody();
+        switchMode("write");
         showJob();
         toast(
           "Suggestion applied. You can undo it in the editor. Save when ready.",
@@ -353,17 +388,25 @@ export function createWritingAssistant(
       });
     if (b.hasAttribute("data-writing-title")) {
       onTitle(job.result.title);
+      b.disabled = true;
       toast("Title applied to the draft.");
     }
   };
-  refreshScope();
+  if (getWriter().selection().text) {
+    const task = root.querySelector("#writing-task");
+    task.value = "rewrite";
+    task.dispatchEvent(new Event("change", { bubbles: true }));
+  } else refreshScope();
   settings();
   history().catch((error) => {
     if (live())
       root.querySelector("[data-writing-history]").textContent = error.message;
   });
   return {
-    refreshScope,
+    open(mode) {
+      if (mode === "ask") refreshScope();
+      else if (job?.result) showJob();
+    },
     invalidateRequest() {
       contextPanel.invalidatePreview();
     },

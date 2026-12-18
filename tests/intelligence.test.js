@@ -1232,3 +1232,47 @@ test("upstream pacing spaces concurrent starts, bounds in-flight work and recove
   );
   assert.equal(await paced(() => "available again"), "available again");
 });
+
+test("Asset timelines filter before pagination and reject empty private edits", async (t) => {
+  const { db, a, b, cb } = await fixture(t);
+  const archived = createSet(db, b.id, "AMD", "Older", [branch], null, 10);
+  const original = createSet(
+    db,
+    b.id,
+    "AMD",
+    "Journal with no conditions",
+    [],
+    null,
+    20,
+  );
+  createSet(db, a.id, "AMD", "Foreign", [branch], null, 25);
+  for (let i = 0; i < 20; i++)
+    createSet(db, b.id, "AMD", "Valid " + i, [branch], null, 30 + i);
+  for (let i = 0; i < 61; i++)
+    createSet(db, b.id, "INTC", "Unrelated " + i, [branch], null, 60 + i);
+  const scoped = "/api/scenarios?symbol=AMD";
+  const first = (await cb(scoped)).body;
+  assert.equal(first.sets.length, 20);
+  assert.ok(first.sets.every((s) => s.title.startsWith("Valid ")));
+  const last = (await cb(scoped + "&after=" + first.next)).body;
+  assert.deepEqual(
+    last.sets.map((s) => s.id),
+    [archived],
+  );
+  assert.equal(last.next, null);
+  assert.equal((await cb(scoped + "&after=" + original)).status, 409);
+  for (const path of [
+    "/api/scenarios",
+    "/api/scenarios/" + archived + "/revise",
+  ]) {
+    assert.equal(
+      (await cb(path, "POST", { symbol: "AMD", title: "Empty", branches: [] }))
+        .status,
+      400,
+    );
+  }
+  assert.equal(
+    (await cb("/api/scenarios/" + original)).body.title,
+    "Journal with no conditions",
+  );
+});

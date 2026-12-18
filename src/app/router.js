@@ -85,7 +85,9 @@ export function applyAssetRoute(model, hash) {
       tab: ["scenarios", "strategies"].includes(tab) ? tab : "research",
       view: ["chart", "evidence"].includes(params.get("view"))
         ? params.get("view")
-        : "evidence",
+        : params.has("job") || params.has("monitor") || tab === "evidence"
+          ? "evidence"
+          : "chart",
       comparison:
         tab === "strategies"
           ? Object.fromEntries(

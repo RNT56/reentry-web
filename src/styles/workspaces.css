@@ -312,7 +312,7 @@ details.owner-section > summary {
   color: var(--quiet-ink);
 }
 #intelligence-content
-  :is(.source-panel, .brief-panel, .live-scenario, #source-monitor) {
+  :is(.source-panel, .brief-panel, :where(#source-monitor)) {
   border: 0;
   border-radius: 0;
   padding: 8px 0;
@@ -820,9 +820,6 @@ details.owner-section > summary {
 #author-studio .editor-toolbar > button {
   min-height: 36px;
 }
-#author-studio .studio-workbench.assistant-hidden {
-  display: block;
-}
 @media (max-width: 850px) {
   .app-header .nav {
     display: grid;
@@ -1076,10 +1073,6 @@ details.owner-section > summary {
   }
   .planner-grid .buyback-curve-chart {
     order: 6;
-  }
-  #author-studio .writing-topline {
-    min-height: 40px;
-    padding-block: 5px;
   }
 }
 

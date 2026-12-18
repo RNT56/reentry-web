@@ -1,3 +1,4 @@
+import { evidenceText } from "./evidence.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { providerLabel } from "../../shared/ai-providers.js";
@@ -29,7 +30,7 @@ function evidenceMarkup(ids, sources) {
     .filter(Boolean)
     .map(
       (s) =>
-        `<article class="sm-evidence-source"><div><b>${esc(s.title || "Source")}</b>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(s.title || "source")}">${icon("arrow")}</a>` : ""}</div><span>${esc(s.connector || s.kind || "Evidence")}${s.published_at || s.publishedAt ? " · " + esc(when(s.published_at || s.publishedAt)) : ""}</span>${s.content ? `<p>${esc(s.content)}</p>` : ""}</article>`,
+        `<article class="sm-evidence-source"><div><b>${esc(s.title || "Source")}</b>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(s.title || "source")}">${icon("arrow")}</a>` : ""}</div><span>${esc(s.connector || s.kind || "Evidence")}${s.published_at || s.publishedAt ? " · " + esc(when(s.published_at || s.publishedAt)) : ""}</span>${s.content ? `${evidenceText(s.content)}` : ""}</article>`,
     )
     .join("");
 }

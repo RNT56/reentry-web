@@ -20,6 +20,7 @@ export function readEvidence(symbol, signal) {
   return Promise.all([
     read("/api/research/sources"),
     read("/api/source-monitor"),
+    read("/api/scenarios"),
   ]);
 }
 
@@ -44,7 +45,6 @@ export function readResearchOverview(list, signal) {
     read("/api/intelligence"),
     readResearchAssets(list, signal),
     read("/api/research/jobs"),
-    read("/api/scenarios"),
   ]);
 }
 

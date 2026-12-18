@@ -25,7 +25,6 @@ export function researchHeading(asset, expanded = false) {
 
 export function researchTabs(selected, heatmap) {
   const views = [
-    ["research", "Evidence"],
     ["chart", "Chart"],
     ["scenarios", "Scenarios"],
     ["strategies", "Strategies"],
@@ -33,5 +32,6 @@ export function researchTabs(selected, heatmap) {
   return `<nav class="intelligence-tabs section-nav" aria-label="Research views">
     ${views.map(([id, label]) => `<button data-tab="${id}" aria-current="${selected === id ? "page" : "false"}">${label}</button>`).join("")}
     <a data-watchlist-map aria-label="Watchlist heatmap" title="Watchlist heatmap" href="${esc(heatmap)}">${icon("heatmap")}<span>Heatmap</span></a>
+    <button data-tab="research" aria-current="${selected === "research" ? "page" : "false"}">Evidence</button>
   </nav>`;
 }

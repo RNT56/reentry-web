@@ -51,19 +51,6 @@
   display: block;
   min-width: 0;
 }
-.live-scenario.chart-fullscreen .scenario-root {
-  padding: 24px 0 28px;
-}
-.live-scenario.chart-fullscreen .scenario-branches {
-  margin-bottom: 24px;
-}
-.live-scenario.chart-fullscreen .scenario-node {
-  padding: 22px;
-}
-.live-scenario.chart-fullscreen .scenario-foot {
-  margin-bottom: 18px;
-  padding-inline: 2px;
-}
 .journal-map.chart-fullscreen > .journal-section-heading {
   flex: 0 0 auto;
   align-items: center;
@@ -93,51 +80,6 @@
   padding: 24px 0;
 }
 @media (orientation: landscape) {
-  .live-scenario.chart-fullscreen .scenario-fs-layout {
-    min-width: max(
-      100%,
-      calc(
-        var(--scenario-fs-branches, 1) * 280px +
-          (var(--scenario-fs-branches, 1) - 1) * 18px
-      )
-    );
-  }
-  .live-scenario.chart-fullscreen .scenario-root,
-  .live-scenario.chart-fullscreen .scenario-root:has(+ .many-branches) {
-    justify-content: center;
-  }
-  .live-scenario.chart-fullscreen .scenario-root:after,
-  .live-scenario.chart-fullscreen .scenario-root:has(+ .many-branches):after {
-    left: 50%;
-  }
-  .live-scenario.chart-fullscreen .scenario-branches,
-  .live-scenario.chart-fullscreen .many-branches {
-    grid-template-columns: repeat(
-      var(--scenario-fs-branches, 1),
-      minmax(260px, 1fr)
-    );
-    gap: 18px;
-    padding: 24px 0 0;
-  }
-  .live-scenario.chart-fullscreen .scenario-branches:before,
-  .live-scenario.chart-fullscreen .many-branches:before {
-    left: calc(100% / (2 * var(--scenario-fs-branches, 1)));
-    right: calc(100% / (2 * var(--scenario-fs-branches, 1)));
-    top: 0;
-    bottom: auto;
-    border-top: 1px solid var(--border-strong, #5a6857);
-    border-left: 0;
-  }
-  .live-scenario.chart-fullscreen .scenario-node:before,
-  .live-scenario.chart-fullscreen .many-branches .scenario-node:before {
-    left: 50%;
-    top: auto;
-    bottom: 100%;
-    width: 0;
-    height: 24px;
-    border-top: 0;
-    border-left: 1px solid var(--border-strong, #5a6857);
-  }
   .journal-map.chart-fullscreen > .journal-scenarios {
     grid-template-columns: repeat(
       var(--scenario-fs-branches, 1),
@@ -161,17 +103,11 @@
   .live-scenario.chart-fullscreen .scenario-set-tools {
     gap: 14px;
   }
-  .live-scenario.chart-fullscreen .scenario-node {
-    padding: 18px;
-  }
 }
 @media (max-height: 480px) and (orientation: landscape) {
   .live-scenario.chart-fullscreen > .scenario-set-meta {
     min-height: 38px;
     padding-block: 3px;
-  }
-  .live-scenario.chart-fullscreen .scenario-root {
-    padding-block: 14px 23px;
   }
   .journal-map.chart-fullscreen > .journal-section-heading {
     min-height: 44px;

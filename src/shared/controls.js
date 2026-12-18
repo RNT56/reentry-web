@@ -81,6 +81,13 @@ function fieldName(select) {
 }
 
 function enhance(select) {
+  // Retain WebKit's accessible system menu, including hardware-keyboard
+  // navigation and native popovers in iPad multitasking windows.
+  if (
+    navigator.maxTouchPoints > 0 &&
+    CSS.supports("-webkit-touch-callout", "none")
+  )
+    return;
   if (
     !HTMLElement.prototype.showPopover ||
     select.multiple ||

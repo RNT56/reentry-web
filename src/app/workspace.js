@@ -25,6 +25,7 @@ import {
   installMotion,
   setAnimatedText,
   moveNavigationSelection,
+  scrollBehavior,
 } from "../shared/motion.js";
 import { mountReorder } from "../shared/reorder.js";
 import { installControls } from "../shared/controls.js";
@@ -326,6 +327,12 @@ export function startWorkspace(boot) {
       document.querySelector("#workspace-content")?.focus();
       return;
     }
+    // Tapping the current destination returns to its top without resetting
+    // a selected asset, search or chart when reading further down the page.
+    if (link.matches('.nav [aria-current="page"]') && window.scrollY > 8) {
+      window.scrollTo({ top: 0, behavior: scrollBehavior() });
+      return;
+    }
     go(link.getAttribute("href"));
   });
   let hoverTimer;
@@ -366,7 +373,16 @@ export function startWorkspace(boot) {
       e.returnValue = "";
     }
   });
-  window.addEventListener("online", () => queue.flush());
+  window.addEventListener("online", flushSave);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) savePosition();
+    if (
+      model.currentUser &&
+      queue.status.pendingSave &&
+      navigator.onLine !== false
+    )
+      void flushSave();
+  });
   window.addEventListener("hashchange", () => {
     if (!model.currentUser || activeHash === location.hash) return;
     if (!canLeave()) {
@@ -1243,9 +1259,11 @@ export function startWorkspace(boot) {
       update();
     }
   }
-  let refreshEpoch = 0;
+  let refreshEpoch = 0,
+    lastQuoteCheck = 0;
   async function refresh() {
-    if (model.busy) return;
+    if (model.busy || navigator.onLine === false) return;
+    lastQuoteCheck = Date.now();
     const user = model.currentUser,
       portfolio = model.state,
       epoch = ++refreshEpoch;
@@ -1285,7 +1303,7 @@ export function startWorkspace(boot) {
     if (valid()) refreshReadouts();
   }
 
-  setInterval(() => {
+  function refreshVisiblePortfolio() {
     if (
       model.currentUser &&
       !document.hidden &&
@@ -1295,6 +1313,12 @@ export function startWorkspace(boot) {
         model.state.sales.some((s) => s.status === "waiting"))
     )
       refresh();
-  }, 300000);
+  }
+  setInterval(refreshVisiblePortfolio, 300000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && Date.now() - lastQuoteCheck >= 300000)
+      refreshVisiblePortfolio();
+  });
+  window.addEventListener("online", refreshVisiblePortfolio);
   return signedIn;
 }

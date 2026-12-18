@@ -52,7 +52,6 @@ export function createStudio({
     translationPending = false,
     preview,
     mediaComposer,
-    assistOpen = false,
     editorDraftId = null,
     language = "en";
   let cleanupNewArticle = () => {};
@@ -155,6 +154,21 @@ export function createStudio({
       .join(" · ");
   }
 
+  const library = root.previousElementSibling?.querySelector(
+    "[data-studio-library]",
+  );
+  function toggleLibrary(open) {
+    const index = root.querySelector("#article-index");
+    if (!index || !library) return;
+    index.hidden = !open;
+    library.disabled = false;
+    library.setAttribute("aria-expanded", String(open));
+    library.querySelector("span").textContent = items.length;
+  }
+  if (library)
+    library.onclick = () =>
+      toggleLibrary(library.getAttribute("aria-expanded") !== "true");
+
   function editor() {
     if (destroyed || !root.isConnected) return;
     const retainedSelection =
@@ -172,9 +186,21 @@ export function createStudio({
     geographyEditor = null;
     writer = null;
     assistant = null;
-    root.innerHTML = `<div class="studio-layout"><details class="studio-list" ${draft ? "" : "open"}><summary class="disclosure-summary">Articles <span>${items.length}</span></summary><div class="draft-index"><button class="secondary" data-new-article>${icon("plus")} New article</button>${items.map((a) => `<div class="studio-card"><button type="button" class="studio-item ${draft?.id === a.id ? "selected" : ""} ${a.canDelete ? "deletable" : ""}" data-edit-article="${esc(a.id)}"><span class="eyebrow">${esc(a.symbol || "Economies & events")} / ${a.publishedRevision ? "Published" : a.canDelete ? "Draft" : "Unpublished"}</span><b>${esc(journalDraftTitle(a))}</b><small>${esc(draftCardDetail(a))}</small></button>${a.canDelete ? `<button type="button" class="studio-delete" data-delete-article="${esc(a.id)}" aria-label="Delete draft: ${esc(journalDraftTitle(a))}" title="Delete draft">${icon("close")}</button>` : ""}</div>`).join("")}</div></details><div class="studio-workbench ${assistOpen ? "" : "assistant-hidden"}"><div class="studio-editor">${
+    root.innerHTML = `<div class="studio-layout"><section class="studio-list" id="article-index" aria-label="Articles"><div class="draft-index"><button class="secondary" data-new-article>${icon("plus")} New article</button>${items.map((a) => `<div class="studio-card"><button type="button" class="studio-item ${draft?.id === a.id ? "selected" : ""} ${a.canDelete ? "deletable" : ""}" data-edit-article="${esc(a.id)}"><span class="eyebrow">${esc(a.symbol || "Economies & events")} / ${a.publishedRevision ? "Published" : a.canDelete ? "Draft" : "Unpublished"}</span><b>${esc(journalDraftTitle(a))}</b><small>${esc(draftCardDetail(a))}</small></button>${a.canDelete ? `<button type="button" class="studio-delete" data-delete-article="${esc(a.id)}" aria-label="Delete draft: ${esc(journalDraftTitle(a))}" title="Delete draft">${icon("close")}</button>` : ""}</div>`).join("")}</div></section><div class="studio-workbench" data-workspace-mode="write">
+    ${
       draft
-        ? `<form id="article-form" lang="en"><div class="section-line"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span><div class="writing-mode studio-language" role="group" aria-label="Article language"><button type="button" data-article-language="en" aria-pressed="${language === "en"}">English</button><button type="button" data-article-language="de" aria-pressed="${language === "de"}" lang="de">Deutsch</button></div></div><div data-draft-fields><div class="article-heading-fields"><label class="sr-only" for="draft-title">Article title</label><textarea id="draft-title" lang="${language}" name="article-title" rows="2" maxlength="200">${esc(current.title)}</textarea></div><div class="editor-toolbar"><span id="draft-status" role="status" aria-live="polite" data-state="${dirty ? "unsaved" : "saved"}">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview ${icon("arrow")}</button><button type="button" class="secondary" data-toggle-writing aria-pressed="${assistOpen}">${icon("sparkles")} Writing partner</button><button type="button" class="secondary" data-publish>Review publication ${icon("arrow")}</button>${draft.publishedRevision ? `<details class="edition-actions"><summary class="disclosure-summary">Edition ${draft.publishedRevision}</summary><a class="link" href="/journal/${esc(draft.slug)}?v=${draft.publishedRevision}&amp;lang=${language}" target="_blank" rel="noopener">View published edition ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button></details>` : ""}</div>${writing.writingEditorMarkup(current.body)}
+        ? `<nav class="studio-modes" aria-label="Writing workspace">
+      <button type="button" data-studio-mode="write" aria-pressed="true" aria-controls="article-form">Manuscript</button>
+      <button type="button" data-studio-mode="ask" aria-pressed="false" aria-controls="writing-partner" aria-keyshortcuts="Meta+J Control+J" title="Writing partner (⌘/Ctrl+J)">${icon("sparkles")} Writing partner</button>
+      <button type="button" data-studio-mode="review" aria-pressed="false" aria-controls="writing-partner" hidden>Review</button>
+      <span data-studio-selection></span>
+    </nav>`
+        : ""
+    }<div class="studio-editor">${
+      draft
+        ? `<form id="article-form" lang="en"><div data-draft-fields><div class="editor-toolbar">
+        <div class="writing-mode studio-language" role="group" aria-label="Article language"><button type="button" data-article-language="en" aria-pressed="${language === "en"}">English</button><button type="button" data-article-language="de" aria-pressed="${language === "de"}" lang="de">Deutsch</button></div><span id="draft-status" role="status" aria-live="polite" data-state="${dirty ? "unsaved" : "saved"}">${dirty ? "Unsaved changes" : "Saved · revision " + draft.revision}</span><button type="submit" class="primary">Save draft</button><button type="button" class="secondary" data-preview-article>Preview</button><button type="button" class="secondary" data-publish>Review publication</button>${draft.publishedRevision ? `<details class="edition-actions"><summary class="disclosure-summary">Edition ${draft.publishedRevision}</summary><a class="link" href="/journal/${esc(draft.slug)}?v=${draft.publishedRevision}&amp;lang=${language}" target="_blank" rel="noopener">View published edition ${icon("arrow")}</a><button type="button" class="link" data-unpublish>Unpublish</button></details>` : ""}</div><div class="article-heading-fields"><label class="sr-only" for="draft-title">Article title</label><textarea id="draft-title" lang="${language}" name="article-title" rows="1" placeholder="Article title" maxlength="200">${esc(current.title)}</textarea></div>${writing.writingEditorMarkup(current.body)}
+          <div class="studio-edition-status"><span class="privacy-chip">${draft.publishedRevision ? "Published edition " + draft.publishedRevision + " · editing privately" : "Private draft"}</span></div>
           <details class="studio-context" data-editor-section="context">
             <summary class="disclosure-summary">Translation &amp; geography <span>${draft.translations?.de?.title && draft.translations.de.body ? "English · Deutsch" : "German text needed"}</span></summary>
             <p class="studio-language-note">Publication includes English and German text. Geographic coverage, ${draft.coverage === "macro" ? "" : "scenario values and "}source URLs are shared between the editions.</p><div data-article-translation></div>${articleGeographyMarkup(draft)}
@@ -193,7 +219,8 @@ export function createStudio({
             "",
             `<button class="primary" data-new-article>Write an article ${icon("arrow")}</button>`,
           )
-    }</div>${draft ? '<aside class="writing-assistant" aria-label="AI writing partner"></aside>' : ""}</div></div>`;
+    }</div>${draft ? '<section hidden id="writing-partner" class="writing-assistant" aria-label="AI writing partner"></section>' : ""}</div></div>`;
+    toggleLibrary(!draft);
     associateLabels(root);
     const form = root.querySelector("#article-form");
     if (form) {
@@ -233,7 +260,14 @@ export function createStudio({
             markDirty();
             geographyEditor?.schedule();
           },
-          onSelection: () => assistant?.refreshScope(),
+          onSelection: (range) => {
+            const count = range.text.trim()
+              ? range.text.trim().split(/\s+/).length
+              : 0;
+            root.querySelector("[data-studio-selection]").textContent = count
+              ? count + " " + (count === 1 ? "word" : "words") + " selected"
+              : "";
+          },
           onMedia: (initial, context) => {
             if (!validateAssets()) return;
             mediaComposer?.destroy();
@@ -258,6 +292,16 @@ export function createStudio({
         form.querySelector("[data-article-geography]"),
         read,
       );
+      const titleField = form.elements.namedItem("article-title");
+      if (!CSS.supports("field-sizing", "content")) {
+        const fit = () => {
+          if (!titleField.offsetWidth) return;
+          titleField.style.height = "auto";
+          titleField.style.height = titleField.scrollHeight + "px";
+        };
+        titleField.addEventListener("input", fit);
+        fit();
+      }
       root.querySelector(".writing-prose").lang = language;
       root.querySelector("#article-body").lang = language;
       editorDraftId = `${draft.id}:${language}`;
@@ -265,6 +309,39 @@ export function createStudio({
       for (const element of form.querySelectorAll("details"))
         if (expanded.includes(element.dataset.editorSection))
           element.open = true;
+      const bench = root.querySelector(".studio-workbench");
+      const partner = bench.querySelector(".writing-assistant");
+      const modes = bench.querySelector(".studio-modes");
+      const review = modes.querySelector('[data-studio-mode="review"]');
+      let documentScroll = 0;
+      function switchMode(mode, focus = true) {
+        const previous = bench.dataset.workspaceMode;
+        if (previous === mode) return;
+        if (mode !== "write" && !validateAssets()) return;
+        if (previous === "write") documentScroll = window.scrollY;
+        if (mode !== "write") startAssistant();
+        bench.dataset.workspaceMode = mode;
+        form.hidden = mode !== "write";
+        partner.hidden = mode === "write";
+        for (const element of modes.querySelectorAll("button"))
+          element.setAttribute(
+            "aria-pressed",
+            String(element.dataset.studioMode === mode),
+          );
+        const active = modes.querySelector('[aria-pressed="true"]');
+        if (focus) active.focus({ preventScroll: true });
+        if (mode === "write") {
+          if (!CSS.supports("field-sizing", "content")) {
+            titleField.style.height = "auto";
+            titleField.style.height = titleField.scrollHeight + "px";
+          }
+          window.scrollTo({ top: documentScroll, behavior: "instant" });
+          return;
+        }
+        assistant.open(mode);
+        // Position the document from the workbench, even when the tabs are sticky.
+        bench.scrollIntoView({ block: "start", behavior: "instant" });
+      }
       function startAssistant() {
         if (assistant) return;
         assistant = createWritingAssistant(
@@ -273,20 +350,59 @@ export function createStudio({
             getDraft: activeDraft,
             validate: validateAssets,
             getWriter: () => writer,
+            onResult: (ready, reveal) => {
+              review.hidden = !ready;
+              if (ready && reveal && bench.dataset.workspaceMode === "ask")
+                switchMode("review");
+              if (!ready && bench.dataset.workspaceMode === "review")
+                switchMode("ask");
+            },
+            switchMode,
             canEdit: () =>
               !saving && !deleting && !selecting && !translationPending,
             onTitle: (title) => {
-              form.elements.namedItem("article-title").value = title;
+              titleField.value = title;
               markDirty();
               geographyEditor.schedule();
             },
           },
         );
       }
-      root
-        .querySelector("[data-toggle-writing]")
-        .addEventListener("click", startAssistant, { once: true });
-      if (assistOpen) startAssistant();
+      modes.onclick = (e) => {
+        const target = e.target.closest("[data-studio-mode]");
+        if (target && !saving && !selecting && !deleting && !translationPending)
+          switchMode(target.dataset.studioMode);
+      };
+      bench.onkeydown = (e) => {
+        if (
+          e.isComposing ||
+          e.repeat ||
+          saving ||
+          selecting ||
+          deleting ||
+          translationPending
+        )
+          return;
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "j") {
+          e.preventDefault();
+          if (bench.dataset.workspaceMode === "write") {
+            switchMode("ask");
+            if (!partner.hidden)
+              partner.querySelector("#writing-prompt").focus();
+          } else {
+            switchMode("write");
+            writer.focus();
+          }
+        } else if (
+          e.key === "Escape" &&
+          bench.dataset.workspaceMode !== "write" &&
+          !e.defaultPrevented &&
+          !e.target.closest('[aria-expanded="true"]')
+        ) {
+          e.preventDefault();
+          switchMode("write");
+        }
+      };
       form.oninput = (event) => {
         if (event.target.name === "article-title") geographyEditor.schedule();
         if (
@@ -487,6 +603,7 @@ export function createStudio({
       } else {
         // Preserve the active editor, including its unsaved text and selection.
         card?.remove();
+        if (library) library.querySelector("span").textContent = items.length;
       }
       if (destroyed || !root.isConnected) return;
       const next = items[Math.min(index, items.length - 1)];
@@ -549,18 +666,6 @@ export function createStudio({
       preview?.close();
       mediaComposer?.destroy();
       preview = openArticlePreview(() => ({ ...read(), lang: language }));
-      return;
-    }
-    if (b.hasAttribute("data-toggle-writing")) {
-      assistOpen = !assistOpen;
-      root
-        .querySelector(".studio-workbench")
-        .classList.toggle("assistant-hidden", !assistOpen);
-      b.setAttribute("aria-pressed", String(assistOpen));
-      if (assistOpen)
-        root
-          .querySelector(".writing-assistant")
-          .scrollIntoView({ block: "nearest", behavior: "instant" });
       return;
     }
     if (b.dataset.deleteArticle) {
@@ -894,6 +999,7 @@ export function createStudio({
     },
     destroy() {
       destroyed = true;
+      if (library) library.onclick = null;
       assetPicker?.destroy();
       cleanupNewArticle();
       geographyEditor?.destroy();

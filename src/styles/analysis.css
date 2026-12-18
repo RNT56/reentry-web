@@ -3,9 +3,9 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   padding: 0;
-  border: 1px solid var(--border, #9eb6a21c);
-  border-radius: 17px;
-  background: var(--panel, #111713);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   overflow: visible;
   isolation: isolate;
   min-width: 0;

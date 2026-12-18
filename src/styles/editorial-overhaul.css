@@ -110,8 +110,7 @@
   border-color: var(--accent-ink, #b8db8f);
 }
 .studio-workbench .editor-toolbar :is(button, summary),
-.writing-toolbar :is(button, select),
-.writing-topline > button {
+.writing-toolbar :is(button, select) {
   min-height: 40px;
   font-size: 12px;
 }
@@ -290,14 +289,14 @@
     margin-left: 0;
   }
   .studio-workbench .editor-toolbar :is(button, summary),
-  .writing-toolbar :is(button, select),
-  .writing-topline > button {
+  .writing-toolbar :is(button, select) {
     min-height: 44px;
   }
 }
 @media (max-width: 680px), (pointer: coarse) and (max-height: 500px) {
   dialog#modal:has(.publication-review) {
-    inset: var(--visual-viewport-top, 0px) auto auto var(--visual-viewport-left, 0px);
+    inset: var(--visual-viewport-top, 0px) auto auto
+      var(--visual-viewport-left, 0px);
     width: var(--visual-viewport-width, 100vw);
     height: var(--visual-viewport-height, 100dvh);
     max-width: none;
@@ -305,7 +304,8 @@
     margin: 0;
     border: 0;
     border-radius: 0;
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: env(safe-area-inset-top) env(safe-area-inset-right)
+      env(safe-area-inset-bottom) env(safe-area-inset-left);
   }
   .publication-review {
     padding: 18px 20px;

@@ -9,11 +9,13 @@ import {
 import { request } from "./shared/http.js";
 import { installTheme, themePicker } from "./shared/theme.js";
 import { icon, logo } from "./shared/ui.js";
+import { mountWebApp } from "./shared/web-app.js";
 import { mountViewport } from "./shared/viewport.js";
 
 const app = document.querySelector("#app");
 installTheme();
 mountViewport(app);
+mountWebApp();
 let signedIn,
   styles,
   activeUser = null,

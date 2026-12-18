@@ -127,8 +127,8 @@ test("the evidence preview orders by publication with retrieval fallback and inc
     [...markup.matchAll(/data-source-id="([^"]+)"/g)].map((m) => m[1]),
     ["9", "8", "7", "6", "5", "note", "4", "3", "2", "1", "0"],
   );
-  assert.match(markup, /data-source-filter="headline"[^>]*>Headline <span>10/);
-  assert.match(markup, /Cited in brief <span>1/);
+  assert.match(markup, /option value="headline">Headline · 10/);
+  assert.match(markup, /Cited in brief · 1/);
   assert.match(markup, /data-source-id="1"[^>]*data-cited[^>]*hidden/);
   assert.match(markup, /Show all 11 sources/);
   assert.equal(sources[0].id, "0");
@@ -219,7 +219,7 @@ test("Research keeps one asset switcher and independent actions in both picker s
 });
 
 test("Research tabs preserve their order and heatmap destination across views", () => {
-  const tabs = ["research", "chart", "scenarios", "strategies"];
+  const tabs = ["chart", "scenarios", "strategies", "research"];
   for (const active of tabs) {
     const nav = researchTabs(active, "#/markets?view=heatmap&tile=ABC");
     assert.deepEqual(

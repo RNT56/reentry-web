@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#101412" />
+    <title>Reconnect · Reentry</title>
+    <style>
+      body {
+        margin: 0;
+        display: grid;
+        min-height: 100dvh;
+        place-items: center;
+        background: #101412;
+        color: #f0f5ef;
+        font:
+          17px/1.6 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 29rem;
+        padding: max(24px, env(safe-area-inset-top))
+          max(24px, env(safe-area-inset-right))
+          max(24px, env(safe-area-inset-bottom))
+          max(24px, env(safe-area-inset-left));
+      }
+      strong {
+        color: #c1eaa6;
+      }
+      h1 {
+        font-size: clamp(28px, 6vw, 42px);
+        line-height: 1.15;
+        letter-spacing: -0.04em;
+      }
+      p {
+        color: #b4beb8;
+      }
+      button {
+        font: inherit;
+        font-weight: 600;
+        color: #15220f;
+        background: #c1eaa6;
+        border: none;
+        border-radius: 12px;
+        padding: 12px 24px;
+        min-height: 48px;
+      }
+    </style>
+    <script defer src="/offline.js"></script>
+  </head>
+  <body>
+    <main>
+      <strong>reentry</strong>
+      <h1>Waiting for a connection</h1>
+      <p>Reconnect to load your workspace and the latest market data.</p>
+      <button type="button">Try again</button>
+    </main>
+  </body>
+</html>

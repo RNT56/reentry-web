@@ -64,9 +64,10 @@ test("evidence starts in parallel only for known assets in source-backed views",
     [
       "/api/research/sources?symbol=%5EGSPC",
       "/api/source-monitor?symbol=%5EGSPC",
+      "/api/scenarios?symbol=%5EGSPC",
     ],
   );
-  assert.equal((await initial.result).length, 2);
+  assert.equal((await initial.result).length, 3);
   controller.abort();
   assert.ok(calls.every((c) => c.signal.aborted));
 });

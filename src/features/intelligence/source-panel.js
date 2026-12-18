@@ -1,3 +1,4 @@
+import { evidenceText } from "./evidence.js";
 import { icon } from "../../shared/ui.js";
 import { esc } from "../../shared/format.js";
 import { externalURL } from "../../shared/external-url.js";
@@ -55,19 +56,6 @@ export function reportedMetrics(source) {
   }
 }
 
-function sourceText(source) {
-  const metrics = reportedMetrics(source);
-  const raw = `<p class="small">${esc(source.content)}</p>`;
-  if (!metrics.length) return raw;
-  return `<dl class="source-facts">${metrics
-    .map(
-      ({ name, amount, period, filing }) =>
-        `<div><dt>${esc(name)}</dt><dd>${esc(amount.toLocaleString("en-US"))} USD<small>${esc(period)} · ${esc(filing)}</small></dd></div>`,
-    )
-    .join("")}</dl>
-    <details><summary class="disclosure-summary">Original data</summary>${raw}</details>`;
-}
-
 function sourceBody(source, provider, snapshot) {
   const url = externalURL(source.url);
   const dates = [
@@ -80,7 +68,7 @@ function sourceBody(source, provider, snapshot) {
       ${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">Open source ${icon("arrow")}</a>` : ""}
       ${!snapshot && source.connector === "manual" ? `<button class="link" data-delete-source="${esc(source.id)}">Delete note</button>` : ""}
     </div>
-    ${sourceText(source)}
+    ${evidenceText(source.content)}
   </div>`;
 }
 
@@ -102,20 +90,20 @@ function sourceTools(sources, cited) {
   const citedCount = sources.filter((s) => cited.has(s.id)).length;
   return `<div class="source-tools">
     <label class="source-search">${icon("research")}<input type="search" data-source-search aria-label="Search evidence by title, text or provider" placeholder="Search evidence" autocomplete="off"></label>
-    <button class="source-order" data-source-order aria-label="Newest first. Sort oldest first" data-order="newest">${icon("arrowDown")} Newest</button>
-    <div class="source-filters" role="group" aria-label="Filter evidence">
-      <button data-source-filter="" aria-pressed="true">All <span>${sources.length}</span></button>
+    <select data-source-filter aria-label="Filter evidence">
+      <option value="">All sources · ${sources.length}</option>
       ${[...counts]
         .sort(([a], [b]) => a.localeCompare(b))
         .map(
           ([kind, count]) =>
-            `<button data-source-filter="${esc(kind)}" aria-pressed="false">${esc(kindName(kind))} <span>${count}</span></button>`,
+            `<option value="${esc(kind)}">${esc(kindName(kind))} · ${count}</option>`,
         )
         .join("")}
-      ${citedCount ? `<button data-source-filter=":cited" aria-pressed="false">Cited in brief <span>${citedCount}</span></button>` : ""}
-    </div>
+      ${citedCount ? `<option value=":cited">Cited in brief · ${citedCount}</option>` : ""}
+    </select>
+    <button class="source-order" data-source-order aria-label="Newest first. Sort oldest first" data-order="newest">${icon("arrowDown")} Newest</button>
   </div>
-  <div class="source-results"><span role="status" data-source-count></span><button class="link" data-source-clear hidden>Clear filters</button></div>`;
+  <div class="source-results" hidden><span role="status" data-source-count></span><button class="link" data-source-clear hidden>Clear filters</button></div>`;
 }
 
 export function sourcePanelMarkup({
@@ -145,7 +133,10 @@ export function sourcePanelMarkup({
     collection?.updatedAt && when(collection.updatedAt),
     !busy &&
       collection?.nextRefreshAt > Date.now() &&
-      "Next check " + when(collection.nextRefreshAt),
+      "Next check " +
+        new Date(collection.nextRefreshAt).toLocaleTimeString(undefined, {
+          timeStyle: "short",
+        }),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -168,31 +159,35 @@ export function sourcePanelMarkup({
   const available = coverage.filter(
     (c) => c.status === "available" && c.count > 0,
   ).length;
-  return `<section class="panel source-panel" aria-label="Asset sources">
+  return `<section class="source-panel" aria-label="Asset sources">
     <div class="section-line source-heading">
-      <div><h3>Collected evidence <span class="source-total">${sources.length}</span></h3>
+      <div><h3>Evidence</h3>
         <span class="source-collection-state ${busy ? "is-refreshing" : ""}" role="status">${esc(status)}</span>
       </div>
-      <div class="source-actions"><button class="secondary small-button" data-collect aria-label="Collect sources for this asset" ${busy ? "disabled" : ""}>Collect sources ${icon("refresh")}</button><button class="link" data-add-source>${icon("plus")} Add text</button></div>
+      <div class="source-actions"><button class="secondary small-button" data-collect aria-label="Collect sources for this asset" ${busy ? "disabled" : ""}>${sources.length ? "Refresh" : "Collect sources"} ${icon("refresh")}</button><button class="link" data-add-source>${icon("plus")} Add text</button></div>
     </div>
     ${unavailable ? '<p class="source-read-error" role="status">Sources unavailable <button class="link" data-retry-sources>Retry</button></p>' : ""}
-    ${
-      coverage.length
-        ? `<details class="source-coverage-detail"><summary class="disclosure-summary">Collection coverage · ${available} of ${coverage.length} providers with evidence</summary>
-      <div class="source-coverage" aria-label="Source providers">${coverage.map((c) => `<span>${esc(c.label || connectorName(c.connector))}<b>${c.count || 0} · ${esc(c.status)}</b></span>`).join("")}</div></details>`
-        : ""
-    }
     ${
       sources.length
         ? `${sourceTools(sources, cited)}
       <div class="source-list">${[...sources]
-        .sort((a, b) => sourceDate(b) - sourceDate(a))
+        .sort(
+          (a, b) =>
+            sourceDate(b) - sourceDate(a) ||
+            (fetched(b) || 0) - (fetched(a) || 0),
+        )
         .map(row)
         .join("")}</div>
       <button class="link source-more" data-source-more ${sources.length <= pageSize ? "hidden" : ""}>Show all ${sources.length} sources</button>`
         : unavailable || busy
           ? ""
           : '<p class="source-empty">Collect sources or add your own source text.</p>'
+    }
+    ${
+      coverage.length
+        ? `<details class="source-coverage-detail"><summary class="disclosure-summary">${available} of ${coverage.length} providers with evidence</summary>
+      <div class="source-coverage" aria-label="Source providers">${coverage.map((c) => `<span>${esc(c.label || connectorName(c.connector))}<b>${c.count || 0} · ${esc(c.status)}</b></span>`).join("")}</div></details>`
+        : ""
     }
   </section>`;
 }
@@ -203,17 +198,14 @@ export function bindSourcePanel(panel, previous, readingRow) {
   if (!search) return;
   const list = panel.querySelector(".source-list");
   const rows = [...list.children];
-  const filters = [...panel.querySelectorAll("[data-source-filter]")];
+  const filter = panel.querySelector("[data-source-filter]");
   const order = panel.querySelector("[data-source-order]");
   const count = panel.querySelector("[data-source-count]");
   const clear = panel.querySelector("[data-source-clear]");
   const more = panel.querySelector("[data-source-more]");
-  const oldFilter = previous?.querySelector(
-    '[data-source-filter][aria-pressed="true"]',
-  )?.dataset.sourceFilter;
-  let filter = filters.some((b) => b.dataset.sourceFilter === oldFilter)
-    ? oldFilter
-    : "";
+  const oldFilter = previous?.querySelector("[data-source-filter]")?.value;
+  if (oldFilter && [...filter.options].some((o) => o.value === oldFilter))
+    filter.value = oldFilter;
   let expanded =
     previous
       ?.querySelector("[data-source-more]")
@@ -221,7 +213,11 @@ export function bindSourcePanel(panel, previous, readingRow) {
   const text = new Map(
     rows.map((row) => [
       row,
-      [...row.querySelectorAll("summary b, .source-provider, p")]
+      [
+        ...row.querySelectorAll(
+          "summary b, .source-provider, p, dt, dd, th, td",
+        ),
+      ]
         .map((el) => el.textContent)
         .join(" ")
         .toLowerCase(),
@@ -230,26 +226,41 @@ export function bindSourcePanel(panel, previous, readingRow) {
   search.value = previous?.querySelector("[data-source-search]")?.value || "";
   function update() {
     const query = search.value.trim().toLowerCase();
-    let matches = 0;
+    let matches = 0,
+      shown = 0;
+    const snapshots = new Set();
     for (const row of rows) {
       const inGroup =
-        filter === ":cited"
+        filter.value === ":cited"
           ? row.hasAttribute("data-cited")
-          : !filter || row.dataset.kind === filter;
+          : !filter.value || row.dataset.kind === filter.value;
       const match = inGroup && text.get(row).includes(query);
-      if (match) matches++;
-      row.hidden = !match || (!expanded && matches > pageSize);
+      // Keep the first matching capture in the chosen order. Search, citations
+      // and the full history always have access to every original record.
+      row.hidden = !match;
+      if (!match) continue;
+      matches++;
+      const series = ["quote", "technical", "macro", "geoint"].includes(
+        row.dataset.kind,
+      )
+        ? row.dataset.kind +
+          "|" +
+          row.querySelector(".source-provider").textContent +
+          "|" +
+          row.querySelector("summary b").textContent
+        : null;
+      const repeated =
+        series && snapshots.has(series) && !row.hasAttribute("data-cited");
+      if (series) snapshots.add(series);
+      row.hidden = !expanded && (repeated || shown >= pageSize);
+      if (!row.hidden) shown++;
     }
-    for (const button of filters)
-      button.setAttribute(
-        "aria-pressed",
-        button.dataset.sourceFilter === filter,
-      );
-    clear.hidden = !query && !filter;
+    clear.hidden = !query && !filter.value;
+    count.parentElement.hidden = clear.hidden;
     count.textContent = matches
-      ? `Showing ${expanded ? matches : Math.min(pageSize, matches)} of ${matches} ${matches === 1 ? "source" : "sources"}`
+      ? `Showing ${shown} of ${matches} ${matches === 1 ? "source" : "sources"}`
       : "No matching sources";
-    more.hidden = matches <= pageSize;
+    more.hidden = !expanded && matches <= shown;
     more.setAttribute("aria-expanded", expanded);
     more.textContent = expanded
       ? "Show fewer sources"
@@ -273,26 +284,23 @@ export function bindSourcePanel(panel, previous, readingRow) {
   if (previous?.querySelector('[data-source-order][data-order="oldest"]'))
     reverse();
   search.oninput = () => update();
-  for (const button of filters)
-    button.onclick = () => {
-      filter = button.dataset.sourceFilter;
-      update();
-    };
+  filter.onchange = update;
   order.onclick = () => {
     reverse();
     update();
   };
   clear.onclick = () => {
     search.value = "";
-    filter = "";
-    update();
+    filter.value = "";
+    filter.dispatchEvent(new Event("change"));
     search.focus({ preventScroll: true });
   };
   more.onclick = () => {
+    const before = new Set(rows.filter((row) => !row.hidden));
     expanded = !expanded;
     update();
     if (expanded) {
-      const firstNewRow = rows.filter((row) => !row.hidden)[pageSize];
+      const firstNewRow = rows.find((row) => !row.hidden && !before.has(row));
       firstNewRow?.querySelector("summary").focus({ preventScroll: true });
     } else more.scrollIntoView({ block: "nearest" });
   };
