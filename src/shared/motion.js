@@ -146,11 +146,16 @@ export function installMotion(root = document) {
         record.target.nodeType === Node.TEXT_NODE
           ? record.target.parentElement
           : record.target;
-      if (target?.closest?.(".globe-workspace")) continue;
+      if (
+        !target?.isConnected ||
+        target.namespaceURI === "http://www.w3.org/2000/svg" ||
+        target.closest?.(".globe-workspace,.ta-plot,.macro-chart")
+      )
+        continue;
       const number = target?.closest?.(numberSelector);
       if (number) changed.add(number);
       for (const node of record.addedNodes)
-        if (node.nodeType === Node.ELEMENT_NODE) changed.add(node);
+        if (node instanceof HTMLElement && node.isConnected) changed.add(node);
     }
     if (pending || !changed.size) return;
     pending = true;

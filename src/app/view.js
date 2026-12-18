@@ -1,3 +1,4 @@
+import { loadingSurface } from "../shared/motion.js";
 import { legalLinks } from "../shared/legal-links.js";
 import { heatLink } from "../shared/heat.js";
 import { positionReadings } from "../domain/heatmaps.js";
@@ -25,7 +26,9 @@ export function settingsSection(hash) {
   return accountSections.some(([id]) => id === section) ? section : "security";
 }
 function opening(page) {
-  return `<p class="workspace-opening" role="status">Opening ${workspaceLabel(page)}…</p>`;
+  if (page === "explore") return loadingSurface("research");
+  if (page === "owner" || page === "settings") return loadingSurface(page);
+  return `<div class="workspace-opening" role="status" aria-label="Opening ${workspaceLabel(page)}"><span class="skeleton-line"></span></div>`;
 }
 export function positionHeatLink(model) {
   const sales = model.page === "activity";
@@ -66,7 +69,7 @@ function content(model, services) {
         <a href="#/markets" ${heatmaps ? "" : 'aria-current="page"'}>Indicators</a>
         <a href="#/markets?view=heatmap" ${heatmaps ? 'aria-current="page"' : ""}>${icon("heatmap")} Heatmaps</a>
       </nav></header>
-      ${heatmaps ? `<section class="hm" id="heatmaps">${opening(page)}</section>` : `<section id="macro-workspace" class="macro-workspace">${opening(page)}</section>`}`;
+      ${heatmaps ? `<section class="hm" id="heatmaps">${opening(page)}</section>` : `<section id="macro-workspace" class="macro-workspace">${loadingSurface("macro")}</section>`}`;
   }
   if (page === "globe")
     return `<section id="globe-workspace" class="globe-workspace">${globeLoadingSkeleton("Loading 3D observatory…", 24)}</section>`;

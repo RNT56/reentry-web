@@ -2,7 +2,7 @@ import { researchHeading, researchTabs } from "./research-header.js";
 import { marketListing } from "../heatmaps/catalog.js";
 import { featuredAssets } from "../../domain/assets.js";
 import { commodity } from "../../domain/commodities.js";
-import { readResearchAssets, readResearchOverview } from "./page-data.js";
+import { readEvidence, readResearchAssets, readResearchOverview } from "./page-data.js";
 import { scrollBehavior } from "../../shared/motion.js";
 import { mountAssetContextDock } from "../portfolio/context-dock.js";
 import { watchlistBar, editWatchlists } from "../watchlists/controls.js";
@@ -67,7 +67,7 @@ export async function flushResearchOrders(ownerId) {
 }
 export function mountIntelligence(
   root,
-  { model, go, writeContext, ready, initialPage },
+  { model, go, writeContext, ready, initialPage, evidence },
 ) {
   let contextDock = null,
     contextSymbol = null;
@@ -123,7 +123,8 @@ export function mountIntelligence(
   const hiddenAssets = new Set(),
     removingAssets = new Set();
   const ownerId = model.currentUser.id || model.currentUser.username;
-  root.innerHTML = loading();
+  if (!root.firstElementChild?.classList.contains("loading-surface"))
+    root.innerHTML = loading();
   const requestAssets = () => readResearchAssets(memory.watchlistId);
   const active = () =>
     assets.find((a) => a.symbol === memory.symbol) ||
@@ -743,7 +744,7 @@ export function mountIntelligence(
       }
     }
     if (!active()) memory.symbol = assets[0]?.symbol || null;
-    await loadAsset();
+    await loadAsset(initial ? evidence : undefined);
     if (live() && generation === loadGeneration && mutation === assetMutation) {
       render();
       ready();
@@ -762,7 +763,7 @@ export function mountIntelligence(
     }
   }
   const needsEvidence = () => ["research", "scenarios"].includes(choice());
-  async function loadAsset() {
+  async function loadAsset(prefetched) {
     if (!needsEvidence()) return;
     if (!active()) {
       sources = [];
@@ -789,13 +790,10 @@ export function mountIntelligence(
         );
       const read = (url) =>
         request(url, "GET", undefined, { signal: controller.signal });
-      const [data, monitored, detail] = await Promise.all([
-        read(
-          "/api/research/sources?" + new URLSearchParams({ symbol: selected }),
-        ).catch(() => null),
-        read(
-          "/api/source-monitor?" + new URLSearchParams({ symbol: selected }),
-        ).catch(() => null),
+      const [[data, monitored], detail] = await Promise.all([
+        prefetched?.symbol === selected
+          ? prefetched.result
+          : readEvidence(selected, controller.signal),
         wanted
           ? read("/api/research/jobs/" + encodeURIComponent(wanted.id))
           : null,

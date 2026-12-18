@@ -7,7 +7,7 @@ import {
   valuationCoverage,
 } from "../src/features/portfolio/valuation.js";
 import { holdingCard } from "../src/features/portfolio/holding-card.js";
-import { portfolioView } from "../src/features/portfolio/view.js";
+import { holdingView, portfolioView } from "../src/features/portfolio/view.js";
 import {
   createActivity,
   saleReceipt,
@@ -92,6 +92,17 @@ test("the position opens with price history and the sale planner opens with its 
   );
   const plan = portfolioView(m, { ...services, planning: true });
   assert.match(plan, /id="sellprice".*id="price-history"/s);
+});
+
+test("position changes reserve the chart without rebuilding holdings or exposure", () => {
+  const m = model();
+  const markup = holdingView(m, m.state.holdings[0], false);
+  assert.match(
+    markup,
+    /asset-chart-heading.*asset-chart-controls.*asset-plot.*asset-reference-legend.*asset-chart-caption.*position-details/s,
+  );
+  assert.match(markup, /<div class="portfolio-insights"><\/div>/);
+  assert.doesNotMatch(markup, /portfolio-holdings|portfolio-risk-strip/);
 });
 
 test("the fixed demo quote keeps the planner available without empty history tools", () => {

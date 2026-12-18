@@ -70,6 +70,20 @@ export function relatedReading(articles, { returnTo, language = "en" } = {}) {
   return `<nav class="journal-related" aria-label="${t("Related reading")}"><h2>${t("Related reading")}</h2>${articles.map((a) => `<a href="${esc(editionPath(a.slug, null, returnTo, language))}"><small>${[a.symbol, a.minutes && `${a.minutes} ${t("min read")}`].filter(Boolean).map(esc).join(" · ")}</small><span>${esc(a.title)} ${icon("arrowUpRight")}</span></a>`).join("")}</nav>`;
 }
 
+export function archiveCover(language, category, newest, pending = false) {
+  const t = (value) => journalText(language, value);
+  const journalTopics = journalTopicsFor(language);
+  // The 3:1 artwork covers a roughly 200px-tall mobile frame before cropping.
+  return `<header class="journal-frontispiece">
+    <img src="/journal-tide.webp" srcset="/journal-tide-640.webp 640w, /journal-tide-1200.webp 1200w, /journal-tide-1440.webp 1440w, /journal-tide.webp 1920w" sizes="(max-width: 760px) max(600px, 92vw), (max-width: 1380px) calc(100vw - clamp(36px, 8vw, 104px)), 1276px" alt="" width="1920" height="640" fetchpriority="high">
+    <div class="journal-frontispiece-copy">
+      <p class="journal-imprint">${t("Independent investment research")}</p>
+      <h1>${Object.hasOwn(journalTopics, category) ? esc(journalTopics[category]) : "Reentry <em>Journal</em>"}</h1>
+      ${pending ? `<p class="journal-cover-date" role="status">${t("Loading editions…")}</p>` : newest != null ? `<p class="journal-cover-date">${t("Latest publication")} <time datetime="${new Date(newest).toISOString()}">${editionDate(newest, language)}</time></p>` : ""}
+    </div>
+  </header>`;
+}
+
 export function archiveView(
   data,
   { signedIn = false, workspace = false } = {},
@@ -180,15 +194,7 @@ export function archiveView(
       ? `<nav class="journal-pages" aria-label="${t("Journal pages")}">${page > 1 ? `<a rel="prev" href="${href({ page: page - 1 })}">← ${t("Previous")}</a>` : ""}<span>${t("Page")} ${page} ${t("of")} ${pages}</span>${page < pages ? `<a rel="next" href="${href({ page: page + 1 })}">${t("Next")} →</a>` : ""}</nav>`
       : "";
   const newest = !active && page === 1 ? articles[0]?.publishedAt : undefined;
-  // The 3:1 artwork covers a roughly 200px-tall mobile frame before cropping.
-  const cover = `<header class="journal-frontispiece">
-    <img src="/journal-tide.webp" srcset="/journal-tide-640.webp 640w, /journal-tide-1200.webp 1200w, /journal-tide-1440.webp 1440w, /journal-tide.webp 1920w" sizes="(max-width: 760px) max(600px, 92vw), (max-width: 1380px) calc(100vw - clamp(36px, 8vw, 104px)), 1276px" alt="" width="1920" height="640" fetchpriority="high">
-    <div class="journal-frontispiece-copy">
-      <p class="journal-imprint">${t("Independent investment research")}</p>
-      <h1>${category ? esc(journalTopics[category]) : "Reentry <em>Journal</em>"}</h1>
-      ${newest != null ? `<p class="journal-cover-date">${t("Latest publication")} <time datetime="${new Date(newest).toISOString()}">${editionDate(newest, language)}</time></p>` : ""}
-    </div>
-  </header>`;
+  const cover = archiveCover(language, category, newest);
   return `<div class="journal-library" lang="${language}">${cover}
     <section class="journal-filter-bar" aria-label="${t("Find Journal articles")}">
       ${search}

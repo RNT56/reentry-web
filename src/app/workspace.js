@@ -3,11 +3,13 @@ import { chooseWatchlists } from "../features/watchlists/controls.js";
 import { disclosureQuery } from "../features/politics/loading.js";
 import {
   readResearchOverview,
+  initialEvidence,
   readAISettings,
   readStudioIndex,
 } from "../features/intelligence/page-data.js";
 import { applyQuotes, refreshQuotes } from "../features/portfolio/quotes.js";
 import {
+  holdingView,
   portfolioMetrics,
   pricingStatus,
   taxSummary,
@@ -549,8 +551,12 @@ export function startWorkspace(boot) {
     }
   }
   function renderWorkspace(assetSwitch = false) {
-    riskStrip?.destroy();
-    riskStrip = null;
+    const retainedPlanner =
+      assetSwitch && current() && $(".shell[data-view=portfolio] .planner");
+    if (!retainedPlanner) {
+      riskStrip?.destroy();
+      riskStrip = null;
+    }
     assetContext?.destroy();
     assetContext = null;
     destroyPlannerFullscreen();
@@ -584,28 +590,30 @@ export function startWorkspace(boot) {
     for (const h of model.state.holdings)
       if (h.demo && !model.quotes[h.symbol])
         model.quotes[h.symbol] = { price: 150, time: Date.now() / 1000 };
-    const markup = workspaceView(model, {
-      workspacePaths,
-      current,
-      quoteInput,
-      planning: routeParams(location.hash).get("view") === "plan",
-      activity,
-      settings,
-      sync: queue.status,
-    });
-    const retainedPlanner =
-      assetSwitch && $(".shell[data-view=portfolio] .planner");
-    if (retainedPlanner && current()) {
-      // Keep navigation, portfolio totals and the scrolled holdings rail mounted.
+    const planning = routeParams(location.hash).get("view") === "plan";
+    if (retainedPlanner) {
+      // Only the position changes. Keep the scrolled list and live exposure panel.
       const template = document.createElement("template");
-      template.innerHTML = markup;
-      retainedPlanner.replaceWith(template.content.querySelector(".planner"));
+      template.innerHTML = holdingView(model, current(), planning, quoteInput);
+      template.content
+        .querySelector(".portfolio-insights")
+        .replaceWith(retainedPlanner.querySelector(".portfolio-insights"));
+      retainedPlanner.replaceWith(template.content);
       document.querySelectorAll("[data-holding]").forEach((button) => {
         const selected = button.dataset.holding === model.selected;
         button.classList.toggle("selected", selected);
         button.setAttribute("aria-pressed", String(selected));
       });
     } else {
+      const markup = workspaceView(model, {
+        workspacePaths,
+        current,
+        quoteInput,
+        planning,
+        activity,
+        settings,
+        sync: queue.status,
+      });
       const shell = document.querySelector("#app > .shell");
       if (shell) {
         const template = document.createElement("template");
@@ -857,7 +865,8 @@ export function startWorkspace(boot) {
           !h.demo && import("../features/charts/price-chart.js"),
           $("#asset-context") &&
             import("../features/portfolio/asset-context.js"),
-          $("#portfolio-risk-strip") &&
+          !riskStrip &&
+            $("#portfolio-risk-strip") &&
             import("../features/portfolio/risk-strip.js"),
           planning && !planner && import("../features/planner/controller.js"),
         ]);
@@ -916,11 +925,13 @@ export function startWorkspace(boot) {
         const initialPage = duringImport(
           readResearchOverview(model.intelligence?.watchlistId, signal),
         );
+        const evidence = initialEvidence(model.intelligence, signal);
         researchModule = await loadRoute("explore");
         if (live())
           intelligence = researchModule.mountIntelligence($("#intelligence"), {
             ...shared,
             initialPage,
+            evidence,
           });
       } else if (model.page === "markets" && params.get("view") === "heatmap") {
         const { mountHeatmaps } = await loadRoute("heatmaps");
@@ -1042,8 +1053,11 @@ export function startWorkspace(boot) {
       if (edition !== version) return;
       const footer = document.querySelector("#workspace-content > .foot");
       if (!footer) return;
-      document.querySelector("#workspace-content .workspace-opening")?.remove();
-      document.querySelector("#workspace-content .globe-loader")?.remove();
+      document
+        .querySelectorAll(
+          "#workspace-content > section > :is(.workspace-opening, .loading-surface), #workspace-content .globe-loader",
+        )
+        .forEach((placeholder) => placeholder.remove());
       footer.insertAdjacentHTML(
         "beforebegin",
         `<section class="workspace-load-error" role="alert">

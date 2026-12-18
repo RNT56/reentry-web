@@ -173,6 +173,32 @@ function saleInputs(h, model, quoteInput) {
     </div>`;
 }
 
+export function holdingView(
+  model,
+  h,
+  planning,
+  quoteInput,
+  overview = '<div class="portfolio-insights"></div>',
+) {
+  const history = h.demo
+    ? `<p class="demo-price-note">${planning ? "Demo holding. Change the quantity or sale price to compare your buyback options." : "This example uses a fixed price. Choose Plan sale to see how fees and taxes affect your buyback price."}</p>`
+    : `<section id="price-history" class="price-history asset-chart has-reference-space" aria-label="Selected asset price history">
+        <div class="asset-chart-heading" aria-hidden="true"><div class="asset-readout"><span class="asset-chart-subject">${esc(h.symbol)} · Price history</span><div class="asset-price-line"><strong>—</strong></div><div class="asset-observation"></div></div></div>
+        <div class="asset-chart-controls" aria-hidden="true"></div>
+        <div class="asset-plot ta-plot loading-surface" role="status" aria-label="Loading price history"></div>
+        <div class="asset-reference-legend"></div>
+        <div class="asset-chart-caption"></div>
+      </section>`;
+  return `<section class="planner">
+    ${holdingHeader(h, planning, model.quotes)}
+    ${planning ? saleInputs(h, model, quoteInput) : ""}
+    ${history}
+    ${planning ? "" : positionDetails(h, model.quotes)}
+    ${overview}
+    ${planning || h.demo ? "" : '<section id="asset-context"></section>'}
+  </section>`;
+}
+
 export function portfolioView(
   model,
   { current, quoteInput, planning = false, tabs = "", map = "" },
@@ -189,9 +215,6 @@ export function portfolioView(
       </div>
     </section>`;
   const summary = portfolioSummary(model);
-  const history = h.demo
-    ? `<p class="demo-price-note">${planning ? "Demo holding. Change the quantity or sale price to compare your buyback options." : "This example uses a fixed price. Choose Plan sale to see how fees and taxes affect your buyback price."}</p>`
-    : '<section id="price-history" class="price-history" aria-label="Selected asset price history"></section>';
   return `<h1 class="sr-only">Portfolio</h1>
     <section class="overview" aria-label="Portfolio valuation">
       <div data-portfolio-metrics>${portfolioMetrics(summary)}</div>
@@ -208,12 +231,5 @@ export function portfolioView(
         <div id="portfolio-holdings" class="holdings-list">${model.state.holdings.map((a) => holdingCard(a, model)).join("")}</div>
         <button class="secondary small-button" aria-label="Add holding" id="add">${icon("plus")} Add holding</button>
       </section>
-      <section class="planner">
-    ${holdingHeader(h, planning, model.quotes)}
-    ${planning ? saleInputs(h, model, quoteInput) : ""}
-    ${history}
-    ${planning ? "" : positionDetails(h, model.quotes)}
-    ${insights(model, summary, map)}
-    ${planning || h.demo ? "" : '<section id="asset-context"></section>'}
-  </section></div>`;
+      ${holdingView(model, h, planning, quoteInput, insights(model, summary, map))}</div>`;
 }

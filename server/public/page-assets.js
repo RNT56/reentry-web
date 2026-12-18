@@ -27,7 +27,10 @@ export function pageAssets({ entries = {}, routes = {}, themeScript } = {}) {
       const nextFiles = next
         ? [url(next), ...(entries[next]?.imports || [])]
         : [];
-      return `<link rel="stylesheet" href="${url(style)}" fetchpriority="high">${preload([...imports, ...nextFiles])}<script type="module" src="${url(script)}"></script>`;
+      const fonts = ["geist", "manrope"]
+        .map((font) => `<link rel="preload" href="/fonts/${font}.woff2" as="font" type="font/woff2" crossorigin>`)
+        .join("");
+      return `${fonts}<link rel="stylesheet" href="${url(style)}" fetchpriority="high">${preload([...imports, ...nextFiles])}<script type="module" src="${url(script)}"></script>`;
     },
   };
 }

@@ -442,9 +442,6 @@
 .capitol-workspace .capitol-sync-row {
   min-height: var(--control-height);
 }
-.capitol-workspace .capitol-sync-row:empty {
-  display: none;
-}
 .capitol-title .capitol-new-filings {
   margin-left: 0;
 }
@@ -581,6 +578,7 @@
     font-size: 18px;
   }
   .capitol-workspace .capitol-sync-row {
+    min-height: 44px;
     gap: 0 10px;
   }
   .capitol-workspace .capitol-sync-row .link {
@@ -666,5 +664,10 @@
   }
   .disclosure-detail {
     grid-row: 4;
+  }
+}
+@media (max-width: 430px) {
+  .capitol-workspace .capitol-freshness {
+    min-height: 34px;
   }
 }

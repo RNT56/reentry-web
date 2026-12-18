@@ -1378,7 +1378,7 @@ dialog .note {
   font-size: var(--type-detail);
   padding: 13px 20px;
   border-radius: 10px;
-  transition: all 0.22s;
+  transition: opacity 0.22s, transform 0.22s;
   z-index: 30;
   box-shadow: 0 12px 45px var(--shadow-color, #0006);
   pointer-events: none;

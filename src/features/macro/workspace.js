@@ -223,7 +223,8 @@ export function mountMacro(
     remember();
     render();
   }
-  root.innerHTML = loadingSurface("macro");
+  if (!root.firstElementChild?.classList.contains("loading-surface"))
+    root.innerHTML = loadingSurface("macro");
   root.setAttribute("aria-busy", "true");
   function render() {
     const active = activeSeries(),

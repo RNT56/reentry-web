@@ -70,7 +70,8 @@ export function mountAdmin(
     feedback = "",
     feedbackError = false,
     feedbackScope = "controls";
-  root.innerHTML = loadingSurface("owner");
+  if (!root.firstElementChild?.classList.contains("loading-surface"))
+    root.innerHTML = loadingSurface("owner");
   const bytes = (n) =>
     n > 1024 ** 3
       ? (n / 1024 ** 3).toFixed(1) + " GB"

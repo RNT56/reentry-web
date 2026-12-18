@@ -214,7 +214,11 @@ export function installSurfaceMotion(root = document) {
   const mutations = new win.MutationObserver((records) => {
     let removed = false;
     for (const record of records) {
-      if (record.target?.closest?.(excluded)) continue;
+      if (
+        record.target?.namespaceURI === "http://www.w3.org/2000/svg" ||
+        record.target?.closest?.(excluded)
+      )
+        continue;
       removed ||= [...record.removedNodes].some(elementNode);
       for (const node of record.addedNodes)
         if (elementNode(node)) changed.add(node);

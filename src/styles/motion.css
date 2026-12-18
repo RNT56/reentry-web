@@ -53,7 +53,6 @@
     var(--hover-surface, #c4edbd04) 45%,
     transparent 70%
   );
-  background-size: 220% 100%;
   animation: surface-light 2.4s ease-in-out infinite;
   pointer-events: none;
 }
@@ -175,10 +174,10 @@
 }
 @keyframes surface-light {
   from {
-    background-position: 180% 0;
+    transform: translateX(-100%);
   }
   to {
-    background-position: -100% 0;
+    transform: translateX(100%);
   }
 }
 @media (max-width: 680px) {

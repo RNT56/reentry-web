@@ -522,6 +522,38 @@ test("denied native fullscreen leaves the app layer usable without an error", as
   }
 });
 
+test("the chart remains expanded until the native viewport is restored", async () => {
+  const h = fixture({ native: true, nativeMode: "success" });
+  try {
+    h.controller.open();
+    await settle();
+    const exit = h.doc.exitFullscreen;
+    let finish;
+    let exits = 0;
+    h.doc.exitFullscreen = () => {
+      exits++;
+      return new Promise((resolve) => {
+        finish = () => resolve(exit());
+      });
+    };
+    h.controller.toggle();
+    h.controller.toggle();
+    assert.equal(exits, 1);
+    assert.ok(h.controller.isActive());
+    assert.ok(h.nav.hasAttribute("inert"));
+    h.win.innerWidth = 1600;
+    finish();
+    await settle();
+    assert.ok(h.controller.isActive());
+    h.win.innerWidth = 1200;
+    h.emit(h.win, "resize");
+    assert.equal(h.controller.isActive(), false);
+    assert.equal(h.nav.hasAttribute("inert"), false);
+  } finally {
+    h.controller.destroy();
+  }
+});
+
 test("native transition restores the popover and native Escape restores the page", async () => {
   const h = fixture({ native: true, nativeMode: "success" });
   try {

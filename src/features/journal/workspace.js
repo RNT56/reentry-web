@@ -6,7 +6,7 @@ import {
   preferredJournalLanguage,
   rememberJournalLanguage,
 } from "./language.js";
-import { archiveURL, archiveView, assetReadingLinks } from "./archive-view.js";
+import { archiveCover, archiveURL, archiveView, assetReadingLinks } from "./archive-view.js";
 import { request } from "../../shared/http.js";
 import { esc } from "../../shared/format.js";
 import { bindLogos, icon } from "../../shared/ui.js";
@@ -34,19 +34,23 @@ export function mountJournal(
   const heading = `<header class="workspace-heading"><h1>Journal</h1>${workspaceTools}${studio}</header>`;
   const archiveLanguage = (filters) =>
     languageSwitch(language, (lang) => archiveURL({ ...filters, lang }, true));
+  const toolbar = (filters) =>
+    `<div class="journal-workspace-tools">${archiveLanguage(filters)}${studio}${workspaceTools}</div>`;
   async function load(initial) {
     destroySearch();
     root.setAttribute("aria-busy", "true");
-    root.innerHTML =
-      heading + `<p class="small" role="status">${t("Loading editions…")}</p>`;
+    const slug = params.get("article");
+    root.innerHTML = slug
+      ? heading + `<p class="small" role="status">${t("Loading editions…")}</p>`
+      : toolbar(Object.fromEntries(params)) +
+        `<div class="journal-library" lang="${language}">${archiveCover(language, params.get("category"), null, true)}</div>`;
     try {
-      const slug = params.get("article");
       const data = await (initial ||
         readJournalPage(params, language, controller.signal));
       if (!slug) {
         if (controller.signal.aborted) return;
         root.innerHTML =
-          `<div class="journal-workspace-tools">${archiveLanguage(data.filters)}${studio}${workspaceTools}</div>` +
+          toolbar(data.filters) +
           archiveView(data, { signedIn: true, workspace: true });
         destroySearch = installArchiveSearch(root, {
           async load(filters, signal) {

@@ -170,6 +170,8 @@
   filter: saturate(0.92);
 }
 .politician-caption {
+  /* Two lines for a name, then the office and filing count. */
+  min-height: 76px;
   display: flex;
   align-items: center;
   flex-direction: column;
@@ -204,7 +206,6 @@
 }
 .politician-section .capitol-loading-layout .politician-caption {
   width: 78%;
-  min-height: 56px;
   justify-content: center;
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -259,6 +260,7 @@
     font-size: 13px;
   }
   .politician-caption {
+    min-height: 71px;
     gap: 3px;
   }
 }

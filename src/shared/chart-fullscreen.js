@@ -69,6 +69,7 @@ export function mountChartFullscreen(
     layeredFullscreen = null,
     savedFocus = null,
     releaseScrollLock = null,
+    exitTimer = null,
     request = null,
     nativeOwned = false;
   let toastSnapshot = null;
@@ -329,8 +330,9 @@ export function mountChartFullscreen(
     )
       return;
     // Never exit a pre-existing or another chart's fullscreen session.
+    if (token.exiting) return token.exiting;
     try {
-      Promise.resolve(doc.exitFullscreen())
+      token.exiting = Promise.resolve(doc.exitFullscreen())
         .catch(() => {})
         .finally(() => {
           if (
@@ -340,6 +342,7 @@ export function mountChartFullscreen(
           )
             nativeRequests.delete(doc);
         });
+      return token.exiting;
     } catch {
       /* App fullscreen still closes cleanly. */
     }
@@ -411,6 +414,8 @@ export function mountChartFullscreen(
       attributes: attributes.map((name) => [name, root.getAttribute(name)]),
       styles: rememberStyles(root, viewportProperties),
       popoverOpen: popoverOpen(root),
+      width: win.innerWidth,
+      height: win.innerHeight,
     };
     active = true;
     generation++;
@@ -467,6 +472,11 @@ export function mountChartFullscreen(
     if (!active) return;
     active = false;
     generation++;
+    if (exitTimer !== null) {
+      clearTimeout(exitTimer);
+      exitTimer = null;
+      win.removeEventListener("resize", close);
+    }
     if (frame) win.cancelAnimationFrame(frame);
     frame = 0;
     observer?.disconnect();
@@ -537,9 +547,29 @@ export function mountChartFullscreen(
     } else if (nativeOwned && doc.fullscreenElement !== html) {
       nativeOwned = false;
       // Escape belongs to an open tool dialog or picker before the chart.
-      if (!modalOpen() && !nestedPopover()) close();
+      if (!modalOpen() && !nestedPopover()) restoreViewport();
       else schedule();
     }
+  }
+  function restoreViewport() {
+    // Some desktop engines dispatch fullscreenchange before the resize.
+    if (exitTimer !== null) return;
+    if (win.innerWidth <= snapshot.width && win.innerHeight <= snapshot.height)
+      return close();
+    win.addEventListener("resize", close);
+    // Rotation or a change of window bounds may have replaced the old size.
+    exitTimer = setTimeout(close, 400);
+  }
+  function requestClose() {
+    // Keep the chart on top while the browser restores the window. Navigation
+    // and teardown still call close() synchronously, even during native exit.
+    if (exitTimer !== null) return;
+    const version = generation;
+    const exiting = nativeOwned && exitOwnedNative();
+    if (!exiting) return close();
+    exiting.then(() => {
+      if (active && generation === version) restoreViewport();
+    });
   }
   function keydown(event) {
     if (!active || modalOpen()) return;
@@ -547,7 +577,7 @@ export function mountChartFullscreen(
       if (nestedPopover()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      close();
+      requestClose();
       return;
     }
     if (event.key !== "Tab") return;
@@ -592,7 +622,7 @@ export function mountChartFullscreen(
   function toggle(event) {
     event?.preventDefault?.();
     event?.stopPropagation?.();
-    return active ? close() : open();
+    return active ? requestClose() : open();
   }
   const navigation = () => close();
   const modalClosed = () => {

@@ -429,6 +429,7 @@ export function installControls() {
     let syncAll = false;
     for (const record of records) {
       const target = record.target;
+      if (target.namespaceURI === "http://www.w3.org/2000/svg") continue;
       const select = target.closest?.("select");
       if (select) changed.add(select);
       if (target.closest?.("label,fieldset") && !select) syncAll = true;

@@ -1,7 +1,29 @@
 /* Loading and settled data occupy the same chart geometry. */
+/* The heatmap summary becomes interactive once there are two visible bars. */
+#price-history:not(.chart-fullscreen):not(:has(> .chart-heat:not([hidden])))::after {
+  content: "";
+  display: block;
+  height: 41px;
+}
+#price-history .asset-sync {
+  min-width: 5.5em;
+  text-align: right;
+}
+@media (max-width: 500px) {
+  #price-history:not(.chart-fullscreen) .asset-observation {
+    flex-basis: 100%;
+    min-height: 1.35em;
+  }
+}
+#price-history:not(.chart-fullscreen) .asset-chart-caption {
+  min-height: 18px;
+}
+#price-history:not(.chart-fullscreen) .asset-chart-controls {
+  min-height: 54px;
+}
 .asset-chart.has-reference-space .asset-reference-legend {
   display: flex;
-  min-height: 40px;
+  min-height: 44px;
 }
 .asset-chart:not(.chart-fullscreen) .asset-readout {
   display: grid;
@@ -52,11 +74,6 @@
 @media (max-width: 400px) {
   .analysis-chart .ta-analysis-identity {
     flex-wrap: wrap;
-  }
-}
-@media (max-width: 600px) {
-  .asset-chart.has-reference-space .asset-reference-legend {
-    min-height: 44px;
   }
 }
 .asset-chart.chart-fullscreen .asset-readout {

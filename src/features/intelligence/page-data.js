@@ -13,6 +13,31 @@ export async function readResearchAssets(list, signal) {
   }
 }
 
+export function readEvidence(symbol, signal) {
+  const query = "?" + new URLSearchParams({ symbol });
+  const read = (path) =>
+    request(path + query, "GET", undefined, { signal }).catch(() => null);
+  return Promise.all([
+    read("/api/research/sources"),
+    read("/api/source-monitor"),
+  ]);
+}
+
+// A direct asset link already identifies its evidence. Don't serialize these
+// requests behind watchlists or the workspace module on a first visit.
+export function initialEvidence(selection, signal) {
+  if (
+    !selection?.symbol ||
+    selection.tab === "strategies" ||
+    (selection.tab === "research" && selection.view === "chart")
+  )
+    return;
+  return {
+    symbol: selection.symbol,
+    result: readEvidence(selection.symbol, signal),
+  };
+}
+
 export function readResearchOverview(list, signal) {
   const read = (url) => request(url, "GET", undefined, { signal });
   return Promise.all([
