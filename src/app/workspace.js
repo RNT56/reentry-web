@@ -164,7 +164,13 @@ export function startWorkspace(boot) {
     }
   }
   function capturePosition() {
-    if (activeHash !== location.hash || restoreY) return;
+    if (
+      !model.currentUser ||
+      !positionId ||
+      activeHash !== location.hash ||
+      restoreY
+    )
+      return;
     const filing = routeParams(activeHash).get("filing");
     const row =
       filing &&
@@ -278,7 +284,12 @@ export function startWorkspace(boot) {
     const returningFromSettings =
       model.page === "settings" && url === history.state?.settingsFrom;
     let nextState = null;
-    if (destination === "politics" && fromRecord) nextState = { fromRecord };
+    if (destination === "politics" && fromRecord) {
+      // A fresh visit to the full feed ends the drill-down from a filing.
+      const params = routeParams(url);
+      if (params.get("member") || params.get("symbol") || params.get("ticker"))
+        nextState = { fromRecord };
+    }
     if (destination === "settings") {
       nextState =
         model.page === "settings"
@@ -384,8 +395,10 @@ export function startWorkspace(boot) {
     refreshEpoch++;
     model.busy = false;
     model.intelligence = null;
+    dismissToast();
     model.currentUser = user;
     workspacePaths = {};
+    model.capitolPeoplePosition = null;
     model.politics = null;
     model.macroSnapshot = null;
     model.pendingMap = null;
@@ -405,6 +418,8 @@ export function startWorkspace(boot) {
       remember(start);
       restoreY = savedPosition();
       render();
+      // A focused password field can scroll the sign-in page before the workspace mounts.
+      if (!restoreY) window.scrollTo({ top: 0, behavior: "instant" });
       if (
         model.state.holdings.length ||
         model.state.sales.some((s) => s.status === "waiting")
@@ -460,7 +475,13 @@ export function startWorkspace(boot) {
       model.state = emptyPortfolio();
       model.quotes = {};
       model.scenario = {};
+      model.capitolPeoplePosition = null;
+      model.politics = null;
+      clearTimeout(positionTimer);
+      positions.clear();
+      activeHash = positionId = "";
       close();
+      dismissToast();
       await boot();
     } catch (e) {
       toast(e.message);

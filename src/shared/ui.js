@@ -93,11 +93,17 @@ let toastTimer,
   toastVersion = 0;
 export function dismissToast() {
   const node = $("#toast");
-  if (!node?.classList.contains("show")) return;
+  if (!node) return;
   toastVersion++;
   clearTimeout(toastTimer);
-  node.classList.remove("show");
+  node.onpointerenter =
+    node.onpointerleave =
+    node.onfocusin =
+    node.onfocusout =
+      null;
   node.inert = true;
+  node.classList.remove("show", "has-action");
+  node.replaceChildren();
 }
 
 export function toast(
@@ -113,10 +119,7 @@ export function toast(
   node.append(message);
   node.classList.toggle("has-action", !!(actionLabel && onAction));
   const expire = () => {
-    if (version === toastVersion) {
-      node.classList.remove("show");
-      node.inert = true;
-    }
+    if (version === toastVersion) dismissToast();
   };
   const schedule = () => {
     clearTimeout(toastTimer);

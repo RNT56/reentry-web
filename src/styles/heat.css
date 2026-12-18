@@ -123,6 +123,17 @@
     display: none;
   }
 }
+@media (max-width: 425px) {
+  .workspace-main .markets-heading {
+    gap: 4px 10px;
+  }
+  .workspace-main .markets-heading h1 {
+    font-size: 28px;
+  }
+  .workspace-main .markets-heading nav {
+    gap: 12px;
+  }
+}
 .chart-heat {
   padding: 0 12px;
   font-size: 12px;

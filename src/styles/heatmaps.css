@@ -1143,15 +1143,6 @@
     white-space: normal;
     line-height: 1.15;
   }
-  .workspace-main .markets-heading:has(+ .hm) {
-    gap: 4px 10px;
-  }
-  .workspace-main .markets-heading:has(+ .hm) h1 {
-    font-size: 28px;
-  }
-  .workspace-main .markets-heading:has(+ .hm) nav {
-    gap: 12px;
-  }
   .hm-toolbar .hm-sort {
     width: 143px;
   }

@@ -43,6 +43,17 @@ test("collected evidence exposes full dates and failed provider coverage during 
   assert.ok(markup.includes("Retrieved " + when(checked)));
   assert.ok(markup.includes("1 of 2 providers with evidence"));
   assert.ok(markup.includes("0 · unavailable"));
+  const queued = sourcePanelMarkup({
+    sources: [],
+    collection: { status: "pending" },
+  });
+  assert.match(queued, /Collection pending/);
+  assert.doesNotMatch(queued, /data-collect[^>]*disabled/);
+  const collecting = sourcePanelMarkup({
+    sources: [],
+    collection: { status: "collecting" },
+  });
+  assert.match(collecting, /data-collect[^>]*disabled/);
   const refreshing = sourcePanelMarkup({ sources: [], loading: true });
   assert.match(refreshing, /data-collect[^>]*disabled/);
   assert.ok(refreshing.includes("Collecting evidence…"));

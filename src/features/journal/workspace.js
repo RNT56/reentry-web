@@ -27,8 +27,11 @@ export function mountJournal(
   rememberJournalLanguage(language);
   root.lang = language;
   const t = (value) => journalText(language, value);
-  const workspaceTools = `<nav class="workspace-tools" aria-label="${t("Journal tools")}"><a class="link" href="#/markets?view=heatmap&amp;map=journal&amp;lang=${language}">${icon("heatmap")} ${language==="de"?"Themen-Heatmap":"Topic heatmap"}</a><a class="link" href="/journal${language === "de" ? "?lang=de" : ""}">${t("Public journal")} ${icon("arrow")}</a>${model.currentUser.author ? `<a class="secondary small-button" href="#/studio">${t("Open Studio")}</a>` : ""}</nav>`;
-  const heading = `<header class="workspace-heading"><h1>Journal</h1>${workspaceTools}</header>`;
+  const studio = model.currentUser.author
+    ? `<a class="secondary small-button" href="#/studio">${t("Open Studio")}</a>`
+    : "";
+  const workspaceTools = `<nav class="workspace-tools" aria-label="${t("Journal tools")}"><a class="link" href="#/markets?view=heatmap&amp;map=journal&amp;lang=${language}">${icon("heatmap")} ${language === "de" ? "Themen-Heatmap" : "Topic heatmap"}</a><a class="link" href="/journal${language === "de" ? "?lang=de" : ""}">${t("Public journal")} ${icon("arrow")}</a></nav>`;
+  const heading = `<header class="workspace-heading"><h1>Journal</h1>${workspaceTools}${studio}</header>`;
   const archiveLanguage = (filters) =>
     languageSwitch(language, (lang) => archiveURL({ ...filters, lang }, true));
   async function load(initial) {
@@ -43,7 +46,7 @@ export function mountJournal(
       if (!slug) {
         if (controller.signal.aborted) return;
         root.innerHTML =
-          `<div class="journal-workspace-tools">${archiveLanguage(data.filters)}${workspaceTools}</div>` +
+          `<div class="journal-workspace-tools">${archiveLanguage(data.filters)}${studio}${workspaceTools}</div>` +
           archiveView(data, { signedIn: true, workspace: true });
         destroySearch = installArchiveSearch(root, {
           async load(filters, signal) {

@@ -26,3 +26,7 @@ export const $ = (s) => document.querySelector(s),
     ),
   uid = () => crypto.randomUUID(),
   today = () => new Date().toLocaleDateString("en-CA");
+
+export function counted(value, singular, plural = singular + "s") {
+  return number(value) + " " + (Math.abs(value) === 1 ? singular : plural);
+}

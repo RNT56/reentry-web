@@ -136,7 +136,7 @@ export function mountMacro(
       ? number(point.value)
       : "—";
     root.querySelector("[data-observation-date]").textContent = point
-      ? "Observation · " + point.date
+      ? point.date
       : "No observation available";
     root.querySelector("[data-observation-mode]").textContent = observed
       ? "Historical observation"
@@ -441,7 +441,7 @@ export function mountMacro(
       if (model) model.macroSnapshot = { data, checkedAt: Date.now() };
       showSnapshot();
       root.querySelector("[data-macro-status]").textContent =
-        "Indicator check complete.";
+        force ? "Indicator check complete." : "";
     } catch (error) {
       if (!alive || !root.isConnected) return;
       if (data) {

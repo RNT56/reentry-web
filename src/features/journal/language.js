@@ -66,7 +66,6 @@ const german = {
     "Mittel- & Südamerika umfasst Mexiko und die Karibik.",
   "Country or territory": "Land oder Gebiet",
   "All countries and territories": "Alle Länder und Gebiete",
-  "Company, place or topic": "Firma, Ort, Thema",
   "Geographic coverage": "Geografischer Bezug",
   "Article geography": "Geografischer Bezug",
   "Read article": "Artikel lesen",

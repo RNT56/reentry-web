@@ -4,35 +4,24 @@ import { scrollBehavior } from "../../shared/motion.js";
 import { workspaceURL, assetRoute } from "../../app/router.js";
 import { mountAssetContextDock } from "../portfolio/context-dock.js";
 import { request } from "../../shared/http.js";
-import { esc } from "../../shared/format.js";
+import { counted, esc } from "../../shared/format.js";
 import { icon, monogram, bindLogos, toast } from "../../shared/ui.js";
 import { mountPriceChart } from "../charts/price-chart.js";
-import {
-  avatar,
-  chamber,
-  party,
-  choosePolitician,
-  showPeople,
-} from "./people.js";
+import { avatar, chamber, party, choosePolitician } from "./people.js";
+import { mountPeopleRail } from "./people-rail.js";
 import { careerView, powerView } from "./insights.js";
-import { disclosureRow } from "./disclosures.js";
+import { disclosureRow, filingDate } from "./disclosures.js";
 import { mountReturnEstimate } from "./returns.js";
 import {
   capitolLoading,
+  peopleLoading,
+  resultsLoading,
   capitolFilters,
   sameCapitolFilters,
   disclosureQuery,
 } from "./loading.js";
 
 const count = (n) => Number(n || 0).toLocaleString();
-const date = (v) =>
-  v
-    ? new Date(v + "T12:00:00Z").toLocaleDateString(undefined, {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-      })
-    : "—";
 function architecture() {
   return `<svg class="capitol-architecture" viewBox="180 12 800 400" fill="none" aria-hidden="true"><defs><radialGradient id="capitol-aura"><stop stop-color="#387e61" stop-opacity=".32"/><stop offset="1" stop-color="#17372b" stop-opacity="0"/></radialGradient><linearGradient id="capitol-lines" x2="0" y2="1"><stop stop-color="#9ac3a7" stop-opacity=".86"/><stop offset="1" stop-color="#568d74" stop-opacity=".34"/></linearGradient></defs><ellipse cx="690" cy="230" rx="380" ry="270" fill="url(#capitol-aura)"/><g stroke="url(#capitol-lines)" stroke-width="1"><path d="M210 392h760M245 380h690M270 367h640M290 350h600M310 338h560M335 320h510M355 280h470M355 275l235-65 235 65M548 210v-32h84v32M542 178h96M548 170c0-63 20-103 42-109 22 6 42 46 42 109M538 170h104M555 160c0-57 17-89 35-99 18 10 35 42 35 99M568 160c0-50 10-86 22-99 12 13 22 49 22 99M578 160l12-99 12 99M580 61V45h20v16M590 45V29m-5 0h10M365 280v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40m28-40v40"/><ellipse cx="590" cy="178" rx="48" ry="5"/><ellipse cx="590" cy="170" rx="52" ry="5"/><path d="M80 420 500 220m500 200L680 220M0 400h1000M70 430h930M270 440V320m50 120V300m550 140V300m50 140V320" stroke-dasharray="2 10"/></g><g fill="#8ec8a5"><circle cx="590" cy="29" r="2.5"/><circle cx="310" cy="338" r="2" opacity=".5"/><circle cx="870" cy="338" r="2" opacity=".5"/></g></svg>`;
 }
@@ -57,6 +46,7 @@ export function mountPolitics(
     controller = null,
     searchTimer,
     chart = null,
+    peopleRail = null,
     context = null,
     returnEstimate = null,
     chartTicker = null,
@@ -91,6 +81,7 @@ export function mountPolitics(
     return values;
   }
   function changeFilter(replace = false) {
+    clearTimeout(searchTimer);
     memory.filing = "";
     writeContext("politics", routeValues(), { replace });
     load();
@@ -101,16 +92,17 @@ export function mountPolitics(
   function investigation() {
     const active = Boolean(
       memory.member ||
-        memory.ticker ||
-        memory.filing ||
-        memory.q ||
-        ["chamber", "scope", "side"].some((key) => memory[key] !== "all"),
+      memory.ticker ||
+      memory.filing ||
+      memory.q ||
+      ["chamber", "scope", "side"].some((key) => memory[key] !== "all"),
     );
     root.classList.toggle("is-investigating", active);
     return active;
   }
   investigation();
-  root.innerHTML = `<header class="capitol-hero">${architecture()}<div class="capitol-title"><h1>Capitol<span aria-hidden="true">.</span></h1><div class="capitol-freshness" data-feed-status role="status">Fetching disclosures</div></div><div class="capitol-stats" data-capitol-stats><div><span>Disclosures</span><b>—</b></div><div><span>Filers</span><b>—</b></div><div><span>Median filing lag</span><b>—</b></div></div></header><div class="capitol-sync-row" data-sync-status role="status"></div><div class="capitol-controls"><div class="capitol-search">${icon("sliders")}<input type="search" aria-label="Search politicians and assets" placeholder="Person or asset" value="${esc(memory.q)}" autocomplete="off"></div><button class="link capitol-people-button" data-people>People ${icon("chevron")}</button><div class="capitol-filters"><details class="filing-options"><summary>Filters ${icon("chevron")}</summary><div class="filing-fields"><select data-filter="scope" aria-label="Disclosure scope"><option value="all">All disclosures</option><option value="portfolio">My holdings</option></select><select data-filter="chamber" aria-label="Branch or chamber">${[
+  const header = `<header class="capitol-hero">${architecture()}<div class="capitol-title"><h1>Capitol<span aria-hidden="true">.</span></h1><div class="capitol-freshness" data-feed-status role="status">Fetching disclosures</div><div class="capitol-sync-row" data-sync-status role="status"></div></div><div class="capitol-stats" data-capitol-stats><div><span>Disclosures</span><b>—</b></div><div><span>Filers</span><b>—</b></div><div><span>Median filing lag</span><b>—</b></div></div></header>`;
+  const controls = `<div class="capitol-controls"><div class="capitol-search">${icon("research")}<input type="search" aria-label="Search politicians and assets" placeholder="Person or asset" value="${esc(memory.q)}" autocomplete="off"></div><button class="link capitol-people-button" data-people aria-haspopup="dialog">All people ${icon("chevron")}</button><div class="capitol-filters"><details class="filing-options"><summary>Filters ${icon("chevron")}</summary><div class="filing-fields"><select data-filter="scope" aria-label="Disclosure scope"><option value="all">All disclosures</option><option value="portfolio">My holdings</option></select><select data-filter="chamber" aria-label="Branch or chamber">${[
     ["all", "All chambers"],
     ["house", "House"],
     ["senate", "Senate"],
@@ -146,7 +138,9 @@ export function mountPolitics(
     )
     .join(
       "",
-    )}</div></div></div><div class="capitol-filter-summary" data-filter-summary></div><div class="capitol-query-status" data-query-status role="status"></div><div data-capitol-results class="capitol-results" aria-busy="true">${capitolLoading(memory)}</div>`;
+    )}</div></div><div class="capitol-filter-summary" data-filter-summary></div></div><div class="capitol-query-status" data-query-status role="status"></div>`;
+  root.innerHTML = header + capitolLoading(memory, controls);
+  const peopleSection = root.querySelector("[data-capitol-people]");
   if (memory.scope.startsWith("list:")) {
     root
       .querySelector("[data-filter=scope]")
@@ -161,7 +155,7 @@ export function mountPolitics(
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => changeFilter(true), 250);
   };
-  root.querySelectorAll("select").forEach(
+  root.querySelectorAll(".capitol-controls select[data-filter]").forEach(
     (s) =>
       (s.onchange = () => {
         memory[s.dataset.filter] = s.value;
@@ -182,15 +176,23 @@ export function mountPolitics(
   function stats() {
     const s = data.summary;
     root.querySelector("[data-capitol-stats]").innerHTML =
-      `<div><span>Disclosures</span><b>${count(s.count)}</b></div><div><span>Filers</span><b>${count(s.people)}</b></div><div><span>Median filing lag</span><b>${s.medianLag === null ? "—" : count(s.medianLag)}<small>d</small></b></div>`;
+      `<div><span>Disclosures</span><b>${count(s.count)}</b></div><div><span>Filers</span><b>${count(s.people)}</b></div><div><span>Median filing lag</span><b>${Number.isFinite(s.medianLag) ? count(s.medianLag) + "<small>d</small>" : "—"}</b></div>`;
     freshness();
   }
   function freshness() {
     const meta = feedMetadata || data;
     if (!meta || !live()) return;
     const c = meta.coverage;
-    root.querySelector("[data-feed-status]").innerHTML = c
-      ? `<span class="capitol-status-dot ${meta.status === "available" ? "" : "delayed"}"></span><span>Filed through ${date(c.through)}${meta.status === "cached" ? " · cached" : meta.status === "stale" ? " · check overdue" : meta.status === "delayed" ? " · source lag" : ""}</span><button class="link" data-coverage>Coverage ${icon("arrow")}</button>`
+    const feed = root.querySelector("[data-feed-status]");
+    const sync = root.querySelector("[data-sync-status]");
+    const focused = document.activeElement;
+    const restore = ["data-coverage", "data-refresh", "data-apply-update"].find(
+      (attr) =>
+        (feed.contains(focused) || sync.contains(focused)) &&
+        focused.hasAttribute(attr),
+    );
+    feed.innerHTML = c
+      ? `<span class="capitol-status-dot ${meta.status === "available" ? "" : "delayed"}"></span><span>Filed through ${filingDate(c.through)}${meta.status === "cached" ? " · cached" : meta.status === "stale" ? " · check overdue" : meta.status === "delayed" ? " · source lag" : ""}</span><button class="link" data-coverage>Coverage ${icon("arrow")}</button>`
       : data?.summary?.count
         ? "<span>Filing coverage unavailable</span>"
         : "<span>Disclosures unavailable</span>";
@@ -207,8 +209,12 @@ export function mountPolitics(
             : `Checked ${Math.floor(age / 60)}h ago`;
     const pending =
       data?.version && meta.version && meta.version !== data.version;
-    root.querySelector("[data-sync-status]").innerHTML =
-      `<button class="link capitol-refresh ${checking || meta.refreshing ? "is-checking" : ""}" data-refresh aria-description="Check for new disclosures" ${checking ? "disabled" : ""} title="Automatic checks every 12 hours">${icon("refresh")}<span>${checking || meta.refreshing ? "Checking source" : checked}</span></button>${pending ? '<button class="link capitol-new-filings" data-apply-update>New filings · Show latest ' + icon("arrow") + "</button>" : `<span class="capitol-sync-cadence">Every 12h${meta.historyStatus === "importing" ? " · importing history" : meta.historyStatus === "unavailable" ? " · history unavailable" : meta.historyStatus === "cached" ? " · history cached" : ""}</span>`}`;
+    sync.innerHTML = `<button class="link capitol-refresh ${checking || meta.refreshing ? "is-checking" : ""}" data-refresh aria-description="Check for new disclosures" aria-disabled="${checking}" title="Automatic checks every 12 hours">${icon("refresh")}<span>${checking || meta.refreshing ? "Checking source" : checked}</span></button>${pending ? '<button class="link capitol-new-filings" data-apply-update>New filings · Show latest ' + icon("arrow") + "</button>" : `<span class="capitol-sync-cadence">Every 12h${meta.historyStatus === "importing" ? " · importing history" : meta.historyStatus === "unavailable" ? " · history unavailable" : meta.historyStatus === "cached" ? " · history cached" : ""}</span>`}`;
+    if (restore)
+      (
+        root.querySelector(`[${restore}]`) ||
+        sync.querySelector("[data-refresh]")
+      ).focus({ preventScroll: true });
     const fetched = root.querySelector("[data-last-checked]");
     if (fetched)
       fetched.textContent = meta.checkedAt
@@ -285,7 +291,37 @@ export function mountPolitics(
     }
     if (!bars.length) return "";
     const max = Math.max(...bars.map((b) => b.buys + b.sells + b.other), 1);
-    return `<div class="disclosure-flow"><div class="capitol-section-title"><span>Disclosure flow</span><span class="flow-legend"><i></i>Buy<i></i>Sell</span></div><div class="disclosure-flow-bars" role="img" aria-label="${annual ? "Annual" : "Monthly"} disclosed transaction counts">${bars.map((b) => `<div title="${b.date}: ${b.buys} purchases, ${b.sells} sales, ${b.other} other"><span class="flow-bar"><i style="height:${(b.buys / max) * 100}%"></i><i style="height:${(b.sells / max) * 100}%"></i><i style="height:${(b.other / max) * 100}%"></i></span><small>${annual ? b.date.slice(2) : new Date(b.date + "-15").toLocaleDateString(undefined, { month: "short" })}</small></div>`).join("")}</div></div>`;
+    return `<div class="disclosure-flow"><div class="capitol-section-title"><span>Disclosure flow</span><span class="flow-legend"><i></i>Buy<i></i>Sell</span></div><div class="disclosure-flow-bars" role="img" aria-label="${annual ? "Annual" : "Monthly"} disclosed transaction counts">${bars.map((b) => `<div title="${b.date}: ${counted(b.buys, "purchase")}, ${counted(b.sells, "sale")}, ${b.other} other"><span class="flow-bar"><i style="height:${(b.buys / max) * 100}%"></i><i style="height:${(b.sells / max) * 100}%"></i><i style="height:${(b.other / max) * 100}%"></i></span><small>${annual ? b.date.slice(2) : new Date(b.date + "-15").toLocaleDateString("en-GB", { month: "short" })}</small></div>`).join("")}</div></div>`;
+  }
+  function emptyAction() {
+    if (!data.coverage)
+      return `<button class="link" data-retry>Retry ${icon("refresh")}</button>`;
+    if (memory.member && memory.days)
+      return `<button class="link" data-days="0">Show all filing dates ${icon("arrow")}</button>`;
+    if (
+      memory.member &&
+      !memory.q &&
+      !memory.ticker &&
+      ["scope", "side", "chamber"].every((key) => memory[key] === "all")
+    )
+      return "<p>This filer has no disclosures in the available records.</p>";
+    return `<button class="link" data-reset>Reset filters ${icon("arrow")}</button>`;
+  }
+  function renderPeople(members, sameQuery) {
+    const saved = model.capitolPeoplePosition;
+    const position = sameQuery
+      ? peopleRail?.position()
+      : sameCapitolFilters(saved?.filters, appliedFilters)
+        ? saved
+        : null;
+    peopleRail?.destroy();
+    peopleRail = null;
+    peopleSection.hidden = Boolean(data.member) || !members.length;
+    if (peopleSection.hidden) {
+      peopleSection.replaceChildren();
+      return;
+    }
+    peopleRail = mountPeopleRail(peopleSection, members, position);
   }
   function render({ sameQuery = false } = {}) {
     const s = data.summary,
@@ -314,12 +350,7 @@ export function mountPolitics(
       ? result.querySelector(".filer-views")
       : null;
     const overviewOpen = result.querySelector(".capitol-overview")?.open;
-    const previousPeople = sameQuery
-      ? result.querySelectorAll(".politician-rail [data-person]").length
-      : 0;
-    const railScroll = sameQuery
-      ? result.querySelector(".politician-rail")?.scrollLeft || 0
-      : 0;
+    renderPeople(s.members, sameQuery);
     if (!retainedChart) {
       context?.destroy();
       context = null;
@@ -350,15 +381,20 @@ export function mountPolitics(
     result.innerHTML = `${back}${
       data.member
         ? `<section class="politician-focus">${avatar(data.member, true)}<div><span class="eyebrow">${esc(chamber(data.member.chamber))}${data.member.party ? " · " + party(data.member.party) : ""}</span><h2>${esc(data.member.name)}</h2><p>${esc(data.member.state || data.member.office)}</p><button class="link" data-clear-person>${icon("arrowLeft")} All filers</button></div></section><nav class="section-nav filer-views" aria-label="Filer views"><button data-filer-view="records" aria-current="${memory.view !== "returns" ? "page" : "false"}">Disclosures</button><button data-filer-view="returns" aria-current="${memory.view === "returns" ? "page" : "false"}">Modeled performance</button></nav>${memory.view === "returns" ? '<section class="political-returns"></section>' : ""}${careerView(data.career)}${flow()}`
-        : s.members.length
-          ? `<section class="politician-section"><div class="capitol-section-title"><h2>People <span>${count(s.members.length)}</span></h2><button class="link" data-people>All people ${icon("arrow")}</button></div><div class="politician-rail"></div></section>`
-          : ""
+        : ""
     }
     ${
       asset
         ? `<section class="capitol-asset-focus"><header><div>${monogram(asset)}<h2>${esc(asset.symbol)}</h2><button class="icon-button" data-clear-ticker aria-label="Clear asset filter">${icon("close")}</button></div><span>${assetActions(asset)}<a class="link" href="#/globe?symbol=${encodeURIComponent(asset.symbol)}">${icon("globe")} Globe</a><button class="link" data-research="${esc(asset.symbol)}">Research ${icon("arrow")}</button></span></header><div data-capitol-chart class="price-history"></div><nav data-capitol-context></nav></section>`
         : s.tickers.length
-          ? `<section class="disclosure-assets"><div class="capitol-section-title"><h2>Asset activity</h2>${heatLink("capitol", "Net buys heatmap", s.tickers.map(t => t.buys - t.sells), Math.max(1,...s.tickers.map(t => Math.abs(t.buys-t.sells))), false, capitolFilters(memory))}</div><div class="disclosure-asset-rail">${s.tickers
+          ? `<section class="disclosure-assets"><div class="capitol-section-title"><h2>Asset activity</h2>${heatLink(
+              "capitol",
+              "Net buys heatmap",
+              s.tickers.map((t) => t.buys - t.sells),
+              Math.max(1, ...s.tickers.map((t) => Math.abs(t.buys - t.sells))),
+              false,
+              capitolFilters(memory),
+            )}</div><div class="disclosure-asset-rail">${s.tickers
               .slice(0, 8)
               .map(
                 (a) =>
@@ -375,10 +411,30 @@ export function mountPolitics(
       const theaters = xref.exposedTheaters || [];
       const catalysts = xref.upcomingCatalysts || [];
       if (!policies.length && !theaters.length && !catalysts.length) return "";
-      return `<section class="capitol-globe-crossref"><div class="capitol-section-title"><h2>${asset ? `Policy & Geopolitical Overlap · ${esc(asset.symbol)}` : "Policy & Export-Control Radar"}</h2><a class="link" href="${asset ? `#/globe?symbol=${encodeURIComponent(asset.symbol)}` : "#/globe"}">Open Globe ${icon("globe")}</a></div>${theaters.length ? `<div class="capitol-xref-pills">${theaters.map((t) => `<a class="capitol-xref-pill" href="#/globe?node=${encodeURIComponent(`conflict:${t.id}`)}"><strong>${esc(t.name)}</strong><span>${esc(t.status || "active")}${t.intensity != null ? ` · ${t.intensity}` : ""}</span></a>`).join("")}</div>` : ""}${policies.length ? `<ul class="capitol-xref-list">${policies.slice(0, 5).map((p) => `<li><a href="${esc(p.url || "https://www.federalregister.gov/")}" target="_blank" rel="noopener noreferrer">${esc(p.title)}</a><small>${esc(p.source || "Federal Register")}${p.publishedAt ? ` · ${date(new Date(p.publishedAt).toISOString().slice(0, 10))}` : ""}</small></li>`).join("")}</ul>` : ""}${catalysts.length && asset ? `<div class="capitol-xref-catalysts"><span>Upcoming macro catalysts:</span> ${catalysts.slice(0, 4).map((c) => `<a href="#/globe?node=${encodeURIComponent(c.nodeId || "")}">${esc(c.shortName || c.title)} (${c.daysAway <= 0 ? "today" : `T-${c.daysAway}d`})</a>`).join(" · ")}</div>` : ""}</section>`;
+      return `<section class="capitol-globe-crossref"><div class="capitol-section-title"><h2>${asset ? `Policy & Geopolitical Overlap · ${esc(asset.symbol)}` : "Policy & Export-Control Radar"}</h2><a class="link" href="${asset ? `#/globe?symbol=${encodeURIComponent(asset.symbol)}` : "#/globe"}">Open Globe ${icon("globe")}</a></div>${theaters.length ? `<div class="capitol-xref-pills">${theaters.map((t) => `<a class="capitol-xref-pill" href="#/globe?node=${encodeURIComponent(`conflict:${t.id}`)}"><strong>${esc(t.name)}</strong><span>${esc(t.status || "active")}${t.intensity != null ? ` · ${t.intensity}` : ""}</span></a>`).join("")}</div>` : ""}${
+        policies.length
+          ? `<ul class="capitol-xref-list">${policies
+              .slice(0, 5)
+              .map(
+                (p) =>
+                  `<li><a href="${esc(p.url || "https://www.federalregister.gov/")}" target="_blank" rel="noopener noreferrer">${esc(p.title)}</a><small>${esc(p.source || "Federal Register")}${p.publishedAt ? ` · ${filingDate(new Date(p.publishedAt).toISOString().slice(0, 10))}` : ""}</small></li>`,
+              )
+              .join("")}</ul>`
+          : ""
+      }${
+        catalysts.length && asset
+          ? `<div class="capitol-xref-catalysts"><span>Upcoming macro catalysts:</span> ${catalysts
+              .slice(0, 4)
+              .map(
+                (c) =>
+                  `<a href="#/globe?node=${encodeURIComponent(c.nodeId || "")}">${esc(c.shortName || c.title)} (${c.daysAway <= 0 ? "today" : `T-${c.daysAway}d`})</a>`,
+              )
+              .join(" · ")}</div>`
+          : ""
+      }</section>`;
     })()}
-    <section class="disclosure-ledger"><header class="capitol-section-title"><h2>Disclosures <span>${count(s.count)}</span></h2><span><i class="buy">${count(s.buys)} buys</i> · <i class="sell">${count(s.sells)} sells</i></span></header><div class="disclosure-columns" aria-hidden="true"><span>Filer</span><span>Asset</span><span>Action</span><span>Reported value</span><span>Filed</span><span></span></div><button class="link" data-earlier ${firstOffset ? "" : "hidden"}>Previous disclosures</button><div data-trade-rows>${rows.map(tradeRow).join("") || `<div class="capitol-empty"><span>${icon("layers")}</span><h3>${data.coverage ? "No matching disclosures" : "The disclosure feed is unavailable"}</h3><button class="link" ${data.coverage ? "data-reset" : "data-retry"}>${data.coverage ? "Reset filters" : "Retry"} ${icon("arrow")}</button></div>`}</div><button class="disclosure-more link" data-more ${data.nextOffset === null ? "hidden" : ""}>Load more ${icon("plus")}</button></section>
-    <details class="capitol-coverage"><summary data-tooltip="House Clerk, Senate eFD and Office of Government Ethics filings. Reported USD ranges and filing dates; archive coverage may be partial. Filing date can differ from first publication.">Sources & coverage ${icon("chevron")}</summary><div><p><a href="https://huggingface.co/datasets/austin-starks/congressional-stock-trades" target="_blank" rel="noopener noreferrer">NexusTrade · historical archive ${icon("arrow")}</a></p><p><a href="https://github.com/kadoa-org/congress-trading-monitor" target="_blank" rel="noopener noreferrer">Kadoa · Congress Trading Monitor ${icon("arrow")}</a></p>${data.coverage ? `<dl><div><dt>Available filing history</dt><dd>${date(data.coverage.from)} – ${date(data.coverage.through)}</dd></div><div><dt>Disclosed transactions</dt><dd>${count(data.coverage.rows)}</dd></div><div><dt>Last checked</dt><dd data-last-checked>${data.checkedAt ? new Date(data.checkedAt).toLocaleString() : "Not verified yet"}</dd></div><div><dt>Source published</dt><dd>${data.publishedAt ? new Date(data.publishedAt).toLocaleString() : "—"}</dd></div><div><dt>Automatic checks</dt><dd>Every 12 hours</dd></div></dl>` : ""}${(data.sources || []).map((source) => `<dl><div><dt>${esc(source.name)} · ${esc(source.status)}</dt><dd>Published ${source.publishedAt ? new Date(source.publishedAt).toLocaleString() : "—"}</dd></div><div><dt>Checked</dt><dd>${source.checkedAt ? new Date(source.checkedAt).toLocaleString() : "—"}</dd></div></dl>`).join("")}<p>Portraits: <a href="/people/credits.html" target="_blank" rel="noopener noreferrer">Sources & credits</a></p></div></details>`;
+    <section class="disclosure-ledger"><header class="capitol-section-title"><h2>Disclosures <span>${count(s.count)}</span></h2><span ${!s.count ? "hidden" : ""}><i class="buy">${counted(s.buys, "buy")}</i> · <i class="sell">${counted(s.sells, "sell")}</i></span></header><div class="disclosure-columns" aria-hidden="true" ${!rows.length ? "hidden" : ""}><span>Filer</span><span>Asset</span><span>Action</span><span>Range · USD</span><span>Filed</span><span></span></div><button class="link" data-earlier ${firstOffset ? "" : "hidden"}>Previous disclosures</button><div data-trade-rows>${rows.map(tradeRow).join("") || `<div class="capitol-empty"><span>${icon("layers")}</span><h3>${data.coverage ? "No matching disclosures" : "The disclosure feed is unavailable"}</h3>${emptyAction()}</div>`}</div><button class="disclosure-more link" data-more ${data.nextOffset === null ? "hidden" : ""}>Load more ${icon("plus")}</button></section>
+    <details class="capitol-coverage"><summary data-tooltip="House Clerk, Senate eFD and Office of Government Ethics filings. Reported USD ranges and filing dates; archive coverage may be partial. Filing date can differ from first publication.">Sources & coverage ${icon("chevron")}</summary><div><p><a href="https://huggingface.co/datasets/austin-starks/congressional-stock-trades" target="_blank" rel="noopener noreferrer">NexusTrade · historical archive ${icon("arrow")}</a></p><p><a href="https://github.com/kadoa-org/congress-trading-monitor" target="_blank" rel="noopener noreferrer">Kadoa · Congress Trading Monitor ${icon("arrow")}</a></p>${data.coverage ? `<dl><div><dt>Available filing history</dt><dd>${filingDate(data.coverage.from)} – ${filingDate(data.coverage.through)}</dd></div><div><dt>Disclosed transactions</dt><dd>${count(data.coverage.rows)}</dd></div><div><dt>Last checked</dt><dd data-last-checked>${data.checkedAt ? new Date(data.checkedAt).toLocaleString() : "Not verified yet"}</dd></div><div><dt>Source published</dt><dd>${data.publishedAt ? new Date(data.publishedAt).toLocaleString() : "—"}</dd></div><div><dt>Automatic checks</dt><dd>Every 12 hours</dd></div></dl>` : ""}${(data.sources || []).map((source) => `<dl><div><dt>${esc(source.name)} · ${esc(source.status)}</dt><dd>Published ${source.publishedAt ? new Date(source.publishedAt).toLocaleString() : "—"}</dd></div><div><dt>Checked</dt><dd>${source.checkedAt ? new Date(source.checkedAt).toLocaleString() : "—"}</dd></div></dl>`).join("")}<p>Portraits: <a href="/people/credits.html" target="_blank" rel="noopener noreferrer">Sources & credits</a></p></div></details>`;
     if (retainedFocus)
       result.querySelector(".politician-focus").replaceWith(retainedFocus);
     if (retainedViews) {
@@ -403,13 +459,6 @@ export function mountPolitics(
       const focus = result.querySelector(".capitol-asset-focus");
       if (back) result.querySelector(".return-to-filing").after(focus);
       else result.prepend(focus);
-    }
-    if (!views && !asset) {
-      // The ledger is the default reading and tab order. Keep the specific
-      // person or asset ahead of it only while investigating that subject.
-      const backLink = result.querySelector(".return-to-filing");
-      if (backLink) backLink.after(ledger);
-      else result.prepend(ledger);
     }
     const overviewSections = result.querySelectorAll(
       ":scope > .disclosure-assets, :scope > .politician-finances, :scope > .disclosure-flow, :scope > .power-struggle, :scope > .capitol-globe-crossref",
@@ -457,17 +506,6 @@ export function mountPolitics(
           { ownerId },
         );
     }
-    const rail = result.querySelector(".politician-rail");
-    if (rail)
-      showPeople(
-        rail,
-        s.members,
-        (p) =>
-          `<button class="politician-card" data-person="${esc(p.id)}">${avatar(p, true)}<span class="politician-caption"><strong>${esc(p.name)}</strong><span>${esc(chamber(p.chamber))}${p.party ? " · " + p.party : ""}</span><span class="politician-activity"><b>${count(p.count)}</b> disclosures <i style="--share:${(p.buys / (p.buys + p.sells || 1)) * 100}%"></i></span></span></button>`,
-        { horizontal: true, initial: Math.max(24, previousPeople) },
-      );
-    if (railScroll)
-      result.querySelector(".politician-rail")?.scrollTo({ left: railScroll });
     photos();
     result.setAttribute("aria-busy", "false");
     result.inert = false;
@@ -516,7 +554,12 @@ export function mountPolitics(
       .querySelector(".disclosure-detail:not([hidden])")
       ?.closest("[data-disclosure]")?.dataset.disclosure;
     result.inert = !sameQuery;
-    if (!data) result.innerHTML = capitolLoading(memory);
+    peopleSection.inert = !sameQuery;
+    if (!data && !result.querySelector(".capitol-loading-layout")) {
+      peopleSection.hidden = !!memory.member;
+      if (!memory.member) peopleSection.innerHTML = peopleLoading();
+      result.innerHTML = resultsLoading(memory);
+    }
     root.querySelector(".capitol-controls").classList.add("is-loading");
     const page = append && {
       offset:
@@ -562,6 +605,7 @@ export function mountPolitics(
       if (!quiet && data)
         status.innerHTML = `<span>Previous disclosures retained. ${esc(e.message)}</span><button class="link" data-retry>Retry</button>`;
       if (!data) {
+        peopleSection.hidden = true;
         root.querySelector("[data-feed-status]").textContent =
           "Disclosures unavailable";
         result.innerHTML =
@@ -576,6 +620,7 @@ export function mountPolitics(
       if (live() && operation === epoch) {
         more = false;
         result.inert = false;
+        peopleSection.inert = false;
         result.setAttribute("aria-busy", "false");
         root.querySelector(".capitol-controls").classList.remove("is-loading");
         const b = root.querySelector("[data-more]");
@@ -608,17 +653,16 @@ export function mountPolitics(
       );
     }
     if (b.hasAttribute("data-people")) {
-      b.disabled = true;
+      if (b.hasAttribute("aria-busy")) return;
+      b.setAttribute("aria-busy", "true");
       choosePolitician({
         isAlive: live,
-        onSelect: (id) => {
-          selectPerson(id);
-        },
+        onSelect: selectPerson,
       })
-        .catch((e) => toast(e.message))
-        .finally(() => {
-          b.disabled = false;
-        });
+        .catch((e) => {
+          if (live()) toast(e.message);
+        })
+        .finally(() => b.removeAttribute("aria-busy"));
     } else if (b.hasAttribute("data-refresh")) checkUpdates(true);
     else if (b.hasAttribute("data-apply-update")) {
       if (chart?.canLeave?.() === false)
@@ -627,8 +671,13 @@ export function mountPolitics(
     } else if (b.dataset.days !== undefined) {
       memory.days = Number(b.dataset.days);
       root
-        .querySelectorAll("[data-days]")
-        .forEach((n) => n.setAttribute("aria-pressed", String(n === b)));
+        .querySelectorAll(".capitol-period [data-days]")
+        .forEach((n) =>
+          n.setAttribute(
+            "aria-pressed",
+            String(n.dataset.days === b.dataset.days),
+          ),
+        );
       changeFilter();
     } else if (b.dataset.person) {
       selectPerson(b.dataset.person);
@@ -665,7 +714,7 @@ export function mountPolitics(
       render({ sameQuery: true });
       b.focus({ preventScroll: true });
     } else if (b.hasAttribute("data-clear-person")) {
-      subject({ member: "" });
+      subject({ member: "", view: null, band: null });
     } else if (b.dataset.ticker) {
       subject({ ticker: b.dataset.ticker });
     } else if (b.hasAttribute("data-clear-ticker")) {
@@ -755,20 +804,22 @@ export function mountPolitics(
       .filter(([, label]) => label)
       .map(
         ([key, label]) =>
-          `<button class="link" data-clear-filter="${key}" aria-label="Remove filter ${esc(label)}">${esc(label)} ${icon("close")}</button>`,
+          `<button class="link" data-clear-filter="${key}" aria-label="Remove filter ${esc(label)}"><span>${esc(label)}</span> ${icon("close")}</button>`,
       )
       .join("");
   }
   function syncControls() {
     root.querySelector("input").value = memory.q;
     resetting = true;
-    root.querySelectorAll("select").forEach((n) => {
-      n.value = memory[n.dataset.filter];
-      n.dispatchEvent(new Event("change", { bubbles: false }));
-    });
+    root
+      .querySelectorAll(".capitol-controls select[data-filter]")
+      .forEach((n) => {
+        n.value = memory[n.dataset.filter];
+        n.dispatchEvent(new Event("change", { bubbles: false }));
+      });
     resetting = false;
     root
-      .querySelectorAll("[data-days]")
+      .querySelectorAll(".capitol-period [data-days]")
       .forEach((n) =>
         n.setAttribute(
           "aria-pressed",
@@ -781,7 +832,7 @@ export function mountPolitics(
       toast("Your chart is saving. Try again in a moment.");
       return;
     }
-    subject({ member: id });
+    subject({ member: id, view: null, band: null });
   }
   function resetFilters() {
     Object.assign(memory, {
@@ -792,19 +843,10 @@ export function mountPolitics(
       q: "",
       member: "",
       ticker: "",
+      view: null,
+      band: null,
     });
-    root.querySelector("input").value = "";
-    resetting = true;
-    root.querySelectorAll("select").forEach((n) => {
-      n.value = "all";
-      n.dispatchEvent(new Event("change", { bubbles: false }));
-    });
-    resetting = false;
-    root
-      .querySelectorAll("[data-days]")
-      .forEach((n) =>
-        n.setAttribute("aria-pressed", String(n.dataset.days === "0")),
-      );
+    syncControls();
   }
   const onResume = () => {
     if (!document.hidden) checkUpdates();
@@ -845,6 +887,13 @@ export function mountPolitics(
   return {
     canLeave: () => chart?.canLeave?.() !== false,
     destroy() {
+      if (peopleRail) {
+        model.capitolPeoplePosition = {
+          filters: appliedFilters,
+          ...peopleRail.position(),
+        };
+        peopleRail.destroy();
+      }
       context?.destroy();
       alive = false;
       epoch++;

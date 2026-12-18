@@ -1,5 +1,5 @@
 import { workspaceURL } from "../../app/router.js";
-import { money, number, esc } from "../../shared/format.js";
+import { money, number, counted, esc } from "../../shared/format.js";
 import { icon, monogram } from "../../shared/ui.js";
 import { qty, basis } from "../../domain/portfolio.js";
 import { holdingCard } from "./holding-card.js";
@@ -19,7 +19,7 @@ function holdingHeader(holding, planning, quotes) {
       <div>
         <h2>${esc(holding.name.replace(/\s+I$/, "").trim())}</h2>
         <p class="holding-listing">${esc(holding.symbol)} · ${esc(holding.broker)}</p>
-        ${planning ? "" : `<p class="selected-position">${number(qty(holding))} shares · <span data-selected-value>${reading.priced ? money(reading.value) : "Unpriced"}</span></p>`}
+        ${planning ? "" : `<p class="selected-position">${counted(qty(holding), "share")} · <span data-selected-value>${reading.priced ? money(reading.value) : "Unpriced"}</span></p>`}
       </div>
     </div>
     <div class="position-actions">
@@ -79,7 +79,7 @@ export function portfolioMetrics(s) {
 }
 
 export function pricingStatus(s) {
-  return `${s.priced} of ${s.total} holdings priced${s.retained ? ` · ${s.retained} last known` : ""}${s.demo ? " · includes demo" : ""}`;
+  return `${s.priced} of ${counted(s.total, "holding")} priced${s.retained ? ` · ${s.retained} last known` : ""}${s.demo ? " · includes demo" : ""}`;
 }
 
 export function taxSummary(s) {

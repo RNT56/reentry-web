@@ -102,6 +102,9 @@
 }
 .position-details {
   container-type: inline-size;
+}
+.position-details,
+.planner .demo-price-note {
   padding-inline: 20px;
 }
 .position-readout {
@@ -344,7 +347,8 @@
     border-color: transparent;
     background: transparent;
   }
-  .position-details {
+  .position-details,
+  .planner .demo-price-note {
     padding-inline: 12px;
   }
   .transaction-progress {
@@ -1056,8 +1060,8 @@
 
 .planner .demo-price-note {
   margin: 0;
-  padding-block: 18px;
-  border-block: 1px solid var(--border);
+  padding-block: 14px;
+  border-bottom: 1px solid var(--border);
   color: var(--ink-muted);
   font-size: var(--type-body-sm);
   line-height: 1.65;

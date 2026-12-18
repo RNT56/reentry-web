@@ -169,7 +169,7 @@ export function installTooltips() {
     focusMode = false;
   const excluded = (el) =>
     el.closest(
-      '.app-header,.workspace-heading,.section-nav,.filer-views,.workspace-tools,.writing-prose,.journal-prose,.writing-proposal-text,[contenteditable="true"],.signal-tooltip',
+      'iframe,.app-header,.workspace-heading,.section-nav,.filer-views,.workspace-tools,.writing-prose,.journal-prose,.writing-proposal-text,[contenteditable="true"],.signal-tooltip',
     );
   const selector =
     "h1,h2,h3,label,summary,button,a,th,[title],.metric-label,.stat-label,.capitol-stats span,.settlement span,.position-context span,.summary-item > span,.stat > span,.target-choice > label";

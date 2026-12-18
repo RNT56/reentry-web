@@ -27,7 +27,7 @@ const exact = (n) =>
       }).format(n)
     : "Unavailable";
 const date = (t) =>
-  new Date(t * 1000).toLocaleDateString(undefined, {
+  new Date(t * 1000).toLocaleDateString("en-GB", {
     timeZone: "UTC",
     day: "numeric",
     month: "short",

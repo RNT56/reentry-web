@@ -13,7 +13,7 @@ import {
   saleReceipt,
   buybackReceipt,
 } from "../src/features/activity/controller.js";
-import { money } from "../src/shared/format.js";
+import { money, counted } from "../src/shared/format.js";
 
 const holding = (id = "position") => ({
   id,
@@ -152,7 +152,7 @@ test("sale actuals, open buyback and completed share change form a consistent re
     view,
     /aria-current="step"><span aria-hidden="true">4<\/span>Completed/,
   );
-  assert.match(view, /\+1 shares/);
+  assert.match(view, /\+1 share\b/);
   assert.match(view, /\+10\.00%/);
   assert.match(view, /Cash remaining/);
   assert.doesNotMatch(view, /data-rebuy="sale"/);
@@ -165,8 +165,14 @@ test("completed legacy receipts retain missing transaction metadata as unavailab
     rebuyPrice: 40,
     leftover: 2,
   });
-  assert.match(receipt, /-1 shares/);
+  assert.match(receipt, /-1 share\b/);
   assert.match(receipt, /-10\.00%/);
   assert.match(receipt, /Date unavailable/);
   assert.match(receipt, /Not recorded/);
+});
+
+test("Position labels use singular for one share gained or lost and preserve fractional quantities", () => {
+  assert.equal(counted(-1, "share"), "-1 share");
+  assert.equal(counted(0, "share"), "0 shares");
+  assert.equal(counted(1.25, "share"), "1.25 shares");
 });

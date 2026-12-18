@@ -127,7 +127,8 @@ export function sourcePanelMarkup({
   loading = false,
   cited = new Set(),
 }) {
-  const busy = loading || sourceCollectionBusy(collection);
+  // A queued refresh may wait for a worker. Manual collection is still available.
+  const busy = loading || collection?.status === "collecting";
   const state = busy
     ? sources.length
       ? "Refreshing"

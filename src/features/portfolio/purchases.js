@@ -1,4 +1,4 @@
-import { $, money, number, esc, uid, today } from "../../shared/format.js";
+import { $, money, counted, esc, uid, today } from "../../shared/format.js";
 import {
   icon,
   monogram,
@@ -45,8 +45,8 @@ export function createPurchases(model, services) {
       $("#entry-preview").textContent =
         q && p
           ? entryMode === "shares"
-            ? `${number(q)} shares · ${money(q * p)} before fees`
-            : `${money(q)} ÷ ${money(p)} = ${number(q / p)} shares · before fees`
+            ? `${counted(q, "share")} · ${money(q * p)} before fees`
+            : `${money(q)} ÷ ${money(p)} = ${counted(q / p, "share")} · before fees`
           : "";
     }
     dialogForm.querySelectorAll("[data-entry]").forEach(
@@ -300,7 +300,7 @@ export function createPurchases(model, services) {
         .sort((a, b) => a.date.localeCompare(b.date))
         .map(
           (l) =>
-            `<div class="lot-row"><div class="row"><b>${number(l.qty)} shares × ${money(l.price)}</b><button class="link" data-edit="${esc(l.id)}">Edit</button></div><span class="small">${esc(l.date)} · ${money(l.fee)} fee</span></div>`,
+            `<div class="lot-row"><div class="row"><b>${counted(l.qty, "share")} × ${money(l.price)}</b><button class="link" data-edit="${esc(l.id)}">Edit</button></div><span class="small">${esc(l.date)} · ${money(l.fee)} fee</span></div>`,
         )
         .join(
           "",

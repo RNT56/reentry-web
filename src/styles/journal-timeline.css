@@ -18,6 +18,36 @@
   gap: 6px 16px;
   margin-bottom: 12px;
 }
+.journal-workspace-tools > .small-button {
+  margin-left: auto;
+}
+@media (max-width: 600px) {
+  .journal-workspace-tools {
+    gap: 0 12px;
+    padding-top: 8px;
+  }
+  .journal-workspace-tools .workspace-tools {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+    gap: 4px 16px;
+  }
+  .journal-workspace-tools > .small-button {
+    padding: 0 8px;
+    font-size: var(--type-detail);
+  }
+}
+@media (max-width: 365px) {
+  .journal-workspace-tools .workspace-tools .link .icon {
+    display: none;
+  }
+  .journal-filter-bar .journal-search > div {
+    padding-left: 10px;
+    gap: 6px;
+  }
+  .journal-filter-bar .journal-search button {
+    padding-inline: 12px;
+  }
+}
 .journal-frontispiece {
   position: relative;
   isolation: isolate;

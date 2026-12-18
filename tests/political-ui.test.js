@@ -1,8 +1,22 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { disclosureRow } from "../src/features/politics/disclosures.js";
+import {
+  disclosureRow,
+  filingDate,
+} from "../src/features/politics/disclosures.js";
 import { returnView } from "../src/features/politics/returns.js";
 import { estimateReturns } from "../server/politics/returns-model.js";
+import { capitolLoading } from "../src/features/politics/loading.js";
+import { matchesPerson } from "../src/features/politics/people.js";
+import {
+  personButton,
+  railHeader,
+} from "../src/features/politics/people-rail.js";
+import { loadingSurface } from "../src/shared/motion.js";
+import {
+  matchingPeople,
+  summarizeDisclosures,
+} from "../server/politics/routes.js";
 
 const filing = {
   id: "record/with special characters",
@@ -113,4 +127,97 @@ test("return methodology exposes exclusions and benchmark assumptions in readabl
   assert.match(html, /Missing daily valuations remain gaps/);
   assert.match(html, /Realized gain · estimate/);
   assert.match(html, /Unrealized gain · estimate/);
+});
+
+const filer = {
+  id: "p1",
+  name: "Alex Rivers",
+  chamber: "senate",
+  state: "ME",
+  party: "I",
+};
+
+test("Capitol places People outside the replaceable disclosure results, ahead of the filters", () => {
+  const controls = '<div class="capitol-controls"></div>';
+  for (const filters of [{}, { ticker: "ABC" }, { chamber: "house" }]) {
+    const page = capitolLoading(filters, controls);
+    assert.match(
+      page,
+      /data-capitol-people.*politician-rail.*<\/section>\s*<div class="capitol-controls"><\/div>\s*<div data-capitol-results.*disclosure-ledger/s,
+    );
+    assert.equal(page.split(controls).length, 2);
+  }
+  const profile = capitolLoading({ member: filer.id }, controls);
+  assert.match(profile, /data-capitol-people[^>]*hidden/);
+  assert.doesNotMatch(profile, /politician-rail/);
+  assert.match(profile, /politician-focus.*disclosure-ledger/s);
+});
+
+test("People profiles show filtered disclosure counts, legible identities and a neutral zero", () => {
+  const { members } = summarizeDisclosures(
+    ["buy", "sell", "exchange"].map((side, i) => ({
+      member: filer.name,
+      memberId: filer.id,
+      chamber: filer.chamber,
+      party: filer.party,
+      state: filer.state,
+      side,
+      filed: "2026-03-01",
+      traded: "2026-02-15",
+      ticker: "ABC",
+      id: String(i),
+    })),
+  );
+  const [active, other] = matchingPeople(
+    [filer, { ...filer, id: "p2", name: "Rae Jones", count: 6 }],
+    members,
+    {},
+  );
+  const markup = personButton(active);
+  assert.match(markup, /Senate · ME · I/);
+  assert.match(markup, /3 disclosures/);
+  assert.match(markup, /1 buy · 1 sale · 1 other/);
+  assert.match(personButton({ ...filer, count: 1, buys: 1 }), />1 disclosure</);
+  assert.match(personButton(other), />0 disclosures</);
+  assert.doesNotMatch(personButton(other), /data-tooltip|undefined/);
+  assert.match(railHeader(2), /People <span>2<\/span>/);
+  assert.match(railHeader(2), /Previous people.*Next people/s);
+});
+
+test("Names and portrait paths remain inert and keep an initials fallback", () => {
+  const html = personButton({
+    ...filer,
+    name: "Lee <Smith>",
+    id: 'p" onclick="x',
+    portrait: '/people/" onload="x',
+  });
+  assert.match(html, /Lee &lt;Smith&gt;/);
+  assert.doesNotMatch(html, /<Smith>| onclick="x| onload="x/);
+  assert.match(html, /draggable="false"/);
+  assert.match(personButton(filer), /aria-hidden="true"><span>AR<\/span>/);
+});
+
+test("People search combines name, state, party, chamber and office in any order", () => {
+  assert.equal(matchesPerson(filer, "  ME   RiVers senate "), true);
+  assert.equal(matchesPerson(filer, "Independent Alex"), true);
+  assert.equal(matchesPerson(filer, "Alex House"), false);
+  assert.equal(
+    matchesPerson(
+      { name: "Casey Jones", office: "Director of Policy" },
+      "policy jones",
+    ),
+    true,
+  );
+  assert.equal(matchesPerson(filer, " "), true);
+});
+
+test("Disclosure dates use the filing day in every time zone", () => {
+  assert.equal(filingDate("2026-03-01"), "1 Mar 2026");
+  assert.equal(filingDate(null), "—");
+});
+
+test("The market loading state leaves the page heading to the workspace", () => {
+  const html = loadingSurface("macro");
+  assert.match(html, /Loading market indicators/);
+  assert.doesNotMatch(html, /<h1/);
 });

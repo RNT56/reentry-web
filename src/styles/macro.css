@@ -614,6 +614,9 @@
   font-size: 13px;
   gap: 6px;
 }
+.macro-workspace .macro-refresh-status:empty {
+  min-height: 0;
+}
 .macro-workspace .macro-refresh-status {
   margin: 0 0 6px;
 }
@@ -766,7 +769,12 @@
     padding: 12px 0;
     gap: 10px;
   }
+  .macro-workspace .macro-heading .heat-strip {
+    max-width: clamp(36px, 12vw, 62px);
+  }
   .macro-workspace .macro-heading {
+    flex-direction: row;
+    justify-content: space-between;
     margin: 0;
   }
 }
