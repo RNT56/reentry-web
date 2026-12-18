@@ -48,7 +48,7 @@ export function showAuth(onAuthenticated, registration = true) {
       const username = card.querySelector("#username").value;
       card.innerHTML = authForm({ mode, hash, registration, passkeys });
       card.querySelector("#username").value = username;
-      card.querySelector("#username").focus();
+      card.querySelector("#username").focus({ preventScroll: true });
     }
     bindAuthForm(card, mode, onAuthenticated, openMode);
   }

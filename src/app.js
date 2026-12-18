@@ -103,6 +103,8 @@ async function enterPublicGlobe(session = lastSession) {
   try {
     // Kick off styles, Three.js globe chunk, live overview, and 50m world atlas in parallel
     const routePromise = loadRoute("globe");
+    // A style error or early navigation can supersede this import.
+    routePromise.catch(() => {});
     const overviewPromise = request("/api/globe/overview").catch(() => null);
     preloadWorldAtlas().catch(() => {});
 
@@ -136,11 +138,31 @@ async function enterPublicGlobe(session = lastSession) {
   }
 }
 
+// Keep the public link usable without JavaScript and avoid a second document
+// and session check when entering the Globe from the account screen.
+app.addEventListener("click", (event) => {
+  if (
+    activeUser ||
+    !lastSession ||
+    event.defaultPrevented ||
+    event.button ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey ||
+    !event.target.closest?.('[data-public-journal] a[href="/globe"]')
+  )
+    return;
+  event.preventDefault();
+  if (isPublicGlobeHash()) enterPublicGlobe(lastSession);
+  else location.hash = "#/globe";
+});
+
 window.addEventListener("hashchange", () => {
   if (activeUser || !lastSession) return;
   if (isPublicGlobeHash(location.hash)) {
     if (!publicGlobe) enterPublicGlobe(lastSession);
-  } else if (publicGlobe || app.querySelector("#auth-form")) {
+  } else if (publicGlobe || app.querySelector("#auth-form, #globe-workspace")) {
     openGuestAuth(lastSession);
   }
 });

@@ -102,7 +102,12 @@ img {
   opacity: 1;
 }
 .ready img {
-  display: none;
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ready :is(canvas, img) {
+    transition: opacity 210ms ease-out;
+  }
 }
 h2 {
   font: 580 clamp(19px, 4cqw, 30px) / 1.14 var(--font-display, system-ui);

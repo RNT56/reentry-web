@@ -79,6 +79,20 @@ test("pre-paint appearance restores every mode and tolerates unavailable storage
       ["light", "paper"].includes(theme) ? "light" : "dark",
     );
   }
+  const direct = page();
+  direct.location = { search: "", hash: "#/globe?symbol=SAP.DE" };
+  direct.navigator = {};
+  direct.URLSearchParams = URLSearchParams;
+  runInNewContext(script, direct);
+  assert.equal(direct.root.dataset.motionStudies, "");
+  assert.equal(direct.root.dataset.globeEntry, "");
+  const reduced = page();
+  reduced.location = { search: "?motion=0", hash: "#/portfolio" };
+  reduced.navigator = {};
+  reduced.URLSearchParams = URLSearchParams;
+  runInNewContext(script, reduced);
+  assert.equal(reduced.root.dataset.motionStudies, undefined);
+  assert.equal(reduced.root.dataset.globeEntry, undefined);
   const blocked = page();
   blocked.localStorage.getItem = () => {
     throw Error("Storage blocked");

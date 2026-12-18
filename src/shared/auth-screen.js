@@ -48,9 +48,8 @@ export function authForm({
     <p class="auth-intent">${intent}</p>
     <form id="auth-form" method="post">
       <div class="field">
-        <label for="username">Username</label>
+        <div class="auth-field-label"><label for="username">Username</label>${signup ? '<span class="auth-hint" id="username-hint">3–32 letters, numbers or _</span>' : ""}</div>
         <input id="username" name="username" enterkeyhint="next" autocomplete="username" autocapitalize="none" spellcheck="false" pattern="[A-Za-z0-9_]{3,32}" minlength="3" maxlength="32" ${signup ? 'aria-describedby="username-hint"' : ""} required>
-        ${signup ? '<p class="auth-hint" id="username-hint">3–32 letters, numbers or underscores</p>' : ""}
       </div>
       ${
         reset
@@ -60,12 +59,11 @@ export function authForm({
       }
       <div class="field">
         <div class="auth-password-label"><label for="password">${reset ? "New password" : "Password"}</label>
-          ${login ? '<button type="button" class="link" id="to-recover">Lost access?</button>' : ""}</div>
+          ${login ? '<button type="button" class="link" id="to-recover">Lost access?</button>' : '<span class="auth-hint" id="password-hint">At least 12 characters</span>'}</div>
         <div class="password-field">
           <input id="password" name="password" type="password" enterkeyhint="go" autocomplete="${login ? "current-password" : "new-password"}" minlength="${login ? 1 : 12}" maxlength="128" ${login ? "" : 'aria-describedby="password-hint"'} required>
           <button type="button" id="show-password" aria-label="Show password" aria-pressed="false">${icon("eye")}</button>
         </div>
-        ${login ? "" : '<p class="auth-hint" id="password-hint">At least 12 characters</p>'}
       </div>
       <p class="error" id="auth-error" role="alert"></p>
       <button class="primary auth-submit" type="submit"${pending ? " disabled" : ""}>${title} ${icon("arrowRight")}</button>

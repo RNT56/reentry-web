@@ -118,6 +118,12 @@
   color: #e2ddcb;
   font: 400 0.82rem/1.5 var(--font-ui);
 }
+/* Filtering removes the date. Its line still anchors the centered title. */
+.journal-frontispiece-copy:not(:has(.journal-cover-date))::after {
+  content: "";
+  display: block;
+  height: 1.23rem;
+}
 .journal-cover-date time {
   padding-left: 12px;
   border-left: 1px solid #d5d0b680;
@@ -402,27 +408,32 @@
 .edition-list .journal-entry-actions {
   padding: 8px 0 0;
 }
+[data-motion-studies] [data-chip-story]:not(:has(> reentry-world))::after {
+  content: "";
+}
 /* The illustration belongs to the edition link. Let its dateline carry
    the miniature on phones so the headline keeps its full measure. */
-.journal-entry-copy:has(> reentry-world) {
+[data-motion-studies] [data-chip-story] {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 32%;
   column-gap: clamp(16px, 2vw, 32px);
   align-items: center;
 }
-.journal-entry-copy > reentry-world {
+.journal-entry-copy > reentry-world,
+[data-motion-studies] [data-chip-story]:not(:has(> reentry-world))::after {
   grid-area: 1 / 2 / span 5;
   width: 100%;
   aspect-ratio: 1.14;
   pointer-events: none;
 }
 @media (max-width: 1080px) {
-  .journal-entry-copy:has(> reentry-world) .edition-dateline {
+  [data-motion-studies] [data-chip-story] .edition-dateline {
     flex-direction: column;
     align-items: start;
     padding-right: 0;
   }
-  .journal-entry-copy:has(> reentry-world)
+  [data-motion-studies]
+    [data-chip-story]
     .edition-dateline
     time
     + span::before {
@@ -430,18 +441,24 @@
   }
 }
 @media (max-width: 760px) {
-  .journal-entry-copy:has(> reentry-world) {
+  [data-motion-studies] [data-chip-story] {
     grid-template-columns: minmax(0, 1fr) clamp(106px, 26vw + 20px, 158px);
     column-gap: 12px;
   }
-  .journal-entry-copy > reentry-world {
+  .journal-entry-copy > reentry-world,
+  [data-motion-studies] [data-chip-story]:not(:has(> reentry-world))::after {
     grid-row: 1;
     width: calc(100% - 20px);
   }
-  .journal-entry-copy:has(.edition-geography) > reentry-world {
+  .journal-entry-copy:has(.edition-geography) > reentry-world,
+  [data-motion-studies]
+    [data-chip-story]:has(.edition-geography):not(
+      :has(> reentry-world)
+    )::after {
     grid-row: 1 / span 2;
   }
-  .journal-entry-copy:has(> reentry-world)
+  [data-motion-studies]
+    [data-chip-story]
     > :is(h2, p:not(.edition-geography), .edition-colophon) {
     grid-column: 1 / -1;
   }

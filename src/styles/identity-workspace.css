@@ -66,7 +66,8 @@
   outline-offset: 1px;
 }
 .auth-card .auth-hint {
-  margin: 6px 0 0;
+  margin: 0;
+  text-align: right;
   color: var(--ink-muted);
   line-height: 1.45;
 }
@@ -80,14 +81,26 @@
 .auth-card[aria-busy="true"] {
   cursor: progress;
 }
-.auth-password-label:has(button) {
+/* Swapping account modes keeps both fields and the submit action aligned. */
+.auth-card:has(.auth-switch):not(:has(.passkey-login:not([hidden]))) {
+  padding-bottom: 56px;
+}
+.auth-field-label,
+.auth-password-label {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 6px;
+  min-height: 44px;
   margin-block: -10px -4px;
 }
-.auth-card .auth-password-label:has(button) label {
+.auth-card :is(.auth-field-label, .auth-password-label) label {
   margin: 0;
+}
+@media (max-width: 380px) {
+  .auth-card .auth-hint {
+    font-size: 12px;
+  }
 }
 .auth-switch {
   display: flex;
@@ -161,9 +174,14 @@
   flex: 1 0 auto;
   padding: clamp(28px, 5vh, 68px) 0;
 }
-.auth-content > reentry-world {
+.auth-content > reentry-world,
+[data-motion-studies] [data-initial-login] .auth-content::after {
   width: 100%;
   max-width: 620px;
+  aspect-ratio: 100 / 88;
+}
+[data-globe-entry] [data-initial-login] :is(.auth-content, .auth-footer) {
+  visibility: hidden;
 }
 .auth-footer {
   color: var(--ink-muted);
@@ -204,6 +222,10 @@
   gap: 8px;
 }
 @media (min-width: 880px) {
+  [data-motion-studies] [data-initial-login] .auth-content::after {
+    content: "";
+  }
+  [data-motion-studies] [data-initial-login] .auth-content,
   .auth-entry .auth-content:has(> reentry-world) {
     grid-template-columns: minmax(320px, 0.7fr) minmax(0, 1.1fr);
   }

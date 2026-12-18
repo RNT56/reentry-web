@@ -131,6 +131,28 @@ class MotionWorld extends HTMLElement {
     }
     this.#view?.redraw(next.changed ? 0.7 : 0);
   }
+  // Give layout and input a turn between the module, WebGL and model work.
+  // Leave the poster in place while someone is using the account form.
+  async #idle(signal) {
+    do {
+      await new Promise((resolve) => {
+        if (window.requestIdleCallback)
+          window.requestIdleCallback(resolve, { timeout: 200 });
+        else setTimeout(resolve, 0);
+      });
+      if (signal.aborted || this.#kind !== "hill") return;
+      const card = this.parentElement?.querySelector(".auth-card:focus-within");
+      if (!card) return;
+      await new Promise((resolve) => {
+        const resume = () => {
+          signal.removeEventListener("abort", resume);
+          resolve();
+        };
+        card.addEventListener("focusout", resume, { once: true, signal });
+        signal.addEventListener("abort", resume, { once: true });
+      });
+    } while (!signal.aborted);
+  }
   async #start(signal) {
     const kind = this.#kind;
     const fallback = () => {
@@ -160,6 +182,7 @@ class MotionWorld extends HTMLElement {
         import("./player.js"),
         loaders[kind](),
       ]);
+      await this.#idle(signal);
       if (signal.aborted) return;
       this.#view = player(this.#query("canvas"), {
         renderState: (_, clock) => this.#stateAt(clock),
@@ -170,6 +193,8 @@ class MotionWorld extends HTMLElement {
         onDraw: () => this.#query("figure").classList.add("ready"),
         onLost: fallback,
       });
+      await this.#idle(signal);
+      if (signal.aborted || !this.#view) return;
       this.#view.show(factories[kind](), kind === "hill" ? 1.5 : 0);
       if (kind === "silicon") {
         this.#syncPlayback();
