@@ -105,9 +105,8 @@ To restore a server backup, stop the app, retain a backup of the current databas
 
 ```sh
 docker compose stop reentry
-docker compose run --rm --no-deps --user root \
-  -v "$PWD/backups:/restore:ro" reentry sh -c \
-  'rm -f /data/reentry.sqlite-wal /data/reentry.sqlite-shm && cp /restore/reentry.sqlite /data/reentry.sqlite && chown node:node /data/reentry.sqlite && chmod 600 /data/reentry.sqlite'
+docker compose run --rm --no-deps --user 0:0 \
+  -v "$PWD/backups:/restore:ro" reentry node scripts/restore.mjs /restore/reentry.sqlite
 docker compose up -d
 ```
 
@@ -117,7 +116,7 @@ For updates: back up first, replace application source (preserving `.env`), then
 
 ## Local development
 
-Use Node.js 26.15.1 and npm 12.2.3 to match CI and production.
+Use Node.js 26.15.1 and npm 12.2.3 to match CI and the Docker build. The production container has no shell or package manager. Run maintenance scripts directly with Node.
 
 ```sh
 npm ci --ignore-scripts

@@ -98,11 +98,18 @@ def backup(container, backups, label):
     run('docker', 'cp', container + ':/data/backups/' + name, str(destination))
     destination.chmod(0o600)
     database_fingerprint(destination)
-    expected = run('docker', 'exec', container, 'sha256sum', '/data/backups/' + name, capture=True).split()[0]
+    source = '/data/backups/' + name
+    checksum = ("import {createHash} from 'node:crypto'; import {createReadStream} from 'node:fs';"
+                "const h = createHash('sha256');"
+                "for await (const chunk of createReadStream(process.argv[1])) h.update(chunk);"
+                "console.log(h.digest('hex'))")
+    expected = run('docker', 'exec', container, 'node', '--input-type=module', '-e',
+                   checksum, source, capture=True)
     with destination.open('rb') as stored:
         if hashlib.file_digest(stored, 'sha256').hexdigest() != expected:
             raise DeploymentError('Snapshot transfer checksum mismatch')
-    run('docker', 'exec', container, 'rm', '--', '/data/backups/' + name)
+    run('docker', 'exec', container, 'node', '-e',
+        "require('node:fs').unlinkSync(process.argv[1])", source)
     return destination
 
 

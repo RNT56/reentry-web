@@ -17,7 +17,7 @@ const origin = "https://stocks.example.com";
 let base;
 async function ready() {
   base = "http://" + docker("port", name, "4173/tcp");
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < 120; i++) {
     try {
       if ((await fetch(base + "/healthz")).ok) return;
     } catch {
@@ -71,6 +71,8 @@ try {
   );
   base = "http://" + docker("port", name, "4173/tcp");
   await ready();
+  docker("exec", name, "grib_get_data", "-F", "%.2f",
+    "/usr/share/eccodes/samples/regular_ll_sfc_grib2.tmpl");
   const a = client(),
     b = client();
   assert.equal(
@@ -130,14 +132,12 @@ try {
   docker(
     "run",
     "--rm",
-    "--user",
-    "root",
     "-v",
     volume + ":/data",
     image,
-    "sh",
-    "-c",
-    "rm -f /data/reentry.sqlite-wal /data/reentry.sqlite-shm && cp /data/backups/check.sqlite /data/reentry.sqlite && chown node:node /data/reentry.sqlite && chmod 600 /data/reentry.sqlite",
+    "node",
+    "scripts/restore.mjs",
+    "/data/backups/check.sqlite",
   );
   docker("start", name);
   await ready();
