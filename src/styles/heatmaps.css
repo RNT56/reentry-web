@@ -1170,3 +1170,57 @@
     align-content: center;
   }
 }
+
+.hm .hm-head {
+  min-height: 54px;
+  gap: 8px;
+  padding-block: 6px;
+}
+.hm .hm-map-picker,
+.hm .hm-search,
+.hm .hm-segment,
+.hm .hm-replay {
+  border-radius: var(--radius-control);
+}
+.hm .hm-line {
+  align-items: center;
+  gap: 8px;
+  padding-block: 12px;
+}
+.hm .hm-line h2 {
+  font: 600 16px/1.35 var(--font-display);
+}
+.hm .hm-counts {
+  font: 480 12px/1.4 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+.hm .hm-sheet {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-dialog);
+  background: var(--panel-raised);
+}
+.hm .hm-segment button[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  border-color: transparent;
+}
+.hm .hm-replay {
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.hm .hm-group {
+  font-size: 13px;
+  min-height: var(--control-height);
+}
+@media (any-pointer: coarse) {
+  .hm :is(.hm-actions, .hm-segment, .hm-replay) button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .hm .hm-head select,
+  .hm .hm-toolbar select,
+  .hm .hm-search input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}

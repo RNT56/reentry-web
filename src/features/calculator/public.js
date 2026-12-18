@@ -12,7 +12,7 @@ const errorMessage = document.querySelector("#calculator-error");
 const language = document.documentElement.lang === "de" ? "de" : "en";
 const fields = [...form.querySelectorAll("[data-field]")];
 
-function recalculate() {
+function recalculate({ focusError = false } = {}) {
   errorMessage.hidden = true;
   for (const field of fields) {
     field.removeAttribute("aria-invalid");
@@ -35,14 +35,22 @@ function recalculate() {
     const field = fields.find((field) => field.dataset.field === error.field);
     field?.setAttribute("aria-invalid", "true");
     field?.setAttribute("aria-errormessage", "calculator-error");
-    field?.focus();
+    if (focusError) field?.focus();
     result.innerHTML = `<h2 id="calculator-result-heading">${calculatorCopy[language].result}</h2><p>${calculatorCopy[language].pendingResult}</p>`;
   }
+  const ceiling = result.querySelector(".calculator-price");
+  document.querySelector("[data-quick-ceiling]").textContent =
+    ceiling?.textContent || "—";
 }
 
+form.addEventListener("input", () => recalculate());
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  recalculate();
+  recalculate({ focusError: true });
+  if (errorMessage.hidden) {
+    result.focus({ preventScroll: true });
+    result.scrollIntoView({ block: "nearest" });
+  }
 });
 form.addEventListener("reset", (event) => {
   event.preventDefault();
@@ -55,6 +63,7 @@ form.addEventListener("reset", (event) => {
 });
 form.noValidate = true;
 form.querySelector("[data-calculator-controls]").disabled = false;
+recalculate();
 const example = motionStudy("mint");
 if (example)
   document.querySelector(".calculator-methodology h3 + p")?.after(example);

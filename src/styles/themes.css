@@ -1,26 +1,67 @@
-/* Components use their existing dark values as fallbacks. Each alternate
-   palette gives the same role to text, surfaces, controls and plotted data. */
+/* Role-based colours keep document surfaces and plotted data distinct. */
+:root {
+  --canvas: #101412;
+  --panel: #171d1a;
+  --panel-raised: #1b221e;
+  --inset: #131916;
+  --ink: #eff4ee;
+  --ink-muted: #a4b3aa;
+  --ink-subtle: #99aba0;
+  --border: #2c3530;
+  --border-strong: #586c60;
+  --accent-ink: #bef292;
+  --accent-fill: #bef292;
+  --accent-hover: #cff9ad;
+  --accent-soft: #243329;
+  --accent-border: #52714c;
+  --on-accent: #1b2b13;
+  --danger-ink: #ffa197;
+  --warning-ink: #f2c887;
+  --info-ink: #a0c9f5;
+  --chart-positive: #8cdbb1;
+  --chart-negative: #ffa197;
+  --chart-grid: #36443b;
+  --backdrop: #070d0abe;
+  --shadow-color: #0006;
+  --radius-control: 8px;
+  --radius-panel: 13px;
+  --radius-dialog: 16px;
+  --control-height: 36px;
+  --motion-feedback: 140ms;
+  --motion-panel: 200ms;
+}
+@media (any-pointer: coarse) {
+  :root {
+    --control-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-feedback: 0ms;
+    --motion-panel: 0ms;
+  }
+}
 :root[data-theme="light"] {
-  --canvas: #f4f7f6;
+  --canvas: #f7f9f8;
   --panel: #ffffff;
   --panel-raised: #fcfefd;
   --inset: #edf2ef;
-  --ink: #192923;
+  --ink: #14291f;
   --ink-muted: #40564c;
   --ink-subtle: #52665c;
-  --border: #c9d5ce;
+  --border: #dce5df;
   --border-strong: #728879;
   --accent-ink: #145a43;
-  --accent-fill: #1c624a;
+  --accent-fill: #106247;
   --accent-hover: #134d39;
-  --accent-soft: #dceee4;
+  --accent-soft: #e8f4ed;
   --accent-border: #8ebba2;
   --on-accent: #ffffff;
   --danger-ink: #923b3a;
   --warning-ink: #825314;
   --info-ink: #315d8a;
-  --chart-positive: #217342;
-  --chart-negative: #aa4341;
+  --chart-positive: #10734d;
+  --chart-negative: #ad3d35;
   --chart-gold: #8b5a0e;
   --chart-blue: #2e609d;
   --chart-purple: #79458d;
@@ -69,6 +110,8 @@
 
 :root:is([data-theme="light"], [data-theme="paper"]) {
   color-scheme: light;
+}
+:root {
   color: var(--ink);
   background-color: var(--canvas);
   --bg: var(--canvas);

@@ -347,3 +347,113 @@
 .journal-library-top:empty {
   display: none;
 }
+
+/* Keep the edition and its opening within the reading column. Supplementary
+   links and live context can grow without moving the first paragraph. */
+.journal-story .journal-story-head {
+  padding-block: clamp(20px, 3vw, 40px) 0;
+  margin-bottom: 16px;
+}
+.journal-story .journal-story-head h1 {
+  margin-block: 18px 22px;
+  max-width: 22ch;
+  text-wrap: balance;
+}
+.journal-story-head .journal-story-rule {
+  margin-top: 0;
+  padding-block: 12px;
+  min-height: 0;
+}
+.journal-story-context {
+  border-block: 1px solid var(--border);
+  margin: 0 0 12px;
+}
+.journal-story-context > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  color: var(--ink-muted);
+  font: 500 14px var(--font-ui);
+  cursor: pointer;
+}
+.journal-story-context > summary .icon {
+  width: 16px;
+  height: 16px;
+}
+.journal-story-context[open] > summary .icon {
+  transform: rotate(90deg);
+}
+.journal-story-context[open] {
+  padding-bottom: 14px;
+}
+.journal-story-context .journal-story-topics {
+  margin-block: 6px 12px;
+}
+.journal-story-context .journal-live-globe {
+  margin-block: 12px;
+}
+.journal-reading-layout .journal-prose {
+  max-width: 68ch;
+  width: 100%;
+  min-width: 0;
+}
+.journal-filter-bar .journal-search > div {
+  border-radius: var(--radius-control);
+  min-height: 52px;
+  border: 1px solid var(--border-strong);
+}
+.journal-filter-bar .journal-search button {
+  border-radius: 6px;
+  min-height: 40px;
+}
+.journal-filter-bar .journal-search input[type="search"] {
+  min-height: 44px;
+  background: none;
+  box-shadow: none;
+  border: none;
+}
+.journal-filter-bar .journal-search:focus-within > div {
+  border-color: var(--accent-ink);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+@media (max-width: 680px) {
+  .journal-story .journal-story-head h1 {
+    font-size: clamp(30px, 8.75vw, 39px);
+    margin-block: 14px 18px;
+    letter-spacing: -0.04em;
+  }
+  .journal-story .journal-story-meta {
+    margin-top: 10px;
+  }
+  .journal-filter-bar {
+    gap: 8px;
+    padding-block: 10px;
+  }
+  .journal-filter-bar .journal-sort {
+    min-width: 0;
+    gap: 4px;
+  }
+  .journal-filter-bar .journal-sort label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .journal-filter-bar .journal-sort .select-control {
+    min-width: 0;
+    width: 100%;
+  }
+  .journal-filter-bar .journal-sort :is(select, button) {
+    min-width: 0;
+    max-width: 100%;
+    font-size: 14px;
+  }
+  .journal-filter-bar .journal-search button {
+    min-height: 44px;
+  }
+  .journal-filter-options {
+    min-width: 80px;
+  }
+}

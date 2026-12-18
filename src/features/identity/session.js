@@ -190,7 +190,17 @@ export function accountCard(user) {
 }
 export function bindAccount({ modal, close, toast, onLogout }) {
   document.querySelector("#sign-out").onclick = () => onLogout(false);
-  document.querySelector("#sign-out-all").onclick = () => onLogout(true);
+  document.querySelector("#sign-out-all").onclick = () => {
+    modal(`<h2>Sign out on all devices?</h2>
+      <p class="account-helper">This ends every session, including this one. You’ll need to sign in again on each device.</p>
+      <div class="actions"><button type="button" class="secondary" data-keep-sessions>Cancel</button>
+      <button type="button" class="secondary" data-end-sessions>Sign out all devices</button></div>`);
+    document.querySelector("[data-keep-sessions]").onclick = close;
+    document.querySelector("[data-end-sessions]").onclick = () => {
+      close();
+      onLogout(true);
+    };
+  };
   document.querySelector("#change-password").onclick = () => {
     modal(
       `<h2>Change password</h2><p class="account-helper" id="password-effect">Saving a new password signs out your other sessions.</p><form id="password-form"><div class="field"><label for="current-password">Current password</label><input id="current-password" name="currentPassword" type="password" autocomplete="current-password" maxlength="128" required></div><div class="field"><label for="new-password">New password</label><input id="new-password" name="password" aria-describedby="password-effect" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></div><p class="error" id="pw-error" role="alert"></p><div class="actions"><button class="primary">Save password</button></div></form>`,

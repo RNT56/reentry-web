@@ -344,3 +344,108 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.account-card .account-session-actions {
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+  margin-top: 10px;
+}
+.account-card #sign-out-all,
+#modal [data-end-sessions] {
+  color: var(--danger-ink);
+}
+#modal [data-end-sessions] {
+  border-color: currentColor;
+}
+.account-clients {
+  border-block: 1px solid var(--border);
+  margin: 18px 0;
+}
+.account-clients > summary {
+  padding-block: 16px;
+  min-height: 48px;
+  font: 550 15px var(--font-ui);
+  cursor: pointer;
+}
+.account-clients .mcp-guide {
+  margin-block: 4px 18px;
+}
+.ai-settings .ai-budget {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  align-items: center;
+  gap: 4px 18px;
+}
+.ai-settings .ai-budget .eyebrow {
+  letter-spacing: 0;
+  text-transform: none;
+  font-size: 13px;
+}
+.ai-settings .ai-budget .budget-display {
+  margin: 0;
+  grid-column: 1;
+}
+.ai-settings .ai-budget .budget-display strong {
+  font: 570 32px/1.2 var(--font-ui);
+  letter-spacing: -0.04em;
+}
+.ai-settings .ai-budget .budget-breakdown {
+  grid-column: 2;
+  grid-row: 1/3;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ai-settings .ai-budget .budget-breakdown b {
+  font: 550 16px/1.35 var(--font-ui);
+}
+.ai-settings [data-budget-available] {
+  color: var(--accent-ink);
+}
+.owner-console .owner-switches button {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--panel);
+  padding: 14px 56px 14px 14px;
+}
+.owner-console .owner-switches button i {
+  right: 14px;
+}
+.owner-console .owner-queue {
+  margin-top: 20px;
+}
+.owner-console .owner-switches button:is(:hover, :focus-visible) {
+  background: var(--hover-surface);
+}
+@media (max-width: 680px) {
+  .ai-settings .ai-budget {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .ai-settings .ai-budget .budget-breakdown {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin-top: 12px;
+  }
+  .ai-settings .ai-budget .budget-breakdown span:first-child {
+    grid-column: 1/-1;
+  }
+  .owner-console .owner-switches {
+    display: grid;
+    gap: 8px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .owner-console .owner-switches button {
+    min-height: 92px;
+  }
+  .owner-console .owner-switches button i {
+    top: calc(50% - 9px);
+    bottom: auto;
+    left: auto;
+  }
+  .owner-console .owner-heading {
+    align-items: start;
+    flex-wrap: wrap;
+    gap: 12px;
+  }
+}

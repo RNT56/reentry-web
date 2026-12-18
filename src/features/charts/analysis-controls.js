@@ -40,17 +40,18 @@ export function chartControlsMarkup(state, drawerId) {
             `<button type="button" data-ta-range="${id}" aria-pressed="${state.range === id}">${range.label}</button>`,
         )
         .join("")}</div>
+      <button type="button" class="ta-tools-toggle" data-ta-tools-toggle aria-expanded="false" aria-controls="${esc(drawerId)}" title="Display, saved analyses and drawing tools">${chartControlIcon("tools")}<span>Tools</span>${chartControlIcon("chevron")}</button>
+      <span class="ta-toolbar-expand"></span>
+    </div>
+    <div class="ta-tool-drawer" id="${esc(drawerId)}" hidden>
+      <div data-saved-analyses></div>
+      <div class="ta-analysis-actions" role="group" aria-label="Display and zoom">
       <div class="ta-display-compact">
         <button type="button" data-ta-type aria-label="Candlestick chart" aria-pressed="false">Candles</button>
         <button type="button" data-ta-currency aria-label="Switch chart currency">${state.currency}</button>
         <button type="button" data-ta-scale aria-pressed="${state.scale === "log"}" title="Equal distances show equal percentage changes. Positive values only.">Log scale</button>
         <button type="button" data-ta-globe-events aria-pressed="false" title="Toggle Globe geopolitical events &amp; macro catalysts on the timeline">Globe events</button>
       </div>
-      <span class="ta-toolbar-expand"></span>
-      ${chartHelpMarkup({ drawings: true, touch: false })}
-    </div>
-    <div class="ta-analysis-actions" role="group" aria-label="Analysis tools and chart zoom">
-      <button type="button" class="ta-tools-toggle" data-ta-tools-toggle aria-expanded="false" aria-controls="${esc(drawerId)}" title="Drawing tools and indicators">${chartControlIcon("tools")}<span>Drawing tools</span>${chartControlIcon("chevron")}</button>
       <div class="ta-view-tools ta-zoom" role="group" aria-label="Chart zoom">
         <button type="button" data-ta-zoom="1.5" aria-label="Zoom chart out" title="Zoom chart out">${chartControlIcon("minus")}</button>
         <button type="button" data-ta-fit aria-label="Fit all chart observations" title="Reset chart zoom">Fit</button>
@@ -58,8 +59,8 @@ export function chartControlsMarkup(state, drawerId) {
       </div>
       ${historyBrowserMarkup}
       ${chartTouchMarkup}
-    </div>
-    <div class="ta-tool-drawer" id="${esc(drawerId)}" hidden>
+      ${chartHelpMarkup({ drawings: true, touch: false })}
+      </div>
       <div class="ta-tools" role="toolbar" aria-label="Drawing tools">${Object.keys(
         toolLabels,
       )

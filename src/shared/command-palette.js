@@ -4,17 +4,72 @@
 import { esc } from "./format.js";
 
 const GLOBE_SHORTCUTS = [
-  { label: "Globe · Portfolio Risk Preset", sub: "Holdings footprints & chokepoints", href: "#/globe?preset=portfolio", group: "Globe" },
-  { label: "Globe · Energy & Maritime Preset", sub: "AIS vessels, refineries, pipelines, straits", href: "#/globe?preset=energy", group: "Globe" },
-  { label: "Globe · Geopolitical War Room", sub: "Conflicts, ADS-B aviation, AIS tankers", href: "#/globe?preset=warroom", group: "Globe" },
-  { label: "Globe · Tech & Supply Chain", sub: "Fabs, subsea cables, cloud/AI regions", href: "#/globe?preset=tech", group: "Globe" },
-  { label: "Globe · Earth & Orbit Preset", sub: "Live GFS weather, satellites, Starlink", href: "#/globe?preset=orbit", group: "Globe" },
-  { label: "Fly to Strait of Hormuz", sub: "20.5M bbl/d oil · 20% global LNG", href: "#/globe?node=hormuz", group: "Chokepoints" },
-  { label: "Fly to Taiwan Strait", sub: "90%+ leading-edge AI chips · 48% containers", href: "#/globe?node=taiwan-strait", group: "Chokepoints" },
-  { label: "Fly to Bab el-Mandeb / Red Sea", sub: "Suez southern gate & subsea cables", href: "#/globe?node=bab-el-mandeb", group: "Chokepoints" },
-  { label: "Fly to Suez Canal", sub: "Europe–Asia maritime corridor", href: "#/globe?node=suez", group: "Chokepoints" },
-  { label: "Fly to Strait of Malacca", sub: "23.7M bbl/d crude · Indo-Pacific", href: "#/globe?node=malacca", group: "Chokepoints" },
-  { label: "Fly to Panama Canal", sub: "Gatun Lake Atlantic–Pacific locks", href: "#/globe?node=panama", group: "Chokepoints" },
+  {
+    label: "Globe · Portfolio Risk Preset",
+    sub: "Holdings footprints & chokepoints",
+    href: "#/globe?preset=portfolio",
+    group: "Globe",
+  },
+  {
+    label: "Globe · Energy & Maritime Preset",
+    sub: "AIS vessels, refineries, pipelines, straits",
+    href: "#/globe?preset=energy",
+    group: "Globe",
+  },
+  {
+    label: "Globe · Geopolitical War Room",
+    sub: "Conflicts, ADS-B aviation, AIS tankers",
+    href: "#/globe?preset=warroom",
+    group: "Globe",
+  },
+  {
+    label: "Globe · Tech & Supply Chain",
+    sub: "Fabs, subsea cables, cloud/AI regions",
+    href: "#/globe?preset=tech",
+    group: "Globe",
+  },
+  {
+    label: "Globe · Earth & Orbit Preset",
+    sub: "Live GFS weather, satellites, Starlink",
+    href: "#/globe?preset=orbit",
+    group: "Globe",
+  },
+  {
+    label: "Fly to Strait of Hormuz",
+    sub: "20.5M bbl/d oil · 20% global LNG",
+    href: "#/globe?node=hormuz",
+    group: "Chokepoints",
+  },
+  {
+    label: "Fly to Taiwan Strait",
+    sub: "90%+ leading-edge AI chips · 48% containers",
+    href: "#/globe?node=taiwan-strait",
+    group: "Chokepoints",
+  },
+  {
+    label: "Fly to Bab el-Mandeb / Red Sea",
+    sub: "Suez southern gate & subsea cables",
+    href: "#/globe?node=bab-el-mandeb",
+    group: "Chokepoints",
+  },
+  {
+    label: "Fly to Suez Canal",
+    sub: "Europe–Asia maritime corridor",
+    href: "#/globe?node=suez",
+    group: "Chokepoints",
+  },
+  {
+    label: "Fly to Strait of Malacca",
+    sub: "23.7M bbl/d crude · Indo-Pacific",
+    href: "#/globe?node=malacca",
+    group: "Chokepoints",
+  },
+  {
+    label: "Fly to Panama Canal",
+    sub: "Gatun Lake Atlantic–Pacific locks",
+    href: "#/globe?node=panama",
+    group: "Chokepoints",
+  },
 ];
 
 export function installCommandPalette({ getModel, onNavigate }) {
@@ -27,20 +82,75 @@ export function installCommandPalette({ getModel, onNavigate }) {
     const model = getModel?.();
     const isAuthor = Boolean(model?.currentUser?.author);
     const items = [
-      { label: "Portfolio", sub: "Holdings, valuation & German tax cockpit", href: "#/portfolio", group: "Surfaces" },
-      { label: "Research & Scenarios", sub: "Evidence, AI memos, strategies & scenario trees", href: "#/explore", group: "Surfaces" },
-      { label: "Heatmaps", sub: "Stocks, sectors, assets, portfolios, watchlists & replay", href: "#/markets?view=heatmap", group: "Markets" },
-      { label: "Markets (Macro)", sub: "53 official series & 11-Central-Bank Policy Matrix", href: "#/markets", group: "Surfaces" },
-      { label: "Global Intelligence (/globe)", sub: "3D Earth, live weather, satellites, AIS & stress tests", href: "#/globe", group: "Surfaces" },
-      { label: "Capitol (Politics)", sub: "Congressional disclosures, returns & bipartisan clusters", href: "#/politics", group: "Surfaces" },
-      { label: "Journal", sub: "Published EN/DE research editions", href: "#/journal", group: "Surfaces" },
-      { label: "Buybacks & Activity", sub: "Open sales & reentry target ledger", href: "#/activity", group: "Surfaces" },
-      { label: "Account & Settings", sub: "AI providers, passkeys, backups & preferences", href: "#/settings", group: "Surfaces" },
+      {
+        label: "Portfolio",
+        sub: "Holdings, valuation and tax estimates",
+        href: "#/portfolio",
+        group: "Workspaces",
+      },
+      {
+        label: "Research & Scenarios",
+        sub: "Evidence, AI memos, strategies & scenario trees",
+        href: "#/explore",
+        group: "Workspaces",
+      },
+      {
+        label: "Heatmaps",
+        sub: "Stocks, sectors, assets, portfolios, watchlists & replay",
+        href: "#/markets?view=heatmap",
+        group: "Markets",
+      },
+      {
+        label: "Markets",
+        sub: "Economic indicators and central bank policy",
+        href: "#/markets",
+        group: "Workspaces",
+      },
+      {
+        label: "Globe",
+        sub: "3D Earth, live weather, satellites, AIS & stress tests",
+        href: "#/globe",
+        group: "Workspaces",
+      },
+      {
+        label: "Capitol",
+        sub: "Congressional disclosures, returns & bipartisan clusters",
+        href: "#/politics",
+        group: "Workspaces",
+      },
+      {
+        label: "Journal",
+        sub: "Published EN/DE research editions",
+        href: "#/journal",
+        group: "Workspaces",
+      },
+      {
+        label: "Buybacks & Activity",
+        sub: "Open sales & reentry target ledger",
+        href: "#/activity",
+        group: "Workspaces",
+      },
+      {
+        label: "Account & Settings",
+        sub: "AI providers, passkeys, backups & preferences",
+        href: "#/settings",
+        group: "Workspaces",
+      },
     ];
     if (isAuthor) {
       items.push(
-        { label: "Author Studio", sub: "Bilingual EN/DE research editor", href: "#/studio", group: "Surfaces" },
-        { label: "Owner Console", sub: "Queue controls, runtime & connector health", href: "#/owner", group: "Surfaces" },
+        {
+          label: "Author Studio",
+          sub: "Bilingual EN/DE research editor",
+          href: "#/studio",
+          group: "Workspaces",
+        },
+        {
+          label: "Owner Console",
+          sub: "Queue controls, runtime & connector health",
+          href: "#/owner",
+          group: "Workspaces",
+        },
       );
     }
     const holdings = model?.state?.holdings || [];
@@ -70,22 +180,46 @@ export function installCommandPalette({ getModel, onNavigate }) {
     const q = query.trim().toLowerCase();
     const all = buildItems();
     filtered = q
-      ? all.filter((it) => `${it.label} ${it.sub} ${it.group}`.toLowerCase().includes(q))
+      ? all.filter((it) =>
+          `${it.label} ${it.sub} ${it.group}`.toLowerCase().includes(q),
+        )
       : all;
-    filtered = filtered.slice(0, 14);
     activeIdx = Math.min(activeIdx, Math.max(0, filtered.length - 1));
     const list = dialog.querySelector("[data-cmdk-list]");
     if (!list) return;
     list.innerHTML = filtered.length
       ? filtered
           .map(
-            (it, idx) => `<button type="button" class="cmdk-item ${idx === activeIdx ? "is-active" : ""}" data-cmdk-idx="${idx}">
+            (
+              it,
+              idx,
+            ) => `<div role="option" id="command-${idx}" aria-selected="${idx === activeIdx}" class="cmdk-item ${idx === activeIdx ? "is-active" : ""}" data-cmdk-idx="${idx}">
               <div><strong>${esc(it.label)}</strong><small>${esc(it.sub)}</small></div>
               <span class="cmdk-group">${esc(it.group)}</span>
-            </button>`,
+            </div>`,
           )
           .join("")
-      : '<p class="cmdk-empty">No matching surfaces, holdings, or chokepoints.</p>';
+      : "";
+    dialog.querySelector(".cmdk-empty").hidden = !!filtered.length;
+    list.scrollTop = 0;
+    highlight(activeIdx);
+  }
+
+  function highlight(idx) {
+    const input = dialog.querySelector("[data-cmdk-input]");
+    if (!filtered.length) {
+      input.removeAttribute("aria-activedescendant");
+      return;
+    }
+    const previous = dialog.querySelector(".cmdk-item.is-active");
+    previous?.classList.remove("is-active");
+    previous?.setAttribute("aria-selected", "false");
+    activeIdx = Math.max(0, Math.min(idx, filtered.length - 1));
+    const option = dialog.querySelector(`#command-${activeIdx}`);
+    option.classList.add("is-active");
+    option.setAttribute("aria-selected", "true");
+    input.setAttribute("aria-activedescendant", option.id);
+    option.scrollIntoView({ block: "nearest", behavior: "instant" });
   }
 
   function selectIndex(idx) {
@@ -100,19 +234,24 @@ export function installCommandPalette({ getModel, onNavigate }) {
   }
 
   function openPalette() {
+    if (
+      !getModel()?.currentUser ||
+      document.querySelector("dialog[open]:not(.cmdk-dialog)")
+    )
+      return;
     if (!dialog) {
       dialog = document.createElement("dialog");
       dialog.className = "cmdk-dialog";
       dialog.setAttribute("aria-label", "Quick command palette");
       dialog.innerHTML = `<div class="cmdk-box">
         <div class="cmdk-head">
-          <input type="search" class="cmdk-input" data-cmdk-input placeholder="Jump to any surface, holding, preset, or chokepoint…" autocomplete="off" spellcheck="false" />
-          <kbd class="cmdk-esc">ESC</kbd>
+          <input type="search" class="cmdk-input" data-cmdk-input role="combobox" aria-controls="command-results" aria-expanded="true" aria-autocomplete="list" aria-label="Search workspaces and holdings" placeholder="Workspace, holding or place…" autocomplete="off" spellcheck="false" />
+          <button type="button" class="cmdk-esc" aria-label="Close search">Esc</button>
         </div>
-        <div class="cmdk-list" data-cmdk-list role="listbox"></div>
+        <div class="cmdk-list" id="command-results" data-cmdk-list role="listbox" aria-label="Destinations"></div><p class="cmdk-empty" role="status" hidden>No matches. Try a ticker or workspace name.</p>
       </div>`;
       dialog.addEventListener("click", (e) => {
-        if (e.target === dialog) {
+        if (e.target === dialog || e.target.closest(".cmdk-esc")) {
           closePalette();
           return;
         }
@@ -125,17 +264,25 @@ export function installCommandPalette({ getModel, onNavigate }) {
         renderList(input.value);
       });
       input.addEventListener("keydown", (e) => {
-        if (e.key === "ArrowDown") {
+        if (e.isComposing) return;
+        const moves = {
+          ArrowDown: activeIdx + 1,
+          ArrowUp: activeIdx - 1,
+          Home: 0,
+          End: filtered.length - 1,
+        };
+        if (
+          Object.hasOwn(moves, e.key) &&
+          !e.shiftKey &&
+          !e.metaKey &&
+          !e.ctrlKey
+        ) {
           e.preventDefault();
-          activeIdx = Math.min(filtered.length - 1, activeIdx + 1);
-          renderList(input.value);
-        } else if (e.key === "ArrowUp") {
+          highlight(moves[e.key]);
+        } else if (e.key === "Enter" || e.key === "Escape") {
           e.preventDefault();
-          activeIdx = Math.max(0, activeIdx - 1);
-          renderList(input.value);
-        } else if (e.key === "Enter") {
-          e.preventDefault();
-          selectIndex(activeIdx);
+          if (e.key === "Escape") closePalette();
+          else selectIndex(activeIdx);
         }
       });
       document.body.append(dialog);
@@ -156,9 +303,14 @@ export function installCommandPalette({ getModel, onNavigate }) {
     }
   }
 
+  function trigger(event) {
+    if (event.target.closest("[data-open-commands]")) openPalette();
+  }
+  document.addEventListener("click", trigger);
   window.addEventListener("keydown", onKeyDown);
   return () => {
     window.removeEventListener("keydown", onKeyDown);
+    document.removeEventListener("click", trigger);
     dialog?.remove();
   };
 }

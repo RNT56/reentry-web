@@ -148,7 +148,7 @@ export function mountMacro(
         active.unit.includes("%") || active.unit === "pp"
           ? "percentage points"
           : active.unit;
-      compare.innerHTML = `<div><dt>Previous observation · ${esc(previous.date)}</dt><dd>${number(previous.value)} <small>${esc(active.unit)}</small></dd></div><div><dt>Change from previous</dt><dd>${difference > 0 ? "+" : ""}${number(difference)} <small>${esc(unit)}</small></dd></div>`;
+      compare.innerHTML = `<div><dt>Previous · <time>${esc(previous.date)}</time></dt><dd>${number(previous.value)} <small>${esc(active.unit)}</small></dd></div><div><dt>Change from previous</dt><dd>${difference > 0 ? "+" : ""}${number(difference)} <small>${esc(unit)}</small></dd></div>`;
     } else
       compare.innerHTML =
         "<div><dt>Previous observation</dt><dd>Unavailable</dd></div>";
@@ -229,7 +229,7 @@ export function mountMacro(
     const active = activeSeries(),
       points = active.points;
     if (!root.querySelector(".macro-stage-content")) {
-      root.innerHTML = `<header class="macro-heading"><div data-macro-map></div><button class="secondary" type="button" data-macro-refresh>${icon("refresh")} Refresh indicators</button></header><p class="macro-refresh-status" data-macro-status role="status"></p><div class="macro-analytics-slot" data-macro-analytics></div><nav class="macro-filters" aria-label="Market indicator categories">${["All", ...new Set(data.indicators.map((item) => item.group))].map((group) => `<button type="button" data-filter="${esc(group)}" aria-pressed="${filter === group}">${esc(group)}</button>`).join("")}</nav><div class="macro-board"><div class="macro-stage"><div class="macro-stage-tools"><label class="macro-series-picker"><span>Indicator</span><select aria-label="Market indicator"></select></label></div><div class="macro-stage-content"></div></div><section class="macro-indicator-list" aria-label="Indicators in selected category"><h2 data-category-heading></h2><div class="macro-tape"></div></section></div>`;
+      root.innerHTML = `<header class="macro-heading"><div data-macro-map></div><button class="secondary" type="button" data-macro-refresh>${icon("refresh")} Refresh<span> indicators</span></button></header><p class="macro-refresh-status" data-macro-status role="status"></p><nav class="macro-filters" aria-label="Market indicator categories">${["All", ...new Set(data.indicators.map((item) => item.group))].map((group) => `<button type="button" data-filter="${esc(group)}" aria-pressed="${filter === group}">${esc(group)}</button>`).join("")}</nav><div class="macro-board"><div class="macro-stage"><div class="macro-stage-tools"><label class="macro-series-picker"><span>Indicator</span><select aria-label="Market indicator"></select></label></div><div class="macro-stage-content"></div><div class="macro-analytics-slot" data-macro-analytics></div></div><section class="macro-indicator-list" aria-label="Indicators in selected category"><h2 data-category-heading></h2><div class="macro-tape"></div></section></div>`;
       const stage = root.querySelector(".macro-stage");
       fullscreen = mountChartFullscreen(stage, {
         native: true,

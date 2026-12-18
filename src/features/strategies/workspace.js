@@ -130,7 +130,7 @@ export function mountStrategies(
     structure = null,
     currencyRefresh = null;
   const controls = `<form class="strategy-controls"><label>Starting capital<input name="capital" type="number" min="100" max="10000000" value="10000" step="any" required></label><label>Fee per order<input name="fee" type="number" min="0" max="1000" value="1" step="any" required></label><label>Spread · basis points<input name="bps" type="number" min="0" max="500" value="0" step="any" required></label><label>Currency<select name="currency"><option ${currency === "EUR" ? "selected" : ""}>EUR</option><option ${currency === "USD" ? "selected" : ""}>USD</option></select></label><button class="primary" type="submit">Compare ${icon("arrow")}</button></form>`;
-  root.innerHTML = `<section class="strategy-workspace"><div class="section-line"><h2>Historical comparison</h2><span class="small" data-comparison-period></span></div><details class="strategy-parameters" open><summary>Parameters <span class="strategy-parameters-summary">Set starting cash and costs</span></summary>${controls}</details><div class="strategy-request-state"><p data-comparison-status role="status">Loading comparison…</p><button class="secondary" type="button" data-compare-retry hidden>Retry comparison ${icon("refresh")}</button></div><p class="strategy-currency-notice" data-currency-notice hidden></p><div class="strategy-output" aria-busy="true">${loadingSurface("strategies")}</div></section>`;
+  root.innerHTML = `<section class="strategy-workspace"><div class="section-line"><h2>Historical comparison</h2><span class="small" data-comparison-period></span></div><details class="strategy-parameters"><summary>Applied assumptions <span class="strategy-parameters-summary">Set starting cash and costs</span></summary>${controls}</details><div class="strategy-request-state"><p data-comparison-status role="status">Loading comparison…</p><button class="secondary" type="button" data-compare-retry hidden>Retry comparison ${icon("refresh")}</button></div><p class="strategy-currency-notice" data-currency-notice hidden></p><div class="strategy-output" aria-busy="true">${loadingSurface("strategies")}</div></section>`;
   const output = root.querySelector(".strategy-output"),
     form = root.querySelector("form"),
     status = root.querySelector("[data-comparison-status]"),
@@ -319,10 +319,11 @@ export function mountStrategies(
         if (!current.strategies[selected]) selected = 0;
         rememberSelection();
         render();
-        status.textContent =
-          new URLSearchParams(new FormData(form)).toString() ===
-          new URLSearchParams(values).toString()
-            ? "Comparison updated. Parameters show the applied assumptions."
+        const applied = new URLSearchParams(new FormData(form)).toString() ===
+          new URLSearchParams(values).toString();
+        status.classList.toggle("pending", !applied);
+        status.textContent = applied
+            ? "Comparison up to date."
             : "Comparison updated. Compare again to apply your newer parameter edits.";
       }
     } catch (e) {
@@ -339,8 +340,9 @@ export function mountStrategies(
   }
   retry.onclick = load;
   form.addEventListener("input", () => {
+    status.classList.add("pending");
     if (current && output.getAttribute("aria-busy") !== "true")
-      status.textContent = "Parameters edited. Compare to update the results.";
+      status.textContent = "Edits pending. Compare to apply these assumptions.";
   });
   form.onsubmit = (e) => {
     e.preventDefault();

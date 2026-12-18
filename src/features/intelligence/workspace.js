@@ -975,7 +975,8 @@ export function mountIntelligence(
                 ? "Your monthly AI budget is fully spent or reserved."
                 : "";
     const monitor = '<section id="source-monitor"></section>';
-    return `${monitor}${resultPanel()}<div data-research-metrics>${metricsPanel()}</div>${sourcePanel()}
+    return `${sourcePanel()}${resultPanel()}<div data-research-metrics>${metricsPanel()}</div>
+      <details class="research-monitor" ${memory.monitorJobId || pending || root.querySelector(".research-monitor")?.open ? "open" : ""}><summary class="disclosure-summary">Source monitoring &amp; analysis</summary>${monitor}</details>
       <details class="brief-settings" ${pending || a.automatic ? "open" : ""}><summary class="disclosure-summary">Brief & automatic analysis <span>${pending ? esc(pending.status) : a.automatic ? "Scheduled" : "On demand"}</span></summary>
       <div class="research-run-scope" aria-label="Brief scope and spending"><span>Scope <b>${esc(a.symbol)} · collected sources</b></span><span>Model <b>${esc(info.preferences.model)}</b></span><span>Maximum per run <b>${usd(info.preferences.runLimit)}</b></span><span>Available this month <b>${usd(Math.max(0, info.preferences.monthlyLimit - info.spending.spent - info.spending.held))}</b></span></div><section class="research-actions"><div class="research-controls"><label class="automation-control"><span>Auto brief</span><select id="research-schedule" aria-label="Automatic research frequency"><option value="0" ${!a.automatic ? "selected" : ""}>Off</option>${[
         [6, "Every 6 hours"],
@@ -1241,7 +1242,7 @@ export function mountIntelligence(
         aiBody.className = "ai-analysis-detail";
         aiBody.hidden = true;
         aiBody.setAttribute("aria-label", "AI chart evidence and scenarios");
-        root.querySelector(".ta-toolbar").after(aiRoot);
+        root.querySelector(".ta-caption").after(aiRoot);
         root.querySelector("#research-chart").append(aiBody);
         aiAnalysis = mountAIAnalysis(aiRoot, {
           asset: active(),

@@ -537,13 +537,16 @@ export function mountGlobe(
 
     <div class="globe-bottom-center" role="toolbar" aria-label="Globe camera, time window, and infrastructure controls">
       <div class="globe-compact-bar">
-        <button type="button" data-tray="view" aria-expanded="false">View</button>
-        <button type="button" data-toggle-layer="vessels" aria-pressed="false">Ships</button>
         <button type="button" data-tray="layers" aria-expanded="false">Layers</button>
-        <button type="button" data-toggle-layers-menu aria-expanded="false">More</button>
-        <button type="button" data-mobile-drawer aria-expanded="false">Feed</button>
+        <button type="button" data-toggle-layers-menu data-map-tools aria-controls="globe-layers-popover" aria-expanded="false">Map tools</button>
+        <button type="button" data-close-tray hidden>Done</button>
       </div>
-      <div class="globe-layers-popover" id="globe-layers-popover" aria-hidden="true">
+      <div class="globe-layers-popover" id="globe-layers-popover" aria-hidden="true" inert>
+        <div class="globe-quick-actions">
+          <button type="button" data-tray="view" aria-expanded="false">View</button>
+          <button type="button" data-toggle-layer="vessels" aria-pressed="false">Ships</button>
+          <button type="button" data-mobile-drawer aria-expanded="false">Feed</button>
+        </div>
         <div class="globe-layers-head">OBSERVATORY PRESETS</div>
         <div class="globe-preset-row">
           <button type="button" class="globe-preset-chip" data-preset="portfolio">Portfolio</button>
@@ -4038,7 +4041,8 @@ export function mountGlobe(
     for (const layersBtn of root.querySelectorAll("[data-toggle-layers-menu]")) {
       layersBtn.setAttribute("aria-expanded", String(layersMenuOpen));
       layersBtn.classList.toggle("is-active", layersMenuOpen || extraCount > 0);
-      layersBtn.textContent = extraCount > 0 ? `More (${extraCount})` : "More";
+      const label = layersBtn.hasAttribute("data-map-tools") ? "Map tools" : "More";
+      layersBtn.textContent = extraCount > 0 ? `${label} (${extraCount})` : label;
     }
     root.querySelectorAll("[data-toggle-layer]").forEach((btn) => {
       const key = btn.dataset.toggleLayer;
@@ -4059,6 +4063,8 @@ export function mountGlobe(
     );
     if (layersPopover) {
       layersPopover.classList.toggle("is-open", layersMenuOpen);
+      layersPopover.inert = !layersMenuOpen;
+      shellEl.classList.toggle("has-map-tools", layersMenuOpen);
       layersPopover.setAttribute("aria-hidden", layersMenuOpen ? "false" : "true");
     }
     if (overview) {
@@ -4712,20 +4718,37 @@ export function mountGlobe(
     }
   }
 
+  function showTrayClose() {
+    const done = root.querySelector("[data-close-tray]");
+    if (done) done.hidden = !mobileDrawerOpen && shellEl.dataset.tray !== "view";
+  }
   function setTray(name = "") {
     if (name) shellEl.dataset.tray = name;
     else delete shellEl.dataset.tray;
+    showTrayClose();
     for (const button of root.querySelectorAll("button[data-tray]"))
       button.setAttribute("aria-expanded", String(name === button.dataset.tray));
   }
 
   function setFeed(open) {
     mobileDrawerOpen = open;
+    showTrayClose();
     shellEl.classList.toggle("is-mobile-drawer", open);
     root.querySelector("[data-mobile-drawer]")?.setAttribute("aria-expanded", String(open));
   }
 
   function onRootClick(e) {
+    if (e.target.closest("[data-close-tray]")) {
+      setTray();
+      setFeed(false);
+      root.querySelector("[data-map-tools]")?.focus({preventScroll:true});
+      return;
+    }
+    if (e.target.closest(".globe-quick-actions button")) {
+      layersMenuOpen = false;
+      updateLayerControls();
+      root.querySelector("[data-map-tools]")?.focus({preventScroll:true});
+    }
     if (mobileDrawerOpen && !e.target.closest("[data-mobile-drawer], .globe-int-bar, .globe-hud-left input")) setFeed(false);
     const tray = e.target.closest("button[data-tray]")?.dataset.tray;
     if (tray) {
@@ -5773,6 +5796,7 @@ export function mountGlobe(
   }
 
   function onKeyDown(e) {
+    if (e.defaultPrevented || e.target?.closest?.("dialog[open]")) return;
     if (e.target?.shadowRoot?.querySelector("dialog[open]")) return;
     if (e.target?.dataset?.assetJump && ["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) {
       e.preventDefault();
@@ -5788,8 +5812,10 @@ export function mountGlobe(
       return;
     }
     if (e.key === "Escape" && (shellEl.dataset?.tray || mobileDrawerOpen)) {
+      const trigger = shellEl.dataset.tray === "layers" ? '[data-tray="layers"]' : "[data-map-tools]";
       setTray();
       setFeed(false);
+      root.querySelector(trigger)?.focus({preventScroll:true});
       return;
     }
     if (e.key !== "Escape" && e.target?.closest?.(".globe-asset")) return;

@@ -33,7 +33,9 @@ export function positionHeatLink(model) {
   );
   return heatLink(
     sales ? "buybacks" : "portfolio",
-    sales ? "Buyback heatmap · target gap" : "Portfolio heatmap · unrealized gain",
+    sales
+      ? "Buyback heatmap · target gap"
+      : "Portfolio heatmap · unrealized gain",
     values,
     sales ? 10 : 25,
   );
@@ -44,9 +46,15 @@ function content(model, services) {
     const count = model.state.sales.filter(
       (s) => s.status === "waiting",
     ).length;
-    return `<header class="workspace-heading portfolio-heading"><h1>${page === "activity" ? "Buybacks" : "Portfolio"}</h1><nav class="section-nav" data-workspace-tabs="portfolio" aria-label="Portfolio views"><a href="#/portfolio" ${page === "portfolio" ? 'aria-current="page"' : ""}>Holdings</a><a href="#/activity" ${page === "activity" ? 'aria-current="page"' : ""}>Buybacks${count ? ` <span title="Open buybacks">${count} open</span>` : ""}</a></nav>${page === "portfolio" && model.state.holdings.length ? `<button class="secondary small-button" id="add">${icon("plus")} Add holding</button>` : ""}</header>
-      ${(page === "portfolio" ? model.state.holdings.length : count) ? `<div data-position-map>${positionHeatLink(model)}</div>` : ""}
-      ${page === "portfolio" ? portfolioView(model, services) : services.activity(routeParams(location.hash).get("sale"))}`;
+    const tabs = `<nav class="section-nav" data-workspace-tabs="portfolio" aria-label="Portfolio views">
+      <a href="#/portfolio" ${page === "portfolio" ? 'aria-current="page"' : ""}>Holdings <span>${model.state.holdings.length}</span></a>
+      <a href="#/activity" ${page === "activity" ? 'aria-current="page"' : ""}>Buybacks${count ? ` <span title="Open buybacks">${count}</span>` : ""}</a>
+    </nav>`;
+    const map = `<div data-position-map>${positionHeatLink(model)}</div>`;
+    if (page === "portfolio")
+      return portfolioView(model, { ...services, tabs, map });
+    return `<header class="workspace-heading portfolio-heading"><h1>Buybacks</h1>${tabs}</header>
+      ${services.activity(routeParams(location.hash).get("sale"))}${count ? map : ""}`;
   }
   if (page === "explore")
     return `<section class="intelligence-page" id="intelligence">${opening(page)}</section>`;
@@ -118,14 +126,15 @@ export function workspaceView(model, services) {
       <a class="brand" href="#/portfolio" aria-label="Reentry home">${logo()}<span>reentry</span></a>
       <nav class="nav" aria-label="Main navigation">${links}</nav>
       <div class="header-right">
+        <button class="command-trigger" type="button" data-open-commands aria-label="Search workspaces and holdings" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog">${icon("research")}<span>Search</span><kbd>${/Mac|iPhone|iPad/.test(globalThis.navigator?.platform) ? "⌘ K" : "Ctrl K"}</kbd></button>
         ${themePicker()}
         <a class="account-username" href="#/settings" aria-label="Account settings" title="Account settings for ${esc(model.currentUser.username)}"${account}>${icon("sliders")}<span>Account</span></a>
       </div>
     </header>
+    <span class="sync-state" aria-live="polite"><button class="link${saveProblem ? " sync-error" : ""}" id="sync-status"${saveProblem ? "" : " disabled"}>${syncText}</button></span>
     <main id="workspace-content" tabindex="-1" class="workspace-main">
       ${content(model, services)}
       <footer class="foot">
-        <span aria-live="polite"><button class="link${saveProblem ? " sync-error" : ""}" id="sync-status"${saveProblem ? "" : " disabled"}>${syncText}</button></span>
         <a class="logo-credit" href="https://parqet.com/api" target="_blank" rel="noopener">Logos provided by Parqet</a>
       </footer>
     </main>

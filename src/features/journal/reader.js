@@ -1,3 +1,4 @@
+import { esc } from "../../shared/format.js";
 import { bindLogos } from "../../shared/ui.js";
 import { installTooltips } from "../../shared/tooltips.js";
 import { journalText } from "./language.js";
@@ -22,12 +23,12 @@ if (liveGlobeHost && !document.body.classList.contains("journal-preview")) {
         const items = [];
         for (const n of (ctx.nodes || []).slice(0, 3)) {
           items.push(
-            `<a class="journal-live-chip status-${n.status || "open"}" href="/#/globe?node=${encodeURIComponent(n.id)}"><b>${n.name}</b><span>${n.status || "open"}</span></a>`,
+            `<a class="journal-live-chip status-${esc(n.status || "open")}" href="/#/globe?node=${encodeURIComponent(n.id)}"><b>${esc(n.name)}</b><span>${esc(n.status || "open")}</span></a>`,
           );
         }
         for (const c of (ctx.conflicts || []).slice(0, 2)) {
           items.push(
-            `<a class="journal-live-chip status-elevated" href="/#/globe?node=${encodeURIComponent(`conflict:${c.id}`)}"><b>${c.name}</b><span>${c.status || "active"}${c.intensity != null ? ` · ${c.intensity}` : ""}</span></a>`,
+            `<a class="journal-live-chip status-elevated" href="/#/globe?node=${encodeURIComponent(`conflict:${c.id}`)}"><b>${esc(c.name)}</b><span>${esc(c.status || "active")}${c.intensity != null ? ` · ${esc(c.intensity)}` : ""}</span></a>`,
           );
         }
         if (!items.length) return;

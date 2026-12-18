@@ -1,3 +1,4 @@
+import { mountRangePicker } from "./range-picker.js";
 import { commodity } from "../../domain/commodities.js";
 import { attachReturnHeatmap } from "./return-heatmap.js";
 import { mountChartHelp } from "./chart-help.js";
@@ -202,11 +203,12 @@ export function mountAnalysisChart(
     root.querySelector(".ta-subject").textContent=spot.name+" · per "+spot.unit;
     root.querySelectorAll('[data-ta-range="1d"],[data-ta-range="1wk"]').forEach(button=>button.remove());
   }
+  const updateRange = mountRangePicker(root, "ta");
+  root.querySelector("[data-saved-analyses]").replaceWith(root.querySelector(".ta-analysis-identity"));
   const returns = attachReturnHeatmap(root, selectPoint);
   const plot = root.querySelector(".ta-plot");
   const chartHelp = mountChartHelp(root, plot, {
     onOpen: () => {
-      toolsOpen = false;
       if (fullscreenSettings) setFullscreenSettings(false);
       updateChrome();
     },
@@ -301,6 +303,7 @@ export function mountAnalysisChart(
   function updateChrome() {
     if (!live()) return;
     const locked = !ready || busy || managing;
+    updateRange(state.range, locked);
     root.querySelector(".ta-name").disabled = locked;
     root
       .querySelectorAll(

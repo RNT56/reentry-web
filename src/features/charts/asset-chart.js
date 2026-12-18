@@ -1,3 +1,4 @@
+import { mountRangePicker } from "./range-picker.js";
 import { commodity } from "../../domain/commodities.js";
 import { attachReturnHeatmap } from "./return-heatmap.js";
 import { chartHelpMarkup, mountChartHelp } from "./chart-help.js";
@@ -47,6 +48,7 @@ export function mountAssetChart(
     extra,
     onCurrency,
     accessory = "",
+    toolActions = "",
   } = {},
 ) {
   if (!ownerId) throw Error("Chart account required.");
@@ -84,12 +86,14 @@ export function mountAssetChart(
             )
             .join("")}</div>`
         : ""
-    }<div class="asset-navigation" role="group" aria-label="Chart navigation"><button type="button" data-asset-zoom="out" aria-label="Zoom chart out">${icon("minus")}</button><button type="button" data-asset-fit title="Reset both axes">Fit</button><button type="button" data-asset-zoom="in" aria-label="Zoom chart in">${icon("plus")}</button>${candles ? '<button type="button" data-asset-type aria-label="Candlestick chart" aria-pressed="false">Candles</button>' : ""}<button type="button" data-asset-log aria-pressed="false" title="Equal distances show equal percentage changes. Positive values only." ${linearOnly ? "hidden" : ""}>Log scale</button>${currencyControl ? '<button type="button" data-asset-currency aria-label="Switch chart currency">EUR</button>' : ""}</div>${history ? historyBrowserMarkup : ""}<span class="asset-expand"></span>${chartHelpMarkup({ log: !linearOnly })}</div>
+    }<details class="asset-tools"><summary>${icon("sliders")} Tools</summary><div class="asset-tools-body"><div class="asset-navigation" role="group" aria-label="Chart navigation"><button type="button" data-asset-zoom="out" aria-label="Zoom chart out">${icon("minus")}</button><button type="button" data-asset-fit title="Reset both axes">Fit</button><button type="button" data-asset-zoom="in" aria-label="Zoom chart in">${icon("plus")}</button>${candles ? '<button type="button" data-asset-type aria-label="Candlestick chart" aria-pressed="false">Candles</button>' : ""}<button type="button" data-asset-log aria-pressed="false" title="Equal distances show equal percentage changes. Positive values only." ${linearOnly ? "hidden" : ""}>Log scale</button>${currencyControl ? '<button type="button" data-asset-currency aria-label="Switch chart currency">EUR</button>' : ""}</div>${history ? historyBrowserMarkup : ""}${chartHelpMarkup({ log: !linearOnly })}${toolActions}</div></details><span class="asset-expand"></span></div>
     <div class="asset-sync-review" hidden><span>This chart view changed elsewhere.</span><button type="button" data-view-latest>Use latest view</button><button type="button" data-view-mine>Keep my view</button></div>
     ${accessory ? `<div class="asset-chart-accessory">${accessory}</div>` : ""}
     <div class="asset-plot ta-plot" tabindex="0" role="slider" aria-label="${esc(label)} chart. Arrow keys inspect, Shift and arrows pan, plus and minus zoom, zero fits the view. Open Help for all chart controls." aria-valuemin="0" aria-valuemax="1" aria-valuenow="0"><div class="asset-chart-empty loading-surface">Loading…</div></div>
     <div class="asset-reference-legend"></div>
     <div class="asset-chart-caption"><span data-asset-source></span>${readout ? "" : "<span data-asset-date></span>"}</div>`;
+  const updateRange = mountRangePicker(root, "asset");
+  const tools = root.querySelector(".asset-tools");
   const returns = ["price", "strategies"].includes(surface)
     ? attachReturnHeatmap(root, select)
     : null;
@@ -146,6 +150,7 @@ export function mountAssetChart(
                 ? "Connecting…"
                 : "Saved";
     status.dataset.phase = phase;
+    updateRange(state.range, !ready || busy);
     root.querySelector(".asset-sync-review").hidden = phase !== "conflict";
     status.title = error || saved.error || "Chart view saved to your account";
     root
@@ -367,6 +372,19 @@ export function mountAssetChart(
       }
     });
   }
+  function dismissTools(event) {
+    if (!tools.open) return;
+    if (event.type === "keydown") {
+      if (event.key !== "Escape" || !root.contains(document.activeElement)) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      tools.querySelector("summary").focus({preventScroll:true});
+    } else if (tools.contains(event.target)) return;
+    tools.open = false;
+    chartHelp.close();
+  }
+  document.addEventListener("keydown", dismissTools, true);
+  document.addEventListener("pointerdown", dismissTools, true);
   const fullscreen = mountChartFullscreen(root, {
     native: true,
     label: () => label + " · " + (data?.currency || state.currency),
@@ -688,6 +706,8 @@ export function mountAssetChart(
     canLeave: () => true,
     accessory: root.querySelector(".asset-chart-accessory"),
     destroy() {
+      document.removeEventListener("keydown", dismissTools, true);
+      document.removeEventListener("pointerdown", dismissTools, true);
       chartHelp.destroy();
       historyBrowser?.destroy();
       gestures.finish();

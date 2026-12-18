@@ -91,6 +91,15 @@ export function close() {
 }
 let toastTimer,
   toastVersion = 0;
+export function dismissToast() {
+  const node = $("#toast");
+  if (!node?.classList.contains("show")) return;
+  toastVersion++;
+  clearTimeout(toastTimer);
+  node.classList.remove("show");
+  node.inert = true;
+}
+
 export function toast(
   s,
   { actionLabel, onAction, duration = actionLabel ? 8000 : 4000 } = {},

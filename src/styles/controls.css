@@ -622,9 +622,9 @@ dialog summary {
 #toast.has-action:not(.show) {
   pointer-events: none;
 }
-@media (max-width: 680px) {
-  #toast.has-action {
-    bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+@media (max-width: 850px) {
+  #toast, #toast.has-action {
+    bottom: calc(86px + env(safe-area-inset-bottom, 0px));
     z-index: 45;
     width: max-content;
     max-width: calc(100vw - 28px);
@@ -652,7 +652,7 @@ dialog summary {
   overflow: visible;
 }
 .cmdk-dialog::backdrop {
-  background: rgba(4, 7, 12, 0.68);
+  background: var(--backdrop);
   backdrop-filter: blur(6px);
 }
 .cmdk-box {
@@ -660,7 +660,7 @@ dialog summary {
   border: 1px solid var(--line, rgba(255, 255, 255, 0.14));
   background: var(--surface, #0e131b);
   color: var(--ink, #eef3fb);
-  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 20px 60px var(--shadow-color);
   overflow: hidden;
 }
 .cmdk-head {
@@ -671,6 +671,7 @@ dialog summary {
   border-bottom: 1px solid var(--line, rgba(255, 255, 255, 0.1));
 }
 .cmdk-input {
+  min-width: 0;
   flex: 1;
   border: none;
   background: transparent;
@@ -687,7 +688,8 @@ dialog summary {
   opacity: 0.72;
 }
 .cmdk-list {
-  max-height: min(56vh, 420px);
+  max-height: min(60dvh, 430px);
+  overscroll-behavior: contain;
   overflow-y: auto;
   padding: 6px;
   display: flex;
@@ -695,6 +697,8 @@ dialog summary {
   gap: 3px;
 }
 .cmdk-item {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   width: 100%;
   display: flex;
   align-items: center;
@@ -710,8 +714,8 @@ dialog summary {
 }
 .cmdk-item.is-active,
 .cmdk-item:hover {
-  background: rgba(92, 225, 255, 0.12);
-  border-color: rgba(92, 225, 255, 0.34);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
 }
 .cmdk-item strong {
   display: block;
@@ -719,8 +723,8 @@ dialog summary {
 }
 .cmdk-item small {
   display: block;
-  font-size: 11px;
-  opacity: 0.72;
+  font-size: 12px;
+  color: var(--ink-muted);
 }
 .cmdk-group {
   font-family: "Geist Mono", monospace;
@@ -735,4 +739,15 @@ dialog summary {
   font-size: 12.5px;
   opacity: 0.7;
   text-align: center;
+}
+
+#toast {
+  background: var(--panel-raised);
+  color: var(--ink);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 32px var(--shadow-color);
+  line-height: 1.55;
+}
+#toast.has-action button {
+  min-height: var(--control-height);
 }

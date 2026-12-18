@@ -142,6 +142,11 @@ export function createMarketService({
           originalPrice: raw.price,
           originalCurrency: raw.currency,
           price: raw.price * unit * fxRate,
+          // Globe compares previousClose to originalPrice in listing units.
+          // Portfolio needs both prices in euros at the same FX rate.
+          ...(Number.isFinite(raw.previousClose)
+            ? { previousCloseEUR: raw.previousClose * unit * fxRate }
+            : {}),
           currency: "EUR",
           fxRate,
           fxTime,

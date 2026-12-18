@@ -110,7 +110,7 @@ export function mountPolitics(
     return active;
   }
   investigation();
-  root.innerHTML = `<header class="capitol-hero">${architecture()}<div class="capitol-title"><h1>Capitol<span aria-hidden="true">.</span></h1><div class="capitol-freshness" data-feed-status role="status">Fetching disclosures</div></div><div class="capitol-stats" data-capitol-stats><div><span>Disclosures</span><b>—</b></div><div><span>Filers</span><b>—</b></div><div><span>Median filing lag</span><b>—</b></div></div></header><div class="capitol-sync-row" data-sync-status role="status"></div><div class="capitol-controls"><button class="capitol-back link" data-clear-person hidden aria-label="Back to people">${icon("arrowLeft")}<span>People</span></button><div class="capitol-search">${icon("sliders")}<input type="search" aria-label="Search politicians and assets" placeholder="Person, ticker or asset" value="${esc(memory.q)}" autocomplete="off"></div><button class="link capitol-people-button" data-people>People ${icon("chevron")}</button><div class="capitol-filters"><select data-filter="scope" aria-label="Disclosure scope"><option value="all">All disclosures</option><option value="portfolio">My holdings</option></select><select data-filter="chamber" aria-label="Branch or chamber">${[
+  root.innerHTML = `<header class="capitol-hero">${architecture()}<div class="capitol-title"><h1>Capitol<span aria-hidden="true">.</span></h1><div class="capitol-freshness" data-feed-status role="status">Fetching disclosures</div></div><div class="capitol-stats" data-capitol-stats><div><span>Disclosures</span><b>—</b></div><div><span>Filers</span><b>—</b></div><div><span>Median filing lag</span><b>—</b></div></div></header><div class="capitol-sync-row" data-sync-status role="status"></div><div class="capitol-controls"><button class="capitol-back link" data-clear-person hidden aria-label="Back to people">${icon("arrowLeft")}<span>People</span></button><div class="capitol-search">${icon("sliders")}<input type="search" aria-label="Search politicians and assets" placeholder="Person, ticker or asset" value="${esc(memory.q)}" autocomplete="off"></div><button class="link capitol-people-button" data-people>People ${icon("chevron")}</button><div class="capitol-filters"><details class="filing-options"><summary>Filters ${icon("chevron")}</summary><div class="filing-fields"><select data-filter="scope" aria-label="Disclosure scope"><option value="all">All disclosures</option><option value="portfolio">My holdings</option></select><select data-filter="chamber" aria-label="Branch or chamber">${[
     ["all", "All chambers"],
     ["house", "House"],
     ["senate", "Senate"],
@@ -134,7 +134,7 @@ export function mountPolitics(
     )
     .join(
       "",
-    )}</select><div class="capitol-period" aria-label="Filing date window">${[
+    )}</select></div></details><div class="capitol-period" aria-label="Filing date window">${[
     [30, "30D"],
     [90, "90D"],
     [365, "1Y"],
@@ -191,7 +191,9 @@ export function mountPolitics(
     const c = meta.coverage;
     root.querySelector("[data-feed-status]").innerHTML = c
       ? `<span class="capitol-status-dot ${meta.status === "available" ? "" : "delayed"}"></span><span>Filed through ${date(c.through)}${meta.status === "cached" ? " · cached" : meta.status === "stale" ? " · check overdue" : meta.status === "delayed" ? " · source lag" : ""}</span><button class="link" data-coverage>Coverage ${icon("arrow")}</button>`
-      : "<span>Disclosures unavailable</span>";
+      : data?.summary?.count
+        ? "<span>Filing coverage unavailable</span>"
+        : "<span>Disclosures unavailable</span>";
     const age = meta.checkedAt
       ? Math.max(0, Math.floor((Date.now() - meta.checkedAt) / 60000))
       : null;
@@ -402,6 +404,13 @@ export function mountPolitics(
       const focus = result.querySelector(".capitol-asset-focus");
       if (back) result.querySelector(".return-to-filing").after(focus);
       else result.prepend(focus);
+    }
+    if (!views && !asset) {
+      // The ledger is the default reading and tab order. Keep the specific
+      // person or asset ahead of it only while investigating that subject.
+      const backLink = result.querySelector(".return-to-filing");
+      if (backLink) backLink.after(ledger);
+      else result.prepend(ledger);
     }
     const overviewSections = result.querySelectorAll(
       ":scope > .disclosure-assets, :scope > .politician-finances, :scope > .disclosure-flow, :scope > .power-struggle, :scope > .capitol-globe-crossref",

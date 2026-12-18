@@ -6,7 +6,19 @@ import {
   readAISettings,
   readStudioIndex,
 } from "../features/intelligence/page-data.js";
-import { holdingValuation } from "../features/portfolio/valuation.js";
+import { applyQuotes, refreshQuotes } from "../features/portfolio/quotes.js";
+import {
+  portfolioMetrics,
+  pricingStatus,
+  taxSummary,
+} from "../features/portfolio/view.js";
+import {
+  holdingValuation,
+  portfolioSummary,
+  dailyLabel,
+  dailyTone,
+  plannerQuote,
+} from "../features/portfolio/valuation.js";
 import {
   installMotion,
   setAnimatedText,
@@ -44,6 +56,7 @@ import { preloadWorldAtlas } from "../shared/globe-skeleton.js";
 import {
   modal,
   close,
+  dismissToast,
   toast,
   associateLabels,
   bindLogos,
@@ -207,6 +220,7 @@ export function startWorkspace(boot) {
   }
   function showRoute(url, { resume = false, holdingsChanged = false } = {}) {
     const before = model.page;
+    dismissToast();
     const focusedTab = document.activeElement?.closest(
       "[data-workspace-tabs] a",
     );
@@ -226,6 +240,12 @@ export function startWorkspace(boot) {
         oldSelection,
         document.querySelector(".nav-selection"),
       );
+    if (withinPortfolio && !routeParams(url).has("price")) {
+      // Keep rail scroll independent of the page. A new holding or estimate
+      // starts at its header even if the previous chart was scrolled away.
+      if (resume || $(".planner")?.getBoundingClientRect().top < 0)
+        window.scrollTo({ top: restoreY, behavior: "instant" });
+    }
     if (!withinPortfolio) {
       if (!focusedTab?.isConnected)
         document
@@ -544,7 +564,6 @@ export function startWorkspace(boot) {
       workspacePaths,
       current,
       quoteInput,
-      quoteLabel,
       planning: routeParams(location.hash).get("view") === "plan",
       activity,
       settings,
@@ -657,6 +676,14 @@ export function startWorkspace(boot) {
     document.querySelectorAll("[data-refresh-quotes]").forEach((button) => {
       button.onclick = refresh;
     });
+    const coverage = $("[data-show-coverage]");
+    if (coverage)
+      coverage.onclick = () => {
+        const details = $("#valuation");
+        details.open = true;
+        details.querySelector("summary").focus({ preventScroll: true });
+        details.scrollIntoView({ block: "center" });
+      };
     const chooseHolding = document.querySelector(".holdings-toggle");
     if (chooseHolding)
       chooseHolding.onclick = () => {
@@ -669,12 +696,22 @@ export function startWorkspace(boot) {
       };
     const holdingList = document.querySelector(".holdings-list");
     if (holdingList)
+      holdingList.onkeydown = (event) => {
+        if (
+          event.key === "Escape" &&
+          !event.defaultPrevented &&
+          chooseHolding?.getAttribute("aria-expanded") === "true"
+        ) {
+          chooseHolding.setAttribute("aria-expanded", "false");
+          chooseHolding.focus();
+        }
+      };
+    if (holdingList)
       holdingReorder = mountReorder(holdingList, {
         itemSelector: ".holding-shell",
         key: (item) => item.querySelector("[data-holding]").dataset.holding,
         activationSelector: ".holding",
-        axis: () =>
-          window.matchMedia("(max-width: 850px)").matches ? "x" : "y",
+        axis: () => "y",
         onReorder: async (ids) => {
           const holdings = new Map(
             model.state.holdings.map((asset) => [asset.id, asset]),
@@ -829,9 +866,8 @@ export function startWorkspace(boot) {
         else refreshReadouts();
         ready();
       } else if (model.page === "activity" && model.state.sales.length) {
-        const { mountBuybackChart } = await import(
-          "../features/activity/chart.js"
-        );
+        const { mountBuybackChart } =
+          await import("../features/activity/chart.js");
         if (!live()) return;
         buybackChart = mountBuybackChart($("#buyback-chart"), {
           ownerId: model.currentUser.id || model.currentUser.username,
@@ -1018,13 +1054,6 @@ export function startWorkspace(boot) {
     const p = holdingValuation(h, model.quotes).price;
     return p ? Number(p.toFixed(h.assetType === "CRYPTOCURRENCY" ? 8 : 2)) : "";
   }
-  function quoteLabel(h) {
-    const q = model.quotes[h.symbol];
-    if (h.demo) return "Illustrative demo prices · not market data";
-    if (q?.error) return esc(q.error);
-    if (!q) return "Quote not loaded · enter a EUR price";
-    return `${esc(q.source || "Yahoo Finance")} · ${esc(q.exchange || "")} · ${esc(new Date(q.time * 1000).toLocaleString("de-DE", { dateStyle: "short", timeStyle: "short" }))}`;
-  }
   let quoteSignature = "";
   function quoteBusy() {
     for (const extra of document.querySelectorAll("[data-refresh-quotes]")) {
@@ -1060,46 +1089,19 @@ export function startWorkspace(boot) {
     }
     if (model.page !== "portfolio" || !$("[data-portfolio-value]")) return;
     const holdings = model.state.holdings;
-    const totalBasis = holdings.reduce((sum, h) => sum + basis(h), 0);
-    const valued = holdings.filter(
-      (h) => holdingValuation(h, model.quotes).priced,
+    const snapshot = portfolioSummary(model);
+    // Only the non-interactive figures change. Leave forms, disclosure
+    // state, the scrolled list and the user's focus in place.
+    $("[data-portfolio-metrics]").innerHTML = portfolioMetrics(snapshot);
+    const status = $("[data-portfolio-status]");
+    status.textContent = pricingStatus(snapshot);
+    status.classList.toggle(
+      "incomplete",
+      !snapshot.full || snapshot.retained > 0,
     );
-    const full = holdings.length > 0 && valued.length === holdings.length;
-    const totalValue = valued.reduce(
-      (sum, h) => sum + model.quotes[h.symbol].price * qty(h),
-      0,
-    );
-    setAnimatedText(
-      $("[data-portfolio-value]"),
-      valued.length ? money(totalValue) : "—",
-    );
-    $("[data-value-label]").textContent =
-      valued.length && !full ? "Priced subtotal" : "Portfolio value";
-    setAnimatedText($("[data-portfolio-invested]"), money(totalBasis));
-    const unrealized = $("[data-portfolio-unrealized]");
-    setAnimatedText(unrealized, full ? money(totalValue - totalBasis) : "—");
-    unrealized?.classList.toggle("positive", full && totalValue >= totalBasis);
-    unrealized?.classList.toggle("negative", full && totalValue < totalBasis);
-    setAnimatedText(
-      $("[data-portfolio-return]"),
-      full && totalBasis
-        ? `${totalValue >= totalBasis ? "+" : ""}${((totalValue / totalBasis - 1) * 100).toFixed(2)}% return`
-        : "Before tax",
-    );
-    setAnimatedText(
-      $("[data-portfolio-status]"),
-      holdings.length
-        ? valued.length +
-            " of " +
-            holdings.length +
-            " holdings priced" +
-            (holdings.some((h) => h.demo) ? " · includes demo" : "")
-        : "No holdings yet",
-      { animate: false },
-    );
-    const coverageCount = $("[data-coverage-count]");
-    if (coverageCount)
-      coverageCount.textContent = `${valued.length} of ${holdings.length} priced`;
+    $("[data-tax-summary]").innerHTML = taxSummary(snapshot);
+    $("[data-coverage-count]").textContent =
+      `${snapshot.priced} of ${snapshot.total} priced`;
     for (const holding of holdings) {
       const reading = holdingValuation(holding, model.quotes);
       const button = document.querySelector(
@@ -1113,6 +1115,11 @@ export function startWorkspace(boot) {
         button?.querySelector("[data-holding-price]"),
         reading.priced ? money(reading.price) : "—",
       );
+      const change = button?.querySelector("[data-holding-daily]");
+      if (change) {
+        change.textContent = dailyLabel(reading);
+        change.className = dailyTone(reading);
+      }
       const source = button?.querySelector("[data-holding-source]");
       if (source)
         source.textContent = reading.retained
@@ -1147,6 +1154,11 @@ export function startWorkspace(boot) {
         reading.priced ? money(reading.price) : "—",
         { animate: false },
       );
+      const selectedValue = $("[data-selected-value]");
+      if (selectedValue)
+        selectedValue.textContent = reading.priced
+          ? money(reading.value)
+          : "Unpriced";
       const source = $("[data-position-source]");
       if (source) source.textContent = reading.source;
       const detail = $("[data-position-detail]");
@@ -1155,7 +1167,11 @@ export function startWorkspace(boot) {
       return;
     }
     const priceInput = $("#sellprice");
-    const quoteAvailable = holdingValuation(h, model.quotes).priced;
+    const {
+      available: quoteAvailable,
+      caption,
+      title,
+    } = plannerQuote(h, model.quotes);
     if (
       quoteAvailable &&
       priceInput.value === "" &&
@@ -1167,12 +1183,8 @@ export function startWorkspace(boot) {
     if (useQuote) useQuote.disabled = !quoteAvailable;
     const label = $(".quote-line > span");
     if (label) {
-      label.title = quoteLabel(h).replace(/&[^;]+;/g, " ");
-      label.textContent = h.demo
-        ? "Demo price"
-        : quoteAvailable
-          ? `${quote.exchange || "Quote"}${quote.converted ? " · " + quote.originalCurrency + "→EUR" : ""} · ${new Date(quote.time * 1000).toLocaleDateString("de-DE", { day: "2-digit", month: "2-digit" })}`
-          : "Manual price";
+      label.title = title;
+      label.textContent = caption;
     }
     const error = $(".quote-error");
     if (error) error.textContent = quote?.error || "";
@@ -1212,52 +1224,9 @@ export function startWorkspace(boot) {
           .map((h) => h.symbol),
       ),
     ];
-    if (symbols.length > 0 && valid()) {
-      try {
-        const batch = await request(
-          "/api/quotes?symbols=" +
-            encodeURIComponent(symbols.slice(0, 40).join(",")),
-        );
-        if (valid() && batch?.quotes && typeof batch.quotes === "object") {
-          for (const sym of symbols.slice(0, 40)) {
-            const q = batch.quotes[sym.toUpperCase()] ?? batch.quotes[sym];
-            if (q && Number.isFinite(q.price)) {
-              model.quotes[sym] = q;
-            } else if (!model.quotes[sym]) {
-              model.quotes[sym] = { error: "Quote unavailable." };
-            }
-          }
-          refreshReadouts();
-        }
-      } catch {
-        // Fallback to bounded individual fetches if batch request fails
-        let next = 0;
-        await Promise.all(
-          Array.from({ length: Math.min(4, symbols.length) }, async () => {
-            while (next < symbols.length) {
-              const symbol = symbols[next++];
-              if (!valid()) return;
-              try {
-                const data = await request(
-                  "/api/quote?symbol=" + encodeURIComponent(symbol),
-                );
-                if (valid()) {
-                  model.quotes[symbol] = data;
-                  refreshReadouts();
-                }
-              } catch (error) {
-                if (valid())
-                  model.quotes[symbol] = {
-                    ...model.quotes[symbol],
-                    error: error.message,
-                  };
-                if (valid()) refreshReadouts();
-              }
-            }
-          }),
-        );
-      }
-    }
+    await refreshQuotes(symbols, request, valid, (entries) => {
+      applyQuotes(model.quotes, entries);
+    });
     if (epoch !== refreshEpoch) return;
     model.busy = false;
     quoteBusy();

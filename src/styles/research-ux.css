@@ -680,3 +680,73 @@
     font-size: var(--type-caption);
   }
 }
+
+.research-monitor {
+  border-block: 1px solid var(--border);
+  margin-block: 18px;
+}
+.research-monitor > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 48px;
+  font-size: 14px;
+  font-weight: 540;
+  cursor: pointer;
+}
+
+#intelligence .strategy-parameters summary {
+  min-height: 48px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.strategy-workspace [data-comparison-status].pending {
+  color: var(--warning-ink);
+}
+.next-condition {
+  padding: 14px 16px;
+  margin-block: 12px;
+  border-left: 3px solid var(--accent-ink);
+  background: var(--inset);
+  border-radius: 0 8px 8px 0;
+  font-size: 14px;
+}
+.next-condition > p {
+  margin-block: 6px;
+  color: var(--ink-muted);
+  line-height: 1.6;
+}
+.next-condition .scenario-evidence-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+.live-scenario .scenario-branches:empty {
+  display: none;
+}
+#intelligence .live-scenario .scenario-root {
+  margin-block: 10px;
+  min-height: 40px;
+}
+#intelligence .live-scenario .scenario-root::after {
+  display: none;
+}
+@media (max-width: 680px) {
+  #intelligence .strategy-workspace > .section-line {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  #intelligence .strategy-workspace > .section-line h2 {
+    font-size: 21px;
+  }
+  #intelligence .strategy-parameters summary {
+    padding-block: 10px;
+  }
+  #intelligence .live-scenario .scenario-set-meta {
+    gap: 8px;
+    margin: 0;
+  }
+  #intelligence .live-scenario .scenario-set-tools {
+    gap: 10px;
+  }
+}

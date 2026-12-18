@@ -1,9 +1,9 @@
 /* The same reading edge, page title and navigation rhythm across workspaces. */
 .workspace-main {
-  --workspace-title: clamp(32px, 3.35vw, 48px);
+  --workspace-title: clamp(28px, 2.6vw, 34px);
   --quiet-ink: var(--ink-muted, #adbbb2);
-  --rule: var(--border-strong, #334038);
-  --chapter-space: clamp(18px, 2.3vw, 32px);
+  --rule: var(--border, #334038);
+  --chapter-space: clamp(16px, 2vw, 24px);
 }
 .workspace-main:focus {
   outline: none;
@@ -915,19 +915,6 @@ details.owner-section > summary {
   .portfolio-heading .small-button .icon {
     width: 14px;
   }
-  .shell[data-view="portfolio"] .overview {
-    padding: 5px 0 12px;
-  }
-  .shell[data-view="portfolio"] .balance {
-    margin-block: 4px;
-  }
-  .shell[data-view="portfolio"] .overview-secondary {
-    margin-top: 10px;
-    padding-top: 9px;
-  }
-  .shell[data-view="portfolio"] .overview-secondary > div {
-    gap: 3px;
-  }
   .planner #price-history:not(.chart-fullscreen) {
     padding-top: 8px;
   }
@@ -949,44 +936,6 @@ details.owner-section > summary {
   }
 }
 @media (max-width: 600px) {
-  .shell[data-view="portfolio"] .overview {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px 14px;
-    padding: 7px 0 12px;
-  }
-  .overview .portfolio-total {
-    flex: 1 1 max-content;
-    min-width: 0;
-  }
-  .overview .balance {
-    font-size: clamp(28px, 8.1vw, 37px);
-    gap: 8px;
-  }
-  .overview .balance [data-portfolio-value] {
-    overflow-wrap: anywhere;
-  }
-  .shell[data-view="portfolio"] .overview-secondary {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    gap: 6px;
-    flex: 0 1 auto;
-    margin: 0 0 0 auto;
-    padding: 0;
-    border: 0;
-  }
-  .shell[data-view="portfolio"] .overview-secondary > div {
-    align-items: flex-end;
-    gap: 1px;
-  }
-  .overview-secondary strong {
-    font-size: clamp(16px, 4.65vw, 21px);
-    line-height: 1.15;
-  }
-}
-@media (max-width: 450px) {
   .workspace-tools {
     flex-wrap: wrap;
     justify-content: end;

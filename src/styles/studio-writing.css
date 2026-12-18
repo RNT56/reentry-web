@@ -1076,3 +1076,69 @@
   font-size: var(--type-detail);
   color: var(--accent-ink);
 }
+
+#article-form .article-heading-fields {
+  margin: 14px 0 6px;
+}
+#article-form #draft-title {
+  padding: 4px 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font: 620 clamp(24px, 2.4vw, 36px)/1.2 var(--font-display);
+  letter-spacing: -0.04em;
+  min-height: 2.6em;
+}
+#article-form #draft-title:focus {
+  box-shadow: 0 2px 0 var(--accent-ink);
+}
+#article-form .editor-toolbar {
+  padding-block: 10px 14px;
+  border-top: 1px solid var(--border);
+}
+#article-form #draft-status {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink-muted);
+}
+#article-form #draft-status[data-state="unsaved"] {
+  color: var(--warning-ink);
+}
+.studio-context {
+  margin-top: 16px;
+  padding-block: 6px;
+  border-block: 1px solid var(--border);
+}
+.studio-context > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 48px;
+  font-size: 14px;
+}
+.studio-context > summary span {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+#article-form .writing-prose {
+  max-width: 70ch;
+  margin-inline: auto;
+}
+@media (max-width: 680px) {
+  #article-form .editor-toolbar :is(.primary, .secondary) {
+    min-height: 44px;
+    padding: 6px 10px;
+  }
+  #article-form #draft-status {
+    flex: 1 0 100%;
+  }
+  #article-form .writing-topline {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  #article-form .writing-mode button {
+    min-height: 40px;
+  }
+}

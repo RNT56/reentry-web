@@ -8341,3 +8341,123 @@ a.globe-evidence-item:hover {
 .globe-spots a:is(:hover, :focus-visible) { color: #b7f69a; }
 .globe-spots small { display: block; font-size: 11px; opacity: .8; }
 .globe-spots strong { font-variant-numeric: tabular-nums; text-align: right; }
+
+/* Map controls keep their own dark contrast over the moving surface. */
+.globe-quick-actions,
+.globe-compact-bar [hidden] {
+  display: none;
+}
+.globe-shell .globe-search-input,
+.globe-shell #globe-search-input {
+  min-height: 44px;
+}
+@media (max-width: 1260px) {
+  .globe-shell .globe-compact-bar {
+    align-self: center;
+    width: fit-content;
+    min-width: 212px;
+    max-width: 100%;
+    border-radius: 14px;
+    padding: 3px;
+    gap: 3px;
+  }
+  .globe-shell .globe-compact-bar button {
+    min-width: 76px;
+    min-height: 44px;
+    padding-inline: 10px;
+    white-space: nowrap;
+    border-radius: 10px;
+    font-size: 13px;
+  }
+  .globe-shell .globe-compact-bar button[hidden] {
+    display: none;
+  }
+  .globe-shell .globe-compact-bar button[aria-expanded="true"],
+  .globe-shell .globe-quick-actions button[aria-pressed="true"] {
+    background: #223a31;
+    color: #bef292;
+    border-color: #42674e;
+  }
+  .globe-shell .globe-quick-actions {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+  .globe-shell .globe-quick-actions button {
+    flex: 1;
+    min-height: 44px;
+    color: #eef5f1;
+    font: 530 14px var(--font-ui);
+    border-radius: 8px;
+    border: 1px solid #fff2;
+    background: #ffffff0b;
+  }
+  .globe-shell .globe-layers-popover {
+    border-radius: 14px;
+    width: min(390px, 100%);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .globe-shell .globe-layers-popover .globe-preset-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .globe-shell .globe-layers-popover .globe-preset-chip {
+    min-height: 44px;
+    font-size: 12px;
+    border-radius: 8px;
+    padding-inline: 4px;
+  }
+  .globe-shell .globe-layers-popover > :is(a, button) {
+    min-height: 44px;
+  }
+  .globe-shell
+    .globe-bottom-center
+    :is(.globe-control-pill, .globe-layer-pill, .globe-ground-pill)
+    button {
+    min-height: 44px;
+  }
+  .globe-shell .globe-bottom-center {
+    pointer-events: none;
+  }
+  .globe-shell
+    .globe-bottom-center
+    > :is(
+      .globe-compact-bar,
+      .globe-control-pill,
+      .globe-ground-pill,
+      .globe-layer-pill,
+      .globe-layers-popover.is-open
+    ) {
+    pointer-events: auto;
+  }
+}
+@media (max-width: 900px) {
+  .globe-shell.has-map-tools
+    :is(
+      .globe-modal,
+      .globe-layer-dock,
+      .globe-directory-drawer,
+      .globe-timeline-bar
+    ) {
+    visibility: hidden;
+    pointer-events: none;
+  }
+  .globe-shell .globe-modal-close {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .globe-shell
+    :is(
+      .globe-modal,
+      .globe-layers-popover,
+      .globe-int-bar,
+      .globe-directory-drawer
+    ) {
+    transition: none;
+    animation: none;
+  }
+}

@@ -1,5 +1,5 @@
 .macro-workspace {
-  padding: 40px 0;
+  padding: 0 0 32px;
 }
 .macro-heading {
   display: flex;
@@ -268,16 +268,16 @@
 @media (min-width: 1100px) and (min-height: 700px) {
   .macro-board {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+    grid-template-columns: minmax(0, 1.65fr) minmax(340px, 1fr);
     align-items: start;
-    gap: 48px;
+    gap: 28px;
   }
   .macro-stage {
     position: sticky;
     top: calc(var(--app-header-height, 72px) + 80px);
     grid-template-columns: minmax(0, 1fr);
-    gap: 36px;
-    padding: 24px 0 30px;
+    gap: 16px;
+    padding: 0 0 20px;
   }
   .macro-row {
     grid-template-columns: minmax(0, 1fr) 60px 100px;
@@ -610,4 +610,178 @@
 }
 .macro-catalyst-chip:hover {
   border-color: var(--accent, #ff7849);
+}
+
+.macro-workspace .macro-heading {
+  padding: 0;
+  min-height: 44px;
+  gap: 8px;
+  align-items: center;
+}
+.macro-workspace .macro-heading > button {
+  padding: 8px 12px;
+  font-size: 13px;
+  gap: 6px;
+}
+.macro-workspace .macro-refresh-status {
+  margin: 0 0 6px;
+}
+.macro-workspace .macro-filters {
+  margin: 0 0 16px;
+  padding-block: 0;
+}
+.macro-workspace .macro-stage-tools {
+  margin-bottom: 16px;
+}
+.macro-workspace .macro-large {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  font: 550 clamp(26px, 3vw, 40px)/1.15 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.04em;
+}
+.macro-workspace .macro-comparison dd {
+  font: 530 16px/1.35 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+.macro-workspace .macro-stage .macro-analytics-slot {
+  margin-top: 16px;
+}
+.macro-workspace .macro-stage.chart-fullscreen .macro-analytics-slot {
+  display: none;
+}
+.macro-workspace .macro-analytics-slot .macro-cb-deck {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  margin-block: 8px;
+}
+.macro-workspace .macro-cb-deck summary {
+  min-height: 44px;
+  line-height: 1.55;
+  padding: 10px 12px;
+  font: 530 13px/1.6 var(--font-ui);
+  color: var(--ink);
+}
+@media (max-width: 680px) {
+  .macro-workspace .macro-heading > button span {
+    display: none;
+  }
+  .macro-workspace .macro-board {
+    gap: 18px;
+  }
+  .macro-workspace .macro-stage-content {
+    gap: 12px;
+  }
+  .macro-workspace .macro-series-picker {
+    gap: 4px;
+  }
+  .macro-workspace .macro-focus {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: center;
+    gap: 4px 10px;
+    margin: 0;
+    padding: 0;
+  }
+  .macro-workspace .macro-focus > :is(h2, .eyebrow) {
+    display: none;
+  }
+  .macro-workspace .macro-observation-date {
+    margin: 0;
+    grid-column: 1;
+    font-size: 12px;
+  }
+  .macro-workspace .macro-large {
+    grid-column: 1;
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .macro-workspace .macro-comparison {
+    grid-area: 1/2/4/3;
+    margin: 0;
+    gap: 6px;
+    grid-template-columns: minmax(0, 1fr);
+    align-self: start;
+  }
+  .macro-workspace .macro-comparison dt {
+    line-height: 1.4;
+  }
+  .macro-workspace .macro-comparison dd {
+    margin: 2px 0 0;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+  .macro-workspace .macro-series-issue {
+    grid-column: 1/-1;
+  }
+  .macro-workspace .macro-stage-tools {
+    margin-bottom: 14px;
+  }
+  .macro-workspace .macro-filters {
+    margin-bottom: 10px;
+  }
+}
+
+#macro-workspace {
+  padding-top: 0;
+}
+.macro-workspace .macro-stage:not(.chart-fullscreen) {
+  padding: 16px;
+  border-radius: var(--radius-panel);
+  background: var(--panel);
+  border: 1px solid var(--border);
+}
+.macro-workspace .macro-stage:not(.chart-fullscreen):has(details[open]) {
+  position: static;
+}
+.macro-workspace .macro-row {
+  padding: 12px;
+  gap: 10px;
+}
+.macro-workspace .macro-focus .macro-large [data-number] {
+  font: inherit;
+}
+@media (min-width: 1100px) and (min-height: 700px) {
+  .macro-workspace .macro-stage:not(.chart-fullscreen) .macro-stage-content {
+    gap: 16px;
+  }
+  .macro-workspace .macro-stage:not(.chart-fullscreen) .macro-focus {
+    display: grid;
+    grid-template-columns: 1.1fr 2fr;
+    gap: 4px 16px;
+    padding: 0;
+  }
+  .macro-stage:not(.chart-fullscreen) .macro-focus :is(.eyebrow, h2) {
+    display: none;
+  }
+  .macro-stage:not(.chart-fullscreen) .macro-observation-date,
+  .macro-stage:not(.chart-fullscreen) .macro-large {
+    grid-column: 1;
+    margin: 0;
+  }
+  .macro-stage:not(.chart-fullscreen) .macro-comparison {
+    grid-area: 1/2/4/3;
+    align-self: center;
+    grid-template-columns: 1fr 1fr;
+    margin: 0;
+    gap: 14px;
+  }
+  .macro-stage:not(.chart-fullscreen) .macro-series-issue {
+    grid-column: 1/-1;
+  }
+  .macro-workspace .macro-stage:not(.chart-fullscreen) .macro-stage-tools {
+    margin-bottom: 14px;
+  }
+}
+@media (max-width: 680px) {
+  .macro-workspace .macro-stage:not(.chart-fullscreen) {
+    padding: 12px;
+    gap: 10px;
+  }
+  .macro-workspace .macro-heading {
+    margin: 0;
+  }
 }

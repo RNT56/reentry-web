@@ -25,7 +25,7 @@ export function mountPriceChart(
     currencyControl: true,
     candles: true,
     reserveReferences: Number.isFinite(initialLevels.buyIn) || !!holding.lots,
-    accessory: holding.demo
+    toolActions: holding.demo
       ? ""
       : '<button type="button" class="link price-globe-events-toggle" data-price-globe-events aria-pressed="false" title="Toggle Globe geopolitical events &amp; macro catalysts on this chart">Globe events</button>',
     extra: (g) =>

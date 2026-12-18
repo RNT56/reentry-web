@@ -733,8 +733,8 @@
 .picker-credit {
   display: block;
   text-align: center;
-  margin-top: 20px;
-  font-size: 16px;
+  margin-top: 12px;
+  font-size: var(--type-detail);
 }
 @media (max-width: 850px) {
   .mobile-target-dock .dock-target {
@@ -794,4 +794,47 @@
 .auth-footer a {
   display: block;
   margin-top: 12px;
+}
+
+.auth-card > h1:has(+ .passkey-login) {
+  margin: 0 0 18px;
+}
+.auth-card .passkey-login {
+  margin: 0;
+}
+.auth-card .sub + .passkey-login {
+  margin-top: 18px;
+}
+.auth-card {
+  border-radius: var(--radius-dialog);
+  border: 1px solid var(--border);
+  box-shadow: 0 16px 54px var(--shadow-color);
+}
+.auth-card :is(.primary, .secondary) {
+  border-radius: var(--radius-control);
+  min-height: 46px;
+}
+.auth-card #auth-error {
+  min-height: 1.5em;
+  margin: 4px 0;
+  line-height: 1.5;
+  color: var(--danger-ink);
+}
+.auth-card input {
+  font-size: 16px;
+}
+@media (max-width: 680px) {
+  .auth-shell:has(> .theme-picker) {
+    padding-top: calc(68px + env(safe-area-inset-top, 0px));
+  }
+  .auth-shell .auth-card {
+    margin-top: 16px;
+    padding: 24px 20px;
+  }
+  .auth-shell .auth-card .field {
+    margin: 16px 0;
+  }
+  .auth-card #auth-form .field:has(#password) {
+    margin-bottom: 0;
+  }
 }

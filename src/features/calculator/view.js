@@ -23,7 +23,7 @@ export const calculatorCopy = {
     purchaseFee: "Purchase fee allocated to these shares",
     salePrice: "Sale price per share",
     saleFee: "Total sale fee",
-    buybackFee: "Total repurchase fee",
+    buybackFee: "Total buyback fee",
     taxRate: "Illustrative effective tax rate (%)",
     allowance: "Remaining allowance for this sale",
     losses: "Eligible loss offset for this sale",
@@ -38,7 +38,7 @@ export const calculatorCopy = {
     javascript:
       "Enable JavaScript to change the calculation. The worked example and formulas below are available here.",
     privacy:
-      "Entered amounts stay in this browser page. Calculate to update the result.",
+      "Entered amounts stay in this browser page. The ceiling updates as you type.",
     result: "Repurchase ceiling",
     pendingResult: "Update the highlighted input to calculate a new ceiling.",
     atOrBelow: "Buy back at or below",
@@ -143,7 +143,7 @@ export const calculatorCopy = {
     javascript:
       "Aktivieren Sie JavaScript, um die Berechnung zu ändern. Das Rechenbeispiel und die Formeln stehen unten zur Verfügung.",
     privacy:
-      "Eingegebene Beträge bleiben auf dieser Browserseite. Berechnen aktualisiert das Ergebnis.",
+      "Eingegebene Beträge bleiben auf dieser Browserseite. Der Höchstkurs wird bei jeder Eingabe aktualisiert.",
     result: "Maximaler Rückkaufkurs",
     pendingResult:
       "Korrigieren Sie das markierte Feld, um einen neuen Höchstkurs zu berechnen.",
@@ -272,8 +272,8 @@ export function calculatorBody(language) {
   return `<a class="calculator-skip" href="#calculator">${t.main}</a>
     <div class="calculator-shell"><header class="calculator-header"><a class="brand" href="/">${brandMark()}reentry</a><nav aria-label="${t.navigation}"><a href="/journal${language === "de" ? "?lang=de" : ""}">Journal</a><span class="calculator-language" role="group" aria-label="${t.language}"><a href="${path}" lang="en" hreflang="en"${language === "en" ? ' aria-current="page"' : ""}>English</a><a href="${path}?lang=de" lang="de" hreflang="de"${language === "de" ? ' aria-current="page"' : ""}>Deutsch</a></span></nav></header>
     <main id="calculator"><section class="calculator-intro"><h1>${heading}</h1><p>${t.intro}</p></section>
-    <div class="calculator-grid"><section class="calculator-input-panel" aria-labelledby="calculator-input-heading"><h2 id="calculator-input-heading">${t.inputs}</h2><p class="calculator-note">${t.amountHelp}</p><form id="public-calculator" action="${path}" method="get" autocomplete="off"><fieldset disabled data-calculator-controls><legend class="calculator-sr-only">${t.inputs}</legend><label class="calculator-field" for="calc-currency"><span>${t.currency}</span><select id="calc-currency" data-field="currency">${["EUR", "USD", "GBP"].map((currency) => `<option value="${currency}"${currency === calculatorExample.currency ? " selected" : ""}>${currency}</option>`).join("")}</select></label><div class="calculator-fields">${calculatorFields.map(field).join("")}</div><p class="calculator-note" id="calculator-tax-help">${t.taxHelp}</p><label class="calculator-checkbox"><input id="calc-whole" data-field="whole" type="checkbox"><span>${t.whole}</span></label><p class="calculator-error" id="calculator-error" role="alert" hidden></p><div class="calculator-actions"><button type="submit">${t.submit}</button><button type="reset">${t.reset}</button></div></fieldset><noscript><p class="calculator-note">${t.javascript}</p></noscript><p class="calculator-note">${t.privacy}</p></form></section>
-    <section class="calculator-output" aria-labelledby="calculator-result-heading"><div id="calculator-result" aria-live="polite" aria-atomic="true">${calculatorResultView(calculatorEstimate(calculatorExample), language)}</div><p class="calculator-note">${t.estimateHelp}</p></section></div>
+    <div class="calculator-grid"><section class="calculator-input-panel" aria-labelledby="calculator-input-heading"><div class="calculator-quick" aria-hidden="true"><span>${t.atOrBelow}</span><b data-quick-ceiling>—</b></div><h2 id="calculator-input-heading">${t.inputs}</h2><p class="calculator-note">${t.amountHelp}</p><form id="public-calculator" action="${path}" method="get" autocomplete="off"><fieldset disabled data-calculator-controls><legend class="calculator-sr-only">${t.inputs}</legend><label class="calculator-field" for="calc-currency"><span>${t.currency}</span><select id="calc-currency" data-field="currency">${["EUR", "USD", "GBP"].map((currency) => `<option value="${currency}"${currency === calculatorExample.currency ? " selected" : ""}>${currency}</option>`).join("")}</select></label><div class="calculator-fields">${calculatorFields.map(field).join("")}</div><p class="calculator-note" id="calculator-tax-help">${t.taxHelp}</p><label class="calculator-checkbox"><input id="calc-whole" data-field="whole" type="checkbox"><span>${t.whole}</span></label><p class="calculator-error" id="calculator-error" role="alert" hidden></p><div class="calculator-actions"><button type="submit">${t.submit}</button><button type="reset">${t.reset}</button></div></fieldset><noscript><p class="calculator-note">${t.javascript}</p></noscript><p class="calculator-note">${t.privacy}</p></form></section>
+    <section class="calculator-output" aria-labelledby="calculator-result-heading"><div id="calculator-result" tabindex="-1" aria-live="polite" aria-atomic="true">${calculatorResultView(calculatorEstimate(calculatorExample), language)}</div><p class="calculator-note">${t.estimateHelp}</p></section></div>
     <section class="calculator-methodology" aria-labelledby="calculator-methodology-heading"><h2 id="calculator-methodology-heading">${t.methodology}</h2><h3>${t.example}</h3><p>${t.exampleText}</p><dl class="calculator-formulas">${t.formulas.map(([name, expression]) => `<div><dt>${name}</dt><dd>${expression}</dd></div>`).join("")}</dl><h3>${t.assumptionsTitle}</h3><ul>${t.assumptions.map((text) => `<li>${text}</li>`).join("")}</ul></section>
     <footer class="calculator-footer"><div><a href="/#/portfolio">${t.workspace}</a><p class="calculator-note">${t.workspaceHelp}</p></div><a href="/journal${language === "de" ? "?lang=de" : ""}">${t.journal}</a></footer></main></div>`;
 }

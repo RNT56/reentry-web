@@ -41,6 +41,7 @@
 
 @import "./styles/workspaces.css";
 
+@import "./styles/journal-library.css";
 @import "./styles/themes.css";
 @import "./styles/theme-switcher.css";
 @import "./styles/interface.css";

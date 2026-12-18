@@ -1,6 +1,6 @@
 /* A single scrolling document; persistent chrome has one shared offset. */
 :root {
-  --app-header-height: 72px;
+  --app-header-height: 60px;
   --sticky-context-top: calc(var(--app-header-height) + 12px);
   --mobile-navigation-height: 76px;
 }
@@ -130,7 +130,7 @@ html {
 }
 @media (max-width: 850px) {
   :root {
-    --app-header-height: calc(64px + env(safe-area-inset-top, 0px));
+    --app-header-height: calc(54px + env(safe-area-inset-top, 0px));
     --sticky-context-top: var(--app-header-height);
   }
   .app-header {

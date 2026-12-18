@@ -26,7 +26,7 @@ export function createPurchases(model, services) {
       seq = 0,
       timer;
     modal(
-      `<span class="eyebrow">YOUR PORTFOLIO</span><h2>${existing ? "Add purchase" : "Add an asset"}</h2><form id="purchase-form">${selected ? `<div class="selected-stock row">${monogram(selected)}<span>${esc(selected.name)} · ${esc(selected.symbol)}</span></div>` : `<div class="field asset-search-field"><label for="stock-search">Stock, ETF or crypto</label><input id="stock-search" type="search" enterkeyhint="search" autocapitalize="none" placeholder="Name, ticker or ISIN" autocomplete="off" spellcheck="false"><div class="asset-filters" id="asset-filters"><button type="button" class="selected" data-filter="all">All</button><button type="button" data-filter="EQUITY">Stocks</button><button type="button" data-filter="ETF">ETFs</button><button type="button" data-filter="CRYPTOCURRENCY">Crypto</button></div><div class="search-results" id="search-results"></div><div id="chosen"></div></div>`}<div class="entry-mode"><button type="button" data-entry="shares" class="on">Shares</button><button type="button" data-entry="amount">Invested €</button></div><div class="form-row"><div class="field"><label id="quantity-label" for="purchase-qty">Shares</label><input id="purchase-qty" name="qty" type="number" inputmode="decimal" step="any" min="0.00000001" placeholder="0" required></div><div class="field"><label for="purchase-price">Buy-in per share (€)</label><input id="purchase-price" name="price" type="number" inputmode="decimal" step="any" min="0.00000001" placeholder="0.00" required></div></div><div class="entry-preview" id="entry-preview"></div><div id="asset-tax"></div><details ${selected?.broker ? "open" : ""}><summary>Purchase details</summary><div class="field"><label>Purchase date</label><input name="date" type="date" value="${today()}" max="${today()}" required></div><div class="form-row broker-fee-row"><div><label>Depot</label><select name="broker" ${existing ? "disabled" : ""}>${depotChoices(
+      `<span class="eyebrow">YOUR PORTFOLIO</span><h2>${existing ? "Add purchase" : "Add holding"}</h2><form id="purchase-form">${selected ? `<div class="selected-stock row">${monogram(selected)}<span>${esc(selected.name)} · ${esc(selected.symbol)}</span></div>` : `<div class="field asset-search-field"><label for="stock-search">Stock, ETF or crypto</label><input id="stock-search" type="search" enterkeyhint="search" autocapitalize="none" placeholder="Name, ticker or ISIN" autocomplete="off" spellcheck="false"><div class="asset-filters" id="asset-filters"><button type="button" class="selected" aria-pressed="true" data-filter="all">All</button><button type="button" aria-pressed="false" data-filter="EQUITY">Stocks</button><button type="button" aria-pressed="false" data-filter="ETF">ETFs</button><button type="button" aria-pressed="false" data-filter="CRYPTOCURRENCY">Crypto</button></div><div class="search-results" id="search-results"></div><div id="chosen"></div></div>`}<div class="entry-mode"><button type="button" aria-pressed="true" data-entry="shares" class="on">Shares</button><button type="button" aria-pressed="false" data-entry="amount">Invested €</button></div><div class="form-row"><div class="field"><label id="quantity-label" for="purchase-qty">Shares</label><input id="purchase-qty" name="qty" type="number" inputmode="decimal" step="any" min="0.00000001" placeholder="0" required></div><div class="field"><label for="purchase-price">Buy-in per share (€)</label><input id="purchase-price" name="price" type="number" inputmode="decimal" step="any" min="0.00000001" placeholder="0.00" required></div></div><div class="entry-preview" id="entry-preview"></div><div id="asset-tax"></div><details ${selected?.broker ? "open" : ""}><summary>Purchase details</summary><div class="field"><label>Purchase date</label><input name="date" type="date" value="${today()}" max="${today()}" required></div><div class="form-row broker-fee-row"><div><label>Depot</label><select name="broker" ${existing ? "disabled" : ""}>${depotChoices(
         selected?.broker,
       )
         .map(
@@ -35,7 +35,7 @@ export function createPurchases(model, services) {
         )
         .join(
           "",
-        )}</select></div><div><label>Fee (€)</label><input name="fee" type="number" inputmode="decimal" step="any" min="0" value="0" required></div></div><div class="field"><label>ISIN</label><input name="isin" maxlength="12" pattern="[A-Z]{2}[A-Z0-9]{9}[0-9]" value="${esc(chosen?.isin || "")}" placeholder="US0378331005"></div></details><div class="error" id="form-error" role="alert"></div><div class="actions"><button type="button" class="secondary" id="cancel">Cancel</button><button class="primary">${existing ? "Save purchase" : "Add asset"}</button></div></form>`,
+        )}</select></div><div><label>Fee (€)</label><input name="fee" type="number" inputmode="decimal" step="any" min="0" value="0" required></div></div><div class="field"><label>ISIN</label><input name="isin" maxlength="12" pattern="[A-Z]{2}[A-Z0-9]{9}[0-9]" value="${esc(chosen?.isin || "")}" placeholder="US0378331005"></div></details><div class="error" id="form-error" role="alert"></div><div class="actions"><button type="button" class="secondary" id="cancel">Cancel</button><button class="primary">${existing ? "Save purchase" : "Add holding"}</button></div></form>`,
     );
     const dialogForm = $("#purchase-form");
     $("#cancel").onclick = close;
@@ -49,13 +49,14 @@ export function createPurchases(model, services) {
             : `${money(q)} ÷ ${money(p)} = ${number(q / p)} shares · before fees`
           : "";
     }
-    document.querySelectorAll("[data-entry]").forEach(
+    dialogForm.querySelectorAll("[data-entry]").forEach(
       (b) =>
         (b.onclick = () => {
           entryMode = b.dataset.entry;
-          document
-            .querySelectorAll("[data-entry]")
-            .forEach((x) => x.classList.toggle("on", x === b));
+          dialogForm.querySelectorAll("[data-entry]").forEach((x) => {
+            x.classList.toggle("on", x === b);
+            x.setAttribute("aria-pressed", String(x === b));
+          });
           $("#quantity-label").textContent =
             entryMode === "shares" ? "Shares" : "Trade value (€)";
           $("#purchase-qty").value = "";
@@ -83,7 +84,7 @@ export function createPurchases(model, services) {
         $("#search-results").innerHTML = filtered
           .map(
             (r) =>
-              `<button type="button" class="asset-result" data-symbol="${esc(r.symbol)}">${monogram(r)}<span><b>${esc(r.name)}</b><small>${esc(r.symbol)} · ${esc(r.exchange)} · ${assetTypeLabel(r.assetType)}</small></span><span class="asset-select-arrow">${icon("arrow")}</span></button>`,
+              `<button type="button" class="asset-result" data-symbol="${esc(r.symbol)}">${monogram(r)}<span><b>${esc(r.name)}</b><small>${esc(r.symbol)} · ${esc(r.exchange)}${r.currency ? " · " + esc(r.currency) : ""} · ${assetTypeLabel(r.assetType)}</small></span><span class="asset-select-arrow">${icon("arrow")}</span></button>`,
           )
           .join("");
         const query = $("#stock-search").value.trim();
@@ -92,9 +93,11 @@ export function createPurchases(model, services) {
             "beforeend",
             `<button type="button" class="manual-result" id="manual-symbol">Use ${esc(query.toUpperCase())} manually</button>`,
           );
-        if (!filtered.length && !query)
-          $("#search-results").innerHTML =
-            '<p class="small">Search for another asset.</p>';
+        if (!filtered.length)
+          $("#search-results").insertAdjacentHTML(
+            "afterbegin",
+            `<p class="search-status" role="status">${filter === "all" ? "No matches. Try a ticker or ISIN." : "No matches in this category. Try All."}</p>`,
+          );
         dialogForm
           .querySelectorAll("[data-symbol]")
           .forEach(
@@ -134,13 +137,14 @@ export function createPurchases(model, services) {
         bindLogos();
         $("#purchase-qty").focus();
       }
-      document.querySelectorAll("[data-filter]").forEach(
+      dialogForm.querySelectorAll("[data-filter]").forEach(
         (b) =>
           (b.onclick = () => {
             filter = b.dataset.filter;
-            document
-              .querySelectorAll("[data-filter]")
-              .forEach((x) => x.classList.toggle("selected", x === b));
+            dialogForm.querySelectorAll("[data-filter]").forEach((x) => {
+              x.classList.toggle("selected", x === b);
+              x.setAttribute("aria-pressed", String(x === b));
+            });
             paint();
           }),
       );
