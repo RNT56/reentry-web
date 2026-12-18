@@ -7,6 +7,7 @@ export function player(canvas, { renderState, onPick, onDraw, onLost } = {}) {
   const options = { signal: aborter.signal };
   const frame = canvas.parentElement;
   let model,
+    preparing,
     angle = 0,
     tilt = 0,
     zoom = 1,
@@ -135,13 +136,23 @@ export function player(canvas, { renderState, onPick, onDraw, onLost } = {}) {
     request();
   }
   return {
-    show(next, start = 0) {
-      model = next;
+    show(next, start = 0, idle) {
+      model = undefined;
+      preparing = next;
       elapsed = start;
       previous = undefined;
       stage.show(next);
-      reset();
       resize();
+      const reveal = () => {
+        if (preparing !== next) return;
+        preparing = undefined;
+        model = next;
+        reset();
+      };
+      if (!idle) return reveal();
+      return idle()
+        .then(() => preparing === next && stage.prepare())
+        .then(reveal);
     },
     play(value) {
       if (value === playing) return;
@@ -170,7 +181,7 @@ export function player(canvas, { renderState, onPick, onDraw, onLost } = {}) {
       request();
     },
     destroy() {
-      model = null;
+      model = preparing = null;
       cancelAnimationFrame(raf);
       size.disconnect();
       observer.disconnect();

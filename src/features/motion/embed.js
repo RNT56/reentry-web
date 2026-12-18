@@ -195,7 +195,10 @@ class MotionWorld extends HTMLElement {
       });
       await this.#idle(signal);
       if (signal.aborted || !this.#view) return;
-      this.#view.show(factories[kind](), kind === "hill" ? 1.5 : 0);
+      await this.#view.show(factories[kind](), kind === "hill" ? 1.5 : 0, () =>
+        this.#idle(signal),
+      );
+      if (signal.aborted || !this.#view) return;
       if (kind === "silicon") {
         this.#syncPlayback();
         return;

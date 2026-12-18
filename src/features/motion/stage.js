@@ -144,9 +144,18 @@ export function createStage(canvas) {
       "varying vec2 uv0; void main(){ uv0=uv; gl_Position=vec4(position.xy,0.,1.); }",
     fragmentShader,
   });
-  post.add(new T.Mesh(new T.PlaneGeometry(2, 2), pass));
+  const plane = new T.PlaneGeometry(2, 2);
+  post.add(new T.Mesh(plane, pass));
 
-  let active,
+  // Three builds the shadow material outside the main scene. Prepare both
+  // programs, including the variant for repeated, instanced details.
+  const depth = new T.MeshDepthMaterial({ side: T.BackSide });
+  const shadows = new T.Group();
+  const environment = new T.PMREMGenerator(renderer);
+  const repeated = new T.InstancedMesh(plane, depth, 1);
+  shadows.add(new T.Mesh(plane, depth), repeated);
+  let disposed = false,
+    active,
     width = 1,
     height = 1;
   function show(model) {
@@ -158,6 +167,31 @@ export function createStage(canvas) {
     active = model;
     batch(active.root);
     scene.add(active.root);
+  }
+  function compileOffscreen(objects, view) {
+    renderer.setRenderTarget(buffer);
+    try {
+      if (objects === shadows) environment.compileEquirectangularShader();
+      return renderer.compileAsync(objects, view, scene);
+    } finally {
+      // Restore the screen immediately, even while the GPU is compiling.
+      renderer.setRenderTarget(null);
+    }
+  }
+  async function prepare() {
+    // Match the output target of each pass. The environment conversion and
+    // shadow variants would otherwise compile synchronously during render.
+    await Promise.all([
+      renderer.compileAsync(post, lens),
+      compileOffscreen(shadows, sun.shadow.camera),
+    ]);
+    if (disposed) return;
+    await compileOffscreen(scene, camera);
+    if (disposed) return;
+    // Resolve linked uniforms before the first draw queues GPU work.
+    for (const program of renderer.info.programs) {
+      if (program.isReady?.()) program.getUniforms?.();
+    }
   }
   function resize(w, h) {
     const scale = Math.min(
@@ -243,12 +277,16 @@ export function createStage(canvas) {
     )[0]?.object.userData.index;
   }
   function destroy() {
+    disposed = true;
     active?.release?.();
+    repeated.dispose();
+    depth.dispose();
+    environment.dispose();
     scene.environment.dispose();
     dispose(scene);
     dispose(post);
     buffer.dispose();
     renderer.dispose();
   }
-  return { show, resize, render, project, pick, destroy };
+  return { show, prepare, resize, render, project, pick, destroy };
 }
