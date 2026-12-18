@@ -83,10 +83,12 @@ html:has(> body.journal-experience) {
   border-radius: 8px;
   background: var(--accent-ink, #bbec91);
   color: var(--on-accent, #14210e) !important;
-  transform: translateY(-160%);
 }
-.journal-skip:focus {
-  transform: none;
+/* A translated link can still show through the iOS status bar. Keep
+   keyboard access while clipping the entire link until it receives focus. */
+.journal-skip:not(:focus) {
+  clip-path: inset(50%);
+  pointer-events: none;
 }
 .journal-masthead {
   height: 94px;
