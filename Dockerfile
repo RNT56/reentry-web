@@ -7,7 +7,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY src ./src
 COPY public ./public
-COPY scripts/build.mjs ./scripts/build.mjs
+COPY scripts/build.mjs scripts/launch-images.mjs ./scripts/
 RUN npm run build
 
 FROM base AS assembly

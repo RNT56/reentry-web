@@ -353,7 +353,7 @@ export function createWritingAssistant(
             "The manuscript changed. Review the current draft first.",
           );
         }
-        getWriter().apply(
+        const firstBlock = getWriter().apply(
           job.result.content,
           b.dataset.writingApply,
           context
@@ -362,6 +362,7 @@ export function createWritingAssistant(
         );
         appliedBody = getWriter().getBody();
         switchMode("write");
+        firstBlock?.scrollIntoView({ block: "start", behavior: "instant" });
         showJob();
         toast(
           "Suggestion applied. You can undo it in the editor. Save when ready.",

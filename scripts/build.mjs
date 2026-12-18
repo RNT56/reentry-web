@@ -3,6 +3,7 @@ import { mkdir, copyFile, cp, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 import sharp from "sharp";
+import { buildLaunchImages } from "./launch-images.mjs";
 import { routeEntries } from "../src/app/route-entries.js";
 
 const outdir = "dist/public";
@@ -147,7 +148,12 @@ await Promise.all(
     ]);
   }),
 );
-await copyFile("src/index.html", "dist/public/index.html");
+const template = await readFile("src/index.html", "utf8");
+const launch = await buildLaunchImages(outdir);
+await writeFile(
+  outdir + "/index.html",
+  template.replace("<!-- launch images -->", launch),
+);
 await cp("public", "dist/public", { recursive: true });
 await Promise.all(
   [640, 1200, 1440].map((width) =>

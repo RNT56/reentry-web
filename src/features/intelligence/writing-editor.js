@@ -74,7 +74,6 @@ export function createWritingEditor(
     if (!from.length) return;
     to.push(markdown);
     source.value = markdown = from.pop();
-    source.focus();
     selection = capture();
     changed();
   }
@@ -235,6 +234,12 @@ export function createWritingEditor(
           to: mapped.positions[index + text.length - 1] + 1,
         };
   }
+  // A review is applied while the manuscript is hidden. Tiptap's delayed
+  // focus would open the iOS keyboard and pan to the end of the new text.
+  function editChain() {
+    const chain = editor.chain();
+    return root.closest("[hidden]") ? chain : chain.focus();
+  }
   function replaceRange(range, content) {
     if (mode === "source") {
       rememberSource();
@@ -242,11 +247,7 @@ export function createWritingEditor(
       markdown = source.value;
       changed();
     } else
-      editor
-        .chain()
-        .focus()
-        .insertContentAt(range, formatArticle(content).html)
-        .run();
+      editChain().insertContentAt(range, formatArticle(content).html).run();
     selection = capture();
   }
   function apply(content, destination, context) {
@@ -270,6 +271,8 @@ export function createWritingEditor(
       destination !== "replace"
     )
       throw Error("This would exceed the 40,000-character article limit.");
+    const firstNewBlock =
+      destination === "append" ? editor.state.doc.childCount : 0;
     if (destination === "replace") {
       if (content.length > 40000)
         throw Error("This exceeds the article length limit.");
@@ -279,9 +282,7 @@ export function createWritingEditor(
         markdown = content;
         changed();
       } else
-        editor
-          .chain()
-          .focus()
+        editChain()
           .selectAll()
           .insertContent(formatArticle(content).html)
           .run();
@@ -292,9 +293,7 @@ export function createWritingEditor(
           "\n\n" + content,
         );
       else
-        editor
-          .chain()
-          .focus("end")
+        editChain()
           .insertContentAt(
             editor.state.doc.content.size,
             formatArticle(content).html,
@@ -319,6 +318,9 @@ export function createWritingEditor(
       replaceRange(range, content);
     }
     stats();
+    // The caller reveals this block once the manuscript is visible again.
+    if (destination !== "selection" && mode === "rich")
+      return editor.view.dom.children[firstNewBlock];
   }
   root.addEventListener("mousedown", (event) => {
     if (event.target.closest("[data-write-command]")) event.preventDefault();
@@ -406,7 +408,9 @@ export function createWritingEditor(
       };
       return;
     }
-    const chain = editor.chain().focus();
+    const chain = ["undo", "redo"].includes(command)
+      ? editor.chain()
+      : editor.chain().focus();
     const commands = {
       bold: "toggleBold",
       italic: "toggleItalic",
@@ -500,7 +504,7 @@ export function createWritingEditor(
             "Find the quoted passage and review the correction manually.",
           );
         const range = rangeFor(quote);
-        const chain = editor.chain().focus().setTextSelection(range);
+        const chain = editChain().setTextSelection(range);
         if (replacement)
           chain.insertContent({ type: "text", text: replacement }).run();
         else chain.deleteSelection().run();

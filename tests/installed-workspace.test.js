@@ -1,8 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import sharp from "sharp";
+import { buildLaunchImages } from "../scripts/launch-images.mjs";
 import { runInNewContext } from "node:vm";
-import { keyboardScroll } from "../src/shared/viewport.js";
+import { keyboardScroll, manuscriptScroll } from "../src/shared/viewport.js";
 
 test("Keyboard clearance follows the visual viewport without moving visible fields", () => {
   const visible = { top: 100, height: 300 };
@@ -106,4 +110,51 @@ test("Recovery worker only caches static fallback files, bypasses private APIs a
     await response("/offline.js", { destination: "script", mode: "no-cors" }),
     offline,
   );
+});
+
+test("Narrow draft view leaves lines below a newly focused caret but doesn't recenter each keystroke", () => {
+  const visible = { top: 330, height: 438 },
+    caret = { top: 339, bottom: 361, height: 22 };
+  const delta = manuscriptScroll(caret, visible, 104, true);
+  assert.ok(delta > 90 && delta < 190);
+  assert.equal(manuscriptScroll(caret, visible, 104, false), 0);
+  assert.equal(
+    manuscriptScroll(
+      { top: 390, bottom: 412, height: 22 },
+      visible,
+      104,
+      false,
+    ),
+    24,
+  );
+  assert.equal(
+    manuscriptScroll(
+      { top: 107, bottom: 129, height: 22 },
+      visible,
+      104,
+      false,
+    ),
+    -9,
+  );
+});
+test("Home Screen launch artwork matches iPhone and iPad pixels after rotation", async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "reentry-launch-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const html = await buildLaunchImages(dir, [
+    [402, 874, 3],
+    [834, 1210, 2],
+  ]);
+  for (const [w, h] of [
+    [1206, 2622],
+    [1668, 2420],
+    [2622, 1206],
+    [2420, 1668],
+  ]) {
+    const href = "/launch/" + w + "x" + h + ".png";
+    const tag = html.split("\n").find((line) => line.includes(href));
+    assert.ok(tag.includes("apple-touch-startup-image"));
+    assert.ok(tag.includes(w < h ? "portrait" : "landscape"));
+    const data = await sharp(dir + href).metadata();
+    assert.deepEqual([data.width, data.height], [w, h]);
+  }
 });

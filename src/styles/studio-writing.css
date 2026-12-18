@@ -1487,6 +1487,31 @@
   max-width: 100%;
   overscroll-behavior-x: contain;
   touch-action: pan-x pan-y pinch-zoom;
+  scroll-padding-inline-end: 104px;
+}
+#author-studio .writing-toolbar .writing-tool-group:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--canvas);
+  box-shadow: -8px 0 8px var(--canvas);
+}
+@media (max-width: 680px) {
+  /* Let the app bar scroll past, keeping the writing tabs and tools in reach. */
+  .keyboard-open
+    .shell[data-view="studio"]:has(.writing-prose:focus)
+    .app-header {
+    position: relative;
+  }
+  .keyboard-open .studio-workbench:has(.writing-prose:focus) .studio-modes {
+    top: env(safe-area-inset-top, 0px);
+  }
+  .keyboard-open
+    #author-studio
+    .writing-surface:has(.writing-prose:focus)
+    .writing-toolbar {
+    top: calc(51px + env(safe-area-inset-top, 0px));
+  }
 }
 #author-studio .writing-toolbar > * {
   flex-shrink: 0;
@@ -1528,7 +1553,8 @@
 #author-studio .writing-canvas {
   padding-top: clamp(20px, 2vw, 28px);
 }
-#author-studio .writing-prose {
+#author-studio .writing-prose,
+#author-studio .writing-prose > * {
   scroll-margin-top: calc(var(--app-header-height) + 118px);
   scroll-margin-bottom: 110px;
 }

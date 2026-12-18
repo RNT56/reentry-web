@@ -86,7 +86,21 @@ export function keyboardScroll(rect, visible, header = 0) {
   return 0;
 }
 
-function keepEditingVisible(focused, doc, win, visible) {
+// On a phone the title and draft actions can occupy almost all the room
+// above the keyboard. Make room once when writing starts, never on a scroll.
+export function manuscriptScroll(rect, visible, toolbar, firstFocus) {
+  // At scale 1, iOS already includes the keyboard pan in a caret range's
+  // client rectangle. Adding visualViewport.offsetTop would count it twice.
+  const top = toolbar + 12;
+  const bottom = visible.height - 50;
+  if (!rect.height || rect.height > bottom - top) return 0;
+  if (firstFocus && (rect.top < top || rect.bottom > bottom - 72))
+    return Math.round(rect.top - top - (bottom - top - rect.height) * 0.3);
+  if (rect.top < top) return Math.floor(rect.top - top);
+  return Math.max(0, Math.ceil(rect.bottom - bottom));
+}
+
+function keepEditingVisible(focused, doc, win, visible, firstFocus) {
   if (
     !focused?.getBoundingClientRect ||
     focused.closest("dialog,[popover],.chart-fullscreen,[aria-modal=true]")
@@ -110,12 +124,23 @@ function keepEditingVisible(focused, doc, win, visible) {
       .closest(".studio-workbench")
       ?.querySelector(".studio-modes")
       ?.getBoundingClientRect().bottom || 0;
-  const toolbar =
-    focused
-      .closest(".writing-surface")
-      ?.querySelector(".writing-toolbar")
-      ?.getBoundingClientRect().bottom || 0;
-  const delta = keyboardScroll(rect, visible, Math.max(header, tools, toolbar));
+  const toolbar = focused
+    .closest(".writing-surface")
+    ?.querySelector(".writing-toolbar");
+  const delta =
+    toolbar && visible.width <= 680 && focused.closest(".writing-prose")
+      ? manuscriptScroll(
+          rect,
+          visible,
+          (parseFloat(win.getComputedStyle(toolbar).top) || 0) +
+            toolbar.offsetHeight,
+          firstFocus,
+        )
+      : keyboardScroll(
+          rect,
+          visible,
+          Math.max(header, tools, toolbar?.getBoundingClientRect().bottom || 0),
+        );
   if (delta) win.scrollBy({ top: delta, behavior: "instant" });
 }
 
@@ -141,7 +166,14 @@ export function mountViewport(root) {
     if (html.style.getPropertyValue(name) !== next)
       html.style.setProperty(name, next);
   }
-  let reveal = false;
+  let reveal = false,
+    firstFocus = false,
+    settle = null;
+  function cancelSettle() {
+    if (settle !== null) win.clearTimeout(settle);
+    settle = null;
+    firstFocus = false;
+  }
   function update() {
     frame = 0;
     if (!alive) return;
@@ -172,8 +204,40 @@ export function mountViewport(root) {
       visible.keyboard &&
       editing &&
       Math.abs((viewport?.scale || 1) - 1) <= 0.02
-    )
-      keepEditingVisible(focused, doc, win, visible);
+    ) {
+      if (
+        firstFocus &&
+        visible.width <= 680 &&
+        focused.matches(".writing-prose")
+      ) {
+        // WebKit can pan the document again after the first viewport resize.
+        // Wait for that animation before aligning the insertion point.
+        if (settle !== null) win.clearTimeout(settle);
+        settle = win.setTimeout(() => {
+          cancelSettle();
+          if (
+            doc.activeElement !== focused ||
+            !alive ||
+            !html.classList.contains("keyboard-open") ||
+            Math.abs((viewport?.scale || 1) - 1) > 0.02
+          )
+            return;
+          keepEditingVisible(
+            focused,
+            doc,
+            win,
+            {
+              ...visible,
+              height: viewport?.height ?? visible.height,
+            },
+            true,
+          );
+        }, 240);
+      } else {
+        cancelSettle();
+        keepEditingVisible(focused, doc, win, visible, false);
+      }
+    }
     reveal = false;
     for (const rail of root.querySelectorAll(
       ".section-nav,.macro-filters,.intelligence-tabs,.journal-categories",
@@ -237,6 +301,7 @@ export function mountViewport(root) {
   }
   function revealEditor(event) {
     if (event?.isComposing) return;
+    if (event?.type === "focusin") firstFocus = true;
     reveal = true;
     schedule();
   }
@@ -252,6 +317,8 @@ export function mountViewport(root) {
   win.addEventListener("pageshow", schedule);
   viewport?.addEventListener("resize", revealEditor, { passive: true });
   viewport?.addEventListener("scroll", schedule, { passive: true });
+  doc.addEventListener("touchstart", cancelSettle, { passive: true });
+  doc.addEventListener("focusout", cancelSettle);
   doc.addEventListener("focusin", revealEditor);
   doc.addEventListener("focusout", schedule);
   doc.addEventListener("input", revealEditor);
@@ -268,6 +335,9 @@ export function mountViewport(root) {
       win.removeEventListener("pageshow", schedule);
       viewport?.removeEventListener("resize", revealEditor);
       viewport?.removeEventListener("scroll", schedule);
+      cancelSettle();
+      doc.removeEventListener("touchstart", cancelSettle);
+      doc.removeEventListener("focusout", cancelSettle);
       doc.removeEventListener("focusin", revealEditor);
       doc.removeEventListener("focusout", schedule);
       doc.removeEventListener("input", revealEditor);

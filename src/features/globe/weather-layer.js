@@ -888,27 +888,36 @@ function loadImageWithPixels(url, { extractRgba = true } = {}) {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
-      let rgba = null;
-      const width = img.naturalWidth || img.width;
-      const height = img.naturalHeight || img.height;
-      if (extractRgba) {
-        const canvas = document.createElement("canvas");
-        canvas.width = width;
-        canvas.height = height;
-        const ctx = canvas.getContext("2d", { willReadFrequently: true });
-        ctx.drawImage(img, 0, 0);
-        rgba = ctx.getImageData(0, 0, width, height).data;
+      try {
+        let rgba = null;
+        const width = img.naturalWidth || img.width;
+        const height = img.naturalHeight || img.height;
+        if (extractRgba) {
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext("2d", { willReadFrequently: true });
+          try {
+            ctx.drawImage(img, 0, 0);
+            rgba = ctx.getImageData(0, 0, width, height).data;
+          } finally {
+            // Release WebKit's backing store immediately after the pixel copy.
+            canvas.width = canvas.height = 0;
+          }
+        }
+        const tex = new THREE.Texture(img);
+        tex.colorSpace = THREE.NoColorSpace;
+        tex.wrapS = THREE.RepeatWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.minFilter = THREE.LinearFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.generateMipmaps = false;
+        tex.flipY = true;
+        tex.needsUpdate = true;
+        resolve({ tex, rgba, width, height });
+      } catch (error) {
+        reject(error);
       }
-      const tex = new THREE.Texture(img);
-      tex.colorSpace = THREE.NoColorSpace;
-      tex.wrapS = THREE.RepeatWrapping;
-      tex.wrapT = THREE.ClampToEdgeWrapping;
-      tex.minFilter = THREE.LinearFilter;
-      tex.magFilter = THREE.LinearFilter;
-      tex.generateMipmaps = false;
-      tex.flipY = true;
-      tex.needsUpdate = true;
-      resolve({ tex, rgba, width, height });
     };
     img.onerror = () => reject(new Error(`Failed to load weather texture ${url}`));
     img.src = url;
@@ -1110,10 +1119,30 @@ export function createWeatherSystem({
 
   let staticStreamsSeeded = false;
 
+  // Four large textures per frame. Don't decode the entire forecast on first open.
+  // Allow a new selection to overtake one in-flight frame during fast scrubbing.
+  const retries = new Map();
+  function requestForecast() {
+    const frames = summaryData?.frames;
+    if (!active || !frames?.length || !loadedCycleId || loadingFrames.size >= 2) return;
+    const index = clamp(Math.floor(opts.forecastPos), 0, frames.length - 1);
+    const current = frames[index];
+    if (!current) return;
+    if (!loadedFrames.has(current.idx)) {
+      loadFrameAssets(loadedCycleId, current);
+      return;
+    }
+    if (summaryData.hasSatelliteIr && summaryData.satelliteUrl) {
+      loadSatelliteAsset(loadedCycleId, summaryData.satelliteUrl);
+    }
+    loadFrameAssets(loadedCycleId, frames[index + 1]);
+  }
+
   function loadFrameAssets(cycleId, frameMeta) {
     if (!frameMeta?.urls || loadedFrames.has(frameMeta.idx) || loadingFrames.has(frameMeta.idx)) {
       return;
     }
+    if (retries.has(frameMeta.idx)) return;
     loadingFrames.add(frameMeta.idx);
     Promise.all([
       loadImageWithPixels(frameMeta.urls.wind, { extractRgba: true }),
@@ -1138,9 +1167,19 @@ export function createWeatherSystem({
           for (let k = 0; k < TRAIL_PTS; k++) stepStreamlines(0.032);
         }
       })
-      .catch(() => {})
+      .catch(() => {
+        // Avoid retrying every animation frame when offline or out of canvas memory.
+        if (loadedCycleId !== cycleId) return;
+        const timer = setTimeout(() => {
+          retries.delete(frameMeta.idx);
+          requestForecast();
+        }, 15000);
+        retries.set(frameMeta.idx, timer);
+      })
       .finally(() => {
+        if (loadedCycleId !== cycleId) return;
         loadingFrames.delete(frameMeta.idx);
+        requestForecast();
       });
   }
 
@@ -1233,6 +1272,8 @@ export function createWeatherSystem({
       }
       loadedFrames.clear();
       loadingFrames.clear();
+      for (const timer of retries.values()) clearTimeout(timer);
+      retries.clear();
       if (satLoaded) {
         satLoaded.tex.dispose();
         satLoaded = null;
@@ -1243,15 +1284,7 @@ export function createWeatherSystem({
       cloudMat.uniforms.uHasSat.value = 0.0;
     }
 
-    if (active) {
-      loadFrameAssets(summaryData.cycleId, summaryData.frames[0]);
-      if (summaryData.hasSatelliteIr && summaryData.satelliteUrl) {
-        loadSatelliteAsset(summaryData.cycleId, summaryData.satelliteUrl);
-      }
-      for (let i = 1; i < summaryData.frames.length; i++) {
-        loadFrameAssets(summaryData.cycleId, summaryData.frames[i]);
-      }
-    }
+    requestForecast();
   }
 
   function setConfig(next = {}) {
@@ -1276,14 +1309,7 @@ export function createWeatherSystem({
     if (typeof next.showTerminator === "boolean") opts.showTerminator = next.showTerminator;
     if (Number.isFinite(next.forecastPos)) opts.forecastPos = Math.max(0, next.forecastPos);
 
-    if (active && summaryData?.cycleId && summaryData.frames?.length) {
-      for (const fr of summaryData.frames) {
-        loadFrameAssets(summaryData.cycleId, fr);
-      }
-      if (summaryData.hasSatelliteIr && summaryData.satelliteUrl) {
-        loadSatelliteAsset(summaryData.cycleId, summaryData.satelliteUrl);
-      }
-    }
+    requestForecast();
     syncShaderTextures();
   }
 
@@ -1668,6 +1694,10 @@ export function createWeatherSystem({
   }
 
   function destroy() {
+    active = false;
+    loadedCycleId = null;
+    for (const timer of retries.values()) clearTimeout(timer);
+    retries.clear();
     for (const fr of loadedFrames.values()) {
       fr.wind.tex.dispose();
       fr.atmos.tex.dispose();
