@@ -404,6 +404,32 @@ test("accounts, isolation, concurrency, recovery and WebAuthn cryptographic flow
   );
   assert.equal((await anon.call("/api/portfolio")).status, 401);
 });
+test("public signup cannot claim a reserved owner name", async (t) => {
+  const db = openStore(":memory:");
+  const app = await createApp({
+    db,
+    origin,
+    registration: true,
+    logger: false,
+    platform: { authorUsernames: "Owner, Second_Owner", startWorker: false },
+  });
+  t.after(async () => {
+    await app.close();
+    db.close();
+  });
+  const c = client(app);
+  for (const username of ["owner", " SECOND_owner "]) {
+    const result = await c.call("/api/auth/register", "POST", { username, password });
+    assert.equal(result.status, 409);
+    assert.equal(result.body.message, "Choose a different username.");
+  }
+  assert.equal(db.prepare("SELECT count(*) AS n FROM users").get().n, 0);
+  assert.equal((await c.call("/api/auth/me")).body.user, null);
+  const signup = await c.call("/api/auth/register", "POST", { username: "reader", password });
+  assert.equal(signup.status, 200);
+  assert.equal((await c.call("/api/admin")).status, 403);
+});
+
 test("closed registration and authentication throttling", async (t) => {
   const db = openStore(":memory:"),
     app = await createApp({

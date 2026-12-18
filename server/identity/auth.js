@@ -158,11 +158,14 @@ export async function registerAuth(app, db, config) {
       if (!config.registration) throw error(403, "Registration is closed.");
       purge();
       throttle("register:" + req.ip, 5, 3600000);
-      const username = usernameInput(req.body?.username),
-        password = passwordInput(req.body?.password),
+      const username = usernameInput(req.body?.username);
+      const password = passwordInput(req.body?.password),
         passwordHash = await hashPassword(password),
         id = randomUUID(),
         recoveryKey = token();
+      // The same allowlist controls admin and publishing privileges.
+      if (app.isWorkspaceAuthor(username))
+        throw error(409, "Choose a different username.");
       try {
         db.exec("BEGIN IMMEDIATE");
         run(

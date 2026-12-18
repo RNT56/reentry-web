@@ -1,6 +1,6 @@
 # Owner control room
 
-Owner privileges come from the existing server-side author allowlist. Registration never grants this role. The public author name remains RNT; the login username never appears in the public journal.
+Owner privileges come from the existing server-side author allowlist. Public registration rejects reserved names after trimming whitespace and normalizing case. Verify the identity of an existing account before adding its username to AUTHOR_USERNAMES. The public author name remains RNT; the login username never appears in the public journal.
 
 The control room provides account, portfolio, passkey, research and publishing counts; aggregate job states and API usage; runtime memory, uptime and available disk; current model rates; publishing shortcuts; and control history. It never returns another account's portfolio, credentials, research prompt, API usage detail or research result.
 

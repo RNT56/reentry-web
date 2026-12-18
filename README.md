@@ -78,7 +78,7 @@ Use `reverse_proxy reentry:4173` in the Caddy block instead of `127.0.0.1:4173`,
 
 ### Registration and accounts
 
-Registration is open by default and rate-limited. To close new signups after everyone has joined, set `REGISTRATION_OPEN=false` in `.env` and run `docker compose up -d`. Existing accounts still work. There is no email verification, invitation service, or email recovery. Publishing access is separately restricted by the operator’s `AUTHOR_USERNAMES` allowlist; registration never grants it. Each account has a one-time recovery key; using it rotates the key and revokes all sessions and passkeys. Without a password, usable passkey, or saved recovery key, there is no self-service recovery.
+Registration is open by default and rate-limited. To close new signups after everyone has joined, set `REGISTRATION_OPEN=false` in `.env` and run `docker compose up -d`. Existing accounts still work. There is no email verification, invitation service, or email recovery. Publishing access is separately restricted by the operator’s `AUTHOR_USERNAMES` allowlist; public registration rejects reserved names. Verify the existing account belongs to the intended owner before adding it to the allowlist. Each account has a one-time recovery key; using it rotates the key and revokes all sessions and passkeys. Without a password, usable passkey, or saved recovery key, there is no self-service recovery.
 
 Passwords must contain 12–128 characters. Usernames contain 3–32 letters, numbers, or underscores and are case-insensitive. Passkeys are optional; passwords remain available. Settings supports adding/removing passkeys, changing passwords, and signing out all devices.
 
@@ -117,10 +117,10 @@ For updates: back up first, replace application source (preserving `.env`), then
 
 ## Local development
 
-Node.js 24 or newer:
+Use Node.js 26.15.1 and npm 12.2.3 to match CI and production.
 
 ```sh
-npm ci
+npm ci --ignore-scripts
 npm run dev
 ```
 
@@ -130,7 +130,7 @@ Open `http://localhost:4173`. Local SQLite defaults to `data/reentry.sqlite`. Se
 npm run check
 npm test
 npm run build
-npm audit --omit=dev
+npm audit
 ```
 
 Optional production-container smoke test (uses disposable containers and volumes, then removes them):

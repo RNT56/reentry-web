@@ -45,21 +45,8 @@ def inspect(container):
     return json.loads(run('docker', 'inspect', container, capture=True))[0]
 
 
-# Session/challenge/throttle and volatile telemetry/cache tables are ephemeral; every other app table is durable.
-EPHEMERAL_TABLES = {
-    'sessions',
-    'challenges',
-    'throttle',
-    'module_migrations',
-    'module_compatibility',
-    'globe_events',
-    'globe_feed_snapshots',
-    'globe_weather_blobs',
-    'globe_sat_blobs',
-    'macro_series_cache',
-    'political_feed',
-    'political_archives',
-}
+# Session/challenge/throttle rows are ephemeral; every other app table is durable.
+EPHEMERAL_TABLES = {'sessions', 'challenges', 'throttle', 'module_migrations', 'module_compatibility'}
 
 
 def preservation_manifest(filename):
@@ -111,6 +98,11 @@ def backup(container, backups, label):
     run('docker', 'cp', container + ':/data/backups/' + name, str(destination))
     destination.chmod(0o600)
     database_fingerprint(destination)
+    expected = run('docker', 'exec', container, 'sha256sum', '/data/backups/' + name, capture=True).split()[0]
+    with destination.open('rb') as stored:
+        if hashlib.file_digest(stored, 'sha256').hexdigest() != expected:
+            raise DeploymentError('Snapshot transfer checksum mismatch')
+    run('docker', 'exec', container, 'rm', '--', '/data/backups/' + name)
     return destination
 
 
@@ -124,9 +116,10 @@ def canary(image, snapshot, origin, revision, runtime):
         before = database_fingerprint(directory / 'reentry.sqlite', manifest)
         run('docker', 'run', '-d', '--name', name, '--user', '1000:1000',
             '--network', 'none', '--read-only', '--cap-drop=ALL',
-            '--security-opt=no-new-privileges:true', '--memory=768m', '--cpus=2',
+            '--security-opt=no-new-privileges:true', '--memory=1536m', '--memory-swap=1536m', '--cpus=2',
             '--pids-limit=128', '--tmpfs', '/tmp:size=32m,mode=1777',
             '-e', 'NODE_ENV=production', '-e', 'HOST=0.0.0.0', '-e', 'PORT=4173',
+            '-e', 'MALLOC_ARENA_MAX=2', '-e', 'NODE_OPTIONS=--max-old-space-size=896',
             '-e', 'DATABASE_PATH=/data/reentry.sqlite', '-e', 'APP_ORIGIN=' + origin,
             '-e', 'REENTRY_REVISION=' + revision, '-e', 'ENABLE_BACKGROUND_JOBS=false',
             '-v', str(directory) + ':/data', image, capture=True)
@@ -222,10 +215,13 @@ def deploy(config, revision):
             with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
                 tar.extractall(release, filter='data')
             print('Building commit ' + revision, flush=True)
-            run('docker', 'build', '--label', 'org.opencontainers.image.revision=' + revision,
+            run('docker', 'build', '--pull', '--label', 'org.opencontainers.image.revision=' + revision,
                 '-t', image, str(release))
             snapshot = backup(container, backups, revision[:12] + '-preflight')
             canary(image, snapshot, origin, revision, runtime)
+            # The preflight copy is disposable after validation. Keep the final rollback point.
+            for suffix in ('-wal', '-shm', ''):
+                Path(str(snapshot) + suffix).unlink(missing_ok=True)
             # Recheck after the build: a newer main push must not be overtaken.
             latest = run('git', 'ls-remote', 'https://github.com/RNT56/reentry-web.git', 'refs/heads/main', capture=True).split()[0]
             if latest != revision:

@@ -8,6 +8,8 @@ services:
     stop_grace_period: 60s
     environment:
       NODE_ENV: production
+      MALLOC_ARENA_MAX: "2"
+      NODE_OPTIONS: "--max-old-space-size=896"
       HOST: 0.0.0.0
       PORT: "4173"
       DATABASE_PATH: /data/reentry.sqlite
@@ -15,12 +17,13 @@ services:
       REGISTRATION_OPEN: ${REGISTRATION_OPEN:-true}
       TRUST_PROXY: "1"
       AI_MASTER_KEY: ${AI_MASTER_KEY:-}
-      ENABLE_BACKGROUND_JOBS: ${ENABLE_BACKGROUND_JOBS:-true}
+      ENABLE_BACKGROUND_JOBS: ${ENABLE_BACKGROUND_JOBS:-false}
       AUTHOR_USERNAMES: ${AUTHOR_USERNAMES:-}
       AUTHOR_PUBLIC_NAME: ${AUTHOR_PUBLIC_NAME:-RNT}
       SEC_USER_AGENT: ${SEC_USER_AGENT:-}
       SPACETRACK_IDENTITY: ${SPACETRACK_IDENTITY:-}
       SPACETRACK_PASSWORD: ${SPACETRACK_PASSWORD:-}
+      OPENWATERS_TOKEN: ${OPENWATERS_TOKEN:-}
       REENTRY_REVISION: ${REENTRY_REVISION:-unknown}
     ports:
       - "127.0.0.1:${APP_PORT:-4173}:4173"
@@ -33,7 +36,8 @@ services:
       - /tmp:size=32m,mode=1777
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    mem_limit: 768m
+    mem_limit: 1536m
+    memswap_limit: 1536m
     cpus: 2
     pids_limit: 128
     healthcheck:

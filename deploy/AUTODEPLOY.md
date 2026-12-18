@@ -4,7 +4,7 @@ Push to `main` in https://github.com/RNT56/reentry-web. GitHub Actions runs the 
 
 ## What each deployment does
 
-1. Runs JavaScript/authentication/calculation tests, deployment guard tests, and the browser build on GitHub.
+1. Checks all locked npm dependencies against published advisories, runs JavaScript/authentication/calculation tests, deployment guard tests, and the browser build on GitHub.
 2. Connects with a dedicated restricted SSH key. It can request `deploy <commit SHA>` only; interactive shells, port forwarding and arbitrary commands are disabled. The server's SSH host keys are pinned.
 3. Takes a deployment lock, confirms the requested commit is the latest `main`, confirms the production container uses `reentry_reentry-data`, and builds the candidate while the existing app remains live.
 4. Makes a consistent SQLite backup. Starts the candidate with a private copy of that backup, no network, and no published port. Checks health, SQLite integrity, and unchanged existing durable data, including users, portfolios, passkeys, encrypted API keys, research, costs and published articles. Additive tables and columns are allowed; changing existing field values requires a separately reviewed migration.
@@ -17,7 +17,7 @@ GitHub serializes `main` workflows and the server also locks deployments. Supers
 
 Accounts, passwords, recovery-key hashes, sessions, passkeys, portfolios and intelligence data remain in the existing `reentry_reentry-data` volume. It is declared **external**, with an explicit fixed name. The automation does not run `compose down`, delete/prune volumes, replace `.env`, or initialize a new production database.
 
-Backups are retained both under `/data/backups` in the volume and `/home/deploy/reentry/backups` on the host, with private file permissions. There is no automatic deletion or off-server backup schedule. Copy backups off the VPS as part of your normal backup routine. Deployment refuses to start with less than 3 GiB free. Release images and backups accumulate; review disk space periodically, retaining the current and previous images and useful backups.
+The runner transfers each SQLite snapshot from `/data/backups` to `/home/deploy/reentry/backups` with private file permissions. It checks integrity and verifies the copy by SHA-256 before removing the temporary volume copy. After a successful canary it removes the preflight copy and retains the final pre-switch backup on the host. There is no automatic expiry or off-server backup schedule. Copy backups off the VPS as part of your normal backup routine. Deployment refuses to start with less than 3 GiB free. Release images and backups accumulate; review disk space periodically, retaining the current and previous images and useful backups.
 
 The safeguards protect ordinary code deployments, but no deploy system can make arbitrary application changes or destructive schema migrations lossless. Use backward-compatible schema migrations and tests. A startup migration that removes existing durable fields or changes their contents will fail preflight for manual review. The separate AI master key must also be backed up securely; it is not part of a SQLite backup. See [AI operations](../docs/INTELLIGENCE.md).
 
