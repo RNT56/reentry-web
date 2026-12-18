@@ -351,13 +351,37 @@ export function mountGlobe(
     }, 45_000);
   }
 
-  async function openHydroGaugesModal() {
+  // Keep the focused controls stable. A closed or replaced panel owns its
+  // old result node, so a late request can never reopen it or overwrite a newer one.
+  function openTool(title, loading, tabs = "") {
     const slot = root.querySelector("#globe-tools-modal-slot");
-    if (!slot) return;
-    slot.innerHTML = `<div class="globe-tools-modal" role="dialog" aria-label="River and canal hydro gauges"><div class="globe-tools-head"><h3>Live River &amp; Barge Hydro Gauges</h3><button type="button" data-close-tools-modal aria-label="Close">×</button></div><p class="globe-tools-sub">Querying Pegelonline WSV (Rhine Kaub) &amp; USGS NWIS (Mississippi)…</p></div>`;
+    slot.innerHTML = `<div class="globe-tools-modal${tabs ? " is-wide" : ""}" role="dialog" aria-label="${esc(title)}">
+      <div class="globe-tools-head">
+        <h3>${esc(title)}</h3>
+        <button type="button" data-close-tools-modal aria-label="Close">×</button>
+      </div>
+      ${tabs ? `<div class="globe-stress-tabs">${tabs}</div>` : ""}
+      <div data-tool-result aria-busy="true"><p class="globe-tools-sub" role="status">${esc(loading)}</p></div>
+    </div>`;
+    const panel = slot.firstElementChild;
+    panel.querySelector(tabs ? '[aria-pressed="true"]' : "[data-close-tools-modal]")
+      ?.focus({ preventScroll: true });
+    return panel;
+  }
+
+  function closeTool() {
+    root.querySelector("#globe-tools-modal-slot")?.replaceChildren();
+    const trigger = [...root.querySelectorAll("[data-toggle-layers-menu]")]
+      .find((button) => button.getClientRects().length);
+    trigger?.focus({ preventScroll: true });
+  }
+
+  async function openHydroGaugesModal() {
+    const panel = openTool("River and canal gauges", "Checking water levels on the Rhine and Mississippi…");
+    const result = panel.querySelector("[data-tool-result]");
     try {
       const data = await request("/api/globe/layers/hydro-gauges");
-      if (destroyed) return;
+      if (destroyed || !panel.isConnected) return;
       const rows = (data?.gauges || [])
         .map(
           (g) => `<div class="globe-tool-row is-${esc(g.status || "normal")}">
@@ -372,29 +396,31 @@ export function mountGlobe(
           </div>`,
         )
         .join("");
-      slot.innerHTML = `<div class="globe-tools-modal" role="dialog" aria-label="River and canal hydro gauges">
-        <div class="globe-tools-head"><h3>Live River &amp; Barge Hydro Gauges</h3><button type="button" data-close-tools-modal aria-label="Close">×</button></div>
-        <p class="globe-tools-sub">Official real-time hydrological water levels governing industrial &amp; grain barge logistics.</p>
-        <div class="globe-tool-list">${rows || '<p class="globe-tools-sub">Hydrological gauges are currently unreachable.</p>'}</div>
-      </div>`;
+      result.innerHTML = `<div class="globe-tool-list">${rows || '<p class="globe-tools-sub">No water levels available.</p>'}</div>`;
     } catch {
-      slot.innerHTML = `<div class="globe-tools-modal" role="dialog"><div class="globe-tools-head"><h3>Live River &amp; Barge Hydro Gauges</h3><button type="button" data-close-tools-modal aria-label="Close">×</button></div><p class="globe-tools-sub">Unable to load live gauges right now.</p></div>`;
+      result.innerHTML = '<p class="globe-tools-sub" role="alert">Water levels are unavailable. Try again later.</p>';
+    } finally {
+      result.removeAttribute("aria-busy");
     }
   }
 
   async function openStressTestModal(scenarioId = "hormuz-30d") {
-    const slot = root.querySelector("#globe-tools-modal-slot");
-    if (!slot) return;
     const tabs = STRESS_TEST_SCENARIOS.map(
-      (s) => `<button type="button" class="globe-stress-tab ${s.id === scenarioId ? "is-active" : ""}" data-stress-scenario="${esc(s.id)}">${esc(s.shortTitle)}</button>`,
+      (s) => `<button type="button" class="globe-stress-tab ${s.id === scenarioId ? "is-active" : ""}" aria-pressed="${s.id === scenarioId}" data-stress-scenario="${esc(s.id)}">${esc(s.shortTitle)}</button>`,
     ).join("");
-    slot.innerHTML = `<div class="globe-tools-modal is-wide" role="dialog" aria-label="Portfolio Supply-Chain Stress Test"><div class="globe-tools-head"><h3>Supply-Chain &amp; Geopolitical Stress Test</h3><button type="button" data-close-tools-modal aria-label="Close">×</button></div><div class="globe-stress-tabs">${tabs}</div><p class="globe-tools-sub">Computing corridor &amp; sector sensitivity bands…</p></div>`;
+    const panel = openTool("Portfolio stress test", "Estimating exposure by holding…", tabs);
+    const result = panel.querySelector("[data-tool-result]");
     try {
       const res = await request(`/api/globe/stress-test/${encodeURIComponent(scenarioId)}`);
-      if (destroyed) return;
+      if (destroyed || !panel.isConnected) return;
       const sc = res.scenario;
       const imp = res.portfolioImpact || {};
-      const fmtEur = (n) => `${n >= 0 ? "+" : ""}€${Math.round(n).toLocaleString()}`;
+      const fmtEur = new Intl.NumberFormat("de-DE", {
+        style: "currency",
+        currency: "EUR",
+        maximumFractionDigits: 0,
+        signDisplay: "exceptZero",
+      }).format;
       const fmtPct = (n) => `${n >= 0 ? "+" : ""}${Number(n || 0).toFixed(1)}%`;
       const holdingRows = (res.impactedHoldings || [])
         .map(
@@ -410,21 +436,21 @@ export function mountGlobe(
           </div>`,
         )
         .join("");
-      slot.innerHTML = `<div class="globe-tools-modal is-wide" role="dialog" aria-label="Portfolio Supply-Chain Stress Test">
-        <div class="globe-tools-head">
-          <h3>${esc(sc.title)}</h3>
-          <div>
-            <button type="button" class="globe-stress-fly" data-stress-fly="${sc.center.lat},${sc.center.lon},${sc.center.distance}">Fly to Theater</button>
-            <button type="button" data-close-tools-modal aria-label="Close">×</button>
-          </div>
-        </div>
-        <div class="globe-stress-tabs">${tabs}</div>
-        <div class="globe-stress-kpis">
-          <div><span>Exposed Weight</span><strong>${res.exposedWeightPct}%</strong></div>
-          <div><span>SPOF Score</span><strong class="is-${esc(res.spofRating)}">${res.spofScore}/100</strong></div>
-          <div><span>Base Impact</span><strong>${res.hasPortfolio ? `${fmtPct(imp.basePct)} (${fmtEur(imp.baseEur)})` : "Sign in for EUR"}</strong></div>
-          <div><span>Stress Band</span><strong>${res.hasPortfolio ? `${fmtPct(imp.lowPct)} / ${fmtPct(imp.stressPct)}` : esc(sc.macroShocks?.brentUsdDelta || "")}</strong></div>
-        </div>
+      const priced = res.hasPortfolio && res.totalValueEur > 0;
+      const impact = priced
+        ? `<div class="globe-stress-kpis">
+            <div><span>Exposed weight</span><strong>${res.exposedWeightPct}%</strong></div>
+            <div><span>Concentration</span><strong class="is-${esc(res.spofRating)}">${res.spofScore}/100</strong></div>
+            <div><span>Base impact</span><strong>${fmtPct(imp.basePct)}<small>${fmtEur(imp.baseEur)}</small></strong></div>
+            <div><span>Stress range</span><strong>${fmtPct(imp.lowPct)}<small>to ${fmtPct(imp.stressPct)}</small></strong></div>
+          </div>`
+        : !isSignedIn()
+          ? '<button type="button" class="globe-mini-pill" data-globe-signin>Sign in to estimate portfolio impact</button>'
+          : `<p class="globe-tools-sub">${res.hasPortfolio ? "Waiting for portfolio prices." : "Add a holding to estimate portfolio impact."} <a href="#/portfolio">View portfolio</a></p>`;
+      panel.querySelector("h3").textContent = sc.title;
+      result.innerHTML = `
+        <button type="button" class="globe-stress-fly" data-stress-fly="${sc.center.lat},${sc.center.lon},${sc.center.distance}">Show on map ${icon("arrowRight")}</button>
+        ${impact}
         <div class="globe-stress-macro">
           <span><b>Oil:</b> ${esc(sc.macroShocks?.brentUsdDelta || "—")}</span>
           <span><b>Gas:</b> ${esc(sc.macroShocks?.euGasPct || "—")}</span>
@@ -432,12 +458,13 @@ export function mountGlobe(
           ${sc.rerouteDeltaDays ? `<span><b>Reroute:</b> +${sc.rerouteDeltaDays}d transit</span>` : ""}
         </div>
         <p class="globe-tools-sub">${esc(sc.rerouteNote || "")}</p>
-        <div class="globe-tool-list">${holdingRows || '<p class="globe-tools-sub">Add portfolio holdings to quantify EUR stress bands. Illustrative macro &amp; hedge signals are shown above.</p>'}</div>
+        ${priced ? `<div class="globe-tool-list">${holdingRows || '<p class="globe-tools-sub">No holdings match this scenario.</p>'}</div>` : ""}
         <div class="globe-stress-hedges"><span>Illustrative Hedge Basket:</span> ${(res.hedgeCandidates || []).map((sym) => `<code>${esc(sym)}</code>`).join(" ")}</div>
-        <p class="globe-tools-disclaimer">${esc(res.disclaimer || "")}</p>
-      </div>`;
+        <p class="globe-tools-disclaimer">${esc(res.disclaimer || "")}</p>`;
     } catch {
-      slot.innerHTML = `<div class="globe-tools-modal" role="dialog"><div class="globe-tools-head"><h3>Supply-Chain Stress Test</h3><button type="button" data-close-tools-modal aria-label="Close">×</button></div><p class="globe-tools-sub">Unable to run stress test right now.</p></div>`;
+      result.innerHTML = '<p class="globe-tools-sub" role="alert">Unable to run this scenario. Select a scenario to retry.</p>';
+    } finally {
+      result.removeAttribute("aria-busy");
     }
   }
 
@@ -5736,13 +5763,13 @@ export function mountGlobe(
     if (stressFlyBtn) {
       const [la, lo, d] = stressFlyBtn.dataset.stressFly.split(",").map(Number);
       if (Number.isFinite(la) && Number.isFinite(lo)) {
+        closeTool();
         engine?.flyTo(la, lo, Number.isFinite(d) ? d : 1.9, { allowZoomOut: true });
       }
       return;
     }
     if (e.target.closest("[data-close-tools-modal]")) {
-      const slot = root.querySelector("#globe-tools-modal-slot");
-      if (slot) slot.innerHTML = "";
+      closeTool();
       return;
     }
     if (e.target.closest("[data-copy-permalink]")) {
@@ -5808,7 +5835,7 @@ export function mountGlobe(
       return;
     }
     if (e.key === "Escape" && root.querySelector("#globe-tools-modal-slot")?.querySelector(".globe-tools-modal")) {
-      root.querySelector("#globe-tools-modal-slot").innerHTML="";
+      closeTool();
       return;
     }
     if (e.key === "Escape" && (shellEl.dataset?.tray || mobileDrawerOpen)) {

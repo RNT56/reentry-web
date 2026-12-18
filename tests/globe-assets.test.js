@@ -275,7 +275,7 @@ test("globe accepts international listings, funds, crypto, benchmarks, FX and fu
 
 // Exercise the actual delegated handlers without constructing a Three.js scene.
 // Hold the atlas request open while the controller processes input and responses.
-test("quick selection, Enter during debounce, close, retry and stale responses share one dossier lifecycle", async (t) => {
+function mountGlobeControls(t) {
   const elements = new Map();
   function element() {
     return {
@@ -317,6 +317,11 @@ test("quick selection, Enter during debounce, close, retry and stale responses s
     target: { closest: (query) => query === "[data-" + key + "]" ? { dataset } : null },
   });
   work = mountGlobe(root, { initialPage: {}, authenticated: false });
+  return { root, pending, flush, click };
+}
+
+test("quick selection, Enter during debounce, close, retry and stale responses share one dossier lifecycle", async (t) => {
+  const { root, pending, flush, click } = mountGlobeControls(t);
   const modal = root.querySelector("#globe-modal-slot");
   const input = root.querySelector("#globe-search-input");
   click("select-stock", { selectStock: "NVDA" });
@@ -374,4 +379,50 @@ test("quick selection, Enter during debounce, close, retry and stale responses s
   assert.match(modal.innerHTML, /Couldn’t verify this ticker/);
   assert.match(modal.innerHTML, /data-retry-stock/);
   assert.doesNotMatch(modal.innerHTML, /data-focus-marker/);
+});
+
+test("late Globe tool results cannot replace another scenario or reopen a dismissed panel", async (t) => {
+  const { root, pending, flush, click } = mountGlobeControls(t);
+  const slot = root.querySelector("#globe-tools-modal-slot");
+  slot.replaceChildren = () => {
+    if (slot.firstElementChild) slot.firstElementChild.isConnected = false;
+    slot.firstElementChild = null;
+  };
+  Object.defineProperty(slot, "innerHTML", {
+    set(html) {
+      slot.replaceChildren();
+      if (!html) return;
+      const result = { innerHTML: "", removeAttribute() {} };
+      const title = {};
+      slot.firstElementChild = {
+        isConnected: true,
+        querySelector(key) {
+          if (key === "h3") return title;
+          if (key === "[data-tool-result]") return result;
+          return null;
+        },
+      };
+    },
+  });
+  click("open-hydro-gauges");
+  const gauges = pending.shift();
+  click("close-tools-modal");
+  gauges.reply({ gauges: [] });
+  await flush();
+  assert.equal(slot.firstElementChild, null);
+
+  click("open-stress-test");
+  const prior = pending.shift();
+  click("stress-scenario", { stressScenario: "taiwan-strait" });
+  const active = pending.shift();
+  const panel = slot.firstElementChild;
+  active.reply({ scenario: { title: "Taiwan Strait", center: {} }, hasPortfolio: false });
+  await flush();
+  prior.reply({}, 503);
+  await flush();
+  assert.equal(slot.firstElementChild, panel);
+  assert.equal(panel.querySelector("h3").textContent, "Taiwan Strait");
+  const output = panel.querySelector("[data-tool-result]").innerHTML;
+  assert.match(output, /Sign in to estimate portfolio impact/);
+  assert.doesNotMatch(output, /globe-stress-kpis|Unable to run/);
 });

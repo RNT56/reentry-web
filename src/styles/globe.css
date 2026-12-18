@@ -7237,7 +7237,8 @@ a.globe-evidence-item:hover {
   overflow-y: auto;
   padding: 16px 18px;
   border-radius: 16px;
-  background: rgba(9, 13, 22, 0.95);
+  background: #0c111b;
+  overscroll-behavior: contain;
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: #eef3fb;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
@@ -7258,6 +7259,9 @@ a.globe-evidence-item:hover {
   font-weight: 600;
 }
 .globe-tools-head button {
+  flex: none;
+  width: 36px;
+  height: 36px;
   background: rgba(255, 255, 255, 0.08);
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: #eef3fb;
@@ -7271,6 +7275,18 @@ a.globe-evidence-item:hover {
   font-size: 12px;
   color: rgba(215, 226, 242, 0.78);
   line-height: 1.45;
+}
+.globe-stress-fly {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin-bottom: 6px;
+  background: transparent;
+  border: 0;
+  color: #9edcf9;
+  font-size: 13px;
+  cursor: pointer;
 }
 .globe-stress-tabs {
   display: flex;
@@ -7299,10 +7315,16 @@ a.globe-evidence-item:hover {
   margin-bottom: 10px;
 }
 .globe-stress-kpis > div {
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 9px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  overflow-wrap: anywhere;
+}
+.globe-stress-kpis small {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  margin-top: 3px;
+  color: #cbd7e8;
 }
 .globe-stress-kpis span {
   display: block;
@@ -7359,6 +7381,10 @@ a.globe-evidence-item:hover {
 .globe-tool-row.is-elevated {
   border-color: rgba(245, 184, 100, 0.38);
 }
+.globe-tool-row > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .globe-tool-row strong {
   display: block;
   font-size: 12.5px;
@@ -7398,6 +7424,46 @@ a.globe-evidence-item:hover {
   border: 1px solid rgba(77, 232, 180, 0.32);
   color: #4de8b4;
   font-family: "Geist Mono", monospace;
+}
+@media (max-width: 560px) {
+  .globe-tools-modal,
+  .globe-tools-modal.is-wide {
+    inset: 64px 10px auto;
+    width: auto;
+    max-height: calc(100% - var(--panel-bottom, 70px) - 74px);
+    padding: 12px 14px;
+  }
+  .globe-tools-head {
+    position: sticky;
+    top: -12px;
+    background: #0c111b;
+    padding-block: 8px;
+    margin: -8px 0 4px;
+  }
+  .globe-tools-head button {
+    width: 40px;
+    height: 40px;
+    font-size: 18px;
+  }
+  .globe-stress-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .globe-stress-tab {
+    min-height: 36px;
+    font-size: 12px;
+  }
+  .globe-tools-modal.is-wide .globe-tool-row {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 12px 0;
+    border: 0;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    background: transparent;
+    border-radius: 0;
+  }
+  .globe-tools-modal.is-wide .globe-tool-metric {
+    text-align: left;
+  }
 }
 .globe-tools-disclaimer {
   margin: 0;
@@ -8140,6 +8206,27 @@ a.globe-evidence-item:hover {
     overflow-y: auto;
     overscroll-behavior: contain;
   }
+  .globe-shell .globe-dock-strip-head {
+    flex-wrap: wrap;
+  }
+  .globe-shell .globe-dock-meta {
+    flex: 1 1 100%;
+    order: 1;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .globe-shell :is(.globe-dock-stat, .globe-dock-badge) {
+    max-width: 100%;
+    white-space: normal;
+  }
+  .globe-shell :is(.globe-wx-controls-row, .globe-wx-mode-pills, .globe-wx-toggles, .globe-wx-steps, .globe-wx-forecast-row) {
+    max-width: 100%;
+    flex-wrap: wrap;
+  }
+  .globe-shell :is(.globe-dock-explore-btn, .globe-wx-mode-pills button, .globe-wx-toggles button, .globe-wx-steps button) {
+    min-height: 32px;
+    font-size: 11px;
+  }
   .globe-shell .globe-layer-dock > * {
     flex-shrink: 0;
   }
@@ -8147,7 +8234,7 @@ a.globe-evidence-item:hover {
     align-self: center;
     max-width: 100%;
   }
-  .globe-shell:is(.has-dossier, .is-mobile-drawer, [data-tray])
+  .globe-shell:is(.has-dossier, .is-mobile-drawer, [data-tray], :has(.globe-tools-modal))
     :is(.globe-layer-dock, .globe-directory-drawer, .globe-timeline-bar),
   .globe-shell:is(.is-mobile-drawer, [data-tray]) .globe-modal {
     visibility: hidden;
