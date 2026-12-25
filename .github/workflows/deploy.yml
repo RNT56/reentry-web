@@ -11,10 +11,11 @@ permissions:
 
 concurrency:
   group: reentry-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  app-tests:
+    name: App checks, tests and build
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -31,17 +32,43 @@ jobs:
       - run: npm run check
       - run: npm test
       - run: npm run build
+
+  python-tests:
+    name: Python unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: python3 -m unittest discover -s tests -p 'test_*.py'
+
+  docker-smoke:
+    name: Docker build and smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Restrict directory permissions for deployment parity
+        run: find server src content public scripts -type d -exec chmod 700 {} +
+      - name: Build production image with layer cache
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          pull: true
+          load: true
+          tags: reentry:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
       - name: Test production image, persistence, backup and restore
-        run: |
-          # The restricted deployment runner extracts the Git archive with umask 077.
-          find server src content public scripts -type d -exec chmod 700 {} +
-          docker build --pull -t reentry:ci .
-          node scripts/smoke-docker.mjs reentry:ci
+        run: node scripts/smoke-docker.mjs reentry:ci
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: test
+    needs: [app-tests, python-tests, docker-smoke]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
